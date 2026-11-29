@@ -1,6 +1,7 @@
 import {
   AjusteDescuentosConfig,
   AperturaVentanaId,
+  calcularMedidaZocloCorredizo,
   CATALOGO_PERFILES,
   ColorId,
   COLORES_CONFIG,
@@ -189,8 +190,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 2.2,
-      riel: 3.6,
-      zocloTotalAncho: 6.0,
+      riel: 0,
+      zocloTotalAncho: 14.0,
       cercoAlto: 3.2,
       traslapeAlto: 3.2,
       hojaFijaAncho: 2.8,
@@ -207,8 +208,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 2.4,
-      riel: 4.0,
-      zocloTotalAncho: 6.4,
+      riel: 0,
+      zocloTotalAncho: 15.0,
       cercoAlto: 3.6,
       traslapeAlto: 3.6,
       hojaFijaAncho: 3.0,
@@ -225,8 +226,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 2.5,
-      riel: 5.1,
-      zocloTotalAncho: 6.4,
+      riel: 0,
+      zocloTotalAncho: 16.0,
       cercoAlto: 4.0,
       traslapeAlto: 4.0,
       hojaFijaAncho: 3.4,
@@ -243,8 +244,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 3.2,
-      riel: 6.4,
-      zocloTotalAncho: 7.5,
+      riel: 0,
+      zocloTotalAncho: 18.0,
       cercoAlto: 4.5,
       traslapeAlto: 4.5,
       hojaFijaAncho: 4.2,
@@ -261,8 +262,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 0,
-      riel: 5.8,
-      zocloTotalAncho: 6.8,
+      riel: 0,
+      zocloTotalAncho: 16.0,
       cercoAlto: 5.2,
       traslapeAlto: 5.2,
       hojaFijaAncho: 4.8,
@@ -279,8 +280,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 0,
-      riel: 6.6,
-      zocloTotalAncho: 7.6,
+      riel: 0,
+      zocloTotalAncho: 18.0,
       cercoAlto: 5.6,
       traslapeAlto: 5.6,
       hojaFijaAncho: 5.2,
@@ -297,8 +298,8 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     descuentos: {
       contramarco: 0,
       jamba: 0,
-      riel: 8.0,
-      zocloTotalAncho: 9.0,
+      riel: 0,
+      zocloTotalAncho: 20.0,
       cercoAlto: 6.4,
       traslapeAlto: 6.4,
       hojaFijaAncho: 6.0,
@@ -745,13 +746,15 @@ export function calcularModulacionCortes(input: {
       formulaTexto = desc === 0 ? 'Alto exacto (0.0 cm)' : `Alto - ${desc.toFixed(1)} cm`;
       angulo = anguloMarco;
     } else if (item.calcRule === 'riel') {
-      const desc = round1(d.riel + adj * 0.5);
+      // Cabezal (contramarco) y Riel llevan exactamente la misma medida (sin diferencia de 2 mm)
+      const desc = round1(d.contramarco);
       medidaCm = round1(Math.max(10, ancho - desc));
-      formulaTexto = `Ancho - ${desc.toFixed(1)} cm`;
+      formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
+      angulo = anguloMarco;
     } else if (item.calcRule === 'zoclo') {
       if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
         const descTotal = round1(d.zocloTotalAncho + adj);
-        medidaCm = round1(Math.max(10, (ancho - descTotal) / 2));
+        medidaCm = calcularMedidaZocloCorredizo(ancho, descTotal, 2);
         formulaTexto = `(Ancho - ${descTotal.toFixed(1)} cm) ÷ 2`;
       } else {
         const desc = round1(d.hojaFijaAncho + adj);

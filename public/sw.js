@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.19';
+const APP_VERSION = '1.0.20';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -9,7 +9,7 @@ const APP_SHELL_ASSETS = [
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
-  '/avatars/robot.png',
+  '/catalogos/catalogos-oficiales.json',
   '/avatars/castor.png',
   '/avatars/buho.png',
   '/avatars/gatito.png',
@@ -22,6 +22,20 @@ const APP_SHELL_ASSETS = [
   '/avatars/zorro.png',
   '/avatars/lobo.png',
   '/avatars/changuito.png',
+  '/assets/sounds/gato-miau.mp3',
+  '/assets/sounds/gato-ronroneo.mp3',
+  '/assets/sounds/perro.mp3',
+  '/assets/sounds/cerdo.mp3',
+  '/assets/sounds/gallo.mp3',
+  '/assets/sounds/castor.mp3',
+  '/assets/sounds/buho.mp3',
+  '/assets/sounds/oso.mp3',
+  '/assets/sounds/perezoso.mp3',
+  '/assets/sounds/conejo.mp3',
+  '/assets/sounds/zorro.mp3',
+  '/assets/sounds/lobo.mp3',
+  '/assets/sounds/robot.mp3',
+  '/assets/sounds/changuito.mp3',
 ];
 
 function normalizePushPayload(raw) {

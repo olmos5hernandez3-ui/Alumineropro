@@ -1300,7 +1300,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       </span>
                       <span className={`block text-[10px] leading-snug mt-0.5 ${subTextClass}`}>
                         {avatarSoundEnabled
-                          ? 'Activados al tocar, soltar o celebrar'
+                          ? 'Activados al tocar, ronronear o cambiar personaje'
                           : 'Silenciados (sin efectos de audio)'}
                       </span>
                     </div>
@@ -1374,11 +1374,11 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 </button>
               </div>
 
-              {/* 4 variantes del Robot (incluyendo Robot 3D Completo azul) */}
+              {/* 3 vistas del Robot Clásico original */}
               <div className={`text-[10px] font-extrabold uppercase tracking-wider pt-0.5 ${subTextClass}`}>
-                Vistas de Alumi-Bot 3D ({ROBOT_VARIANT_OPTIONS.length}):
+                Vistas de Alumi-Bot Clásico ({ROBOT_VARIANT_OPTIONS.length}):
               </div>
-              <div id="drawer-robot-variants-grid" className="grid grid-cols-2 gap-1.5 mb-2">
+              <div id="drawer-robot-variants-grid" className="grid grid-cols-3 gap-1.5 mb-2">
                 {ROBOT_VARIANT_OPTIONS.map((variant) => {
                   const isActiveRobotVar =
                     selectedAvatar === 'robot' && selectedRobotVariant === variant.id;

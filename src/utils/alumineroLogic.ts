@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.19';
+export const APP_VERSION = '1.0.20';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -329,6 +329,22 @@ export function getToleranciasDefaultParaLinea(
   };
 }
 
+/**
+ * Fórmula exacta de Zoclo / Cabezal de hoja corrediza:
+ * Siempre resta el descuento horizontal total al ancho total ANTES de dividir entre el número de hojas.
+ * Ejemplo (2 hojas, descuento 18 cm, ancho 100 cm): (100 - 18) / 2 = 41 cm.
+ */
+export function calcularMedidaZocloCorredizo(
+  anchoTotalCm: number,
+  descuentoTotalHojaCm: number,
+  numeroHojas: number = 2
+): number {
+  const anchoSafe = Number.isFinite(anchoTotalCm) ? anchoTotalCm : 0;
+  const descSafe = Number.isFinite(descuentoTotalHojaCm) ? Math.max(0, descuentoTotalHojaCm) : 0;
+  const hojasSafe = Math.max(1, Math.round(Number.isFinite(numeroHojas) ? numeroHojas : 2));
+  return round2(Math.max(10, (anchoSafe - descSafe) / hojasSafe));
+}
+
 export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
   '3': {
     id: '3',
@@ -337,7 +353,7 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
     desc: 'Alumer 76.2 mm · Corrediza y Fijo 3"',
     pro: false,
     tarifaBaseDefault: 2850,
-    toleranciasDefault: { marcoH: 6.4, hojaV: 4.5, hojaH: 7.5, vidAncho: 5.5, vidAlto: 18 },
+    toleranciasDefault: { marcoH: 6.4, hojaV: 4.5, hojaH: 18, vidAncho: 5.5, vidAlto: 18 },
   },
   '2': {
     id: '2',
@@ -346,7 +362,7 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
     desc: 'Tradicional 50.8 mm',
     pro: true,
     tarifaBaseDefault: 2250,
-    toleranciasDefault: { marcoH: 5.1, hojaV: 4.0, hojaH: 6.4, vidAncho: 5.0, vidAlto: 15.5 },
+    toleranciasDefault: { marcoH: 5.1, hojaV: 4.0, hojaH: 16, vidAncho: 5.0, vidAlto: 15.5 },
   },
   europea: {
     id: 'europea',
@@ -3411,8 +3427,17 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       const esL2 = linea === '2';
       const esL3 = linea === '3';
 
-      const cabezalMed = esL2 || esL3 ? round1(A) : marcoHoriz;
-      const rielMed = esL2 || esL3 ? round1(A) : marcoHoriz;
+      const marcoHFactory = LINEAS_CONFIG[linea]?.toleranciasDefault.marcoH ?? 0;
+      const hasCustomMarcoH = Math.abs(tolerancias.marcoH - marcoHFactory) > 0.001;
+      const contramarcoHoriz =
+        esL2 || esL3
+          ? hasCustomMarcoH
+            ? round1(Math.max(10, A - tolerancias.marcoH))
+            : round1(A)
+          : marcoHoriz;
+      // Cabezal y Riel del contramarco siempre llevan exactamente la misma medida (0 mm de diferencia)
+      const cabezalMed = contramarcoHoriz;
+      const rielMed = contramarcoHoriz;
       const jambaMed = esL2
         ? round1(Math.max(10, H - adj.l2JambaAlto))
         : esL3
@@ -3431,37 +3456,42 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
           ? round1(Math.max(10, H - adj.l3HojaCorredizaAlto))
           : round1(Math.max(10, H - tolerancias.hojaV));
 
+      const hojaHFactory = LINEAS_CONFIG[linea]?.toleranciasDefault.hojaH ?? 18;
+      const hasCustomHojaH = Math.abs(tolerancias.hojaH - hojaHFactory) > 0.001;
+
       let hojaHoriz: number;
       let zocloFormulaNote: string;
       if (esL2) {
         if (numHojas === 3) {
-          hojaHoriz = round1(Math.max(10, (A - adj.l2Zoclo3HojasAncho) / 3));
-          zocloFormulaNote = `(Ancho - ${adj.l2Zoclo3HojasAncho.toFixed(1)}) / 3`;
+          const d3 = adj.l2Zoclo3HojasAncho;
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d3, 3);
+          zocloFormulaNote = `(Ancho - ${d3.toFixed(1)}) / 3`;
         } else if (numHojas === 4) {
           const d4 = round1(adj.l2Zoclo3HojasAncho + 5.0);
-          hojaHoriz = round1(Math.max(10, (A - d4) / 4));
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d4, 4);
           zocloFormulaNote = `(Ancho - ${d4.toFixed(1)}) / 4`;
         } else {
-          hojaHoriz = round1(Math.max(10, (A - adj.l2Zoclo2HojasAncho) / 2));
-          zocloFormulaNote = `(Ancho - ${adj.l2Zoclo2HojasAncho.toFixed(1)}) / 2`;
+          const d2 = hasCustomHojaH ? tolerancias.hojaH : adj.l2Zoclo2HojasAncho;
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d2, 2);
+          zocloFormulaNote = `(Ancho - ${d2.toFixed(1)}) / 2`;
         }
       } else if (esL3) {
         if (numHojas === 3) {
-          hojaHoriz = round1(Math.max(10, (A - adj.l3Zoclo3HojasAncho) / 3));
-          zocloFormulaNote = `(Ancho - ${adj.l3Zoclo3HojasAncho.toFixed(1)}) / 3`;
+          const d3 = adj.l3Zoclo3HojasAncho;
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d3, 3);
+          zocloFormulaNote = `(Ancho - ${d3.toFixed(1)}) / 3`;
         } else if (numHojas === 4) {
           const d4 = round1(adj.l3Zoclo3HojasAncho + 6.0);
-          hojaHoriz = round1(Math.max(10, (A - d4) / 4));
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d4, 4);
           zocloFormulaNote = `(Ancho - ${d4.toFixed(1)}) / 4`;
         } else {
-          hojaHoriz = round1(Math.max(10, (A - adj.l3Zoclo2HojasAncho) / 2));
-          zocloFormulaNote = `(Ancho - ${adj.l3Zoclo2HojasAncho.toFixed(1)}) / 2`;
+          const d2 = hasCustomHojaH ? tolerancias.hojaH : adj.l3Zoclo2HojasAncho;
+          hojaHoriz = calcularMedidaZocloCorredizo(A, d2, 2);
+          zocloFormulaNote = `(Ancho - ${d2.toFixed(1)}) / 2`;
         }
       } else {
-        hojaHoriz = round1(
-          Math.max(15, (A - tolerancias.hojaH) / numHojas + (numHojas >= 2 ? 1.5 : 0))
-        );
-        zocloFormulaNote = `Horizontales de ${numHojas} hojas`;
+        hojaHoriz = calcularMedidaZocloCorredizo(A, tolerancias.hojaH, numHojas);
+        zocloFormulaNote = `(Ancho - ${tolerancias.hojaH.toFixed(1)}) / ${numHojas}`;
       }
 
       const isDosCorredizas2H = numHojas === 2 && isDosCorredizasEffective;

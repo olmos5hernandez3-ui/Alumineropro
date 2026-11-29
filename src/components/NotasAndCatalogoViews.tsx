@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, PencilLine, Calendar, Ruler, Layers, Search, X } from 'lucide-react';
+import { BookOpen, PencilLine, Calendar, Ruler, Layers, Search, X, ExternalLink } from 'lucide-react';
 import {
   AperturaVentanaId,
   CATALOGO_MARCAS_MEXICO,
@@ -24,6 +24,7 @@ import {
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { OfficialProfileSvg } from './OfficialProfileSvg';
 import { PhotoPickerButtons } from './PhotoPickerButtons';
+import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { getCatalogProfilePlaceholder } from './catalogProfilePlaceholders';
 import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
@@ -41,6 +42,37 @@ import {
   CatalogMaterialSeriesId,
   filterOfficialCatalogAdvanced,
 } from '../utils/catalogFilterHelpers';
+
+interface OfficialCatalogJsonLink {
+  titulo: string;
+  url: string;
+  tipo: string;
+}
+
+interface OfficialCatalogJsonSeries {
+  id: string;
+  nombre: string;
+  tipo: string;
+  descripcion: string;
+  cristal: string;
+  enlaceFicha?: string;
+}
+
+interface OfficialCatalogJsonBrand {
+  id: string;
+  marca: string;
+  linea: string;
+  resumen: string;
+  enlacesOficiales: OfficialCatalogJsonLink[];
+  series: OfficialCatalogJsonSeries[];
+}
+
+interface OfficialCatalogJsonPayload {
+  version: string;
+  actualizado: string;
+  nota?: string;
+  marcas: OfficialCatalogJsonBrand[];
+}
 
 function useDebouncedValue<T>(value: T, delayMs: number = 220): T {
   const [debounced, setDebounced] = useState<T>(value);
@@ -509,6 +541,71 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   const debouncedOfficialQuery = useDebouncedValue(officialQuery, 220);
   const [zoomOfficialItem, setZoomOfficialItem] = useState<OfficialCatalogItem | null>(null);
   const [showWorkshopCatalog, setShowWorkshopCatalog] = useState(false);
+
+  // Catálogos Oficiales PDF / Series Completas (public/catalogos/catalogos-oficiales.json)
+  const [officialJsonOpen, setOfficialJsonOpen] = useState(false);
+  const [officialJsonData, setOfficialJsonData] = useState<OfficialCatalogJsonPayload | null>(null);
+  const [officialJsonLoading, setOfficialJsonLoading] = useState(false);
+  const [officialJsonError, setOfficialJsonError] = useState<string | null>(null);
+  const [officialJsonBrandFilter, setOfficialJsonBrandFilter] = useState<string>('all');
+  const [officialJsonQuery, setOfficialJsonQuery] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setOfficialJsonLoading(true);
+    fetch('/catalogos/catalogos-oficiales.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<OfficialCatalogJsonPayload>;
+      })
+      .then((data) => {
+        if (!active) return;
+        if (data && Array.isArray(data.marcas)) {
+          setOfficialJsonData(data);
+          setOfficialJsonError(null);
+        }
+      })
+      .catch(() => {
+        if (active) setOfficialJsonError('No se pudo cargar el archivo local de catálogos oficiales.');
+      })
+      .finally(() => {
+        if (active) setOfficialJsonLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const officialJsonBrands = useMemo(() => officialJsonData?.marcas ?? [], [officialJsonData]);
+
+  const officialJsonTotalSeries = useMemo(
+    () => officialJsonBrands.reduce((acc, b) => acc + b.series.length, 0),
+    [officialJsonBrands]
+  );
+
+  const officialJsonFilteredBrands = useMemo(() => {
+    const q = officialJsonQuery.trim().toLowerCase();
+    return officialJsonBrands
+      .filter((b) => officialJsonBrandFilter === 'all' || b.id === officialJsonBrandFilter)
+      .map((b) => {
+        if (!q) return b;
+        const brandMatch =
+          b.marca.toLowerCase().includes(q) ||
+          b.linea.toLowerCase().includes(q) ||
+          b.resumen.toLowerCase().includes(q);
+        const matchedSeries = brandMatch
+          ? b.series
+          : b.series.filter(
+              (s) =>
+                s.nombre.toLowerCase().includes(q) ||
+                s.tipo.toLowerCase().includes(q) ||
+                s.descripcion.toLowerCase().includes(q) ||
+                s.cristal.toLowerCase().includes(q)
+            );
+        return { ...b, series: matchedSeries };
+      })
+      .filter((b) => b.series.length > 0);
+  }, [officialJsonBrands, officialJsonBrandFilter, officialJsonQuery]);
 
   const [busqueda, setBusqueda] = useState('');
   const debouncedBusqueda = useDebouncedValue(busqueda, 220);
@@ -1072,6 +1169,184 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
               </div>
             )}
           </div>
+
+          {/* CATÁLOGOS OFICIALES PDF Y SERIES COMPLETAS (CARGADOS DESDE /catalogos/catalogos-oficiales.json) */}
+          <CollapsibleAccordion
+            id="acc-catalogo-oficiales-json"
+            title="📚 Catálogos Oficiales PDF y Series Completas (Indalum, EXTMET, Perfiletto, Panorama, Cuprum)"
+            summary={
+              officialJsonBrands.length > 0
+                ? `${officialJsonBrands.length} marcas/líneas · ${officialJsonTotalSeries} series y familias industriales (Euroalum, Línea Española, EME V02)`
+                : 'Euroalum, EXTMET Línea Española, EXTMET Industrial EME V02, Perfiletto, Panorama y Cuprum'
+            }
+            open={officialJsonOpen}
+            onToggle={() => setOfficialJsonOpen((prev) => !prev)}
+            tone="light"
+            className="shadow-xl !border-blue-300"
+          >
+            <div className="flex flex-col gap-3.5 text-[#1E293B]">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="inp-buscar-catalogo-oficial"
+                    type="search"
+                    value={officialJsonQuery}
+                    onChange={(e) => setOfficialJsonQuery(e.target.value)}
+                    placeholder="Buscar serie o perfil (ej. Euroalum 4500, 8500, RPT, Griglia, Hexágonos, EME V02)..."
+                    className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-9 text-[13px] font-semibold bg-white text-slate-900"
+                  />
+                  {officialJsonQuery && (
+                    <button
+                      type="button"
+                      aria-label="Limpiar búsqueda de catálogos oficiales"
+                      onClick={() => setOfficialJsonQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {officialJsonData && (
+                  <span className="mono text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 shrink-0">
+                    v{officialJsonData.version} · {officialJsonFilteredBrands.reduce((s, b) => s + b.series.length, 0)} series
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar catálogos oficiales por marca">
+                <button
+                  type="button"
+                  data-catalogo-brand-filter="all"
+                  aria-pressed={officialJsonBrandFilter === 'all'}
+                  onClick={() => setOfficialJsonBrandFilter('all')}
+                  className={`px-3 py-1.5 rounded-xl text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    officialJsonBrandFilter === 'all'
+                      ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  Todas ({officialJsonTotalSeries})
+                </button>
+                {officialJsonBrands.map((b) => {
+                  const active = officialJsonBrandFilter === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-catalogo-brand-filter={b.id}
+                      aria-pressed={active}
+                      onClick={() => setOfficialJsonBrandFilter(b.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-blue-700 text-white border-blue-800'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-blue-50 hover:border-blue-300'
+                      }`}
+                    >
+                      {b.marca} · {b.linea.split(' (')[0]} ({b.series.length})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {officialJsonLoading && (
+                <p className="m-0 text-[12.5px] font-semibold text-slate-500 py-4 text-center">
+                  Cargando catálogos oficiales...
+                </p>
+              )}
+
+              {officialJsonError && (
+                <p className="m-0 text-[12.5px] font-bold text-red-600 py-3">
+                  {officialJsonError}
+                </p>
+              )}
+
+              {!officialJsonLoading && !officialJsonError && officialJsonFilteredBrands.length === 0 && (
+                <div className="p-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-[12.5px] font-semibold text-slate-600">
+                  No se encontraron series que coincidan con "{officialJsonQuery}".
+                </div>
+              )}
+
+              <div className="flex flex-col gap-4">
+                {officialJsonFilteredBrands.map((brand) => (
+                  <div
+                    key={brand.id}
+                    data-catalogo-brand-section={brand.id}
+                    className="rounded-2xl border border-slate-300 bg-slate-50/70 p-3.5 sm:p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 mb-3 border-b border-slate-200">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-md bg-[#0B2545] text-white text-[10.5px] font-extrabold uppercase tracking-wide">
+                            {brand.marca}
+                          </span>
+                          <h3 className="m-0 text-[15px] font-extrabold text-slate-900">
+                            {brand.linea}
+                          </h3>
+                        </div>
+                        <p className="m-0 mt-1 text-[12px] text-slate-600">{brand.resumen}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {brand.enlacesOficiales.map((lnk, idx) => (
+                          <a
+                            key={idx}
+                            href={lnk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold no-underline transition-colors"
+                          >
+                            <span>{lnk.titulo}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {brand.series.map((serie) => (
+                        <div
+                          key={serie.id}
+                          data-catalogo-serie-id={serie.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-1.5"
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <strong className="text-[13px] font-extrabold text-slate-900 leading-snug">
+                                {serie.nombre}
+                              </strong>
+                              <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[10px] font-extrabold shrink-0">
+                                {serie.tipo}
+                              </span>
+                            </div>
+                            <p className="m-0 mt-1 text-[11.5px] text-slate-600 leading-snug">
+                              {serie.descripcion}
+                            </p>
+                          </div>
+                          <div className="pt-1.5 mt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="font-bold text-slate-700 truncate">{serie.cristal}</span>
+                            {serie.enlaceFicha && (
+                              <a
+                                href={serie.enlaceFicha}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-extrabold text-blue-700 hover:text-blue-900 shrink-0 no-underline"
+                              >
+                                <span>Ficha</span>
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CollapsibleAccordion>
 
           {/* TABLAS OFICIALES DE DESCUENTO DE CORTE: EUROALUM 2500, 2800 Y 3800 */}
           <div

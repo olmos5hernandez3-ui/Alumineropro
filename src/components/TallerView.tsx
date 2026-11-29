@@ -1515,7 +1515,7 @@ export const TallerView: React.FC<Props> = ({
                 [
                   { key: 'marcoH', label: 'Marco H (cm)', id: 'inp-tol-marcoH' },
                   { key: 'hojaV', label: 'Hoja V (cm)', id: 'inp-tol-hojaV' },
-                  { key: 'hojaH', label: 'Hoja H (cm)', id: 'inp-tol-hojaH' },
+                  { key: 'hojaH', label: 'Hoja H total (cm)', id: 'inp-tol-hojaH' },
                   { key: 'vidAncho', label: 'Vidrio Ancho', id: 'inp-tol-vidAncho' },
                   { key: 'vidAlto', label: 'Vidrio Alto', id: 'inp-tol-vidAlto' },
                 ] as const
@@ -1549,6 +1549,13 @@ export const TallerView: React.FC<Props> = ({
                 </div>
               ))}
             </div>
+            <p
+              className={`mt-2 mb-0 text-[10.5px] mono ${
+                isDark ? 'text-slate-400' : 'text-slate-600'
+              }`}
+            >
+              Fórmula Zoclo corredizo: (Ancho total - Hoja H) / hojas · Ej. 2 hojas: (100 - 18) / 2 = 41 cm · Cabezal y Riel llevan exactamente la misma medida.
+            </p>
           </div>
 
           <div>

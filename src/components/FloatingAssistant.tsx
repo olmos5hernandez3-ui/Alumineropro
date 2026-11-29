@@ -222,6 +222,10 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const [isDraggingAvatar, setIsDraggingAvatar] = useState(false);
   const [dragTiltDeg, setDragTiltDeg] = useState(0);
   const [dropBounceActive, setDropBounceActive] = useState(false);
+  const [tapReacting, setTapReacting] = useState(false);
+  const [gazeOffset, setGazeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const tapReactTimerRef = useRef<number | null>(null);
+  const gazeResetTimerRef = useRef<number | null>(null);
   const [gestureBanner, setGestureBanner] = useState<string | null>(null);
   const [dismissedTipIds, setDismissedTipIds] = useState<Record<string, boolean>>({});
   const [activeTip, setActiveTip] = useState<ProactiveTip | null>(null);
@@ -272,7 +276,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     }
     setCelebrating(true);
     setGestureBanner(customMsg || getCharacterCelebrationText(avatarId, reason));
-    playAssistantSound(avatarId, 'celebrate', soundEnabled);
     celebrateTimerRef.current = window.setTimeout(() => {
       celebrateTimerRef.current = null;
       setCelebrating(false);
@@ -483,6 +486,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       if (particleTimerRef.current !== null) window.clearTimeout(particleTimerRef.current);
       if (laserFlashTimerRef.current !== null) window.clearTimeout(laserFlashTimerRef.current);
       if (ghostShieldTimerRef.current !== null) window.clearTimeout(ghostShieldTimerRef.current);
+      if (tapReactTimerRef.current !== null) window.clearTimeout(tapReactTimerRef.current);
+      if (gazeResetTimerRef.current !== null) window.clearTimeout(gazeResetTimerRef.current);
       if (dragRef.current?.longPressTimer != null) {
         window.clearTimeout(dragRef.current.longPressTimer);
       }
@@ -617,11 +622,31 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     }
   };
 
+  const triggerTapBounceReaction = (clientX?: number, clientY?: number, rect?: DOMRect) => {
+    if (tapReactTimerRef.current !== null) window.clearTimeout(tapReactTimerRef.current);
+    setTapReacting(true);
+    tapReactTimerRef.current = window.setTimeout(() => {
+      tapReactTimerRef.current = null;
+      setTapReacting(false);
+    }, 390);
+    if (typeof clientX === 'number' && typeof clientY === 'number' && rect && rect.width > 0 && rect.height > 0) {
+      const nx = Math.max(-1, Math.min(1, (clientX - (rect.left + rect.width / 2)) / (rect.width / 2)));
+      const ny = Math.max(-1, Math.min(1, (clientY - (rect.top + rect.height / 2)) / (rect.height / 2)));
+      setGazeOffset({ x: nx, y: ny });
+      if (gazeResetTimerRef.current !== null) window.clearTimeout(gazeResetTimerRef.current);
+      gazeResetTimerRef.current = window.setTimeout(() => {
+        gazeResetTimerRef.current = null;
+        setGazeOffset({ x: 0, y: 0 });
+      }, 1600);
+    }
+  };
+
   const handleAvatarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     unlockAssistantAudio();
     if (open || e.button === 2) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    triggerTapBounceReaction(e.clientX, e.clientY, rect);
     const originX = dragPos ? dragPos.x : rect.left;
     const originY = dragPos ? dragPos.y : rect.top;
     try {
@@ -724,7 +749,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
         window.clearTimeout(dropBounceTimerRef.current);
       }
       setDropBounceActive(true);
-      playAssistantSound(avatarId, 'drop', soundEnabled);
       dropBounceTimerRef.current = window.setTimeout(() => {
         dropBounceTimerRef.current = null;
         setDropBounceActive(false);
@@ -814,7 +838,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     const result = answerAssistantQuestion(trimmed || 'cotización');
     setGuideQuery(trimmed);
     setGuideAnswer(result);
-    playAssistantSound(avatarId, 'tap', soundEnabled);
   };
 
   const handleGuideSubmit = (e: React.FormEvent) => {
@@ -837,7 +860,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   };
 
   const robotPose = useMemo<RobotVariantChoice>(() => {
-    if (robotVariant === 'fullbody') return 'fullbody';
     if (gestureActive) return 'technical';
     if (celebrating || hopActive) return 'waving';
     if (robotVariant !== 'classic') return robotVariant;
@@ -1255,12 +1277,12 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               tone="dark"
               className="!rounded-2xl !border-[#4A6072]/45 !bg-[#0b1520]/65"
             >
-              {/* 4 variantes/vistas del Robot seleccionables (incluyendo Robot 3D Completo azul) */}
+              {/* 3 vistas del Robot Clásico original */}
               <div className="mb-2.5">
                 <div className="text-[10px] font-extrabold uppercase tracking-wide text-sky-300 mb-1.5">
-                  Vistas de Alumi-Bot 3D ({ROBOT_VARIANT_OPTIONS.length})
+                  Vistas de Alumi-Bot Clásico ({ROBOT_VARIANT_OPTIONS.length})
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   {ROBOT_VARIANT_OPTIONS.map((variant) => {
                     const isSelectedVariant = avatarId === 'robot' && robotVariant === variant.id;
                     return (
@@ -2243,9 +2265,11 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                       laserFlash={laserFlashActive || hopActive || gestureActive || celebrating}
                       mood={currentMood}
                       purring={purringActive && avatarId === 'gatito'}
+                      tapReacting={tapReacting}
+                      gazeOffset={gazeOffset}
                       robotPose={robotPose}
                       withHalo={true}
-                      animated={true}
+                      animated={!open}
                     />
                   </span>
                 )}
