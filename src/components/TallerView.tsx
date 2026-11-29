@@ -4,13 +4,9 @@ import {
   AlertTriangle,
   Download,
   FileDown,
-  Lock,
-  Moon,
-  Palette,
   Pencil,
   RotateCcw,
   Sparkles,
-  Sun,
   TrendingUp,
   Undo2,
   Upload,
@@ -25,7 +21,10 @@ import {
   DEFAULT_INVENTARIO_MIN_THRESHOLD,
   DEFAULT_OPTIMIZADOR_CONFIG,
   DEFAULT_REFERENCE_PRICES,
+  getHerrajeCatalogPrice,
   getPerfilesBajoStockMinimo,
+  getToleranciasDefaultParaLinea,
+  HERRAJES_INVENTARIO_CATALOGO,
   LINEAS_CONFIG,
   LineaId,
   OptimizadorConfig,
@@ -34,7 +33,9 @@ import {
   ReferencePricesDoc,
   resolveAjusteDescuentos,
   resolveOptimizadorConfig,
+  round1,
   sanitizeInventoryMinThreshold,
+  ToleranciasCorte,
 } from '../utils/alumineroLogic';
 import { generarPdfHistorialCotizaciones } from '../utils/pdfExport';
 import {
@@ -46,10 +47,8 @@ import {
   FormulaPersonalizada,
   HistorialItem,
   loadCotizacionesGuardadas,
-  normalizeSkinVariantForSkin,
   parseBackupPayload,
   ResolvedAppTheme,
-  SKIN_VARIANTS_BY_SKIN,
   TallerConfig,
 } from '../utils/storageHelpers';
 import {
@@ -144,16 +143,22 @@ export const TallerView: React.FC<Props> = ({
   onScheduleHistorialReminder,
   onOpenReminders,
   pendingRemindersCount = 0,
-  skin = 'basica',
-  skinVariant = 'default',
-  unlockedSkins = ['basica', 'navidena'],
-  onSelectSkin,
-  onSelectSkinVariant,
+  skin: _skin = 'basica',
+  skinVariant: _skinVariant = 'default',
+  unlockedSkins: _unlockedSkins = ['basica', 'navidena'],
+  onSelectSkin: _onSelectSkin,
+  onSelectSkinVariant: _onSelectSkinVariant,
   colorMode = 'dark',
-  onToggleColorMode,
+  onToggleColorMode: _onToggleColorMode,
   referencePrices,
   onShowToast,
 }) => {
+  void _skin;
+  void _skinVariant;
+  void _unlockedSkins;
+  void _onSelectSkin;
+  void _onSelectSkinVariant;
+  void _onToggleColorMode;
   const importBackupRef = useRef<HTMLInputElement | null>(null);
   const [cotizacionesList, setCotizacionesList] = useState<CotizacionGuardada[]>(() =>
     loadCotizacionesGuardadas()
@@ -164,13 +169,75 @@ export const TallerView: React.FC<Props> = ({
   const [bulkPct, setBulkPct] = useState<string>('10');
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [lastBulkUndo, setLastBulkUndo] = useState<BulkAdjustmentUndoSnapshot | null>(null);
-  const [metricasOpen, setMetricasOpen] = useState(true);
-  const [identidadOpen, setIdentidadOpen] = useState(true);
-  const [tarifasOpen, setTarifasOpen] = useState(true);
+  const [metricasOpen, setMetricasOpen] = useState(false);
+  const [identidadOpen, setIdentidadOpen] = useState(false);
+  const [ajusteMasivoOpen, setAjusteMasivoOpen] = useState(false);
+  const [tarifasOpen, setTarifasOpen] = useState(false);
   const [descuentosOpen, setDescuentosOpen] = useState(false);
-  const [formulasOpen, setFormulasOpen] = useState(true);
-  const [historialOpen, setHistorialOpen] = useState(true);
+  const [formulasOpen, setFormulasOpen] = useState(false);
+  const [historialOpen, setHistorialOpen] = useState(false);
   const [respaldoOpen, setRespaldoOpen] = useState(false);
+  const [tolLineaSelected, setTolLineaSelected] = useState<LineaId>('3');
+  const [herrajeCatSearch, setHerrajeCatSearch] = useState<string>('');
+  const [showAllHerrajesCat, setShowAllHerrajesCat] = useState<boolean>(false);
+
+  const tolLineaFactory = LINEAS_CONFIG[tolLineaSelected].toleranciasDefault;
+  const tolLineaActual = getToleranciasDefaultParaLinea(
+    tolLineaSelected,
+    taller.toleranciasPorLinea
+  );
+  const tolLineaHasCustom = Boolean(taller.toleranciasPorLinea?.[tolLineaSelected]);
+
+  const handleUpdateTolLineaField = (field: keyof ToleranciasCorte, rawVal: string) => {
+    const parsed = Number(rawVal);
+    const safeVal = Number.isFinite(parsed) ? round1(Math.max(0, Math.min(80, parsed))) : 0;
+    const nextForLinea: ToleranciasCorte = {
+      ...tolLineaActual,
+      [field]: safeVal,
+    };
+    onUpdateTaller({
+      toleranciasPorLinea: {
+        ...(taller.toleranciasPorLinea || {}),
+        [tolLineaSelected]: nextForLinea,
+      },
+    });
+  };
+
+  const handleResetTolLinea = () => {
+    const nextMap = { ...(taller.toleranciasPorLinea || {}) };
+    delete nextMap[tolLineaSelected];
+    onUpdateTaller({ toleranciasPorLinea: nextMap });
+    onShowToast(
+      `Tolerancias de ${LINEAS_CONFIG[tolLineaSelected].nombre} restablecidas a fábrica`,
+      true
+    );
+  };
+
+  const FEATURED_INSUMOS_IDS = new Set([
+    'sellador_acrilico_blanco',
+    'sellador_acrilico_negro',
+    'remache_pop_46_blanco',
+    'remache_pop_46_negro',
+    'remache_pop_56_blanco',
+    'remache_pop_56_negro',
+  ]);
+
+  const filteredHerrajesCatalog = useMemo(() => {
+    const q = herrajeCatSearch.trim().toLowerCase();
+    const list = q
+      ? HERRAJES_INVENTARIO_CATALOGO.filter((h) =>
+          `${h.nombre} ${h.categoria} ${h.descripcion || ''} ${h.color || ''} ${h.unidad}`
+            .toLowerCase()
+            .includes(q)
+        )
+      : showAllHerrajesCat
+        ? HERRAJES_INVENTARIO_CATALOGO
+        : [
+            ...HERRAJES_INVENTARIO_CATALOGO.filter((h) => FEATURED_INSUMOS_IDS.has(h.id)),
+            ...HERRAJES_INVENTARIO_CATALOGO.filter((h) => !FEATURED_INSUMOS_IDS.has(h.id)).slice(0, 6),
+          ];
+    return list;
+  }, [herrajeCatSearch, showAllHerrajesCat]);
 
   const stockMinimoPerfiles = sanitizeInventoryMinThreshold(
     taller.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
@@ -219,8 +286,6 @@ export const TallerView: React.FC<Props> = ({
     [taller.optimizador]
   );
 
-  const ejecutivaUnlocked = unlockedSkins.includes('ejecutiva');
-  const industrialUnlocked = unlockedSkins.includes('industrial');
   const isDark = colorMode === 'dark';
   const accordionTone = isDark ? 'dark' : 'light';
 
@@ -386,237 +451,10 @@ export const TallerView: React.FC<Props> = ({
             Mi Taller y Precios
           </h1>
           <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
-            Personaliza el encabezado de tus PDF, tarifas, métricas, apariencia y fórmulas de corte
+            Personaliza el encabezado de tus PDF, tarifas, métricas, descuentos y fórmulas de corte
           </p>
         </div>
       </div>
-
-      {(onSelectSkin || onToggleColorMode) && (
-        <div
-          id="card-taller-apariencia"
-          className={`border-[1.5px] rounded-[18px] p-4 sm:p-5 shadow-xl mb-4 ${
-            isDark
-              ? 'bg-[#121a2e] text-slate-100 border-[#263554]'
-              : 'bg-white text-[#1E293B] border-slate-300'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <Palette className="w-4.5 h-4.5 text-sky-500 shrink-0" aria-hidden="true" />
-              <div>
-                <h2 className="m-0 text-[16px] font-extrabold">Apariencia y Carátula</h2>
-                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Elige entre Básica, Navideña, Ejecutiva (PRO) o Industrial PRO y Modo Claro / Oscuro
-                </p>
-              </div>
-            </div>
-            {onToggleColorMode && (
-              <button
-                type="button"
-                id="btn-taller-color-mode"
-                onClick={onToggleColorMode}
-                className={`min-h-[38px] px-3 rounded-xl border text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
-                  isDark
-                    ? 'border-slate-700 bg-[#1a243b] hover:bg-[#23304d] text-slate-100'
-                    : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800'
-                }`}
-              >
-                {isDark ? (
-                  <>
-                    <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                    <span>Modo Claro</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-                    <span>Modo Oscuro</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-
-          {onSelectSkin && (
-            <div className="flex flex-col gap-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <button
-                  type="button"
-                  id="btn-taller-skin-basica"
-                  onClick={() => onSelectSkin('basica')}
-                  aria-pressed={skin === 'basica'}
-                  className={`min-h-[54px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    skin === 'basica'
-                      ? isDark
-                        ? 'border-sky-400 bg-sky-500/20 text-sky-100 ring-1 ring-sky-400'
-                        : 'border-blue-600 bg-blue-50 text-blue-900 ring-1 ring-blue-500'
-                      : isDark
-                        ? 'border-slate-700 bg-[#0f172a] hover:bg-[#1a243b] text-slate-200'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="block text-[13px] font-extrabold">Básica</span>
-                    <span className={`block text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Gratis y PRO · Limpia
-                    </span>
-                  </div>
-                  <span className="w-3.5 h-3.5 rounded-full bg-blue-500 shrink-0" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  id="btn-taller-skin-navidena"
-                  onClick={() => onSelectSkin('navidena')}
-                  aria-pressed={skin === 'navidena'}
-                  className={`min-h-[54px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    skin === 'navidena'
-                      ? isDark
-                        ? 'border-rose-400 bg-rose-500/20 text-rose-100 ring-1 ring-rose-400'
-                        : 'border-red-600 bg-red-50 text-red-950 ring-1 ring-red-500'
-                      : isDark
-                        ? 'border-slate-700 bg-[#0f172a] hover:bg-[#1a243b] text-slate-200'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="block text-[13px] font-extrabold">Navideña ❄️</span>
-                    <span className={`block text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Gratis y PRO · Invierno
-                    </span>
-                  </div>
-                  <span
-                    className="w-3.5 h-3.5 rounded-full bg-red-600 ring-2 ring-amber-400 shrink-0"
-                    aria-hidden="true"
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  id="btn-taller-skin-ejecutiva"
-                  onClick={() => {
-                    if (!ejecutivaUnlocked) {
-                      onOpenPro();
-                      return;
-                    }
-                    onSelectSkin('ejecutiva');
-                  }}
-                  aria-pressed={skin === 'ejecutiva'}
-                  className={`min-h-[54px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    skin === 'ejecutiva'
-                      ? isDark
-                        ? 'border-sky-400 bg-sky-500/20 text-sky-100 ring-1 ring-sky-400'
-                        : 'border-sky-600 bg-sky-50 text-sky-950 ring-1 ring-sky-500'
-                      : isDark
-                        ? 'border-slate-700 bg-[#0f172a] hover:bg-[#1a243b] text-slate-200'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="block text-[13px] font-extrabold">
-                      Ejecutiva {!ejecutivaUnlocked && '🔒'}
-                    </span>
-                    <span className={`block text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {ejecutivaUnlocked ? '4 acabados · Negro Anodizado' : 'Planes PRO (30d/90d/1A)'}
-                    </span>
-                  </div>
-                  {ejecutivaUnlocked ? (
-                    <span
-                      className="w-3.5 h-3.5 rounded-full shrink-0"
-                      style={{ backgroundColor: '#3b6ef5' }}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Lock className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  id="btn-taller-skin-industrial"
-                  onClick={() => {
-                    if (!industrialUnlocked) {
-                      onOpenPro();
-                      return;
-                    }
-                    onSelectSkin('industrial');
-                  }}
-                  aria-pressed={skin === 'industrial'}
-                  className={`min-h-[54px] px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    skin === 'industrial'
-                      ? isDark
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400'
-                        : 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-500'
-                      : isDark
-                        ? 'border-slate-700 bg-[#0f172a] hover:bg-[#1a243b] text-slate-200'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="block text-[13px] font-extrabold">
-                      Industrial PRO {!industrialUnlocked && '🔒'}
-                    </span>
-                    <span className={`block text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {industrialUnlocked ? '6 acabados · Champagne / Tintex' : 'Planes PRO (30d/90d/1A)'}
-                    </span>
-                  </div>
-                  {industrialUnlocked ? (
-                    <span
-                      className="w-3.5 h-3.5 rounded-full shrink-0"
-                      style={{ backgroundColor: '#3d8b5e' }}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Lock className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-
-              {onSelectSkinVariant && SKIN_VARIANTS_BY_SKIN[skin]?.length > 0 && (
-                <div
-                  className={`pt-2 border-t flex flex-wrap items-center gap-2 ${
-                    isDark ? 'border-slate-700/80' : 'border-slate-200'
-                  }`}
-                >
-                  <span
-                    className={`text-[11px] font-extrabold uppercase tracking-wider ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    Acabado:
-                  </span>
-                  {SKIN_VARIANTS_BY_SKIN[skin].map((variant) => {
-                    const activeVar = normalizeSkinVariantForSkin(skin, skinVariant) === variant.id;
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        onClick={() => onSelectSkinVariant(variant.id)}
-                        aria-pressed={activeVar}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                          activeVar
-                            ? isDark
-                              ? 'border-sky-400 bg-sky-500/20 text-sky-100 ring-1 ring-sky-400'
-                              : 'border-blue-600 bg-blue-50 text-blue-900 ring-1 ring-blue-500'
-                            : isDark
-                              ? 'border-slate-700 bg-[#0f172a] hover:bg-[#1a243b] text-slate-300'
-                              : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-slate-400/60 shrink-0"
-                          style={{ backgroundColor: variant.swatchBg }}
-                          aria-hidden="true"
-                        />
-                        <span>{variant.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* 1. Métricas de Ventas y Materiales */}
       <CollapsibleAccordion
@@ -782,18 +620,17 @@ export const TallerView: React.FC<Props> = ({
         />
       </CollapsibleAccordion>
 
-      {/* 3. Tarifas Base y Ajuste Masivo */}
+      {/* 2.5 Ajuste Masivo de Precios (%) */}
       <CollapsibleAccordion
-        id="acc-taller-tarifas"
-        title="💲 Tarifas Base y Ajuste Masivo"
-        summary="Ajuste masivo (%), descuento del distribuidor, tarifas por m² y acceso a bodega"
-        open={tarifasOpen}
-        onToggle={() => setTarifasOpen((v) => !v)}
+        id="acc-taller-ajuste-masivo"
+        title="⚡ Ajuste Masivo de Precios (%)"
+        summary="Sube o baja tus tarifas de un golpe cuando cambie el aluminio, vidrio o herrajes"
+        open={ajusteMasivoOpen}
+        onToggle={() => setAjusteMasivoOpen((v) => !v)}
         tone={accordionTone}
         className="mb-4 shadow-xl"
       >
-        <div className="flex flex-col gap-4">
-          <div id="card-taller-bulk-adjust" className={`p-3.5 sm:p-4 ${subCardCls}`}>
+        <div id="card-taller-bulk-adjust" className={`p-3.5 sm:p-4 ${subCardCls}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h2 className="m-0 text-[16px] font-extrabold">
@@ -1063,7 +900,19 @@ export const TallerView: React.FC<Props> = ({
               )}
             </div>
           </div>
+      </CollapsibleAccordion>
 
+      {/* 3. Tarifas Base y Costos del Taller */}
+      <CollapsibleAccordion
+        id="acc-taller-tarifas"
+        title="💲 Tarifas Base y Costos del Taller"
+        summary="Descuento del distribuidor, tarifas por m², herrajes, rellenos y acceso a bodega"
+        open={tarifasOpen}
+        onToggle={() => setTarifasOpen((v) => !v)}
+        tone={accordionTone}
+        className="mb-4 shadow-xl"
+      >
+        <div className="flex flex-col gap-4">
           <div className={`p-3.5 sm:p-4 ${subCardCls}`}>
             <h3 className="m-0 text-[15.5px] font-extrabold">Descuento del Distribuidor y Costos</h3>
             <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -1176,6 +1025,123 @@ export const TallerView: React.FC<Props> = ({
                       }
                       className={`w-[120px] min-h-[40px] px-2.5 text-right mono text-[14px] font-bold ${inputCls}`}
                     />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            id="card-taller-catalogo-herrajes"
+            className={`p-3.5 sm:p-4 flex flex-col gap-3 ${subCardCls}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="m-0 text-[15px] font-extrabold">
+                  Catálogo de Herrajes e Insumos (Precios editables)
+                </h3>
+                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Incluye Selladores Acrílicos / Silicón (Blanco y Negro) y Remaches Pop 46 / 56 (Blanco y Negro). Sincronizado con Mi Inventario y el Cotizador.
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btn-taller-herrajes-toggle-all"
+                onClick={() => setShowAllHerrajesCat((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold cursor-pointer ${
+                  isDark
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                    : 'border-slate-300 bg-white text-blue-700 hover:bg-slate-50'
+                }`}
+              >
+                {showAllHerrajesCat
+                  ? 'Mostrar destacados'
+                  : `Ver todo (${HERRAJES_INVENTARIO_CATALOGO.length})`}
+              </button>
+            </div>
+
+            <input
+              id="inp-taller-herrajes-search"
+              type="search"
+              value={herrajeCatSearch}
+              onChange={(e) => setHerrajeCatSearch(e.target.value)}
+              placeholder="Buscar insumo o herraje (ej. Sellador, Remache Pop 46, Remache Pop 56, Carretilla...)"
+              className={`w-full min-h-[38px] px-3 text-[12.5px] font-semibold ${inputCls}`}
+            />
+
+            <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto pr-1">
+              {filteredHerrajesCatalog.map((item) => {
+                const priceVal = getHerrajeCatalogPrice(item, taller.herrajesPrecios);
+                return (
+                  <div
+                    key={item.id}
+                    data-taller-herraje-id={item.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border ${
+                      isDark
+                        ? 'bg-[#0f1628] border-slate-700/70'
+                        : 'bg-slate-50/80 border-slate-200'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 basis-[180px]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-[12.5px] font-extrabold">{item.nombre}</strong>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            isDark
+                              ? 'bg-slate-800 border-slate-600 text-slate-300'
+                              : 'bg-white border-slate-300 text-slate-600'
+                          }`}
+                        >
+                          {item.unidad}
+                        </span>
+                        {item.color && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                              isDark
+                                ? 'bg-sky-950/60 border-sky-500/40 text-sky-200'
+                                : 'bg-blue-50 border-blue-200 text-blue-800'
+                            }`}
+                          >
+                            {item.color}
+                          </span>
+                        )}
+                      </div>
+                      {item.descripcion && (
+                        <p
+                          className={`m-0 mt-0.5 text-[11px] leading-snug ${
+                            isDark ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {item.descripcion}
+                        </p>
+                      )}
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className={`text-[11.5px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        $
+                      </span>
+                      <input
+                        id={`inp-taller-herraje-price-${item.id}`}
+                        type="number"
+                        min={0}
+                        step={1}
+                        aria-label={`Precio de ${item.nombre}`}
+                        value={priceVal}
+                        onChange={(e) => {
+                          const nextPrice = Math.max(0, Number(e.target.value) || 0);
+                          onUpdateTaller({
+                            herrajesPrecios: {
+                              ...(taller.herrajesPrecios || {}),
+                              [item.id]: nextPrice,
+                            },
+                          });
+                        }}
+                        className={`w-[88px] min-h-[36px] px-2 text-right mono text-[13px] font-bold ${inputCls}`}
+                      />
+                      <span className={`text-[10.5px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        /{item.unidad}
+                      </span>
+                    </div>
                   </div>
                 );
               })}
@@ -1474,6 +1440,114 @@ export const TallerView: React.FC<Props> = ({
                 />
                 Incluir IVA (16%) por defecto en nuevas cotizaciones
               </label>
+            </div>
+          </div>
+
+          <div
+            id="card-taller-tolerancias-linea"
+            className={`p-3.5 rounded-xl border ${
+              isDark ? 'bg-indigo-950/30 border-indigo-500/35' : 'bg-indigo-50/70 border-indigo-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div>
+                <strong
+                  className={`block text-[13.5px] font-extrabold ${
+                    isDark ? 'text-indigo-200' : 'text-indigo-950'
+                  }`}
+                >
+                  📏 Tolerancias predeterminadas de corte por tipo de línea (cm)
+                </strong>
+                <span className={`text-[11.5px] ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                  Se aplican automáticamente al crear nuevas cotizaciones o cambiar de línea (2&quot;, 3&quot;, Europea, Puertas, etc.).
+                </span>
+              </div>
+              <button
+                type="button"
+                id="btn-reset-tol-linea"
+                onClick={handleResetTolLinea}
+                disabled={!tolLineaHasCustom}
+                className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isDark
+                    ? 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                    : 'border-indigo-300 bg-white text-indigo-700'
+                }`}
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                Restablecer línea
+              </button>
+            </div>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="sel-taller-tol-linea"
+                className={`text-[11.5px] font-bold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}
+              >
+                Tipo de línea:
+              </label>
+              <select
+                id="sel-taller-tol-linea"
+                value={tolLineaSelected}
+                onChange={(e) => setTolLineaSelected(e.target.value as LineaId)}
+                className={`min-h-[38px] px-2.5 text-[12.5px] font-bold flex-1 min-w-[200px] ${inputCls}`}
+              >
+                {Object.values(LINEAS_CONFIG).map((l) => {
+                  const hasCustom = Boolean(taller.toleranciasPorLinea?.[l.id]);
+                  return (
+                    <option key={l.id} value={l.id}>
+                      {l.nombre} {hasCustom ? '★ (Personalizada)' : '(Fábrica)'}
+                    </option>
+                  );
+                })}
+              </select>
+              {tolLineaHasCustom && (
+                <span
+                  data-tol-custom-badge={tolLineaSelected}
+                  className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10.5px] font-extrabold"
+                >
+                  Personalizada activa
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {(
+                [
+                  { key: 'marcoH', label: 'Marco H (cm)', id: 'inp-tol-marcoH' },
+                  { key: 'hojaV', label: 'Hoja V (cm)', id: 'inp-tol-hojaV' },
+                  { key: 'hojaH', label: 'Hoja H (cm)', id: 'inp-tol-hojaH' },
+                  { key: 'vidAncho', label: 'Vidrio Ancho', id: 'inp-tol-vidAncho' },
+                  { key: 'vidAlto', label: 'Vidrio Alto', id: 'inp-tol-vidAlto' },
+                ] as const
+              ).map((field) => (
+                <div key={field.key}>
+                  <label
+                    htmlFor={field.id}
+                    className={`block text-[10.5px] font-bold mb-1 ${
+                      isDark ? 'text-slate-300' : 'text-slate-600'
+                    }`}
+                  >
+                    {field.label}
+                  </label>
+                  <input
+                    id={field.id}
+                    type="number"
+                    min={0}
+                    max={80}
+                    step={0.1}
+                    value={tolLineaActual[field.key]}
+                    onChange={(e) => handleUpdateTolLineaField(field.key, e.target.value)}
+                    className={`w-full min-h-[38px] px-2 mono text-[13px] font-bold ${inputCls}`}
+                  />
+                  <span
+                    className={`block mt-0.5 text-[10px] mono ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Fábrica: {tolLineaFactory[field.key]}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
 

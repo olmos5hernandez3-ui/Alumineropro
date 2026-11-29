@@ -159,6 +159,11 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [currentFolio, setCurrentFolio] = useState<string>(() => peekNextCotizacionFolio());
   const [clientesGuardados, setClientesGuardados] = useState<ClienteGuardado[]>(() => loadClientes());
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
+  const [seguimientoOpen, setSeguimientoOpen] = useState(false);
+  const pendingRemindersCount = useMemo(
+    () => reminders.filter((r) => r.status === 'pendiente').length,
+    [reminders]
+  );
 
   useEffect(() => {
     if (!onRegisterCloseSubModal) return;
@@ -1078,10 +1083,27 @@ export const HojaCotizacionView: React.FC<Props> = ({
                                 </div>
                                 <div className="min-w-0">
                                   <strong className="block text-slate-900 break-words">{row.perfilNombre}</strong>
-                                  <span className="text-[11px] text-slate-500 break-words">
-                                    {(LINEAS_CONFIG[row.linea] || LINEAS_CONFIG['3']).nombre} ·{' '}
-                                    {(COLORES_CONFIG[row.color] || COLORES_CONFIG.natural).corto}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    <span className="text-[11px] text-slate-600 font-semibold break-words">
+                                      {(LINEAS_CONFIG[row.linea] || LINEAS_CONFIG['3']).nombre}
+                                    </span>
+                                    {(() => {
+                                      const cCfg = COLORES_CONFIG[row.color] || COLORES_CONFIG.natural;
+                                      return (
+                                        <span
+                                          data-despiece-color={row.color}
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-slate-800 text-[10.5px] font-extrabold"
+                                        >
+                                          <span
+                                            className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
+                                            style={{ background: cCfg.swatch }}
+                                            aria-hidden="true"
+                                          />
+                                          {cCfg.corto}
+                                        </span>
+                                      );
+                                    })()}
+                                  </div>
                                   {row.marcasEnBodega && row.marcasEnBodega.length > 0 && (
                                     <div className="flex flex-wrap gap-1 mt-0.5">
                                       {row.marcasEnBodega.map((m) => (
@@ -1105,13 +1127,13 @@ export const HojaCotizacionView: React.FC<Props> = ({
                                 {row.tramosDisponibles} tr.
                               </div>
                             </td>
-                            <td className="p-2 text-right">
+                            <td className="p-2 text-right whitespace-nowrap">
                               {row.tramosFaltantes > 0 ? (
-                                <span className="px-2 py-0.5 rounded-full bg-red-50 text-orange-700 border border-orange-300 font-extrabold text-[11px] mono">
+                                <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full bg-red-50 text-orange-700 border border-orange-300 font-extrabold text-[11px] mono">
                                   Pedir {row.tramosFaltantes} tr.
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 font-extrabold text-[11px]">
+                                <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 font-extrabold text-[11px]">
                                   OK Inventario
                                 </span>
                               )}
@@ -1201,23 +1223,37 @@ export const HojaCotizacionView: React.FC<Props> = ({
         onTestPushNotification &&
         onRequestPushPermission && (
           <div className="mt-4">
-            <CotizacionRemindersPanel
-              reminders={reminders}
-              defaultProyecto={hoja.proyecto || ''}
-              defaultTotal={grandTotal}
-              defaultPartidasCount={hoja.partidas.length}
-              defaultTelefono={hoja.clienteTel || contratoCliente.telefono || ''}
-              tallerNombre={taller.nombre}
-              highlightedReminderId={highlightedReminderId}
-              onAddReminder={onAddReminder}
-              onUpdateStatus={onUpdateReminderStatus}
-              onSnoozeReminder={onSnoozeReminder}
-              onDeleteReminder={onDeleteReminder}
-              onNotifyNow={onNotifyReminderNow}
-              onTestPushNotification={onTestPushNotification}
-              onRequestPermission={onRequestPushPermission}
-              onShowToast={onShowToast}
-            />
+            <CollapsibleAccordion
+              id="acc-hoja-seguimiento-recordatorios"
+              title="🔔 Seguimiento de Cotización"
+              summary={
+                pendingRemindersCount > 0
+                  ? `${pendingRemindersCount} recordatorio${pendingRemindersCount === 1 ? '' : 's'} pendiente${pendingRemindersCount === 1 ? '' : 's'} de seguimiento`
+                  : 'Sin recordatorios pendientes · Programa avisos para cerrar tu venta'
+              }
+              open={seguimientoOpen}
+              onToggle={() => setSeguimientoOpen((v) => !v)}
+              tone="dark"
+              className="shadow-xl"
+            >
+              <CotizacionRemindersPanel
+                reminders={reminders}
+                defaultProyecto={hoja.proyecto || ''}
+                defaultTotal={grandTotal}
+                defaultPartidasCount={hoja.partidas.length}
+                defaultTelefono={hoja.clienteTel || contratoCliente.telefono || ''}
+                tallerNombre={taller.nombre}
+                highlightedReminderId={highlightedReminderId}
+                onAddReminder={onAddReminder}
+                onUpdateStatus={onUpdateReminderStatus}
+                onSnoozeReminder={onSnoozeReminder}
+                onDeleteReminder={onDeleteReminder}
+                onNotifyNow={onNotifyReminderNow}
+                onTestPushNotification={onTestPushNotification}
+                onRequestPermission={onRequestPushPermission}
+                onShowToast={onShowToast}
+              />
+            </CollapsibleAccordion>
           </div>
         )}
 

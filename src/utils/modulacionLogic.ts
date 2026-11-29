@@ -350,6 +350,7 @@ export interface ModulacionPerfilCorteRow {
   medidaM: number;
   totalMetros: number;
   angulo: '90°' | '45°';
+  linea?: LineaId;
   color?: ColorId;
 }
 
@@ -912,6 +913,7 @@ export interface GrupoPerfilOptimizacion1D {
   perfilId: PerfilCatalogoId;
   perfilNombre: string;
   codigo: string;
+  linea?: LineaId;
   color?: ColorId;
   barras: BarraPlan1D[];
   tramos610Requeridos: number;
@@ -926,6 +928,7 @@ export interface GrupoPerfilOptimizacion1D {
 export interface SobranteGeneradoGuardable {
   perfilId: PerfilCatalogoId;
   perfilNombre: string;
+  linea?: LineaId;
   color?: ColorId;
   largoCm: number;
   largoM: number;
@@ -974,11 +977,13 @@ export function optimizarTramos1D(input: {
   const minSaveCm = Math.max(10, Number(input.minSobranteGuardableCm ?? 45));
   const invSobrantes = input.sobrantesInventario || [];
   const defaultColor = normalizeColorCompat(input.colorCompatible);
+  const defaultLinea = input.lineaCompatible ? normalizeLineaId(input.lineaCompatible) : undefined;
 
   const byPerfil = new Map<
     string,
     {
       perfilId: PerfilCatalogoId;
+      linea?: LineaId;
       color?: ColorId;
       codigo: string;
       piezas: BarraCortePieza1D[];
@@ -987,10 +992,12 @@ export function optimizarTramos1D(input: {
 
   for (const row of input.perfiles) {
     const rowColor = normalizeColorCompat(row.color) ?? defaultColor;
-    const groupKey = rowColor ? `${row.perfilId}__${rowColor}` : row.perfilId;
+    const rowLinea = row.linea ? normalizeLineaId(row.linea) : defaultLinea;
+    const groupKey = [rowLinea || '', row.perfilId, rowColor || ''].filter(Boolean).join('__');
     if (!byPerfil.has(groupKey)) {
       byPerfil.set(groupKey, {
         perfilId: row.perfilId,
+        linea: rowLinea,
         color: rowColor,
         codigo: row.codigo,
         piezas: [],
@@ -1012,6 +1019,7 @@ export function optimizarTramos1D(input: {
 
   for (const [groupKey, data] of byPerfil.entries()) {
     const perfilId = data.perfilId;
+    const targetLinea = data.linea;
     const targetColor = data.color;
     const perfilNombre =
       CATALOGO_PERFILES.find((p) => p.id === perfilId)?.nombre || perfilId;
@@ -1026,7 +1034,7 @@ export function optimizarTramos1D(input: {
     }> = [];
     for (const s of invSobrantes) {
       if (s.perfilId !== perfilId) continue;
-      if (input.lineaCompatible && s.linea !== input.lineaCompatible) continue;
+      if (targetLinea && normalizeLineaId(s.linea) !== targetLinea) continue;
       if (targetColor) {
         const sobColor = normalizeColorCompat(s.color);
         if (!sobColor || sobColor !== targetColor) continue;
@@ -1142,6 +1150,7 @@ export function optimizarTramos1D(input: {
           offcutAggregator.set(key, {
             perfilId,
             perfilNombre,
+            linea: targetLinea,
             color: targetColor,
             largoCm: sobranteCm,
             largoM: round2(sobranteCm / 100),
@@ -1184,6 +1193,7 @@ export function optimizarTramos1D(input: {
       perfilId,
       perfilNombre,
       codigo: data.codigo,
+      linea: targetLinea,
       color: targetColor,
       barras: barrasPlan,
       tramos610Requeridos,
@@ -1264,7 +1274,8 @@ export function optimizarPartidasTramos1D(
         medidaM: round2(medidaCm / 100),
         totalMetros: round2((medidaCm * pzasTotal) / 100),
         angulo: c.angulo || '90°',
-        color: p.color,
+        linea: normalizeLineaId(p.linea),
+        color: normalizeColorId(p.color),
       });
     });
   }
@@ -1860,6 +1871,10 @@ export interface Tramo610VisualCard {
   perfilId: PerfilCatalogoId;
   codigo: string;
   perfilNombre: string;
+  linea?: LineaId;
+  lineaNombre?: string;
+  color?: ColorId;
+  colorHex?: string;
   acabado: string;
   headerLeft: string;
   barrasCount: number;
@@ -1889,12 +1904,14 @@ export function buildTramos610AcomodadosCards(
   const acabadoByPerfil = options?.acabadoByPerfil || {};
 
   return (opt?.grupos || []).map((g) => {
+    const colorCfg = g.color ? COLORES_CONFIG[g.color] : undefined;
     const acabado =
-      ((g.color ? COLORES_CONFIG[g.color]?.corto || g.color : '') ||
+      ((g.color ? colorCfg?.corto || g.color : '') ||
         acabadoByPerfil[g.perfilId] ||
         defaultAcabado).trim() || 'Natural';
+    const lineaNombre = g.linea ? LINEAS_CONFIG[g.linea]?.nombre || g.linea : undefined;
     const codigo = (g.codigo || String(g.perfilId)).trim();
-    const headerLeft = `${codigo} · ${acabado}`;
+    const headerLeft = lineaNombre ? `${codigo} · ${lineaNombre} · ${acabado}` : `${codigo} · ${acabado}`;
     let totalPiezas = 0;
     let netoMmTotal = 0;
     let sobranteTotalMm = 0;
@@ -1944,6 +1961,10 @@ export function buildTramos610AcomodadosCards(
       perfilId: g.perfilId,
       codigo,
       perfilNombre: g.perfilNombre,
+      linea: g.linea,
+      lineaNombre,
+      color: g.color,
+      colorHex: colorCfg?.swatch,
       acabado,
       headerLeft,
       barrasCount,
@@ -1961,9 +1982,12 @@ export function buildTramos610AcomodadosCards(
 export function buildDespieceTramos1D(
   perfiles: CortePerfil[],
   etiqueta: string = 'Pieza',
-  optConfig?: Partial<OptimizadorConfig>
+  optConfig?: Partial<OptimizadorConfig>,
+  meta?: { linea?: LineaId; color?: ColorId }
 ): OptimizacionTramos1DResult {
   const cfg = resolveOptimizadorConfig(optConfig);
+  const normLinea = meta?.linea ? normalizeLineaId(meta.linea) : undefined;
+  const normColor = meta?.color ? normalizeColorId(meta.color) : undefined;
   return optimizarTramos1D({
     perfiles: (perfiles || []).map((c, idx) => {
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
@@ -1988,8 +2012,12 @@ export function buildDespieceTramos1D(
         medidaM: round2(medidaCm / 100),
         totalMetros: round2((medidaCm * pzasTotal) / 100),
         angulo: c.angulo || '90°',
+        linea: normLinea,
+        color: normColor,
       };
     }),
+    lineaCompatible: normLinea,
+    colorCompatible: normColor,
     largoBarraCm: cfg.largoBarraCm,
     despuntePorExtremoCm: cfg.despuntePorExtremoCm,
     kerfCm: cfg.kerfCm,

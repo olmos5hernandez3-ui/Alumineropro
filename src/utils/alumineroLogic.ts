@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.17';
+export const APP_VERSION = '1.0.19';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -286,6 +286,14 @@ export function resolveOptimizadorConfig(
   };
 }
 
+export interface ToleranciasCorte {
+  marcoH: number;
+  hojaV: number;
+  hojaH: number;
+  vidAncho: number;
+  vidAlto: number;
+}
+
 export interface LineaConfig {
   id: LineaId;
   categoria: CategoriaTrabajo;
@@ -295,12 +303,29 @@ export interface LineaConfig {
   tarifaBaseDefault: number;
   esMosquitero?: boolean;
   esCancelBano?: boolean;
-  toleranciasDefault: {
-    marcoH: number;
-    hojaV: number;
-    hojaH: number;
-    vidAncho: number;
-    vidAlto: number;
+  toleranciasDefault: ToleranciasCorte;
+}
+
+export function getToleranciasDefaultParaLinea(
+  linea: LineaId,
+  toleranciasPorLinea?: Partial<Record<LineaId, Partial<ToleranciasCorte>>>
+): ToleranciasCorte {
+  const safeLinea = LINEAS_CONFIG[linea] ? linea : '3';
+  const base = LINEAS_CONFIG[safeLinea].toleranciasDefault;
+  const custom = toleranciasPorLinea?.[safeLinea];
+  if (!custom || typeof custom !== 'object') {
+    return { ...base };
+  }
+  const sanitize = (val: unknown, fallback: number) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 && n <= 80 ? round1(n) : fallback;
+  };
+  return {
+    marcoH: sanitize(custom.marcoH, base.marcoH),
+    hojaV: sanitize(custom.hojaV, base.hojaV),
+    hojaH: sanitize(custom.hojaH, base.hojaH),
+    vidAncho: sanitize(custom.vidAncho, base.vidAncho),
+    vidAlto: sanitize(custom.vidAlto, base.vidAlto),
   };
 }
 
@@ -1573,69 +1598,177 @@ export interface HerrajeInventarioCatalogoItem {
   modelo?: string;
   tamano?: string;
   color?: string;
+  descripcion?: string;
+  precioSugerido?: number;
+}
+
+export interface HerrajeAdicionalSeleccionado {
+  id: string;
+  nombre: string;
+  unidad: string;
+  cantidad: number;
+  precioUnitario: number;
+  color?: string;
 }
 
 export const HERRAJES_INVENTARIO_CATALOGO: HerrajeInventarioCatalogoItem[] = [
   // Carretillas (las 6 requeridas)
-  { id: 'carr_simple_2', categoria: 'Carretillas', nombre: 'Carretilla simple 2"', unidad: 'pzas', modelo: 'Simple 2"' },
-  { id: 'carr_doble_3', categoria: 'Carretillas', nombre: 'Carretilla doble/tándem 3"', unidad: 'pzas', modelo: 'Tándem 3"' },
-  { id: 'carr_europea', categoria: 'Carretillas', nombre: 'Carretilla Europea', unidad: 'pzas', modelo: 'Europea' },
-  { id: 'carr_reforzada_3', categoria: 'Carretillas', nombre: 'Carretilla reforzada 3" (uso rudo)', unidad: 'pzas', modelo: 'Reforzada 3"' },
-  { id: 'carr_cancel_bano', categoria: 'Carretillas', nombre: 'Carretilla Cancel Baño', unidad: 'pzas', modelo: 'Colgante Baño' },
-  { id: 'carr_mosquitero', categoria: 'Carretillas', nombre: 'Carretilla Mosquitero', unidad: 'pzas', modelo: 'Nylon Mosquitero' },
+  { id: 'carr_simple_2', categoria: 'Carretillas', nombre: 'Carretilla simple 2"', unidad: 'pzas', modelo: 'Simple 2"', precioSugerido: 45 },
+  { id: 'carr_doble_3', categoria: 'Carretillas', nombre: 'Carretilla doble/tándem 3"', unidad: 'pzas', modelo: 'Tándem 3"', precioSugerido: 85 },
+  { id: 'carr_europea', categoria: 'Carretillas', nombre: 'Carretilla Europea', unidad: 'pzas', modelo: 'Europea', precioSugerido: 135 },
+  { id: 'carr_reforzada_3', categoria: 'Carretillas', nombre: 'Carretilla reforzada 3" (uso rudo)', unidad: 'pzas', modelo: 'Reforzada 3"', precioSugerido: 115 },
+  { id: 'carr_cancel_bano', categoria: 'Carretillas', nombre: 'Carretilla Cancel Baño', unidad: 'pzas', modelo: 'Colgante Baño', precioSugerido: 65 },
+  { id: 'carr_mosquitero', categoria: 'Carretillas', nombre: 'Carretilla Mosquitero', unidad: 'pzas', modelo: 'Nylon Mosquitero', precioSugerido: 35 },
 
   // Viniles (categoría dedicada con varios modelos y tamaños)
-  { id: 'vinil_pata_10', categoria: 'Viniles', nombre: 'Vinil pata / cuña #10 (vidrio 4–5 mm)', unidad: 'm', modelo: 'Cuña / Pata #10', tamano: '4–5 mm', color: 'Negro' },
-  { id: 'vinil_acristalar', categoria: 'Viniles', nombre: 'Vinil pata / cuña acristalar #11 (vidrio 6 mm)', unidad: 'm', modelo: 'Cuña / Pata #11', tamano: '6 mm', color: 'Negro' },
-  { id: 'vinil_pata_12', categoria: 'Viniles', nombre: 'Vinil pata / cuña #12 (vidrio 6–9 mm)', unidad: 'm', modelo: 'Cuña / Pata #12', tamano: '6–9 mm', color: 'Negro' },
-  { id: 'vinil_pata_13', categoria: 'Viniles', nombre: 'Vinil pata / cuña #13 (vidrio 9–10 mm)', unidad: 'm', modelo: 'Cuña / Pata #13', tamano: '9–10 mm', color: 'Negro' },
-  { id: 'cola_de_rata', categoria: 'Viniles', nombre: 'Cola de rata estándar (vinil redondo 4.0 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '4.0 mm', color: 'Negro / Gris' },
-  { id: 'cola_rata_45', categoria: 'Viniles', nombre: 'Cola de rata gruesa (vinil redondo 4.5 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '4.5 mm', color: 'Negro' },
-  { id: 'cola_rata_50', categoria: 'Viniles', nombre: 'Cola de rata extra gruesa (vinil redondo 5.0 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '5.0 mm', color: 'Negro' },
-  { id: 'vinil_epdm_eu', categoria: 'Viniles', nombre: 'Vinil / Empaque EPDM perimetral (Línea Europea)', unidad: 'm', modelo: 'EPDM Perimetral', tamano: 'Canal Europeo', color: 'Negro' },
-  { id: 'vinil_u_bano', categoria: 'Viniles', nombre: 'Vinil U / H cristal templado 6–10 mm (Cancel Baño)', unidad: 'm', modelo: 'Perfil U / H', tamano: '6–10 mm', color: 'Transparente' },
-  { id: 'vinil_t_puerta', categoria: 'Viniles', nombre: 'Vinil T / Burlete sellador para puerta batiente', unidad: 'm', modelo: 'Burlete T', tamano: '12 mm', color: 'Negro / Blanco' },
+  { id: 'vinil_pata_10', categoria: 'Viniles', nombre: 'Vinil pata / cuña #10 (vidrio 4–5 mm)', unidad: 'm', modelo: 'Cuña / Pata #10', tamano: '4–5 mm', color: 'Negro', precioSugerido: 12 },
+  { id: 'vinil_acristalar', categoria: 'Viniles', nombre: 'Vinil pata / cuña acristalar #11 (vidrio 6 mm)', unidad: 'm', modelo: 'Cuña / Pata #11', tamano: '6 mm', color: 'Negro', precioSugerido: 14 },
+  { id: 'vinil_pata_12', categoria: 'Viniles', nombre: 'Vinil pata / cuña #12 (vidrio 6–9 mm)', unidad: 'm', modelo: 'Cuña / Pata #12', tamano: '6–9 mm', color: 'Negro', precioSugerido: 16 },
+  { id: 'vinil_pata_13', categoria: 'Viniles', nombre: 'Vinil pata / cuña #13 (vidrio 9–10 mm)', unidad: 'm', modelo: 'Cuña / Pata #13', tamano: '9–10 mm', color: 'Negro', precioSugerido: 18 },
+  { id: 'cola_de_rata', categoria: 'Viniles', nombre: 'Cola de rata estándar (vinil redondo 4.0 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '4.0 mm', color: 'Negro / Gris', precioSugerido: 8 },
+  { id: 'cola_rata_45', categoria: 'Viniles', nombre: 'Cola de rata gruesa (vinil redondo 4.5 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '4.5 mm', color: 'Negro', precioSugerido: 9 },
+  { id: 'cola_rata_50', categoria: 'Viniles', nombre: 'Cola de rata extra gruesa (vinil redondo 5.0 mm)', unidad: 'm', modelo: 'Cola de rata', tamano: '5.0 mm', color: 'Negro', precioSugerido: 10 },
+  { id: 'vinil_epdm_eu', categoria: 'Viniles', nombre: 'Vinil / Empaque EPDM perimetral (Línea Europea)', unidad: 'm', modelo: 'EPDM Perimetral', tamano: 'Canal Europeo', color: 'Negro', precioSugerido: 22 },
+  { id: 'vinil_u_bano', categoria: 'Viniles', nombre: 'Vinil U / H cristal templado 6–10 mm (Cancel Baño)', unidad: 'm', modelo: 'Perfil U / H', tamano: '6–10 mm', color: 'Transparente', precioSugerido: 45 },
+  { id: 'vinil_t_puerta', categoria: 'Viniles', nombre: 'Vinil T / Burlete sellador para puerta batiente', unidad: 'm', modelo: 'Burlete T', tamano: '12 mm', color: 'Negro / Blanco', precioSugerido: 24 },
 
   // Felpas y Sellos
-  { id: 'felpa_guardapolvo', categoria: 'Felpas y Sellos', nombre: 'Felpa guardapolvo estándar (7 × 6 mm)', unidad: 'm', modelo: 'Estándar', tamano: '7×6 mm', color: 'Gris / Negro' },
-  { id: 'felpa_alta', categoria: 'Felpas y Sellos', nombre: 'Felpa guardapolvo alta (7 × 9 mm)', unidad: 'm', modelo: 'Alta', tamano: '7×9 mm', color: 'Gris / Negro' },
-  { id: 'felpa_fin', categoria: 'Felpas y Sellos', nombre: 'Felpa con aleta central antirruido (7 × 7 mm)', unidad: 'm', modelo: 'Con aleta', tamano: '7×7 mm', color: 'Gris' },
+  { id: 'felpa_guardapolvo', categoria: 'Felpas y Sellos', nombre: 'Felpa guardapolvo estándar (7 × 6 mm)', unidad: 'm', modelo: 'Estándar', tamano: '7×6 mm', color: 'Gris / Negro', precioSugerido: 10 },
+  { id: 'felpa_alta', categoria: 'Felpas y Sellos', nombre: 'Felpa guardapolvo alta (7 × 9 mm)', unidad: 'm', modelo: 'Alta', tamano: '7×9 mm', color: 'Gris / Negro', precioSugerido: 12 },
+  { id: 'felpa_fin', categoria: 'Felpas y Sellos', nombre: 'Felpa con aleta central antirruido (7 × 7 mm)', unidad: 'm', modelo: 'Con aleta', tamano: '7×7 mm', color: 'Gris', precioSugerido: 15 },
+  {
+    id: 'sellador_acrilico_blanco',
+    categoria: 'Felpas y Sellos',
+    nombre: 'Sellador Acrílico / Silicón Blanco',
+    unidad: 'cartucho',
+    modelo: 'Cartucho 280–300 ml',
+    color: 'Blanco',
+    descripcion: 'Sellador acrílico / silicón neutro color blanco para sellado perimetral e impermeabilización de ventanas y canceles.',
+    precioSugerido: 95,
+  },
+  {
+    id: 'sellador_acrilico_negro',
+    categoria: 'Felpas y Sellos',
+    nombre: 'Sellador Acrílico / Silicón Negro',
+    unidad: 'cartucho',
+    modelo: 'Cartucho 280–300 ml',
+    color: 'Negro',
+    descripcion: 'Sellador acrílico / silicón neutro color negro para acabados oscuros, perfilería negra y vidrio templado.',
+    precioSugerido: 105,
+  },
 
   // Jaladeras y Chapas (más modelos y colores)
-  { id: 'jaladera_auto', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Negro)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Negro' },
-  { id: 'jaladera_auto_bl', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Blanco)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Blanco' },
-  { id: 'jaladera_auto_nat', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Natural / Plata)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Natural' },
-  { id: 'jaladera_embutir_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Negro)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Negro' },
-  { id: 'jaladera_embutir_bl', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Blanco)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Blanco' },
-  { id: 'jaladera_embutir_nat', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Natural)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Natural' },
-  { id: 'jaladera_toallero_cr', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera toallero Cancel Baño 45 cm (Cromo)', unidad: 'pzas', modelo: 'Toallero Baño', tamano: '45 cm', color: 'Cromo' },
-  { id: 'jaladera_toallero_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera toallero Cancel Baño 45 cm (Negro Mate)', unidad: 'pzas', modelo: 'Toallero Baño', tamano: '45 cm', color: 'Negro Mate' },
-  { id: 'jaladera_tubular_inox', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera tubular H puerta 60 cm (Acero Inox)', unidad: 'pzas', modelo: 'Tubular H', tamano: '60 cm', color: 'Acero Inox' },
-  { id: 'jaladera_tubular_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera tubular H puerta 60 cm (Negro Mate)', unidad: 'pzas', modelo: 'Tubular H', tamano: '60 cm', color: 'Negro Mate' },
-  { id: 'chapa_batiente', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Negro)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Negro' },
-  { id: 'chapa_batiente_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Blanco)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Blanco' },
-  { id: 'chapa_batiente_sat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Níquel Satinado)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Níquel Satinado' },
-  { id: 'chapa_batiente_bro', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Bronce)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Bronce' },
-  { id: 'chapa_multipunto_neg', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Negro)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Negro' },
-  { id: 'chapa_multipunto_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Blanco)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Blanco' },
-  { id: 'chapa_multipunto_sat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Plata / Satinado)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Plata' },
-  { id: 'chapa_gancho_neg', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Negro)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Negro' },
-  { id: 'chapa_gancho_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Blanco)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Blanco' },
-  { id: 'chapa_gancho_nat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Natural)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Natural' },
-  { id: 'bisagra_reforzada', categoria: 'Jaladeras y Chapas', nombre: 'Bisagra reforzada puerta (Negro / Natural)', unidad: 'pzas', modelo: 'Reforzada puerta', color: 'Negro / Natural' },
-  { id: 'bisagra_europea_3d', categoria: 'Jaladeras y Chapas', nombre: 'Bisagra Europea 3D regulable (Negro / Blanco)', unidad: 'pzas', modelo: 'Europea 3D', color: 'Negro / Blanco' },
+  { id: 'jaladera_auto', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Negro)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Negro', precioSugerido: 110 },
+  { id: 'jaladera_auto_bl', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Blanco)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Blanco', precioSugerido: 110 },
+  { id: 'jaladera_auto_nat', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera / Seguro automático estándar (Natural / Plata)', unidad: 'pzas', modelo: 'Seguro automático', color: 'Natural', precioSugerido: 105 },
+  { id: 'jaladera_embutir_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Negro)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Negro', precioSugerido: 95 },
+  { id: 'jaladera_embutir_bl', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Blanco)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Blanco', precioSugerido: 95 },
+  { id: 'jaladera_embutir_nat', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera de embutir / uñero corrediza (Natural)', unidad: 'pzas', modelo: 'Embutir / Uñero', color: 'Natural', precioSugerido: 90 },
+  { id: 'jaladera_toallero_cr', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera toallero Cancel Baño 45 cm (Cromo)', unidad: 'pzas', modelo: 'Toallero Baño', tamano: '45 cm', color: 'Cromo', precioSugerido: 320 },
+  { id: 'jaladera_toallero_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera toallero Cancel Baño 45 cm (Negro Mate)', unidad: 'pzas', modelo: 'Toallero Baño', tamano: '45 cm', color: 'Negro Mate', precioSugerido: 360 },
+  { id: 'jaladera_tubular_inox', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera tubular H puerta 60 cm (Acero Inox)', unidad: 'pzas', modelo: 'Tubular H', tamano: '60 cm', color: 'Acero Inox', precioSugerido: 580 },
+  { id: 'jaladera_tubular_neg', categoria: 'Jaladeras y Chapas', nombre: 'Jaladera tubular H puerta 60 cm (Negro Mate)', unidad: 'pzas', modelo: 'Tubular H', tamano: '60 cm', color: 'Negro Mate', precioSugerido: 620 },
+  { id: 'chapa_batiente', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Negro)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Negro', precioSugerido: 480 },
+  { id: 'chapa_batiente_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Blanco)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Blanco', precioSugerido: 480 },
+  { id: 'chapa_batiente_sat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Níquel Satinado)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Níquel Satinado', precioSugerido: 510 },
+  { id: 'chapa_batiente_bro', categoria: 'Jaladeras y Chapas', nombre: 'Chapa / Cerradura de manija residencial (Bronce)', unidad: 'jgos', modelo: 'Manija Residencial', color: 'Bronce', precioSugerido: 520 },
+  { id: 'chapa_multipunto_neg', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Negro)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Negro', precioSugerido: 790 },
+  { id: 'chapa_multipunto_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Blanco)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Blanco', precioSugerido: 790 },
+  { id: 'chapa_multipunto_sat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa multipunto Línea Europea (Plata / Satinado)', unidad: 'jgos', modelo: 'Multipunto Europea', color: 'Plata', precioSugerido: 810 },
+  { id: 'chapa_gancho_neg', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Negro)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Negro', precioSugerido: 420 },
+  { id: 'chapa_gancho_bl', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Blanco)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Blanco', precioSugerido: 420 },
+  { id: 'chapa_gancho_nat', categoria: 'Jaladeras y Chapas', nombre: 'Chapa de gancho / pico de loro corrediza (Natural)', unidad: 'jgos', modelo: 'Pico de loro', color: 'Natural', precioSugerido: 410 },
+  { id: 'bisagra_reforzada', categoria: 'Jaladeras y Chapas', nombre: 'Bisagra reforzada puerta (Negro / Natural)', unidad: 'pzas', modelo: 'Reforzada puerta', color: 'Negro / Natural', precioSugerido: 95 },
+  { id: 'bisagra_europea_3d', categoria: 'Jaladeras y Chapas', nombre: 'Bisagra Europea 3D regulable (Negro / Blanco)', unidad: 'pzas', modelo: 'Europea 3D', color: 'Negro / Blanco', precioSugerido: 185 },
 
-  // Tornillería y Escuadras (varios modelos en escuadras)
-  { id: 'escuadra_45', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra alineación 45° fundida (Línea Europea)', unidad: 'pzas', modelo: 'Alineación 45°' },
-  { id: 'escuadra_teton', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra de tetón / botón con resorte (Europea)', unidad: 'pzas', modelo: 'Tetón / Botón' },
-  { id: 'escuadra_l_pp', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra en L reforzada para puerta batiente PP', unidad: 'pzas', modelo: 'En L PP' },
-  { id: 'escuadra_inyectada', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra inyectada con prisioneros (puerta pesada)', unidad: 'pzas', modelo: 'Inyectada 45°' },
-  { id: 'escuadra_mosq_plast', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra plástica esquinera mosquitero 1"', unidad: 'pzas', modelo: 'Mosquitero 1"' },
-  { id: 'escuadra_cancel_bano', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra esquinera marco Cancel de Baño', unidad: 'pzas', modelo: 'Cancel Baño' },
-  { id: 'escuadra_ang_90', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra ángulo interior 90° (Línea 2" / 3")', unidad: 'pzas', modelo: 'Ángulo 90°' },
-  { id: 'pija_10_15', categoria: 'Tornillería y Escuadras', nombre: 'Pija #10 × 1 1/2" armado', unidad: 'pzas', modelo: 'Armado #10' },
-  { id: 'pija_8_05', categoria: 'Tornillería y Escuadras', nombre: 'Pija #8 × 1/2" fijación', unidad: 'pzas', modelo: 'Fijación #8' },
+  // Tornillería y Escuadras (varios modelos en escuadras + remaches pop)
+  { id: 'escuadra_45', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra alineación 45° fundida (Línea Europea)', unidad: 'pzas', modelo: 'Alineación 45°', precioSugerido: 32 },
+  { id: 'escuadra_teton', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra de tetón / botón con resorte (Europea)', unidad: 'pzas', modelo: 'Tetón / Botón', precioSugerido: 38 },
+  { id: 'escuadra_l_pp', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra en L reforzada para puerta batiente PP', unidad: 'pzas', modelo: 'En L PP', precioSugerido: 45 },
+  { id: 'escuadra_inyectada', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra inyectada con prisioneros (puerta pesada)', unidad: 'pzas', modelo: 'Inyectada 45°', precioSugerido: 65 },
+  { id: 'escuadra_mosq_plast', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra plástica esquinera mosquitero 1"', unidad: 'pzas', modelo: 'Mosquitero 1"', precioSugerido: 8 },
+  { id: 'escuadra_cancel_bano', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra esquinera marco Cancel de Baño', unidad: 'pzas', modelo: 'Cancel Baño', precioSugerido: 18 },
+  { id: 'escuadra_ang_90', categoria: 'Tornillería y Escuadras', nombre: 'Escuadra ángulo interior 90° (Línea 2" / 3")', unidad: 'pzas', modelo: 'Ángulo 90°', precioSugerido: 16 },
+  { id: 'pija_10_15', categoria: 'Tornillería y Escuadras', nombre: 'Pija #10 × 1 1/2" armado', unidad: 'pzas', modelo: 'Armado #10', precioSugerido: 2 },
+  { id: 'pija_8_05', categoria: 'Tornillería y Escuadras', nombre: 'Pija #8 × 1/2" fijación', unidad: 'pzas', modelo: 'Fijación #8', precioSugerido: 1.5 },
+  {
+    id: 'remache_pop_46_blanco',
+    categoria: 'Tornillería y Escuadras',
+    nombre: 'Remache Pop 46 Blanco',
+    unidad: 'caja / ciento',
+    modelo: 'Pop 46 (1/8" × 3/8")',
+    tamano: '46',
+    color: 'Blanco',
+    descripcion: 'Remache pop aluminio #46 acabado blanco para armado de escuadras, jaladeras y perfiles blancos.',
+    precioSugerido: 115,
+  },
+  {
+    id: 'remache_pop_46_negro',
+    categoria: 'Tornillería y Escuadras',
+    nombre: 'Remache Pop 46 Negro',
+    unidad: 'caja / ciento',
+    modelo: 'Pop 46 (1/8" × 3/8")',
+    tamano: '46',
+    color: 'Negro',
+    descripcion: 'Remache pop aluminio #46 acabado negro para armado de escuadras, jaladeras y perfiles negros.',
+    precioSugerido: 120,
+  },
+  {
+    id: 'remache_pop_56_blanco',
+    categoria: 'Tornillería y Escuadras',
+    nombre: 'Remache Pop 56 Blanco',
+    unidad: 'caja / ciento',
+    modelo: 'Pop 56 (5/32" × 3/8")',
+    tamano: '56',
+    color: 'Blanco',
+    descripcion: 'Remache pop aluminio #56 reforzado acabado blanco para fijación estructural y puertas blancas.',
+    precioSugerido: 145,
+  },
+  {
+    id: 'remache_pop_56_negro',
+    categoria: 'Tornillería y Escuadras',
+    nombre: 'Remache Pop 56 Negro',
+    unidad: 'caja / ciento',
+    modelo: 'Pop 56 (5/32" × 3/8")',
+    tamano: '56',
+    color: 'Negro',
+    descripcion: 'Remache pop aluminio #56 reforzado acabado negro para fijación estructural y puertas negras.',
+    precioSugerido: 150,
+  },
 ];
+
+export function getHerrajeCatalogPrice(
+  item: HerrajeInventarioCatalogoItem,
+  herrajesPrecios?: Record<string, number>
+): number {
+  const custom = herrajesPrecios?.[item.id];
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 0) {
+    return round2(custom);
+  }
+  if (typeof item.precioSugerido === 'number' && Number.isFinite(item.precioSugerido) && item.precioSugerido > 0) {
+    return round2(item.precioSugerido);
+  }
+  const lower = item.nombre.toLowerCase();
+  if (lower.includes('cerradura') || lower.includes('chapa')) return 480;
+  if (lower.includes('jaladera') || lower.includes('cierre')) return 110;
+  if (lower.includes('bisagra')) return 95;
+  if (lower.includes('sellador') || lower.includes('silicón') || lower.includes('silicon')) return 95;
+  if (lower.includes('remache')) return 120;
+  return 85;
+}
+
+export function calcularTotalHerrajesAdicionales(
+  items?: HerrajeAdicionalSeleccionado[]
+): number {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  return round2(
+    items.reduce((acc, it) => {
+      const qty = Math.max(0, Number(it.cantidad) || 0);
+      const price = Math.max(0, Number(it.precioUnitario) || 0);
+      return acc + qty * price;
+    }, 0)
+  );
+}
 
 export interface CortePerfil {
   perfilId: PerfilCatalogoId;
@@ -1734,13 +1867,8 @@ export interface TrabajoParams {
   invertido: boolean;
   cantidad: number;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
-  tolerancias: {
-    marcoH: number;
-    hojaV: number;
-    hojaH: number;
-    vidAncho: number;
-    vidAlto: number;
-  };
+  herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
+  tolerancias: ToleranciasCorte;
 }
 
 export function round1(n: number): number {
@@ -3562,6 +3690,19 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     }
   }
 
+  if (Array.isArray(params.herrajesAdicionales) && params.herrajesAdicionales.length > 0) {
+    for (const extraH of params.herrajesAdicionales) {
+      const qtyExtra = Math.max(0, Number(extraH.cantidad) || 0);
+      if (qtyExtra <= 0) continue;
+      herrajes.push({
+        nombre: extraH.nombre,
+        detalle: `Insumo adicional (${extraH.precioUnitario > 0 ? `$${round2(extraH.precioUnitario)}/${extraH.unidad}` : extraH.unidad})`,
+        cantidad: qtyExtra,
+        unidad: extraH.unidad,
+      });
+    }
+  }
+
   const totalAluminioCm = perfiles.reduce((acc, p) => acc + p.pzas * p.medidaCm, 0);
   const totalAluminioM = round2(totalAluminioCm / 100);
   const tramos610 = Math.max(1, Math.ceil((totalAluminioCm * 1.06) / TRAMO_STD_CM));
@@ -3592,6 +3733,7 @@ export interface CotizacionCalculada {
   subtotalUnitario: number;
   subtotalPiezas: number;
   extraPctMonto: number;
+  herrajesAdicionalesMonto?: number;
   ivaMonto: number;
   totalFinal: number;
   costoMaterialEstimado: number;
@@ -3616,6 +3758,7 @@ export function calcularCotizacion(args: {
   descDistribuidorPct: number;
   precioListaTramo: number;
   despiece: DespieceCalculado;
+  herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
 }): CotizacionCalculada {
   const {
     linea,
@@ -3671,7 +3814,8 @@ export function calcularCotizacion(args: {
 
   const subtotalPiezas = round2(subtotalUnitario * qty);
   const extraPctMonto = round2(subtotalPiezas * (Math.max(0, extraPct || 0) / 100));
-  const baseConExtra = round2(subtotalPiezas + extraPctMonto);
+  const herrajesAdicionalesMonto = calcularTotalHerrajesAdicionales(args.herrajesAdicionales);
+  const baseConExtra = round2(subtotalPiezas + extraPctMonto + herrajesAdicionalesMonto);
   const ivaMonto = incluirIva ? round2(baseConExtra * 0.16) : 0;
   const totalFinal = round2(baseConExtra + ivaMonto);
 
@@ -3696,11 +3840,12 @@ export function calcularCotizacion(args: {
                   : 440),
         0
       );
-  const costoHerrajes = esMosq
-    ? despiece.carretillasMosq * 35 + despiece.colaDeRataM * 8 + 45 * qty
-    : linea.startsWith('puerta')
-      ? 480 * qty
-      : 220 * qty;
+  const costoHerrajes =
+    (esMosq
+      ? despiece.carretillasMosq * 35 + despiece.colaDeRataM * 8 + 45 * qty
+      : linea.startsWith('puerta')
+        ? 480 * qty
+        : 220 * qty) + herrajesAdicionalesMonto;
   const costoMaterialEstimado = round2(costoAluminio + costoVidrioOMalla + costoHerrajes);
   const gananciaLibre = round2(baseConExtra - costoMaterialEstimado);
   const margenPct = baseConExtra > 0 ? Math.round((gananciaLibre / baseConExtra) * 100) : 0;
@@ -3715,6 +3860,7 @@ export function calcularCotizacion(args: {
     subtotalUnitario,
     subtotalPiezas,
     extraPctMonto,
+    herrajesAdicionalesMonto,
     ivaMonto,
     totalFinal,
     costoMaterialEstimado,
@@ -3964,14 +4110,25 @@ export function isEligibleForCloudBackup(
 ): boolean {
   if (isTrialActive) return false;
   if (!licencia || !licencia.active || !isProActive(licencia, now)) return false;
+  if (licencia.expiresAt === null) return true;
   const code = String(licencia.planCode || '').trim().toUpperCase();
-  if (code === 'Q' || code === 'A') return true;
+  if (code === 'Q' || code === 'A' || code === 'V' || code === 'VITALICIO' || code === 'P') {
+    return true;
+  }
   if (code.startsWith('D')) {
     const days = Number(code.slice(1));
     if (Number.isFinite(days) && days >= 90) return true;
   }
   const lbl = String(licencia.planLabel || '').toLowerCase();
-  if (lbl.includes('90') || lbl.includes('365') || lbl.includes('1 año') || lbl.includes('1 ano')) {
+  if (
+    lbl.includes('90') ||
+    lbl.includes('365') ||
+    lbl.includes('1 año') ||
+    lbl.includes('1 ano') ||
+    lbl.includes('vitalici') ||
+    lbl.includes('permanent') ||
+    lbl.includes('ilimitad')
+  ) {
     return true;
   }
   return false;
@@ -4004,6 +4161,7 @@ export interface PartidaObra {
   precioInput: number;
   cobrarMinM2: boolean;
   extraPct: number;
+  herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
   totalLinea: number;
   despiece: DespieceCalculado;
 }
@@ -6183,6 +6341,12 @@ export const DEFAULT_REFERENCE_PRICES: ReferencePricesDoc = {
     { id: 'ref-her-jal', categoria: 'herrajes', nombre: 'Jaladera / Seguro automático', unidad: 'pza', precioSugerido: 110 },
     { id: 'ref-her-chapa', categoria: 'herrajes', nombre: 'Cerradura de manija residencial', unidad: 'jgo', precioSugerido: 480 },
     { id: 'ref-her-bis', categoria: 'herrajes', nombre: 'Bisagra reforzada para puerta', unidad: 'pza', precioSugerido: 95 },
+    { id: 'sellador_acrilico_blanco', categoria: 'herrajes', nombre: 'Sellador Acrílico / Silicón Blanco', unidad: 'cartucho', precioSugerido: 95 },
+    { id: 'sellador_acrilico_negro', categoria: 'herrajes', nombre: 'Sellador Acrílico / Silicón Negro', unidad: 'cartucho', precioSugerido: 105 },
+    { id: 'remache_pop_46_blanco', categoria: 'herrajes', nombre: 'Remache Pop 46 Blanco', unidad: 'caja / ciento', precioSugerido: 115 },
+    { id: 'remache_pop_46_negro', categoria: 'herrajes', nombre: 'Remache Pop 46 Negro', unidad: 'caja / ciento', precioSugerido: 120 },
+    { id: 'remache_pop_56_blanco', categoria: 'herrajes', nombre: 'Remache Pop 56 Blanco', unidad: 'caja / ciento', precioSugerido: 145 },
+    { id: 'remache_pop_56_negro', categoria: 'herrajes', nombre: 'Remache Pop 56 Negro', unidad: 'caja / ciento', precioSugerido: 150 },
   ],
 };
 
@@ -6278,6 +6442,7 @@ export interface CompactExistenciaItem {
   herrajeId?: string;
   vidrioId?: string;
   perfilId?: PerfilCatalogoId;
+  linea?: LineaId;
   color?: ColorId;
   marca?: string;
 }
@@ -6300,20 +6465,22 @@ export function buildCompactExistenciasList(
     const qty = round2(Number(rawQty) || 0);
     if (qty <= 0) continue;
     const parsed = parseInventarioKey(key);
+    const normLinea = normalizeLineaId(parsed.linea);
     const perfilMeta = CATALOGO_PERFILES.find((p) => p.id === parsed.perfilId);
-    const lineaMeta = LINEAS_CONFIG[normalizeLineaId(parsed.linea)];
+    const lineaMeta = LINEAS_CONFIG[normLinea];
     const colorMeta = COLORES_CONFIG[parsed.color];
     const marca = parsed.marca || INVENTARIO_DEFAULT_MARCA;
     items.push({
       id: `perf:${key}`,
       tipo: 'perfil',
       titulo: perfilMeta?.nombre || parsed.perfilId,
-      subtitulo: `${lineaMeta?.nombre || parsed.linea} · ${colorMeta?.nombre || parsed.color} · ${marca}`,
+      subtitulo: `${lineaMeta?.nombre || normLinea} · ${colorMeta?.nombre || parsed.color} · ${marca}`,
       cantidad: qty,
       unidad: qty === 1 ? 'tramo' : 'tramos',
       detalle: `${round2(qty * TRAMO_STD_M)} m totales (tramos de 6.10 m) · ${perfilMeta?.codigoRef || parsed.perfilId}`,
       inventarioKey: key,
       perfilId: parsed.perfilId,
+      linea: normLinea,
       color: parsed.color,
       marca,
     });
@@ -6378,6 +6545,10 @@ export function resolveExistenciaUnitPrice(
 
   if (item.tipo === 'herraje') {
     const hKey = item.herrajeId || '';
+    const catItem = HERRAJES_INVENTARIO_CATALOGO.find((h) => h.id === hKey);
+    if (catItem) {
+      return { price: getHerrajeCatalogPrice(catItem, ctx.herrajesPrecios), unitLabel: item.unidad || catItem.unidad || 'pza' };
+    }
     const customH = hKey ? ctx.herrajesPrecios?.[hKey] : undefined;
     if (typeof customH === 'number' && Number.isFinite(customH) && customH > 0) {
       return { price: round2(customH), unitLabel: item.unidad || 'pza' };

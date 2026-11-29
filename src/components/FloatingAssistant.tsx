@@ -54,6 +54,7 @@ import {
   playAssistantSound,
   saveAvatarSoundEnabled,
   shouldBlockGhostClickTarget,
+  stopCurrentAssistantSound,
   unlockAssistantAudio,
 } from '../utils/assistantEffects';
 import {
@@ -195,6 +196,9 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const [robotVariant, setRobotVariant] = useState<RobotVariantChoice>(() =>
     loadSelectedRobotVariant()
   );
+  const [purringActive, setPurringActive] = useState(false);
+  const purrStartTimerRef = useRef<number | null>(null);
+  const purrMaxTimerRef = useRef<number | null>(null);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState<boolean>(false);
   const [avatarVisible, setAvatarVisible] = useState<boolean>(() => loadAvatarVisible());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadAvatarSoundEnabled());
@@ -598,6 +602,21 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     window.setTimeout(() => setGestureBanner(null), 2800);
   };
 
+  const stopCatPurrInteraction = () => {
+    if (purrStartTimerRef.current !== null) {
+      window.clearTimeout(purrStartTimerRef.current);
+      purrStartTimerRef.current = null;
+    }
+    if (purrMaxTimerRef.current !== null) {
+      window.clearTimeout(purrMaxTimerRef.current);
+      purrMaxTimerRef.current = null;
+    }
+    if (purringActive) {
+      setPurringActive(false);
+      stopCurrentAssistantSound();
+    }
+  };
+
   const handleAvatarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     unlockAssistantAudio();
@@ -610,10 +629,28 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     } catch {
       // ignore
     }
+    if (avatarId === 'gatito') {
+      if (purrStartTimerRef.current !== null) window.clearTimeout(purrStartTimerRef.current);
+      purrStartTimerRef.current = window.setTimeout(() => {
+        purrStartTimerRef.current = null;
+        if (dragRef.current && !dragRef.current.moved) {
+          dragRef.current.longPressed = true;
+          setPurringActive(true);
+          playAssistantSound('gatito', 'purr', soundEnabled);
+          if (purrMaxTimerRef.current !== null) window.clearTimeout(purrMaxTimerRef.current);
+          purrMaxTimerRef.current = window.setTimeout(() => {
+            purrMaxTimerRef.current = null;
+            setPurringActive(false);
+          }, 2650);
+        }
+      }, 260);
+    }
     const longPressTimer = window.setTimeout(() => {
       if (dragRef.current && !dragRef.current.moved) {
         dragRef.current.longPressed = true;
-        triggerLongPressGesture();
+        if (avatarId !== 'gatito') {
+          triggerLongPressGesture();
+        }
       }
     }, 600);
     dragRef.current = {
@@ -643,6 +680,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     if (!st.moved && Math.hypot(dx, dy) > 8) {
       st.moved = true;
       setIsDraggingAvatar(true);
+      stopCatPurrInteraction();
       if (st.longPressTimer !== null) {
         window.clearTimeout(st.longPressTimer);
         st.longPressTimer = null;
@@ -661,6 +699,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
   const handleAvatarPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    stopCatPurrInteraction();
     const st = dragRef.current;
     if (!st || st.pointerId !== e.pointerId) return;
     if (st.longPressTimer !== null) window.clearTimeout(st.longPressTimer);
@@ -744,16 +783,17 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     unlockAssistantAudio();
     setAvatarId(nextId);
     saveSelectedAvatar(nextId);
-    playAssistantSound(nextId, 'tap', soundEnabled);
+    playAssistantSound(nextId, 'greeting', soundEnabled);
   };
 
   const handleQuickSelectRobotVariant = (nextVariant: RobotVariantChoice) => {
     unlockAssistantAudio();
+    const wasRobot = avatarId === 'robot';
     setAvatarId('robot');
     saveSelectedAvatar('robot');
     setRobotVariant(nextVariant);
     saveSelectedRobotVariant(nextVariant);
-    playAssistantSound('robot', 'tap', soundEnabled);
+    playAssistantSound('robot', wasRobot ? 'mode' : 'greeting', soundEnabled);
   };
 
   const handleToggleModalSound = () => {
@@ -763,6 +803,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     if (next) {
       unlockAssistantAudio();
       playAssistantSound(avatarId, 'tap', true);
+    } else {
+      stopCurrentAssistantSound();
     }
   };
 
@@ -794,7 +836,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     else if (guide.target === 'hoja') onNavigateView?.('hoja');
   };
 
-  const robotPose = useMemo(() => {
+  const robotPose = useMemo<RobotVariantChoice>(() => {
+    if (robotVariant === 'fullbody') return 'fullbody';
     if (gestureActive) return 'technical';
     if (celebrating || hopActive) return 'waving';
     if (robotVariant !== 'classic') return robotVariant;
@@ -1066,7 +1109,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               skin={skin}
               skinVariant={skinVariant}
               santaHat={skin === 'navidena'}
-              robotPose="waving"
+              robotPose={avatarId === 'robot' ? robotVariant : undefined}
             />
           </div>
         </div>
@@ -1121,7 +1164,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   skinVariant={skinVariant}
                   santaHat={skin === 'navidena'}
                   mood="happy"
-                  robotPose="waving"
+                  robotPose={avatarId === 'robot' ? robotVariant : undefined}
                   withHalo={false}
                 />
               </div>
@@ -1212,12 +1255,12 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               tone="dark"
               className="!rounded-2xl !border-[#4A6072]/45 !bg-[#0b1520]/65"
             >
-              {/* 3 variantes/vistas del Robot seleccionables */}
+              {/* 4 variantes/vistas del Robot seleccionables (incluyendo Robot 3D Completo azul) */}
               <div className="mb-2.5">
                 <div className="text-[10px] font-extrabold uppercase tracking-wide text-sky-300 mb-1.5">
-                  3 Vistas de Alumi-Bot 3D
+                  Vistas de Alumi-Bot 3D ({ROBOT_VARIANT_OPTIONS.length})
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {ROBOT_VARIANT_OPTIONS.map((variant) => {
                     const isSelectedVariant = avatarId === 'robot' && robotVariant === variant.id;
                     return (
@@ -1257,6 +1300,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                             santaHat={skin === 'navidena'}
                             robotPose={variant.id}
                             withHalo={false}
+                            animated={open && avatarPickerOpen && isSelectedVariant}
                           />
                         </span>
                         <span className="text-[9.5px] font-extrabold leading-tight mt-0.5 truncate max-w-full">
@@ -1313,6 +1357,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                           santaHat={skin === 'navidena'}
                           robotPose={char.id === 'robot' ? robotVariant : undefined}
                           withHalo={false}
+                          animated={open && avatarPickerOpen && isSelected}
                         />
                       </span>
                       <span className="text-[9.5px] font-extrabold leading-tight mt-0.5 truncate max-w-full">
@@ -2097,6 +2142,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 onTouchEnd={handleAvatarTouchEnd}
                 onPointerCancel={(e) => {
                   e.stopPropagation();
+                  stopCatPurrInteraction();
                   if (dragRef.current?.longPressTimer != null) {
                     window.clearTimeout(dragRef.current.longPressTimer);
                   }
@@ -2196,6 +2242,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                       gestureActive={gestureActive}
                       laserFlash={laserFlashActive || hopActive || gestureActive || celebrating}
                       mood={currentMood}
+                      purring={purringActive && avatarId === 'gatito'}
                       robotPose={robotPose}
                       withHalo={true}
                       animated={true}

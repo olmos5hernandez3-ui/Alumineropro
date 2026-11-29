@@ -1374,11 +1374,11 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 </button>
               </div>
 
-              {/* 3 variantes del Robot */}
+              {/* 4 variantes del Robot (incluyendo Robot 3D Completo azul) */}
               <div className={`text-[10px] font-extrabold uppercase tracking-wider pt-0.5 ${subTextClass}`}>
-                3 Vistas de Alumi-Bot 3D:
+                Vistas de Alumi-Bot 3D ({ROBOT_VARIANT_OPTIONS.length}):
               </div>
-              <div id="drawer-robot-variants-grid" className="grid grid-cols-3 gap-1.5 mb-2">
+              <div id="drawer-robot-variants-grid" className="grid grid-cols-2 gap-1.5 mb-2">
                 {ROBOT_VARIANT_OPTIONS.map((variant) => {
                   const isActiveRobotVar =
                     selectedAvatar === 'robot' && selectedRobotVariant === variant.id;
@@ -1390,6 +1390,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       aria-pressed={isActiveRobotVar}
                       onClick={() => {
                         unlockAssistantAudio();
+                        const wasRobot = selectedAvatar === 'robot';
                         setSelectedAvatar('robot');
                         saveSelectedAvatar('robot');
                         setSelectedRobotVariant(variant.id);
@@ -1399,7 +1400,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                           saveAvatarVisible(true);
                         }
                         if (avatarSoundEnabled) {
-                          playAssistantSound('robot', 'tap', true);
+                          playAssistantSound('robot', wasRobot ? 'mode' : 'greeting', true);
                         }
                       }}
                       className={`p-2 rounded-xl border text-center cursor-pointer flex flex-col items-center justify-center gap-1 transition-colors ${
@@ -1420,6 +1421,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                           skinVariant={skinVariant}
                           santaHat={skin === 'navidena'}
                           robotPose={variant.id}
+                          animated={open && isActiveRobotVar}
                         />
                       </span>
                       <span className="block text-[10px] font-extrabold leading-tight truncate max-w-full">
@@ -1455,7 +1457,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                           saveAvatarVisible(true);
                         }
                         if (avatarSoundEnabled) {
-                          playAssistantSound(char.id, 'tap', true);
+                          playAssistantSound(char.id, 'greeting', true);
                         }
                       }}
                       className={`pt-3.5 pb-2.5 px-2.5 rounded-xl border text-center cursor-pointer flex flex-col items-center justify-center gap-2 transition-colors relative overflow-hidden ${
@@ -1481,6 +1483,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                           skin={skin}
                           skinVariant={skinVariant}
                           santaHat={skin === 'navidena'}
+                          animated={open && isActiveChar}
                         />
                       </span>
                       <div className="min-w-0 w-full relative z-10">
@@ -1745,23 +1748,27 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             </span>
             <span
               className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold shrink-0 whitespace-nowrap ${
-                cloudAccountEmail
+                cloudAccountEmail || googleUserEmail
                   ? 'bg-emerald-600 text-white'
-                  : isCloudBackupEligible
+                  : isCloudBackupEligible || proActive
                     ? 'bg-blue-600 text-white'
                     : isDark
                       ? 'bg-sky-500/30 text-sky-100 border border-sky-300/50'
                       : 'bg-blue-100 text-blue-800 border border-blue-200'
               }`}
             >
-              {cloudAccountEmail ? '✓ Activo' : isCloudBackupEligible ? 'Vincular' : '90d / 1 Año'}
+              {cloudAccountEmail || googleUserEmail
+                ? '✓ Activo'
+                : isCloudBackupEligible || proActive
+                  ? 'Respaldo PRO'
+                  : '90d / 1 Año'}
             </span>
           </div>
           <div className={`relative z-10 mt-1 text-[11.5px] leading-snug break-words ${subTextClass}`}>
-            {cloudAccountEmail
-              ? cloudAccountEmail
-              : isCloudBackupEligible
-                ? 'Vincula tu correo para respaldo automático'
+            {cloudAccountEmail || googleUserEmail
+              ? cloudAccountEmail || googleUserEmail
+              : isCloudBackupEligible || proActive
+                ? 'Respaldo en la nube habilitado en tu plan activo'
                 : 'Recuperación por cambio o robo de celular'}
           </div>
           {pendingSyncCount > 0 && (

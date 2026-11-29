@@ -4971,6 +4971,8 @@ interface CloudBackupModalProps {
   licencia: LicenciaState | null;
   session: CloudAccountSession | null;
   isEligible: boolean;
+  proActive?: boolean;
+  isAdmin?: boolean;
   syncing: boolean;
   googleUserEmail?: string | null;
   googleAuthLoading?: boolean;
@@ -4994,6 +4996,8 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
   licencia,
   session,
   isEligible,
+  proActive = false,
+  isAdmin = false,
   syncing,
   googleUserEmail = null,
   googleAuthLoading = false,
@@ -5010,6 +5014,16 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
   onSyncNow,
   onLogout,
 }) => {
+  const isVitalicioOrActivePro = Boolean(
+    isAdmin ||
+      (proActive && licencia?.active) ||
+      (licencia?.active &&
+        (licencia.expiresAt === null ||
+          /^(V|VITALICIO|P)$/i.test(String(licencia.planCode || '').trim()) ||
+          /vitalici|permanent|ilimitad/i.test(String(licencia.planLabel || ''))))
+  );
+  const effectiveEligible = Boolean(isEligible || isVitalicioOrActivePro);
+
   const [tab, setTab] = useState<'register' | 'login'>('register');
   const [showRecoveryLogin, setShowRecoveryLogin] = useState(false);
   const [email, setEmail] = useState('');
@@ -5025,9 +5039,9 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
       setPassword('');
       setConfirmPassword('');
       setShowRecoveryLogin(false);
-      setTab(isEligible ? 'register' : 'login');
+      setTab(effectiveEligible ? 'register' : 'login');
     }
-  }, [open, isEligible]);
+  }, [open, effectiveEligible]);
 
   if (!open) return null;
 
@@ -5044,7 +5058,7 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
       return;
     }
 
-    const isRegisterMode = isEligible && tab === 'register' && !showRecoveryLogin;
+    const isRegisterMode = effectiveEligible && tab === 'register' && !showRecoveryLogin;
     if (isRegisterMode && password !== confirmPassword) {
       setErrorMsg('Las contraseñas no coinciden.');
       return;
@@ -5262,9 +5276,12 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
               <span>Cerrar sesión en este equipo</span>
             </button>
           </div>
-        ) : !isEligible && !showRecoveryLogin ? (
+        ) : !effectiveEligible && !showRecoveryLogin ? (
           <div className="flex flex-col gap-3">
-            <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-slate-800">
+            <div
+              id="cloud-backup-pro-promo-box"
+              className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-slate-800"
+            >
               <div className="flex items-center gap-2 font-extrabold text-[14px] text-amber-900 mb-1.5">
                 <ShieldCheck size={18} className="text-amber-700 shrink-0" aria-hidden="true" />
                 <span>Beneficio exclusivo PRO (90 días y 1 año)</span>
@@ -5302,7 +5319,26 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
-            {isEligible ? (
+            {isVitalicioOrActivePro && (
+              <div
+                id="cloud-backup-vitalicio-status"
+                data-cloud-status="active-pro"
+                className="p-3 rounded-xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-950 dark:text-emerald-100 flex flex-col gap-1"
+              >
+                <div className="flex items-center gap-2 font-extrabold text-[13px] text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 size={16} aria-hidden="true" />
+                  <span>
+                    Respaldo en la nube activo ({licencia?.planLabel || 'Plan PRO Vitalicio'})
+                  </span>
+                </div>
+                <p className="m-0 text-[11.5px] text-emerald-900 dark:text-emerald-200 leading-snug">
+                  {googleUserEmail
+                    ? `Tus cotizaciones, inventario y datos del taller se respaldan automáticamente con ${googleUserEmail}.`
+                    : 'Tu plan incluye respaldo en la nube sin costo adicional. Conéctate arriba con Google o vincula un correo abajo.'}
+                </p>
+              </div>
+            )}
+            {effectiveEligible ? (
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
                 <button
                   type="button"

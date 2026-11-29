@@ -20,6 +20,7 @@ import {
   getRellenoLabel,
   getRellenoPrecioM2,
   getRellenoPriceKey,
+  getToleranciasDefaultParaLinea,
   HomePromoCardMode,
   isColleaguePromoPlan,
   isEligibleForCloudBackup,
@@ -42,6 +43,7 @@ import {
   ReferencePricesDoc,
   resolveHomePromoCardMode,
   round2,
+  ToleranciasCorte,
   TrabajoParams,
   UsageStats30d,
   validatePiezaDimensiones,
@@ -348,7 +350,10 @@ import { AvisoPrivacidadView, TerminosCondicionesView } from './components/Legal
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { HelpFaqModal } from './components/HelpFaqModal';
 
-function createInitialParams(linea: LineaId = '3'): TrabajoParams {
+function createInitialParams(
+  linea: LineaId = '3',
+  toleranciasPorLinea?: Partial<Record<LineaId, ToleranciasCorte>>
+): TrabajoParams {
   const cfg = LINEAS_CONFIG[linea];
   return {
     linea,
@@ -365,7 +370,8 @@ function createInitialParams(linea: LineaId = '3'): TrabajoParams {
     cancelEstilo: 'semilujo',
     invertido: false,
     cantidad: 1,
-    tolerancias: { ...cfg.toleranciasDefault },
+    herrajesAdicionales: [],
+    tolerancias: getToleranciasDefaultParaLinea(linea, toleranciasPorLinea),
   };
 }
 
@@ -631,10 +637,11 @@ export default function App() {
     closeSubModalRef.current = fn;
   }, []);
 
-  const [categoria, setCategoria] = useState<CategoriaTrabajo>('ventanas');
-  const [params, setParams] = useState<TrabajoParams>(() => createInitialParams('3'));
-
   const [taller, setTaller] = useState<TallerConfig>(() => loadTaller());
+  const [categoria, setCategoria] = useState<CategoriaTrabajo>('ventanas');
+  const [params, setParams] = useState<TrabajoParams>(() =>
+    createInitialParams('3', loadTaller().toleranciasPorLinea)
+  );
   const [hoja, setHoja] = useState<HojaState>(() => loadHoja());
   const [contratoCliente, setContratoCliente] = useState<ContratoClienteInfo>(() =>
     loadContratoCliente()
@@ -1693,6 +1700,7 @@ export default function App() {
         descDistribuidorPct: taller.descDistribuidorPct,
         precioListaTramo: taller.precioListaTramo,
         despiece,
+        herrajesAdicionales: params.herrajesAdicionales,
       }),
     [
       params,
@@ -2273,7 +2281,7 @@ export default function App() {
             : lineaId === 'mosq-corredizo' || lineaId === 'cancel-bano'
               ? 'corrediza'
               : prev.apertura,
-      tolerancias: { ...cfg.toleranciasDefault },
+      tolerancias: getToleranciasDefaultParaLinea(lineaId, taller.toleranciasPorLinea),
     }));
     const baseRate = taller.tarifasBase[lineaId] ?? cfg.tarifaBaseDefault;
     setPrecioInput(baseRate);
@@ -2290,12 +2298,12 @@ export default function App() {
       const defaultLine: LineaId = cat === 'puertas' ? 'puerta-europea' : '3';
       if (LINEAS_CONFIG[params.linea].categoria !== cat) {
         const cfg = LINEAS_CONFIG[defaultLine];
-        setParams(createInitialParams(defaultLine));
+        setParams(createInitialParams(defaultLine, taller.toleranciasPorLinea));
         setPrecioInput(taller.tarifasBase[defaultLine] ?? cfg.tarifaBaseDefault);
       }
       navigateTo('trabajo');
     },
-    [proActive, openGlobalModal, params.linea, taller.tarifasBase, navigateTo]
+    [proActive, openGlobalModal, params.linea, taller.tarifasBase, taller.toleranciasPorLinea, navigateTo]
   );
 
   const isUserRegisteredAndAccepted = Boolean(
@@ -2402,7 +2410,7 @@ export default function App() {
         openGlobalModal('pro');
         return;
       }
-      const nextParams = createInitialParams(item.linea);
+      const nextParams = createInitialParams(item.linea, taller.toleranciasPorLinea);
       if (item.color) {
         nextParams.color = item.color;
       }
@@ -2680,6 +2688,7 @@ export default function App() {
       precioInput,
       cobrarMinM2,
       extraPct,
+      herrajesAdicionales: params.herrajesAdicionales?.length ? params.herrajesAdicionales : undefined,
       totalLinea: cot.totalFinal,
       despiece,
     };
@@ -2725,7 +2734,8 @@ export default function App() {
       cancelEstilo: p.cancelEstilo || 'semilujo',
       invertido: p.invertido,
       cantidad: p.cantidad,
-      tolerancias: { ...LINEAS_CONFIG[safeLinea].toleranciasDefault },
+      herrajesAdicionales: Array.isArray(p.herrajesAdicionales) ? p.herrajesAdicionales : [],
+      tolerancias: getToleranciasDefaultParaLinea(safeLinea, taller.toleranciasPorLinea),
     });
     setModoPrecio(p.modoPrecio);
     setPrecioInput(p.precioInput);
@@ -2755,7 +2765,7 @@ export default function App() {
       color: parsed.color,
       vidrio: parsed.vidrio,
       relleno: getDefaultRellenoFromVidrio(parsed.vidrio),
-      tolerancias: { ...cfg.toleranciasDefault },
+      tolerancias: getToleranciasDefaultParaLinea(parsed.linea, taller.toleranciasPorLinea),
     }));
     setPrecioInput(taller.tarifasBase[parsed.linea] ?? cfg.tarifaBaseDefault);
     setAreaText(parsed.area);
@@ -3467,7 +3477,7 @@ export default function App() {
           cancelEstilo: 'semilujo',
           invertido: false,
           cantidad: qty,
-          tolerancias: { ...lineaCfg.toleranciasDefault },
+          tolerancias: getToleranciasDefaultParaLinea(resolved.linea, taller.toleranciasPorLinea),
         };
         const pieceDespiece = calcularDespiece({
           ...pieceParams,
@@ -4475,7 +4485,21 @@ export default function App() {
             historial={historial}
             backupData={currentBackupPayload}
             onImportBackup={handleImportBackup}
-            onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
+            onUpdateTaller={(patch) => {
+              setTaller((prev) => {
+                const next = { ...prev, ...patch };
+                if (patch.toleranciasPorLinea && selectedFormulaId === 'std' && !editingPartidaId) {
+                  setParams((curr) => ({
+                    ...curr,
+                    tolerancias: getToleranciasDefaultParaLinea(
+                      curr.linea,
+                      next.toleranciasPorLinea
+                    ),
+                  }));
+                }
+                return next;
+              });
+            }}
             onRestablecerTarifas={() => {
               setTaller((prev) => ({ ...prev, tarifasBase: {} }));
               showToast('Tarifas restablecidas');
@@ -5926,6 +5950,7 @@ export default function App() {
         licencia={licencia}
         session={cloudAccountSession}
         isEligible={isCloudBackupEligible}
+        proActive={proActive}
         syncing={cloudAccountSyncing}
         googleUserEmail={firebaseUser?.email || null}
         googleAuthLoading={googleAuthLoading}
@@ -6137,7 +6162,7 @@ export default function App() {
             setSelectedFormulaId('std');
             setParams((prev) => ({
               ...prev,
-              tolerancias: { ...LINEAS_CONFIG[prev.linea].toleranciasDefault },
+              tolerancias: getToleranciasDefaultParaLinea(prev.linea, taller.toleranciasPorLinea),
             }));
           }
           showToast('Fórmula eliminada');

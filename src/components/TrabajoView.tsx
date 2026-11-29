@@ -8,13 +8,18 @@ import {
   CotizacionCalculada,
   DespieceCalculado,
   getConfiguracionHojasLabel,
+  getHerrajeCatalogPrice,
   getRellenoLabel,
+  getToleranciasDefaultParaLinea,
+  HERRAJES_INVENTARIO_CATALOGO,
+  HerrajeAdicionalSeleccionado,
   LINEAS_CONFIG,
   LineaId,
   PerfilCatalogoId,
   PRE_CUT_WARNING_TEXT,
   PuertaRellenoModo,
   resolveConfiguracionHojasCorrediza,
+  round2,
   TrabajoParams,
 } from '../utils/alumineroLogic';
 import {
@@ -331,21 +336,85 @@ export const TrabajoView: React.FC<Props> = ({
     setSimPlaying((prev) => !prev);
   };
 
+  const [selectedExtraHerrajeId, setSelectedExtraHerrajeId] = useState<string>(
+    'sellador_acrilico_blanco'
+  );
+  const [extraHerrajeQty, setExtraHerrajeQty] = useState<number>(1);
+  const [extraHerrajePrice, setExtraHerrajePrice] = useState<number>(() => {
+    const item = HERRAJES_INVENTARIO_CATALOGO.find((h) => h.id === 'sellador_acrilico_blanco');
+    return item ? getHerrajeCatalogPrice(item, taller.herrajesPrecios) : 95;
+  });
+
+  useEffect(() => {
+    const item = HERRAJES_INVENTARIO_CATALOGO.find((h) => h.id === selectedExtraHerrajeId);
+    if (item) {
+      setExtraHerrajePrice(getHerrajeCatalogPrice(item, taller.herrajesPrecios));
+    }
+  }, [selectedExtraHerrajeId, taller.herrajesPrecios]);
+
+  const handleAddExtraHerraje = () => {
+    const catItem = HERRAJES_INVENTARIO_CATALOGO.find((h) => h.id === selectedExtraHerrajeId);
+    if (!catItem) return;
+    const qty = Math.max(1, round2(Number(extraHerrajeQty) || 1));
+    const unitPrice = Math.max(0, round2(Number(extraHerrajePrice) || 0));
+    const current = Array.isArray(params.herrajesAdicionales) ? params.herrajesAdicionales : [];
+    const existingIdx = current.findIndex((h) => h.id === catItem.id);
+    let next: HerrajeAdicionalSeleccionado[];
+    if (existingIdx >= 0) {
+      next = current.map((h, idx) =>
+        idx === existingIdx
+          ? { ...h, cantidad: round2(h.cantidad + qty), precioUnitario: unitPrice }
+          : h
+      );
+    } else {
+      next = [
+        ...current,
+        {
+          id: catItem.id,
+          nombre: catItem.nombre,
+          unidad: catItem.unidad,
+          cantidad: qty,
+          precioUnitario: unitPrice,
+          color: catItem.color,
+        },
+      ];
+    }
+    onChangeParams({ herrajesAdicionales: next });
+    onShowToast(`Agregado: ${catItem.nombre}`, true);
+  };
+
+  const handleUpdateExtraHerraje = (
+    id: string,
+    patch: Partial<Pick<HerrajeAdicionalSeleccionado, 'cantidad' | 'precioUnitario'>>
+  ) => {
+    const current = Array.isArray(params.herrajesAdicionales) ? params.herrajesAdicionales : [];
+    const next = current
+      .map((h) => (h.id === id ? { ...h, ...patch } : h))
+      .filter((h) => h.cantidad > 0);
+    onChangeParams({ herrajesAdicionales: next });
+  };
+
+  const handleRemoveExtraHerraje = (id: string) => {
+    const current = Array.isArray(params.herrajesAdicionales) ? params.herrajesAdicionales : [];
+    onChangeParams({ herrajesAdicionales: current.filter((h) => h.id !== id) });
+  };
+
   const handleSelectFormula = (val: string) => {
     onSelectFormulaId(val);
+    const defaultTol = getToleranciasDefaultParaLinea(params.linea, taller.toleranciasPorLinea);
     if (val === 'std') {
-      onChangeParams({ tolerancias: { ...lineaCfg.toleranciasDefault } });
+      onChangeParams({ tolerancias: { ...defaultTol } });
     } else if (val === 'carr-adj') {
       onChangeParams({
         tolerancias: {
-          ...lineaCfg.toleranciasDefault,
-          hojaV: Math.max(0, lineaCfg.toleranciasDefault.hojaV + 0.5),
+          ...defaultTol,
+          hojaV: Math.max(0, defaultTol.hojaV + 0.5),
         },
       });
     } else if (val === 'corte-45') {
       onChangeParams({
         tolerancias: {
-          ...lineaCfg.toleranciasDefault,
+          ...defaultTol,
           marcoH: 0,
         },
       });
@@ -1193,7 +1262,14 @@ export const TrabajoView: React.FC<Props> = ({
                   <span className="text-[12px] font-extrabold">Tolerancias de corte (cm)</span>
                   <button
                     type="button"
-                    onClick={() => onChangeParams({ tolerancias: { ...lineaCfg.toleranciasDefault } })}
+                    onClick={() =>
+                      onChangeParams({
+                        tolerancias: getToleranciasDefaultParaLinea(
+                          params.linea,
+                          taller.toleranciasPorLinea
+                        ),
+                      })
+                    }
                     className="text-[12px] font-bold text-blue-600 cursor-pointer"
                   >
                     Restablecer
@@ -1344,7 +1420,8 @@ export const TrabajoView: React.FC<Props> = ({
                   const trabajoOpt = buildDespieceTramos1D(
                     despiece.perfiles,
                     trabajoLabel,
-                    taller.optimizador
+                    taller.optimizador,
+                    { linea: params.linea, color: params.color }
                   );
                   return (
                     <CollapsibleAccordion
@@ -1589,6 +1666,147 @@ export const TrabajoView: React.FC<Props> = ({
                 Incluir IVA (16%)
               </label>
             </div>
+
+            {/* Selector de Herrajes e Insumos Adicionales */}
+            <div
+              id="card-herrajes-adicionales-cotizador"
+              className="mt-4 pt-3.5 border-t border-slate-200"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div>
+                  <h3 className="m-0 text-[13.5px] font-extrabold text-slate-900">
+                    Herrajes e Insumos Adicionales (Selladores, Remaches Pop, etc.)
+                  </h3>
+                  <p className="m-0 text-[11.5px] text-slate-500">
+                    Agrega insumos del catálogo a esta cotización con precio editable
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-6">
+                  <label
+                    htmlFor="sel-cotizador-herraje-extra"
+                    className="block text-[11px] font-bold text-slate-500 mb-1"
+                  >
+                    Insumo / Herraje del catálogo
+                  </label>
+                  <select
+                    id="sel-cotizador-herraje-extra"
+                    value={selectedExtraHerrajeId}
+                    onChange={(e) => setSelectedExtraHerrajeId(e.target.value)}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-2.5 text-[12.5px] font-semibold bg-white text-slate-900"
+                  >
+                    {HERRAJES_INVENTARIO_CATALOGO.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.nombre} ({h.unidad}) — ${getHerrajeCatalogPrice(h, taller.herrajesPrecios)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="inp-cotizador-herraje-qty"
+                    className="block text-[11px] font-bold text-slate-500 mb-1"
+                  >
+                    Cant.
+                  </label>
+                  <input
+                    id="inp-cotizador-herraje-qty"
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={extraHerrajeQty}
+                    onChange={(e) => setExtraHerrajeQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-2 text-center mono text-[13px] font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="inp-cotizador-herraje-precio"
+                    className="block text-[11px] font-bold text-slate-500 mb-1"
+                  >
+                    Precio ($)
+                  </label>
+                  <input
+                    id="inp-cotizador-herraje-precio"
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={extraHerrajePrice}
+                    onChange={(e) => setExtraHerrajePrice(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 px-2 text-right mono text-[13px] font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    id="btn-cotizador-add-herraje"
+                    onClick={handleAddExtraHerraje}
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-extrabold cursor-pointer"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+              </div>
+
+              {Array.isArray(params.herrajesAdicionales) && params.herrajesAdicionales.length > 0 && (
+                <div className="mt-2.5 flex flex-col gap-1.5">
+                  {params.herrajesAdicionales.map((item) => (
+                    <div
+                      key={item.id}
+                      data-cotizador-extra-herraje={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[12px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <strong className="text-slate-900">{item.nombre}</strong>
+                        <span className="ml-1.5 text-[11px] text-slate-500">({item.unidad})</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          aria-label={`Cantidad de ${item.nombre}`}
+                          value={item.cantidad}
+                          onChange={(e) =>
+                            handleUpdateExtraHerraje(item.id, {
+                              cantidad: Math.max(1, Number(e.target.value) || 1),
+                            })
+                          }
+                          className="w-14 h-7 rounded-md border border-slate-300 bg-white text-center mono text-[12px] font-bold"
+                        />
+                        <span className="text-slate-400">× $</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Precio de ${item.nombre}`}
+                          value={item.precioUnitario}
+                          onChange={(e) =>
+                            handleUpdateExtraHerraje(item.id, {
+                              precioUnitario: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-16 h-7 rounded-md border border-slate-300 bg-white text-right px-1.5 mono text-[12px] font-bold"
+                        />
+                        <span className="mono font-extrabold text-blue-700 min-w-[60px] text-right">
+                          {formatMXN(item.cantidad * item.precioUnitario)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExtraHerraje(item.id)}
+                          aria-label={`Quitar ${item.nombre}`}
+                          className="w-7 h-7 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 sm:p-5 shadow-xl">
@@ -1631,6 +1849,14 @@ export const TrabajoView: React.FC<Props> = ({
                 <div className="flex justify-between">
                   <span>Extra ({extraPct}%)</span>
                   <span className="mono font-bold text-slate-900">{formatMXN(cot.extraPctMonto)}</span>
+                </div>
+              )}
+              {(cot.herrajesAdicionalesMonto || 0) > 0 && (
+                <div className="flex justify-between">
+                  <span>Herrajes / Insumos adicionales</span>
+                  <span className="mono font-bold text-slate-900">
+                    {formatMXN(cot.herrajesAdicionalesMonto || 0)}
+                  </span>
                 </div>
               )}
               {cot.ivaMonto > 0 && (

@@ -7,6 +7,7 @@ import {
   COLORES_CONFIG,
   ColorId,
   ExistenciasPriceContext,
+  getHerrajeCatalogPrice,
   getPerfilesBajoStockMinimo,
   getPerfilStockBadgeStatus,
   HERRAJES_INVENTARIO_CATALOGO,
@@ -964,6 +965,27 @@ export const InventarioView: React.FC<Props> = ({
                         <span className="text-[13px] font-extrabold text-[#1E293B] truncate">
                           {item.titulo}
                         </span>
+                        {item.tipo === 'perfil' && item.linea && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-bold shrink-0">
+                            {(LINEAS_CONFIG[item.linea] || LINEAS_CONFIG['3']).nombre}
+                          </span>
+                        )}
+                        {item.tipo === 'perfil' && item.color && (() => {
+                          const cCfg = COLORES_CONFIG[item.color] || COLORES_CONFIG.natural;
+                          return (
+                            <span
+                              data-color-badge={item.color}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-slate-800 text-[10.5px] font-extrabold shrink-0"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
+                                style={{ background: cCfg.swatch }}
+                                aria-hidden="true"
+                              />
+                              {cCfg.corto}
+                            </span>
+                          );
+                        })()}
                         <span className="text-[11px] text-slate-400 shrink-0">
                           {isExpanded ? '▲' : '▼'}
                         </span>
@@ -1501,21 +1523,61 @@ export const InventarioView: React.FC<Props> = ({
                     {items.map((h) => {
                       const val = Number(inventarioHerrajes[h.id] || 0);
                       const metaParts = [h.modelo, h.tamano, h.color].filter(Boolean);
+                      const unitPrice = getHerrajeCatalogPrice(h, existenciasPriceCtx?.herrajesPrecios);
                       return (
                         <div
                           key={h.id}
+                          data-inv-herraje-id={h.id}
                           className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-slate-300 text-[#1E293B]"
                         >
-                          <div className="min-w-[150px] flex-1">
-                            <strong className="block text-[13px] text-[#1E293B]">{h.nombre}</strong>
+                          <div className="min-w-[160px] flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="text-[13px] text-[#1E293B]">{h.nombre}</strong>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                                {h.unidad}
+                              </span>
+                            </div>
                             {metaParts.length > 0 && (
                               <span className="block text-[11px] text-blue-700 font-semibold">
                                 {metaParts.join(' · ')}
                               </span>
                             )}
-                            <span className="text-[11px] text-slate-500 mono">
-                              Disponible: {val} {h.unidad}
-                            </span>
+                            {h.descripcion && (
+                              <span className="block text-[11px] text-slate-500 leading-snug mt-0.5">
+                                {h.descripcion}
+                              </span>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              <span className="text-[11px] text-slate-600 mono font-semibold">
+                                Disponible: {val} {h.unidad}
+                              </span>
+                              <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                                <span>$</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1}
+                                  data-herraje-price={h.id}
+                                  aria-label={`Precio unitario de ${h.nombre}`}
+                                  value={unitPrice}
+                                  onChange={(e) => {
+                                    if (!onSaveExistenciasPrices) return;
+                                    const nextP = Math.max(0, Number(e.target.value) || 0);
+                                    onSaveExistenciasPrices({
+                                      inventarioPreciosUnitarios: {
+                                        ...(existenciasPriceCtx?.inventarioPreciosUnitarios || {}),
+                                      },
+                                      herrajesPrecios: {
+                                        ...(existenciasPriceCtx?.herrajesPrecios || {}),
+                                        [h.id]: nextP,
+                                      },
+                                    });
+                                  }}
+                                  className="w-[70px] h-7 rounded-md border border-slate-300 bg-slate-50 px-1.5 text-right mono text-[11.5px] font-extrabold text-slate-900"
+                                />
+                                <span className="text-[10px] text-slate-500">/{h.unidad}</span>
+                              </label>
+                            </div>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -1733,7 +1795,10 @@ export const InventarioView: React.FC<Props> = ({
                             )}
                             <strong>{pNombre}</strong>
                             <span className="text-slate-500">· {lineaNombre} ·</span>
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-bold">
+                            <span
+                              data-color-badge={cid}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-bold"
+                            >
                               <span
                                 className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
                                 style={{ background: colorCfg.swatch }}
@@ -2122,6 +2187,20 @@ export const InventarioView: React.FC<Props> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <strong className="text-[13.5px] text-[#1E293B] break-words">{perfil.nombre}</strong>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-bold shrink-0">
+                            {(LINEAS_CONFIG[invLinea] || LINEAS_CONFIG['3']).nombre}
+                          </span>
+                          <span
+                            data-color-badge={invColor}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-slate-800 text-[10.5px] font-extrabold shrink-0"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
+                              style={{ background: (COLORES_CONFIG[invColor] || COLORES_CONFIG.natural).swatch }}
+                              aria-hidden="true"
+                            />
+                            {(COLORES_CONFIG[invColor] || COLORES_CONFIG.natural).corto}
+                          </span>
                           {(() => {
                             const stockBadge = getPerfilStockBadgeStatus(tramos, minStockThreshold);
                             return (

@@ -17,6 +17,7 @@ import {
   ReferencePricesDoc,
   sanitizeInventoryMinThreshold,
   saveInventoryMinThreshold,
+  ToleranciasCorte,
 } from './alumineroLogic';
 import type { CotizacionReminder } from './pushReminders';
 import { DEFAULT_CATALOG_VIGENCIA_LABEL } from './officialCatalog2026';
@@ -164,6 +165,7 @@ export interface TallerConfig {
   preciosPorAcabado?: Record<string, number>;
   inventarioPreciosUnitarios?: Record<string, number>;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
+  toleranciasPorLinea?: Partial<Record<LineaId, ToleranciasCorte>>;
   optimizador?: Partial<OptimizadorConfig>;
   stockMinimoPerfiles?: number;
   ivaPorDefecto?: boolean;
@@ -416,6 +418,7 @@ export const DEFAULT_TALLER: TallerConfig = {
   rellenoPreciosM2: {},
   herrajesPrecios: {},
   ajusteDescuentos: {},
+  toleranciasPorLinea: {},
   optimizador: {},
   stockMinimoPerfiles: DEFAULT_INVENTARIO_MIN_THRESHOLD,
   ivaPorDefecto: false,
@@ -431,6 +434,10 @@ export function loadTaller(): TallerConfig {
   return {
     ...DEFAULT_TALLER,
     ...saved,
+    toleranciasPorLinea:
+      saved.toleranciasPorLinea && typeof saved.toleranciasPorLinea === 'object'
+        ? saved.toleranciasPorLinea
+        : {},
     stockMinimoPerfiles: resolvedStockMin,
     pdfHeader: {
       ...DEFAULT_PDF_HEADER,

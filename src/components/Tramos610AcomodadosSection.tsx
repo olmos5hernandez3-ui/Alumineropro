@@ -77,12 +77,14 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
         </span>
       </div>
 
-      {/* Tarjetas por código de perfil */}
+      {/* Tarjetas por código de perfil + línea + color */}
       <div className="flex flex-col gap-3">
         {cards.map((card) => (
           <article
-            key={`${card.perfilId}-${card.acabado}`}
+            key={`${card.linea || 'std'}-${card.perfilId}-${card.color || card.acabado}`}
             data-tramo-card-code={card.codigo}
+            data-tramo-card-linea={card.linea || ''}
+            data-tramo-card-color={card.color || card.acabado}
             data-preserve-light="true"
             className="rounded-2xl p-3.5 sm:p-4 flex flex-col gap-2.5 shadow-sm"
             style={{
@@ -91,9 +93,9 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
               color: '#0f172a',
             }}
           >
-            {/* Cabecera de la tarjeta: Izquierda código + acabado, Derecha total de barras */}
+            {/* Cabecera de la tarjeta: Izquierda código + línea + acabado, Derecha total de barras */}
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex flex-wrap items-center gap-1.5">
                 {onSelectPerfil ? (
                   <button
                     type="button"
@@ -116,9 +118,30 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
                     {card.headerLeft}
                   </strong>
                 )}
+                <span
+                  data-tramo-color-badge={card.color || card.acabado}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-extrabold"
+                  style={{
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    color: '#1e293b',
+                  }}
+                >
+                  {card.colorHex && (
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{
+                        background: card.colorHex,
+                        border: '1px solid #64748b',
+                      }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {card.acabado}
+                </span>
                 {card.perfilNombre && (
                   <span
-                    className="ml-2 text-[11.5px] font-semibold"
+                    className="text-[11.5px] font-semibold"
                     style={{ color: '#64748b' }}
                   >
                     {card.perfilNombre}

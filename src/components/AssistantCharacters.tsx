@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppSkin, AppSkinVariant } from '../utils/storageHelpers';
 import type { RobotPoseMode } from '../utils/assistantGuideLogic';
 
@@ -32,7 +32,7 @@ export const AVATAR_VISIBLE_EVENT_NAME = 'aluminero-avatar-visible';
 export const ROBOT_VARIANT_STORAGE_KEY = 'aluminero-robot-variant';
 export const ROBOT_VARIANT_EVENT_NAME = 'aluminero-robot-variant';
 
-export type RobotVariantChoice = RobotPoseMode;
+export type RobotVariantChoice = 'fullbody' | RobotPoseMode;
 
 export interface RobotVariantMeta {
   id: RobotVariantChoice;
@@ -42,6 +42,12 @@ export interface RobotVariantMeta {
 }
 
 export const ROBOT_VARIANT_OPTIONS: RobotVariantMeta[] = [
+  {
+    id: 'fullbody',
+    label: 'Robot 3D Completo',
+    shortLabel: 'Robot 3D',
+    tagline: 'Cuerpo completo azul con perfil y taladro',
+  },
   {
     id: 'classic',
     label: 'Alumi-Bot Clásico',
@@ -204,13 +210,18 @@ export function saveSelectedAvatar(id: AssistantAvatarId): void {
 export function loadSelectedRobotVariant(): RobotVariantChoice {
   try {
     const raw = window.localStorage.getItem(ROBOT_VARIANT_STORAGE_KEY);
-    if (raw === 'classic' || raw === 'waving' || raw === 'technical') {
+    if (
+      raw === 'fullbody' ||
+      raw === 'classic' ||
+      raw === 'waving' ||
+      raw === 'technical'
+    ) {
       return raw;
     }
   } catch {
     // ignore
   }
-  return 'classic';
+  return 'fullbody';
 }
 
 export function saveSelectedRobotVariant(variant: RobotVariantChoice): void {
@@ -273,8 +284,9 @@ interface CharacterSvgProps {
   santaHat?: boolean;
   gestureActive?: boolean;
   laserFlash?: boolean;
-  robotPose?: RobotPoseMode;
+  robotPose?: RobotVariantChoice;
   mood?: AssistantAvatarMood;
+  purring?: boolean;
   withHalo?: boolean;
   animated?: boolean;
 }
@@ -650,6 +662,87 @@ const AlumiBot3DSvg: React.FC<{
   );
 };
 
+const CHARACTER_MOTION_CLASS: Record<AssistantAvatarId, string> = {
+  robot: 'assistant-motion-robot',
+  castor: 'assistant-motion-castor',
+  buho: 'assistant-motion-buho',
+  gatito: 'assistant-motion-gatito',
+  perrito: 'assistant-motion-perrito',
+  puerquito: 'assistant-motion-puerquito',
+  gallito: 'assistant-motion-gallito',
+  oso: 'assistant-motion-oso',
+  perezoso: 'assistant-motion-perezoso',
+  conejita: 'assistant-motion-conejita',
+  zorro: 'assistant-motion-zorro',
+  lobo: 'assistant-motion-lobo',
+  changuito: 'assistant-motion-changuito',
+};
+
+function useNaturalBlink(animated: boolean, avatarId: AssistantAvatarId): boolean {
+  const [blinking, setBlinking] = useState(false);
+
+  useEffect(() => {
+    if (!animated || typeof window === 'undefined') {
+      setBlinking(false);
+      return;
+    }
+    if (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      setBlinking(false);
+      return;
+    }
+
+    let cancelled = false;
+    let mainTimer: number | null = null;
+    let endTimer: number | null = null;
+    let doubleTimer: number | null = null;
+    let doubleEndTimer: number | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      // Cadencia natural aleatoria entre 2.5 s y 5.0 s (más pausado para perezoso)
+      const minMs = avatarId === 'perezoso' ? 3600 : 2500;
+      const maxMs = avatarId === 'perezoso' ? 5400 : 5000;
+      const delay = minMs + Math.round(Math.random() * (maxMs - minMs));
+      mainTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        setBlinking(true);
+        endTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          setBlinking(false);
+          // Parpadeo doble ocasional (~22%)
+          if (Math.random() < 0.22) {
+            doubleTimer = window.setTimeout(() => {
+              if (cancelled) return;
+              setBlinking(true);
+              doubleEndTimer = window.setTimeout(() => {
+                if (cancelled) return;
+                setBlinking(false);
+                scheduleNext();
+              }, 140);
+            }, 130);
+          } else {
+            scheduleNext();
+          }
+        }, 150);
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (mainTimer !== null) window.clearTimeout(mainTimer);
+      if (endTimer !== null) window.clearTimeout(endTimer);
+      if (doubleTimer !== null) window.clearTimeout(doubleTimer);
+      if (doubleEndTimer !== null) window.clearTimeout(doubleEndTimer);
+    };
+  }, [animated, avatarId]);
+
+  return blinking;
+}
+
 export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
   avatarId,
   size = 92,
@@ -660,6 +753,7 @@ export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
   laserFlash = false,
   robotPose,
   mood = 'idle',
+  purring = false,
   animated = true,
 }) => {
   const imageSrc = AVATAR_IMAGE_PATHS[avatarId] || AVATAR_IMAGE_PATHS.robot;
@@ -667,29 +761,51 @@ export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
   const accent = getSkinAccentHex(skin, skinVariant);
   const effectiveMood: AssistantAvatarMood =
     gestureActive && mood === 'idle' ? 'happy' : mood;
-  const effectivePose: RobotPoseMode =
+  const isRobot = avatarId === 'robot';
+  const effectiveVariant: RobotVariantChoice =
     robotPose ??
-    (gestureActive
-      ? 'technical'
-      : effectiveMood === 'happy' || effectiveMood === 'celebrating'
-        ? 'waving'
-        : 'classic');
+    (isRobot
+      ? 'fullbody'
+      : 'classic');
+  const isFullBodyRobot = isRobot && effectiveVariant === 'fullbody';
+  const svgRobotPose: RobotPoseMode =
+    effectiveVariant === 'fullbody'
+      ? gestureActive
+        ? 'technical'
+        : effectiveMood === 'happy' || effectiveMood === 'celebrating'
+          ? 'waving'
+          : 'classic'
+      : effectiveVariant;
   const showToolSparkle =
     effectiveMood === 'happy' || effectiveMood === 'celebrating' || gestureActive;
-  const isRobot = avatarId === 'robot';
-  const animalAnimClass =
-    !isRobot && animated
-      ? effectiveMood === 'happy' || effectiveMood === 'celebrating' || gestureActive
+
+  const isBlinking = useNaturalBlink(animated && (!isRobot || isFullBodyRobot), avatarId);
+  const isExcited =
+    effectiveMood === 'happy' || effectiveMood === 'celebrating' || gestureActive;
+  const baseMotionClass = animated
+    ? purring
+      ? 'assistant-purring'
+      : isExcited
         ? 'assistant-animal-wave'
-        : 'assistant-animal-alive'
-      : '';
+        : CHARACTER_MOTION_CLASS[avatarId] || 'assistant-animal-alive'
+    : 'assistant-paused';
+
+  const imgScaleClass = isFullBodyRobot ? 'scale-[1.18]' : 'scale-[1.45]';
+  const isCompactPreview = size <= 44;
+  const rimGlow = isCompactPreview
+    ? 'drop-shadow(0 3px 5px rgba(0,0,0,0.42))'
+    : isFullBodyRobot
+      ? 'drop-shadow(0 8px 12px rgba(0,0,0,0.52)) drop-shadow(0 0 8px rgba(56,189,248,0.34))'
+      : 'drop-shadow(0 8px 12px rgba(0,0,0,0.48)) drop-shadow(0 0 6px rgba(56,189,248,0.22))';
 
   return (
     <span
       data-avatar-svg={avatarId}
-      data-avatar-src={isRobot ? 'svg:alumi-bot-3d' : imageSrc}
+      data-avatar-src={isRobot && !isFullBodyRobot ? 'svg:alumi-bot-3d' : imageSrc}
       data-avatar-mood={effectiveMood}
-      data-robot-pose={isRobot ? effectivePose : undefined}
+      data-robot-pose={isRobot ? effectiveVariant : undefined}
+      data-purring={purring ? 'true' : undefined}
+      data-natural-blink={isBlinking ? 'true' : 'false'}
       className={`relative ${size === 92 ? 'w-[92px] h-[92px]' : ''} overflow-visible inline-flex items-center justify-center bg-transparent select-none pointer-events-none`}
       style={{
         width: `${size}px`,
@@ -700,93 +816,51 @@ export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
       }}
       aria-hidden="true"
     >
-      {isRobot ? (
+      {isRobot && !isFullBodyRobot ? (
         <AlumiBot3DSvg
           size={size}
           accent={accent}
           mood={effectiveMood}
-          pose={effectivePose}
+          pose={svgRobotPose}
           animated={animated}
           laserFlash={laserFlash}
         />
       ) : (
-        <>
-          {animated && (
-            <svg
-              width={size}
-              height={size}
-              viewBox="0 0 96 96"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              data-character-motion-svg="tail-layer"
-              className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
-              aria-hidden="true"
-            >
-              {/* Movimiento continuo de cola detrás del personaje */}
-              <g className="assistant-tail-wag" data-svg-anim="tail">
-                <path
-                  d="M66 69 C77 67 84 58 82 48 C80 43 74 45 74 52 C74 58 70 63 64 65 Z"
-                  fill={
-                    avatarId === 'zorro'
-                      ? '#ea580c'
-                      : avatarId === 'gatito'
-                        ? '#94a3b8'
-                        : avatarId === 'perrito'
-                          ? '#d97706'
-                          : avatarId === 'puerquito'
-                            ? '#f472b6'
-                            : avatarId === 'castor'
-                              ? '#78350f'
-                              : avatarId === 'lobo'
-                                ? '#64748b'
-                                : avatarId === 'conejita'
-                                  ? '#e2e8f0'
-                                  : avatarId === 'changuito'
-                                    ? '#92400e'
-                                    : accent
-                  }
-                  opacity="0.72"
-                />
-              </g>
-            </svg>
-          )}
-          <img
-            src={imageSrc}
-            alt={`Personaje asistente ${meta.label}`}
-            width={size}
-            height={size}
-            draggable={false}
-            decoding="async"
-            className={`relative z-[1] w-full h-full bg-transparent object-contain scale-[1.45] select-none pointer-events-none ${animalAnimClass}`}
+        <span className="relative w-full h-full inline-flex items-center justify-center overflow-visible">
+          {/* Sombra elíptica suave de contacto en el piso para volumen 3D real */}
+          <span
+            data-character-shadow="ground"
+            className={`pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-full ${
+              animated ? 'assistant-shadow-breathe' : ''
+            }`}
             style={{
-              background: 'transparent',
-              filter: 'drop-shadow(0 8px 12px rgba(0,0,0,0.45))',
+              bottom: `${Math.max(1, Math.round(size * 0.03))}px`,
+              width: `${Math.round(size * 0.62)}px`,
+              height: `${Math.max(5, Math.round(size * 0.14))}px`,
+              background:
+                'radial-gradient(ellipse at center, rgba(2,6,23,0.68) 0%, rgba(15,23,42,0.28) 58%, rgba(15,23,42,0) 100%)',
             }}
           />
-          {animated && (
-            <svg
+          <span
+            className={`relative z-[1] w-full h-full inline-flex items-center justify-center overflow-visible ${baseMotionClass}`}
+          >
+            <img
+              src={imageSrc}
+              alt={`Personaje asistente ${meta.label}`}
               width={size}
               height={size}
-              viewBox="0 0 96 96"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              data-character-motion-svg="eye-hand-layer"
-              className="absolute inset-0 z-[2] w-full h-full pointer-events-none overflow-visible"
-              aria-hidden="true"
-            >
-              {/* Parpadeo sutil continuo en ojos */}
-              <g className="assistant-animal-blink" data-svg-anim="eyes">
-                <path d="M35 37 Q39.5 40 44 37" stroke="#0f172a" strokeWidth="2.4" strokeLinecap="round" />
-                <path d="M52 37 Q56.5 40 61 37" stroke="#0f172a" strokeWidth="2.4" strokeLinecap="round" />
-              </g>
-              {/* Movimiento sutil de manos / brazos */}
-              <g className="assistant-hand-sway" data-svg-anim="hands" opacity="0.55">
-                <path d="M18 57 Q15 62 18 66" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
-                <path d="M78 57 Q81 62 78 66" stroke={accent} strokeWidth="1.6" strokeLinecap="round" />
-              </g>
-            </svg>
-          )}
-        </>
+              draggable={false}
+              decoding="async"
+              className={`w-full h-full bg-transparent object-contain ${imgScaleClass} select-none pointer-events-none transition-transform duration-150 ${
+                isBlinking ? 'assistant-natural-blink' : ''
+              }`}
+              style={{
+                background: 'transparent',
+                filter: rimGlow,
+              }}
+            />
+          </span>
+        </span>
       )}
 
       {santaHat && (
@@ -796,7 +870,7 @@ export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
           viewBox="0 0 40 30"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="absolute -top-2 left-1/2 -translate-x-1/2 pointer-events-none"
+          className="absolute -top-2 left-1/2 -translate-x-1/2 z-[3] pointer-events-none"
           style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.35))' }}
           aria-hidden="true"
         >
@@ -813,7 +887,7 @@ export const AssistantCharacterSvg: React.FC<CharacterSvgProps> = ({
           viewBox="0 0 80 80"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          className="absolute inset-0 pointer-events-none assistant-sparkles"
+          className="absolute inset-0 z-[4] pointer-events-none assistant-sparkles"
           aria-hidden="true"
         >
           <path

@@ -47,7 +47,7 @@ export const PublicidadTallerCard: React.FC<PublicidadTallerCardProps> = ({
   taller,
   onShowToast,
 }) => {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [servicio, setServicio] = useState<PublicidadServicioId>('ventanas');
   const [ciudadZona, setCiudadZona] = useState<string>(() => taller.ubicacion || '');
   const [telefono, setTelefono] = useState<string>(() => taller.tel || '');
@@ -99,7 +99,7 @@ export const PublicidadTallerCard: React.FC<PublicidadTallerCardProps> = ({
   return (
     <div
       id="card-taller-publicidad"
-      className="bg-white text-[#1E293B] border-[1.5px] border-indigo-300 rounded-[18px] p-4 sm:p-5 shadow-xl mt-4"
+      className="bg-white dark:bg-[#121a2e] text-[#1E293B] dark:text-slate-100 border-[1.5px] border-indigo-300 dark:border-indigo-500/40 rounded-[18px] p-4 sm:p-5 shadow-xl mt-4"
     >
       <button
         type="button"
@@ -109,14 +109,14 @@ export const PublicidadTallerCard: React.FC<PublicidadTallerCardProps> = ({
         className="w-full flex items-center justify-between gap-3 bg-transparent border-0 p-0 text-left cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0">
-            <Megaphone className="w-5 h-5 text-indigo-600" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-400/35 flex items-center justify-center shrink-0">
+            <Megaphone className="w-5 h-5 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h2 className="m-0 text-[16.5px] font-extrabold text-slate-900">
+            <h2 className="m-0 text-[16.5px] font-extrabold text-slate-900 dark:text-white">
               📢 Publicidad para tu Taller
             </h2>
-            <p className="m-0 text-[12px] text-slate-500">
+            <p className="m-0 text-[12px] text-slate-500 dark:text-slate-400">
               Crea anuncios listos para atraer clientes en Facebook, Marketplace y Estados de WhatsApp
             </p>
           </div>

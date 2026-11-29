@@ -3702,8 +3702,40 @@ html #btn-floating-assistant, html #floating-assistant-shell {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .assistant-idle-float, .assistant-drop-bounce, .assistant-celebrate-jump, .assistant-eye-blink, .assistant-ear-left, .assistant-ear-right, .assistant-part-wiggle, .assistant-sparkles, .alumibot-eye-blink, .alumibot-wave-hand, .alumibot-thruster, .alumibot-laser-flash, .assistant-hand-sway, .assistant-tail-wag, .assistant-animal-alive, .assistant-animal-wave, .assistant-animal-blink {
+  .assistant-idle-float,
+  .assistant-drop-bounce,
+  .assistant-celebrate-jump,
+  .assistant-eye-blink,
+  .assistant-ear-left,
+  .assistant-ear-right,
+  .assistant-part-wiggle,
+  .assistant-sparkles,
+  .alumibot-eye-blink,
+  .alumibot-wave-hand,
+  .alumibot-thruster,
+  .alumibot-laser-flash,
+  .assistant-hand-sway,
+  .assistant-tail-wag,
+  .assistant-animal-alive,
+  .assistant-animal-wave,
+  .assistant-animal-blink,
+  .assistant-shadow-breathe,
+  .assistant-purring,
+  .assistant-motion-robot,
+  .assistant-motion-gatito,
+  .assistant-motion-perrito,
+  .assistant-motion-puerquito,
+  .assistant-motion-gallito,
+  .assistant-motion-castor,
+  .assistant-motion-buho,
+  .assistant-motion-oso,
+  .assistant-motion-perezoso,
+  .assistant-motion-conejita,
+  .assistant-motion-zorro,
+  .assistant-motion-lobo,
+  .assistant-motion-changuito {
     animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -3750,19 +3782,13 @@ html #btn-floating-assistant, html #floating-assistant-shell {
   animation: 2.2s ease-in-out infinite promoFlameBadgePulse;
 }
 
-/* ==================== ANIMACIONES VIVAS PERSONAJES EXTRAS (60 FPS GPU) ==================== */
+/* ==================== ANIMACIONES 3D NATURALES POR PERSONAJE (60 FPS GPU) ==================== */
 @keyframes assistantAnimalAlive {
   0%, 100% {
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
-  25% {
-    transform: translate3d(0, -3px, 0) rotate(-3deg) scale(1.025);
-  }
   50% {
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.99);
-  }
-  75% {
-    transform: translate3d(0, -3px, 0) rotate(3deg) scale(1.025);
+    transform: translate3d(0, -2.5px, 0) rotate(1.2deg) scale(1.02);
   }
 }
 
@@ -3771,40 +3797,270 @@ html #btn-floating-assistant, html #floating-assistant-shell {
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
   25% {
-    transform: translate3d(0, -8px, 0) rotate(-9deg) scale(1.1);
+    transform: translate3d(0, -7px, 0) rotate(-6deg) scale(1.07);
   }
   50% {
-    transform: translate3d(0, -4px, 0) rotate(9deg) scale(1.12);
+    transform: translate3d(0, -3px, 0) rotate(6deg) scale(1.09);
   }
   75% {
-    transform: translate3d(0, -7px, 0) rotate(-6deg) scale(1.08);
+    transform: translate3d(0, -5px, 0) rotate(-4deg) scale(1.05);
   }
 }
 
-@keyframes assistantAnimalBlink {
-  0%, 88%, 100% {
-    opacity: 0;
-    transform: scaleY(0.1);
-  }
-  93% {
+@keyframes assistantShadowBreathe {
+  0%, 100% {
     opacity: 0.72;
-    transform: scaleY(1);
+    transform: translateX(-50%) scaleX(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: translateX(-50%) scaleX(0.9);
+  }
+}
+
+@keyframes assistantPurrVibrate {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+  25% {
+    transform: translate3d(-0.9px, -0.6px, 0) scale(1.03);
+  }
+  50% {
+    transform: translate3d(0.9px, 0.4px, 0) scale(1.022);
+  }
+  75% {
+    transform: translate3d(-0.7px, 0.5px, 0) scale(1.03);
+  }
+}
+
+@keyframes assistantMotionRobot {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.02);
+  }
+}
+
+@keyframes assistantMotionGatito {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.6deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(1.8deg) scale(1.02);
+  }
+}
+
+@keyframes assistantMotionPerrito {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2.4deg) scale(1);
+  }
+  25% {
+    transform: translate3d(0, -2.5px, 0) rotate(2.4deg) scale(1.022);
+  }
+  50% {
+    transform: translate3d(0, -0.5px, 0) rotate(-2deg) scale(1.005);
+  }
+  75% {
+    transform: translate3d(0, -2.8px, 0) rotate(2.6deg) scale(1.025);
+  }
+}
+
+@keyframes assistantMotionPuerquito {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  30% {
+    transform: translate3d(0, -2.5px, 0) rotate(-2.2deg) scale(1.025, 0.99);
+  }
+  65% {
+    transform: translate3d(0, -1.5px, 0) rotate(2.2deg) scale(0.995, 1.02);
+  }
+}
+
+@keyframes assistantMotionGallito {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  22% {
+    transform: translate3d(1px, -2.5px, 0) rotate(-2.5deg) scale(1.02);
+  }
+  45% {
+    transform: translate3d(0, 0, 0) rotate(0.5deg) scale(1);
+  }
+  72% {
+    transform: translate3d(-1px, -2px, 0) rotate(2deg) scale(1.018);
+  }
+}
+
+@keyframes assistantMotionCastor {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  35% {
+    transform: translate3d(0, -2.5px, 0) rotate(-1.4deg) scale(1.02);
+  }
+  52% {
+    transform: translate3d(0, 0.5px, 0) rotate(0.8deg) scale(1.01, 0.985);
+  }
+  75% {
+    transform: translate3d(0, -1.8px, 0) rotate(1.2deg) scale(1.015);
+  }
+}
+
+@keyframes assistantMotionBuho {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  30% {
+    transform: translate3d(0, -2px, 0) rotate(-4deg) scale(1.018);
+  }
+  70% {
+    transform: translate3d(0, -2px, 0) rotate(4deg) scale(1.018);
+  }
+}
+
+@keyframes assistantMotionOso {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -1.8px, 0) scale(1.024, 1.018);
+  }
+}
+
+@keyframes assistantMotionPerezoso {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) rotate(1.5deg) scale(1.015);
+  }
+}
+
+@keyframes assistantMotionConejita {
+  0%, 72%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  80% {
+    transform: translate3d(0, -4.5px, 0) scale(0.99, 1.03);
+  }
+  88% {
+    transform: translate3d(0, 0, 0) scale(1.02, 0.985);
+  }
+  94% {
+    transform: translate3d(0, -2.2px, 0) scale(1.01);
+  }
+}
+
+@keyframes assistantMotionZorroLobo {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2.2deg) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(2.2deg) scale(1.02);
+  }
+}
+
+@keyframes assistantMotionChanguito {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2deg) scale(1);
+  }
+  35% {
+    transform: translate3d(0, -3.5px, 0) rotate(2.6deg) scale(1.025);
+  }
+  70% {
+    transform: translate3d(0, -1.5px, 0) rotate(-2.2deg) scale(1.012);
   }
 }
 
 .assistant-animal-alive {
-  animation: assistantAnimalAlive 2.8s ease-in-out infinite;
+  animation: assistantAnimalAlive 3s ease-in-out infinite;
   will-change: transform;
 }
 
 .assistant-animal-wave {
-  animation: assistantAnimalWave 0.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: assistantAnimalWave 0.78s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   will-change: transform;
 }
 
-.assistant-animal-blink {
-  animation: assistantAnimalBlink 3.6s ease-in-out infinite;
+.assistant-shadow-breathe {
+  animation: assistantShadowBreathe 3.2s ease-in-out infinite;
   will-change: transform, opacity;
+}
+
+.assistant-purring {
+  animation: assistantPurrVibrate 0.14s linear infinite;
+  will-change: transform;
+}
+
+.assistant-natural-blink {
+  transform: scaleY(0.965) scaleX(1.012);
+}
+
+.assistant-paused {
+  animation: none !important;
+}
+
+.assistant-motion-robot {
+  animation: assistantMotionRobot 3.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-gatito {
+  animation: assistantMotionGatito 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-perrito {
+  animation: assistantMotionPerrito 1.75s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-puerquito {
+  animation: assistantMotionPuerquito 2.25s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-gallito {
+  animation: assistantMotionGallito 2.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-castor {
+  animation: assistantMotionCastor 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-buho {
+  animation: assistantMotionBuho 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-oso {
+  animation: assistantMotionOso 4.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-perezoso {
+  animation: assistantMotionPerezoso 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-conejita {
+  animation: assistantMotionConejita 2.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-zorro,
+.assistant-motion-lobo {
+  animation: assistantMotionZorroLobo 3.7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.assistant-motion-changuito {
+  animation: assistantMotionChanguito 2.2s ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes assistantHandSway {
