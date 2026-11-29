@@ -2662,6 +2662,14 @@ export default function App() {
       relleno: params.relleno,
       hojas: params.hojas,
       apertura: params.apertura,
+      configuracionHojas:
+        params.apertura === 'corrediza' && params.hojas === 2
+          ? params.configuracionHojas || (params.dobleCorrediza ? 'dos-corredizas' : 'fijo-corredizo')
+          : 'fijo-corredizo',
+      dobleCorrediza:
+        params.apertura === 'corrediza' && params.hojas === 2
+          ? Boolean(params.dobleCorrediza || params.configuracionHojas === 'dos-corredizas')
+          : false,
       sentidoPuerta: params.sentidoPuerta,
       puertaIntermedio: params.puertaIntermedio,
       puertaEconomica: params.puertaEconomica,
@@ -2708,6 +2716,9 @@ export default function App() {
       relleno: p.relleno || getDefaultRellenoFromVidrio(p.vidrio),
       hojas: p.hojas,
       apertura: p.apertura,
+      configuracionHojas:
+        p.configuracionHojas || (p.dobleCorrediza ? 'dos-corredizas' : 'fijo-corredizo'),
+      dobleCorrediza: Boolean(p.dobleCorrediza || p.configuracionHojas === 'dos-corredizas'),
       sentidoPuerta: p.sentidoPuerta,
       puertaIntermedio: p.puertaIntermedio,
       puertaEconomica: p.puertaEconomica,
@@ -4458,6 +4469,7 @@ export default function App() {
         {displayedView === 'taller' && (
           <TallerView
             taller={taller}
+            inventario={inventario}
             proActive={proActive}
             formulas={formulas}
             historial={historial}
@@ -4599,6 +4611,13 @@ export default function App() {
                 rellenoPreciosM2: taller.rellenoPreciosM2 || {},
                 herrajesPrecios: taller.herrajesPrecios || {},
               }}
+              stockMinimoPerfiles={taller.stockMinimoPerfiles}
+              onUpdateStockMinimoPerfiles={(nextThreshold) =>
+                setTaller((prev) => ({
+                  ...prev,
+                  stockMinimoPerfiles: nextThreshold,
+                }))
+              }
               onSaveExistenciasPrices={({ inventarioPreciosUnitarios, herrajesPrecios }) => {
                 setTaller((prev) => ({
                   ...prev,

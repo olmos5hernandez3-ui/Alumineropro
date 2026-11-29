@@ -1,5 +1,12 @@
 import React from 'react';
-import { COLORES_CONFIG, getRellenoItem, LINEAS_CONFIG, PartidaObra, VIDRIOS_CONFIG } from '../utils/alumineroLogic';
+import {
+  COLORES_CONFIG,
+  getRellenoItem,
+  LINEAS_CONFIG,
+  PartidaObra,
+  resolveConfiguracionHojasCorrediza,
+  VIDRIOS_CONFIG,
+} from '../utils/alumineroLogic';
 
 interface PartidaMiniSvgProps {
   partida: PartidaObra;
@@ -274,7 +281,19 @@ export const PartidaMiniSvg: React.FC<PartidaMiniSvgProps> = ({
 
             let mode: 'fixed' | 'left' | 'right' = 'fixed';
             if (hojas === 2) {
-              mode = partida.invertido ? (i === 0 ? 'right' : 'fixed') : (i === 0 ? 'fixed' : 'left');
+              const isDosCorredizas =
+                resolveConfiguracionHojasCorrediza(partida) === 'dos-corredizas';
+              mode = isDosCorredizas
+                ? i === 0
+                  ? 'right'
+                  : 'left'
+                : partida.invertido
+                  ? i === 0
+                    ? 'right'
+                    : 'fixed'
+                  : i === 0
+                    ? 'fixed'
+                    : 'left';
             } else if (hojas === 3) {
               if (partida.invertido) {
                 mode = i === 0 ? 'right' : i === 2 ? 'left' : 'fixed';

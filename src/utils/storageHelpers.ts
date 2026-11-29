@@ -5,14 +5,18 @@ import {
   cloneHomeMenuLayout,
   ColorId,
   DEFAULT_HOME_MENU_LAYOUT,
+  DEFAULT_INVENTARIO_MIN_THRESHOLD,
   HomeMenuLayout,
   LineaId,
+  loadInventoryMinThreshold,
   normalizeDeviceIdInput,
   normalizeHomeMenuLayout,
   OptimizadorConfig,
   PartidaObra,
   PerfilCatalogoId,
   ReferencePricesDoc,
+  sanitizeInventoryMinThreshold,
+  saveInventoryMinThreshold,
 } from './alumineroLogic';
 import type { CotizacionReminder } from './pushReminders';
 import { DEFAULT_CATALOG_VIGENCIA_LABEL } from './officialCatalog2026';
@@ -161,6 +165,7 @@ export interface TallerConfig {
   inventarioPreciosUnitarios?: Record<string, number>;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   optimizador?: Partial<OptimizadorConfig>;
+  stockMinimoPerfiles?: number;
   ivaPorDefecto?: boolean;
   termsAcceptedAt?: number | null;
   pdfHeader?: PdfHeaderConfig;
@@ -412,6 +417,7 @@ export const DEFAULT_TALLER: TallerConfig = {
   herrajesPrecios: {},
   ajusteDescuentos: {},
   optimizador: {},
+  stockMinimoPerfiles: DEFAULT_INVENTARIO_MIN_THRESHOLD,
   ivaPorDefecto: false,
   termsAcceptedAt: null,
   pdfHeader: { ...DEFAULT_PDF_HEADER },
@@ -419,9 +425,13 @@ export const DEFAULT_TALLER: TallerConfig = {
 
 export function loadTaller(): TallerConfig {
   const saved = safeJsonParse<Partial<TallerConfig>>(localStorage.getItem(KEYS.TALLER), {});
+  const resolvedStockMin = sanitizeInventoryMinThreshold(
+    saved.stockMinimoPerfiles ?? loadInventoryMinThreshold()
+  );
   return {
     ...DEFAULT_TALLER,
     ...saved,
+    stockMinimoPerfiles: resolvedStockMin,
     pdfHeader: {
       ...DEFAULT_PDF_HEADER,
       ...(saved.pdfHeader && typeof saved.pdfHeader === 'object' ? saved.pdfHeader : {}),
@@ -430,7 +440,17 @@ export function loadTaller(): TallerConfig {
 }
 
 export function saveTaller(t: TallerConfig): void {
-  localStorage.setItem(KEYS.TALLER, JSON.stringify(t));
+  const cleanStockMin = sanitizeInventoryMinThreshold(
+    t.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
+  );
+  saveInventoryMinThreshold(cleanStockMin);
+  localStorage.setItem(
+    KEYS.TALLER,
+    JSON.stringify({
+      ...t,
+      stockMinimoPerfiles: cleanStockMin,
+    })
+  );
 }
 
 export const DEFAULT_HOJA_CONDITIONS = {

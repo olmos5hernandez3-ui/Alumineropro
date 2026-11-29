@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.16';
+export const APP_VERSION = '1.0.17';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -1678,6 +1678,41 @@ export interface DespieceCalculado {
 
 export type PuertaRellenoModo = 'vidrio' | 'mixta_duela' | 'ciega_duela';
 
+export type ConfiguracionHojasCorrediza = 'fijo-corredizo' | 'dos-corredizas';
+
+export function resolveConfiguracionHojasCorrediza(params: {
+  apertura?: AperturaVentanaId;
+  hojas?: number;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
+  dobleCorrediza?: boolean;
+}): ConfiguracionHojasCorrediza {
+  if (params.configuracionHojas === 'dos-corredizas') return 'dos-corredizas';
+  if (params.configuracionHojas === 'fijo-corredizo') return 'fijo-corredizo';
+  if (params.dobleCorrediza) return 'dos-corredizas';
+  return 'fijo-corredizo';
+}
+
+export function getConfiguracionHojasLabel(params: {
+  categoria?: CategoriaTrabajo;
+  linea?: LineaId;
+  apertura?: AperturaVentanaId;
+  hojas?: number;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
+  dobleCorrediza?: boolean;
+}): string {
+  const lineaCfg = params.linea ? LINEAS_CONFIG[params.linea] : null;
+  if (params.categoria === 'puertas' || lineaCfg?.esMosquitero || lineaCfg?.esCancelBano) {
+    return '';
+  }
+  if (params.apertura !== 'corrediza') return '';
+  const numHojas = Math.max(1, Math.min(4, Number(params.hojas) || 2));
+  if (numHojas !== 2) return '';
+  const cfg = resolveConfiguracionHojasCorrediza(params);
+  return cfg === 'dos-corredizas'
+    ? '2 Hojas Corredizas (X-X)'
+    : '1 Fijo + 1 Corredizo (O-X)';
+}
+
 export interface TrabajoParams {
   linea: LineaId;
   anchoCm: number;
@@ -1687,6 +1722,7 @@ export interface TrabajoParams {
   relleno?: PanelRellenoSelection;
   hojas: number;
   apertura: AperturaVentanaId;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
   sentidoPuerta: 'izq' | 'der';
   puertaIntermedio: boolean;
   puertaEconomica: boolean;
@@ -1790,6 +1826,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     relleno,
     hojas,
     apertura,
+    configuracionHojas,
     puertaIntermedio,
     puertaEconomica,
     puertaDobleHoja,
@@ -1801,6 +1838,14 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     ajusteDescuentos,
     tolerancias,
   } = params;
+
+  const resolvedConfigHojas: ConfiguracionHojasCorrediza = resolveConfiguracionHojasCorrediza({
+    apertura,
+    hojas,
+    configuracionHojas,
+    dobleCorrediza,
+  });
+  const isDosCorredizasEffective = resolvedConfigHojas === 'dos-corredizas';
 
   const adj = resolveAjusteDescuentos(ajusteDescuentos);
   const qty = Math.max(1, Math.round(cantidad || 1));
@@ -3291,14 +3336,23 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         zocloFormulaNote = `Horizontales de ${numHojas} hojas`;
       }
 
-      const hojasMoviles = dobleCorrediza
-        ? numHojas
-        : numHojas === 4
-          ? 2
-          : numHojas === 3 && params.invertido
+      const isDosCorredizas2H = numHojas === 2 && isDosCorredizasEffective;
+      const hojasMoviles = isDosCorredizas2H
+        ? 2
+        : isDosCorredizasEffective
+          ? numHojas
+          : numHojas === 4
             ? 2
-            : 1;
-      const hojasFijas = Math.max(0, numHojas - hojasMoviles);
+            : numHojas === 3 && params.invertido
+              ? 2
+              : 1;
+      const hojasFijas = isDosCorredizas2H ? 0 : Math.max(0, numHojas - hojasMoviles);
+      const config2HLabel =
+        numHojas === 2
+          ? isDosCorredizas2H
+            ? '2 Hojas Corredizas (X-X)'
+            : '1 Fijo + 1 Corredizo (O-X)'
+          : `${numHojas} hojas`;
 
       perfiles.push(
         {
@@ -3331,7 +3385,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         }
       );
 
-      if (esL3 && dobleCorrediza) {
+      if (esL3 && isDosCorredizasEffective) {
         perfiles.push({
           perfilId: 'alumer_7828',
           nombre: 'Riel Adicional (7828)',
@@ -3343,7 +3397,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       }
 
       if (esL2 || esL3) {
-        // Verticales diferenciados: Hoja Fija vs Hoja Corrediza
+        // Verticales diferenciados: Hoja Fija vs Hoja Corrediza (en X-X NO lleva perfil fijo)
         if (hojasFijas > 0) {
           perfiles.push(
             {
@@ -3369,7 +3423,9 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             {
               perfilId: 'cerco',
               nombre: `Cerco Hoja Corrediza (${esL3 ? '7847' : '2"'})`,
-              funcion: `Hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
+              funcion: isDosCorredizas2H
+                ? `2 Hojas Corredizas (X-X) · Cercos laterales · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`
+                : `Hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
               pzas: hojasMoviles * qty,
               angulo: '90°',
               medidaCm: hojaCorrVert,
@@ -3377,7 +3433,9 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             {
               perfilId: 'traslape',
               nombre: `Traslape Hoja Corrediza (${esL3 ? '7848' : '2"'})`,
-              funcion: `Encuentro hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
+              funcion: isDosCorredizas2H
+                ? `2 Hojas Corredizas (X-X) · Traslapes centrales móviles · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`
+                : `Encuentro hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
               pzas: (numHojas === 3 ? hojasMoviles + 1 : hojasMoviles) * qty,
               angulo: '90°',
               medidaCm: hojaCorrVert,
@@ -3388,16 +3446,24 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         perfiles.push(
           {
             perfilId: 'cerco',
-            nombre: `Cerco (${linea.toUpperCase()})`,
-            funcion: 'Vertical exterior de hojas',
+            nombre: isDosCorredizas2H
+              ? `Cerco Hoja Corrediza (${linea.toUpperCase()})`
+              : `Cerco (${linea.toUpperCase()})`,
+            funcion: isDosCorredizas2H
+              ? '2 Hojas Corredizas (X-X) · Cercos laterales móviles'
+              : 'Vertical exterior de hojas',
             pzas: 2 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: hojaCorrVert,
           },
           {
             perfilId: 'traslape',
-            nombre: `Traslape (${linea.toUpperCase()})`,
-            funcion: 'Vertical cruce entre hojas',
+            nombre: isDosCorredizas2H
+              ? `Traslape Hoja Corrediza (${linea.toUpperCase()})`
+              : `Traslape (${linea.toUpperCase()})`,
+            funcion: isDosCorredizas2H
+              ? '2 Hojas Corredizas (X-X) · Traslapes centrales móviles'
+              : 'Vertical cruce entre hojas',
             pzas: (numHojas === 2 ? 2 : numHojas === 3 ? 4 : 6) * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: hojaCorrVert,
@@ -3408,16 +3474,20 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       perfiles.push(
         {
           perfilId: 'cabecero',
-          nombre: `Cabezal de Hoja (${esL3 ? '7835' : linea.toUpperCase()})`,
-          funcion: `${zocloFormulaNote} · ${numHojas} hojas`,
+          nombre: isDosCorredizas2H
+            ? `Cabezal de Hoja Corrediza (${esL3 ? '7835' : linea.toUpperCase()})`
+            : `Cabezal de Hoja (${esL3 ? '7835' : linea.toUpperCase()})`,
+          funcion: `${zocloFormulaNote} · ${config2HLabel}`,
           pzas: numHojas * qty,
           angulo: es45 ? '45°' : '90°',
           medidaCm: hojaHoriz,
         },
         {
           perfilId: 'zoclo2v',
-          nombre: `Zoclo Inferior (${esL3 ? '7842' : linea.toUpperCase()})`,
-          funcion: `${zocloFormulaNote} · ${numHojas} hojas`,
+          nombre: isDosCorredizas2H
+            ? `Zoclo Inferior Corrediza (${esL3 ? '7842' : linea.toUpperCase()})`
+            : `Zoclo Inferior (${esL3 ? '7842' : linea.toUpperCase()})`,
+          funcion: `${zocloFormulaNote} · ${config2HLabel}`,
           pzas: numHojas * qty,
           angulo: es45 ? '45°' : '90°',
           medidaCm: hojaHoriz,
@@ -3922,6 +3992,8 @@ export interface PartidaObra {
   rellenoPrecioM2?: number;
   hojas: number;
   apertura: AperturaVentanaId;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
+  dobleCorrediza?: boolean;
   sentidoPuerta: 'izq' | 'der';
   puertaIntermedio: boolean;
   puertaEconomica: boolean;
@@ -4399,6 +4471,7 @@ export interface CloudDeviceRecord {
   trialActive?: boolean;
   adminAssigned?: boolean;
   linkedEmail?: string;
+  ownerUid?: string;
   promo_colega_usada?: boolean;
   fecha_activacion_colega?: number | null;
   tallerNombre?: string;
@@ -4451,7 +4524,7 @@ export function isFreeTestProRecord(params: {
 
 export function isUnassignedAutoTrialDevice(
   dev:
-    | Pick<CloudDeviceRecord, 'lastKey' | 'adminAssigned' | 'trialActive' | 'planCode' | 'proActive'>
+    | Partial<Pick<CloudDeviceRecord, 'lastKey' | 'adminAssigned' | 'trialActive' | 'planCode' | 'proActive'>>
     | null
     | undefined
 ): boolean {
@@ -7211,11 +7284,53 @@ export function getPerfilStockBadgeStatus(
   };
 }
 
+export interface LowStockPerfilAlertItem {
+  key: string;
+  linea: LineaId;
+  perfilId: PerfilCatalogoId;
+  perfilNombre: string;
+  color: ColorId;
+  colorLabel: string;
+  marca: string;
+  cantidad: number;
+  threshold: number;
+  faltante: number;
+}
+
+export function getPerfilesBajoStockMinimo(
+  inventario: Record<string, number>,
+  minThreshold: number
+): LowStockPerfilAlertItem[] {
+  const safeThreshold = sanitizeInventoryMinThreshold(minThreshold);
+  const alerts: LowStockPerfilAlertItem[] = [];
+  for (const [key, rawQty] of Object.entries(inventario || {})) {
+    const qty = round2(Math.max(0, Number(rawQty) || 0));
+    if (qty <= 0 || qty >= safeThreshold) continue;
+    const parsed = parseInventarioKey(key);
+    const normLinea = normalizeLineaId(parsed.linea);
+    const perfilCfg = CATALOGO_PERFILES.find((p) => p.id === parsed.perfilId);
+    const colorCfg = COLORES_CONFIG[parsed.color];
+    alerts.push({
+      key,
+      linea: normLinea,
+      perfilId: parsed.perfilId,
+      perfilNombre: perfilCfg?.nombre || parsed.perfilId,
+      color: parsed.color,
+      colorLabel: colorCfg?.corto || parsed.color,
+      marca: parsed.marca || 'Genérico',
+      cantidad: qty,
+      threshold: safeThreshold,
+      faltante: round2(Math.max(0, safeThreshold - qty)),
+    });
+  }
+  return alerts.sort((a, b) => a.cantidad - b.cantidad || a.perfilNombre.localeCompare(b.perfilNombre));
+}
+
 // =========================================================================
 // LIMPIEZA SEGURA DE EQUIPOS DE PRUEBA / DUPLICADOS EN PANEL ADMIN
 // =========================================================================
 export interface CleanupTestDevicesInput {
-  devices: CloudDeviceRecord[];
+  devices: Array<Partial<CloudDeviceRecord> & { deviceId: string }>;
   adminKeys?: Array<{
     id: string;
     deviceId: string;
@@ -7247,7 +7362,7 @@ export function identifyTestDevicesToClean(
 
   const removableSet = new Set<string>();
   const keptSet = new Set<string>();
-  const normalizedList: Array<{ normId: string; rec: CloudDeviceRecord; ts: number }> = [];
+  const normalizedList: Array<{ normId: string; rec: Partial<CloudDeviceRecord> & { deviceId: string }; ts: number }> = [];
 
   for (const rec of input.devices || []) {
     const normId = normalizeDeviceIdInput(rec.deviceId || '');
@@ -7304,11 +7419,14 @@ export function identifyTestDevicesToClean(
       .join(' ');
     const looksLikeTestName = TEST_NAME_REGEX.test(textBlob);
 
+    const normPlanCode = String(rec.planCode || '').trim().toUpperCase();
+    const isPaidPlanCode = ['M', 'T', 'S', 'A', 'V'].includes(normPlanCode);
     const isActivePaidPro =
       Boolean(rec.proActive) &&
       !isTestRecord &&
       !looksLikeTestName &&
-      (!rec.expiresAt || rec.expiresAt > nowMs);
+      (!rec.expiresAt || rec.expiresAt > nowMs) &&
+      (isPaidPlanCode || Boolean(String(rec.lastKey || '').trim()) || Boolean(rec.adminAssigned));
 
     const email = String(rec.linkedEmail || '').trim().toLowerCase();
     const ownerUid = String(rec.ownerUid || '').trim();
@@ -7317,7 +7435,7 @@ export function identifyTestDevicesToClean(
     );
     const emailGroupWinner = email ? groupLatestMap.get(`email:${email}`)?.normId : undefined;
     const isOlderEmailDuplicate = Boolean(emailGroupWinner && emailGroupWinner !== normId && !isActivePaidPro);
-    const isAutoTrialAnon = isUnassignedAutoTrialDevice(rec);
+    const isAutoTrialAnon = !isActivePaidPro && isUnassignedAutoTrialDevice(rec);
     const isStaleFreeSingleSession =
       !rec.proActive &&
       !rec.linkedEmail &&
@@ -7326,12 +7444,13 @@ export function identifyTestDevicesToClean(
       nowMs - ts > STALE_FREE_MS;
 
     if (
-      isTestRecord ||
-      looksLikeTestName ||
-      isAdminOwnDuplicate ||
-      isOlderEmailDuplicate ||
-      isAutoTrialAnon ||
-      isStaleFreeSingleSession
+      !isActivePaidPro &&
+      (isTestRecord ||
+        looksLikeTestName ||
+        isAdminOwnDuplicate ||
+        isOlderEmailDuplicate ||
+        isAutoTrialAnon ||
+        isStaleFreeSingleSession)
     ) {
       removableSet.add(normId);
     } else {

@@ -3,10 +3,12 @@ import {
   COLORES_CONFIG,
   CotizacionCalculada,
   DespieceCalculado,
+  getConfiguracionHojasLabel,
   getRellenoLabel,
   LINEAS_CONFIG,
   PartidaObra,
   PRE_CUT_WARNING_TEXT,
+  resolveConfiguracionHojasCorrediza,
   round2,
   TrabajoParams,
 } from './alumineroLogic';
@@ -301,9 +303,19 @@ export async function generarPdfTecnico(
   const linea = LINEAS_CONFIG[params.linea];
   const color = COLORES_CONFIG[params.color];
   const panelDesc = getRellenoLabel(params.relleno, params.vidrio);
+  const cfg2HLabel = getConfiguracionHojasLabel({
+    categoria: linea.categoria,
+    linea: params.linea,
+    apertura: params.apertura,
+    hojas: params.hojas,
+    configuracionHojas: params.configuracionHojas,
+    dobleCorrediza: params.dobleCorrediza,
+  });
   const aperturaLabel =
     linea.categoria === 'ventanas' && !linea.esMosquitero && !linea.esCancelBano
-      ? ` · ${APERTURA_LABELS[params.apertura] || params.apertura}`
+      ? cfg2HLabel
+        ? ` · ${cfg2HLabel}`
+        : ` · ${APERTURA_LABELS[params.apertura] || params.apertura}`
       : '';
 
   const dateLabel = formatDateEsMx();
@@ -530,7 +542,19 @@ function drawPartidaCroquisPdf(
       const cellX = bx + cellW * i;
       let mode: 'fixed' | 'left' | 'right' = 'fixed';
       if (hojas === 2) {
-        mode = item.invertido ? (i === 0 ? 'right' : 'fixed') : i === 0 ? 'fixed' : 'left';
+        const isDosCorredizas =
+          resolveConfiguracionHojasCorrediza(item) === 'dos-corredizas';
+        mode = isDosCorredizas
+          ? i === 0
+            ? 'right'
+            : 'left'
+          : item.invertido
+            ? i === 0
+              ? 'right'
+              : 'fixed'
+            : i === 0
+              ? 'fixed'
+              : 'left';
       } else if (hojas === 3) {
         if (item.invertido) {
           mode = i === 0 ? 'right' : i === 2 ? 'left' : 'fixed';
@@ -716,9 +740,12 @@ export async function generarPdfClienteBlob(
     const linea = LINEAS_CONFIG[item.linea];
     const color = COLORES_CONFIG[item.color];
     const panelDesc = linea.esMosquitero ? 'Malla' : getRellenoLabel(item.relleno, item.vidrio);
+    const cfg2HLabel = getConfiguracionHojasLabel(item);
     const apTag =
       linea.categoria === 'ventanas' && !linea.esMosquitero && !linea.esCancelBano
-        ? ` · ${APERTURA_LABELS[item.apertura] || item.apertura}`
+        ? cfg2HLabel
+          ? ` · ${cfg2HLabel}`
+          : ` · ${APERTURA_LABELS[item.apertura] || item.apertura}`
         : linea.categoria === 'puertas' && !linea.esCancelBano
           ? ` · Puerta ${item.sentidoPuerta === 'der' ? 'Der.' : 'Izq.'}`
           : '';
@@ -1144,9 +1171,12 @@ export async function buildPdfContratoServicioFile(
     const linea = LINEAS_CONFIG[item.linea];
     const color = COLORES_CONFIG[item.color];
     const panelDesc = getRellenoLabel(item.relleno, item.vidrio);
+    const cfg2HLabel = getConfiguracionHojasLabel(item);
     const apLabel =
       linea.categoria === 'ventanas' && !linea.esMosquitero && !linea.esCancelBano
-        ? ` · ${APERTURA_LABELS[item.apertura] || item.apertura}`
+        ? cfg2HLabel
+          ? ` · ${cfg2HLabel}`
+          : ` · ${APERTURA_LABELS[item.apertura] || item.apertura}`
         : '';
     const titleDesc = `${idx + 1}. ${item.etiqueta ? `${item.etiqueta} · ` : ''}${linea.nombre}${apLabel}`;
     const specDesc = `${item.area ? `Área: ${item.area} · ` : ''}Color: ${color.nombre} · ${
@@ -1537,7 +1567,13 @@ export async function generarPdfOrdenProduccionTaller(
     const l = LINEAS_CONFIG[p.linea];
     const c = COLORES_CONFIG[p.color];
     const rel = l.esMosquitero ? 'Tela Mosquitera' : getRellenoLabel(p.relleno, p.vidrio);
-    const label = `${p.area ? `[${p.area}] ` : ''}${p.etiqueta ? `${p.etiqueta} · ` : ''}${l.nombre} · ${c.corto} · ${rel}`;
+    const cfg2HLabel = getConfiguracionHojasLabel(p);
+    const apOrdenTag = cfg2HLabel
+      ? ` · ${cfg2HLabel}`
+      : l.categoria === 'ventanas' && !l.esMosquitero && !l.esCancelBano
+        ? ` · ${APERTURA_LABELS[p.apertura] || p.apertura}`
+        : '';
+    const label = `${p.area ? `[${p.area}] ` : ''}${p.etiqueta ? `${p.etiqueta} · ` : ''}${l.nombre}${apOrdenTag} · ${c.corto} · ${rel}`;
     const wrapped = doc.splitTextToSize(label, 108) as string[];
     const rowH = Math.max(5.5, wrapped.length * 4.1 + 1.5);
     if (y + rowH > 246) {

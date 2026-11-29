@@ -22,8 +22,10 @@ import {
   COLORES_CONFIG,
   computeSalesAnalytics,
   DEFAULT_AJUSTE_DESCUENTOS,
+  DEFAULT_INVENTARIO_MIN_THRESHOLD,
   DEFAULT_OPTIMIZADOR_CONFIG,
   DEFAULT_REFERENCE_PRICES,
+  getPerfilesBajoStockMinimo,
   LINEAS_CONFIG,
   LineaId,
   OptimizadorConfig,
@@ -32,6 +34,7 @@ import {
   ReferencePricesDoc,
   resolveAjusteDescuentos,
   resolveOptimizadorConfig,
+  sanitizeInventoryMinThreshold,
 } from '../utils/alumineroLogic';
 import { generarPdfHistorialCotizaciones } from '../utils/pdfExport';
 import {
@@ -67,6 +70,7 @@ import { PublicidadTallerCard } from './PublicidadTallerCard';
 
 interface Props {
   taller: TallerConfig;
+  inventario?: Record<string, number>;
   proActive: boolean;
   formulas: FormulaPersonalizada[];
   historial: HistorialItem[];
@@ -122,6 +126,7 @@ const AJUSTE_FIELDS: Array<{
 
 export const TallerView: React.FC<Props> = ({
   taller,
+  inventario,
   proActive,
   formulas,
   historial,
@@ -166,6 +171,14 @@ export const TallerView: React.FC<Props> = ({
   const [formulasOpen, setFormulasOpen] = useState(true);
   const [historialOpen, setHistorialOpen] = useState(true);
   const [respaldoOpen, setRespaldoOpen] = useState(false);
+
+  const stockMinimoPerfiles = sanitizeInventoryMinThreshold(
+    taller.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
+  );
+  const lowStockPerfiles = useMemo(
+    () => getPerfilesBajoStockMinimo(inventario || {}, stockMinimoPerfiles),
+    [inventario, stockMinimoPerfiles]
+  );
 
   useEffect(() => {
     const refresh = () => setCotizacionesList(loadCotizacionesGuardadas());
@@ -1167,6 +1180,136 @@ export const TallerView: React.FC<Props> = ({
                 );
               })}
             </div>
+          </div>
+
+          <div
+            id="card-taller-stock-minimo"
+            className={`p-3.5 sm:p-4 flex flex-col gap-3 ${subCardCls}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="m-0 text-[15px] font-extrabold">
+                  Alerta de Stock Mínimo de Perfiles
+                </h3>
+                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Define el mínimo de tramos/piezas en bodega para encender la alerta visual en rojo cuando bajen tus existencias.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  id="btn-taller-stock-min-dec"
+                  aria-label="Disminuir nivel mínimo de stock de perfiles"
+                  onClick={() =>
+                    onUpdateTaller({
+                      stockMinimoPerfiles: sanitizeInventoryMinThreshold(
+                        Math.max(1, stockMinimoPerfiles - 1)
+                      ),
+                    })
+                  }
+                  className={`w-9 h-9 rounded-lg border font-extrabold text-[15px] cursor-pointer ${
+                    isDark
+                      ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  −
+                </button>
+                <input
+                  id="inp-taller-stock-minimo"
+                  type="number"
+                  min={1}
+                  max={999}
+                  step={1}
+                  aria-label="Nivel mínimo de stock de perfiles"
+                  value={stockMinimoPerfiles}
+                  onChange={(e) =>
+                    onUpdateTaller({
+                      stockMinimoPerfiles: sanitizeInventoryMinThreshold(Number(e.target.value) || 1),
+                    })
+                  }
+                  className={`w-[74px] min-h-[38px] px-2 text-center mono text-[14px] font-extrabold ${inputCls}`}
+                />
+                <button
+                  type="button"
+                  id="btn-taller-stock-min-inc"
+                  aria-label="Aumentar nivel mínimo de stock de perfiles"
+                  onClick={() =>
+                    onUpdateTaller({
+                      stockMinimoPerfiles: sanitizeInventoryMinThreshold(stockMinimoPerfiles + 1),
+                    })
+                  }
+                  className={`w-9 h-9 rounded-lg border font-extrabold text-[15px] cursor-pointer ${
+                    isDark
+                      ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  +
+                </button>
+                <span className={`text-[12px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                  pzas
+                </span>
+              </div>
+            </div>
+
+            {lowStockPerfiles.length > 0 ? (
+              <div
+                id="taller-low-stock-alert"
+                role="alert"
+                className={`p-3 rounded-xl border flex flex-col gap-2 ${
+                  isDark
+                    ? 'bg-red-950/45 border-red-500/60 text-red-100'
+                    : 'bg-red-50 border-red-300 text-red-900'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12.5px] font-extrabold">
+                    <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" aria-hidden="true" />
+                    <span>
+                      ⚠️ {lowStockPerfiles.length}{' '}
+                      {lowStockPerfiles.length === 1 ? 'perfil está' : 'perfiles están'} por debajo del mínimo ({stockMinimoPerfiles} pzas)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onEntrarInventario}
+                    className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11.5px] font-extrabold cursor-pointer"
+                  >
+                    Revisar bodega
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {lowStockPerfiles.slice(0, 5).map((item) => (
+                    <span
+                      key={item.key}
+                      className={`mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                        isDark
+                          ? 'bg-red-900/50 border-red-500/50 text-red-100'
+                          : 'bg-white border-red-300 text-red-800'
+                      }`}
+                    >
+                      {item.perfilNombre} ({item.colorLabel}): {item.cantidad}/{item.threshold}
+                    </span>
+                  ))}
+                  {lowStockPerfiles.length > 5 && (
+                    <span className="mono text-[11px] font-bold opacity-85">
+                      +{lowStockPerfiles.length - 5} más
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                className={`text-[11.5px] font-semibold px-2.5 py-1.5 rounded-lg border ${
+                  isDark
+                    ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                ✓ Sin alertas de stock bajo (umbral configurado: {stockMinimoPerfiles} pzas).
+              </div>
+            )}
           </div>
 
           <div className={`p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 ${subCardCls}`}>

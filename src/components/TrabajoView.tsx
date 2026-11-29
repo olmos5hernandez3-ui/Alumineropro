@@ -7,12 +7,14 @@ import {
   ColorId,
   CotizacionCalculada,
   DespieceCalculado,
+  getConfiguracionHojasLabel,
   getRellenoLabel,
   LINEAS_CONFIG,
   LineaId,
   PerfilCatalogoId,
   PRE_CUT_WARNING_TEXT,
   PuertaRellenoModo,
+  resolveConfiguracionHojasCorrediza,
   TrabajoParams,
 } from '../utils/alumineroLogic';
 import {
@@ -638,6 +640,10 @@ export const TrabajoView: React.FC<Props> = ({
                                 onChangeParams({
                                   hojas: h,
                                   dobleCorrediza: h === 2 ? params.dobleCorrediza : false,
+                                  configuracionHojas:
+                                    h === 2
+                                      ? resolveConfiguracionHojasCorrediza(params)
+                                      : 'fijo-corredizo',
                                 })
                               }
                               className={`min-h-[36px] rounded-lg text-[12px] font-bold cursor-pointer ${
@@ -648,24 +654,65 @@ export const TrabajoView: React.FC<Props> = ({
                             </button>
                           ))}
                         </div>
-                        {params.linea === '3' && params.apertura === 'corrediza' && params.hojas === 2 && (
-                          <button
-                            type="button"
-                            id="btn-toggle-doble-corrediza"
-                            aria-pressed={Boolean(params.dobleCorrediza)}
-                            onClick={() => onChangeParams({ dobleCorrediza: !params.dobleCorrediza })}
-                            className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer text-left flex items-center justify-between gap-2 ${
-                              params.dobleCorrediza
-                                ? 'border-blue-500 bg-blue-50 text-blue-800'
-                                : 'border-slate-200 bg-white text-slate-700'
-                            }`}
-                          >
-                            <span>Doble hoja corrediza (ambas móviles)</span>
-                            <span className="mono text-[11px] font-extrabold">
-                              {params.dobleCorrediza ? 'Sí (2 corredizas)' : 'No (Fijo + Corrediza)'}
-                            </span>
-                          </button>
-                        )}
+                        {params.apertura === 'corrediza' && params.hojas === 2 && (() => {
+                          const cfgHojas = resolveConfiguracionHojasCorrediza(params);
+                          const isXX = cfgHojas === 'dos-corredizas';
+                          return (
+                            <div
+                              id="selector-config-hojas-corrediza"
+                              className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex flex-col gap-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wide">
+                                  Configuración de 2 Hojas
+                                </span>
+                                <span className="mono text-[10.5px] font-extrabold text-blue-700">
+                                  {isXX ? '2 Hojas Corredizas (X-X)' : '1 Fijo + 1 Corredizo (O-X)'}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  id="btn-config-hojas-ox"
+                                  aria-pressed={!isXX}
+                                  onClick={() =>
+                                    onChangeParams({
+                                      configuracionHojas: 'fijo-corredizo',
+                                      dobleCorrediza: false,
+                                    })
+                                  }
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer text-left flex items-center justify-between gap-1.5 ${
+                                    !isXX
+                                      ? 'border-blue-600 bg-blue-50 text-blue-900 shadow-sm'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span>1 Fijo + 1 Corredizo (O-X)</span>
+                                  <span className="mono text-[10.5px] font-extrabold shrink-0">O-X</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  id="btn-config-hojas-xx"
+                                  aria-pressed={isXX}
+                                  onClick={() =>
+                                    onChangeParams({
+                                      configuracionHojas: 'dos-corredizas',
+                                      dobleCorrediza: true,
+                                    })
+                                  }
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer text-left flex items-center justify-between gap-1.5 ${
+                                    isXX
+                                      ? 'border-blue-600 bg-blue-50 text-blue-900 shadow-sm'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span>2 Corredizas (X-X)</span>
+                                  <span className="mono text-[10.5px] font-extrabold shrink-0">X-X</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                 </>
@@ -1283,16 +1330,31 @@ export const TrabajoView: React.FC<Props> = ({
                 </p>
 
                 {(() => {
+                  const cfg2HLabel = getConfiguracionHojasLabel({
+                    categoria,
+                    linea: params.linea,
+                    apertura: params.apertura,
+                    hojas: params.hojas,
+                    configuracionHojas: params.configuracionHojas,
+                    dobleCorrediza: params.dobleCorrediza,
+                  });
+                  const trabajoLabel = [etiquetaPieza || lineaCfg.nombre, cfg2HLabel]
+                    .filter(Boolean)
+                    .join(' · ');
                   const trabajoOpt = buildDespieceTramos1D(
                     despiece.perfiles,
-                    etiquetaPieza || lineaCfg.nombre,
+                    trabajoLabel,
                     taller.optimizador
                   );
                   return (
                     <CollapsibleAccordion
                       id="acc-trabajo-tramos-610"
                       title={`✂️ Tramos de 6.10 m ya acomodados (${trabajoOpt.tramos610Totales} ${trabajoOpt.tramos610Totales === 1 ? 'barra' : 'barras'} · ${Math.round(trabajoOpt.aprovechamientoGlobalPct)}% uso)`}
-                      summary="Toca para desplegar las tarjetas gráficas de cortes barra por barra"
+                      summary={
+                        cfg2HLabel
+                          ? `${cfg2HLabel} · Toca para desplegar las tarjetas gráficas de cortes barra por barra`
+                          : 'Toca para desplegar las tarjetas gráficas de cortes barra por barra'
+                      }
                       open={accTrabajoTramosOpen}
                       onToggle={() => setAccTrabajoTramosOpen((p) => !p)}
                       tone="light"

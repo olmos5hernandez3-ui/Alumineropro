@@ -7,6 +7,7 @@ import {
   COLORES_CONFIG,
   consolidarMaterialesObra,
   formatClientPhoneInput,
+  getConfiguracionHojasLabel,
   getRellenoLabel,
   LINEAS_CONFIG,
   PartidaObra,
@@ -578,6 +579,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
                             : p.linea === 'mosq-fijo'
                               ? 'Fijo'
                               : 'Corredizo';
+                    const config2HojasLabel = getConfiguracionHojasLabel(p);
                     return (
                       <div
                         key={p.id}
@@ -593,10 +595,13 @@ export const HojaCotizacionView: React.FC<Props> = ({
                               {lineaCfg.nombre}
                             </strong>
                             <span className="block text-[11.5px] font-semibold text-blue-700 mt-0.5">
-                              {apLabel}
-                              {p.hojas > 1 && p.apertura !== 'fija' && p.categoria !== 'puertas'
-                                ? ` (${p.hojas} hojas)`
-                                : ''}
+                              {config2HojasLabel
+                                ? config2HojasLabel
+                                : `${apLabel}${
+                                    p.hojas > 1 && p.apertura !== 'fija' && p.categoria !== 'puertas'
+                                      ? ` (${p.hojas} hojas)`
+                                      : ''
+                                  }`}
                             </span>
                             <span className="block text-[12px] text-slate-500 mt-0.5">
                               {p.anchoCm} × {p.altoCm} cm · {COLORES_CONFIG[p.color].corto} ·{' '}

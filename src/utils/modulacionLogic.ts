@@ -6,6 +6,7 @@ import {
   COLORES_CONFIG,
   CortePerfil,
   CorteVidrio,
+  getConfiguracionHojasLabel,
   getInventarioTramosPorPerfilColor,
   LineaId,
   LINEAS_CONFIG,
@@ -1238,6 +1239,8 @@ export function optimizarPartidasTramos1D(
   const filas: ModulacionPerfilCorteRow[] = [];
 
   for (const p of partidas || []) {
+    const cfgLabel = getConfiguracionHojasLabel(p);
+    const partidaTitle = [p.etiqueta || p.area || 'Partida', cfgLabel].filter(Boolean).join(' · ');
     (p.despiece?.perfiles || []).forEach((c, idx) => {
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
       const medidaCm = round2(Math.max(5, Number(c.medidaCm) || 0));
@@ -1251,7 +1254,7 @@ export function optimizarPartidasTramos1D(
               : 'hoja-movil',
         codigo: PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase(),
         perfilId: c.perfilId,
-        nombre: `${c.nombre} · ${p.etiqueta || p.area || 'Partida'}`,
+        nombre: `${c.nombre} · ${partidaTitle}`,
         rol: c.funcion || '',
         orientacion: 'horizontal',
         cantidad: pzasTotal,

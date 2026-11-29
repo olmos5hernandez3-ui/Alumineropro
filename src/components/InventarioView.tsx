@@ -7,6 +7,7 @@ import {
   COLORES_CONFIG,
   ColorId,
   ExistenciasPriceContext,
+  getPerfilesBajoStockMinimo,
   getPerfilStockBadgeStatus,
   HERRAJES_INVENTARIO_CATALOGO,
   HerrajeCategoria,
@@ -67,6 +68,8 @@ interface Props {
   onRegisterCloseSubModal?: (fn: (() => void) | null) => void;
   onReplaceSubModalWithPerfil?: (perfilId: PerfilCatalogoId) => void;
   existenciasPriceCtx?: ExistenciasPriceContext;
+  stockMinimoPerfiles?: number;
+  onUpdateStockMinimoPerfiles?: (nextThreshold: number) => void;
   onSaveExistenciasPrices?: (next: {
     inventarioPreciosUnitarios: Record<string, number>;
     herrajesPrecios: Record<string, number>;
@@ -196,6 +199,8 @@ export const InventarioView: React.FC<Props> = ({
   onRegisterCloseSubModal,
   onReplaceSubModalWithPerfil,
   existenciasPriceCtx,
+  stockMinimoPerfiles,
+  onUpdateStockMinimoPerfiles,
   onSaveExistenciasPrices,
   onShowToast,
 }) => {
@@ -220,13 +225,27 @@ export const InventarioView: React.FC<Props> = ({
   const [accResumenBodegaOpen, setAccResumenBodegaOpen] = useState(true);
   const [accObrasAprobadasOpen, setAccObrasAprobadasOpen] = useState(true);
   const [minStockThreshold, setMinStockThreshold] = useState<number>(() =>
-    loadInventoryMinThreshold()
+    sanitizeInventoryMinThreshold(stockMinimoPerfiles ?? loadInventoryMinThreshold())
   );
+
+  useEffect(() => {
+    if (typeof stockMinimoPerfiles === 'number' && Number.isFinite(stockMinimoPerfiles)) {
+      setMinStockThreshold(sanitizeInventoryMinThreshold(stockMinimoPerfiles));
+    }
+  }, [stockMinimoPerfiles]);
 
   const handleUpdateMinStockThreshold = (rawVal: number) => {
     const clean = saveInventoryMinThreshold(sanitizeInventoryMinThreshold(rawVal));
     setMinStockThreshold(clean);
+    if (onUpdateStockMinimoPerfiles) {
+      onUpdateStockMinimoPerfiles(clean);
+    }
   };
+
+  const lowStockPerfiles = useMemo(
+    () => getPerfilesBajoStockMinimo(inventario, minStockThreshold),
+    [inventario, minStockThreshold]
+  );
 
   const effectivePriceCtx: ExistenciasPriceContext = existenciasPriceCtx ?? {
     inventarioPreciosUnitarios: {},
@@ -568,6 +587,49 @@ export const InventarioView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* Alerta visual global cuando existencias de perfiles caen por debajo del stock mínimo configurado en Mi Taller */}
+      {lowStockPerfiles.length > 0 && (
+        <div
+          id="inv-low-stock-alert-banner"
+          role="alert"
+          className="mb-4 rounded-2xl border-2 border-red-400/80 bg-red-950/90 text-red-50 px-4 py-3 shadow-lg flex flex-col gap-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13.5px] font-extrabold">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-400 animate-pulse shrink-0" />
+              <span>
+                ⚠️ Alerta de Stock Bajo: {lowStockPerfiles.length}{' '}
+                {lowStockPerfiles.length === 1 ? 'perfil está' : 'perfiles están'} por debajo del mínimo configurado ({minStockThreshold} pzas)
+              </span>
+            </div>
+            {invTab !== 'perfiles' && (
+              <button
+                type="button"
+                onClick={() => setInvTab('perfiles')}
+                className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11.5px] font-extrabold cursor-pointer"
+              >
+                Reponer en Perfiles (6.10 m)
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {lowStockPerfiles.slice(0, 6).map((item) => (
+              <span
+                key={item.key}
+                className="mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-red-900/80 border border-red-400/60 text-red-100"
+              >
+                {item.perfilNombre} ({item.colorLabel}): {item.cantidad} / mín. {item.threshold}
+              </span>
+            ))}
+            {lowStockPerfiles.length > 6 && (
+              <span className="mono text-[11px] font-bold text-red-200 px-1.5 py-0.5">
+                +{lowStockPerfiles.length - 6} perfil(es) más
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Selector de pestañas de Inventario */}
       <div className="inv-segmented-tabs grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30 mb-4">

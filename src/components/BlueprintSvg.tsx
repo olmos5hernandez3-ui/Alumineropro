@@ -5,6 +5,7 @@ import {
   getRellenoItem,
   getRellenoLabel,
   LINEAS_CONFIG,
+  resolveConfiguracionHojasCorrediza,
   TrabajoParams,
   VIDRIOS_CONFIG,
 } from '../utils/alumineroLogic';
@@ -777,10 +778,13 @@ export const BlueprintSvg: React.FC<Props> = ({ params, despiece, simProgress })
           <rect x={frameX} y={frameY} width={frameW} height={frameH} fill="#FFFFFF" />
           {(() => {
             const numHojas = Math.max(2, Math.min(4, params.hojas || 2));
+            const isDosCorredizas2H =
+              numHojas === 2 &&
+              resolveConfiguracionHojasCorrediza(params) === 'dos-corredizas';
             const leafW = innerW / numHojas;
             const leafIndices = Array.from({ length: numHojas }, (_, i) => i);
             const isLeafMovil = (idx: number) =>
-              (numHojas === 2 && (params.invertido ? idx === 0 : idx === 1)) ||
+              (numHojas === 2 && (isDosCorredizas2H || (params.invertido ? idx === 0 : idx === 1))) ||
               (numHojas === 3 && idx === 1) ||
               (numHojas === 4 && (idx === 1 || idx === 2));
 
@@ -793,14 +797,23 @@ export const BlueprintSvg: React.FC<Props> = ({ params, despiece, simProgress })
             return orderedIndices.map((idx) => {
               const x = innerX + idx * leafW;
               const isMovil = isLeafMovil(idx);
-              const tx = computeCorredizaLeafTranslateX({
-                numHojas,
-                idx,
-                leafW,
-                t,
-                invertido: Boolean(params.invertido),
-                slideOffset,
-              });
+              const tx = isDosCorredizas2H
+                ? (idx === 0 ? 1 : -1) * t * (leafW * 0.42)
+                : computeCorredizaLeafTranslateX({
+                    numHojas,
+                    idx,
+                    leafW,
+                    t,
+                    invertido: Boolean(params.invertido),
+                    slideOffset,
+                  });
+              const arrowChar = isDosCorredizas2H
+                ? idx === 0
+                  ? '→'
+                  : '←'
+                : params.invertido
+                  ? '→'
+                  : '←';
 
               return (
                 <g key={idx} transform={`translate(${tx}, 0)`}>
@@ -843,7 +856,7 @@ export const BlueprintSvg: React.FC<Props> = ({ params, despiece, simProgress })
                     fontSize="13"
                     fontWeight="800"
                   >
-                    {isMovil ? (params.invertido ? '→' : '←') : 'F'}
+                    {isMovil ? arrowChar : 'F'}
                   </text>
                 </g>
               );
