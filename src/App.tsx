@@ -30,6 +30,7 @@ import {
   isReferral5DaysBonusReady,
   isTallerOnboardingComplete,
   isUnassignedAutoTrialDevice,
+  isVitalicioLicense,
   LINEAS_CONFIG,
   LineaId,
   normalizeDeviceIdInput,
@@ -306,6 +307,9 @@ const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
 const VideoTutorialesView = lazy(() => import('./components/VideoTutorialesView'));
+const PortalProveedoresView = lazy(() =>
+  import('./components/PortalProveedoresView').then((m) => ({ default: m.PortalProveedoresView }))
+);
 const HojaCotizacionView = lazy(() =>
   import('./components/HojaCotizacionView').then((m) => ({ default: m.HojaCotizacionView }))
 );
@@ -3968,6 +3972,7 @@ export default function App() {
     inventario: 'Mi Inventario de Taller',
     catalogo: 'Catálogo de Perfiles',
     videos: 'Video Tutoriales',
+    proveedores: 'Portal de Proveedores',
     terminos: 'Términos y Condiciones',
     privacidad: 'Aviso de Privacidad',
     admin: 'Panel de Administrador',
@@ -4368,11 +4373,15 @@ export default function App() {
             taller={taller}
             contratoCliente={contratoCliente}
             inventario={inventario}
+            inventarioHerrajes={inventarioHerrajes}
             sobrantes={sobrantes}
             obrasAprobadas={obrasAprobadas}
             perfilFotos={perfilFotos}
             proActive={proActive}
+            isVitalicio={isVitalicioLicense(licencia)}
+            deviceId={deviceId}
             isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
+            onOpenProModal={() => openGlobalModal('pro')}
             onUpdateHoja={(patch) => setHoja((prev) => ({ ...prev, ...patch }))}
             onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
             onUpdateContratoCliente={(patch) =>
@@ -4797,6 +4806,18 @@ export default function App() {
           </Suspense>
         )}
 
+        {displayedView === 'proveedores' && (
+          <Suspense
+            fallback={
+              <div className="p-8 rounded-2xl border border-slate-700/70 bg-slate-900/90 text-center text-slate-300 text-[13px] font-bold">
+                Cargando Portal de Proveedores...
+              </div>
+            }
+          >
+            <PortalProveedoresView onBack={requestBack} onShowToast={showToast} />
+          </Suspense>
+        )}
+
         {displayedView === 'terminos' && (
           <TerminosCondicionesView onBack={requestBack} />
         )}
@@ -5152,6 +5173,7 @@ export default function App() {
         onOpenReminders={() => openModalFromDrawer('reminders')}
         onOpenCotizaciones={() => openScreenFromDrawer('cotizaciones')}
         onOpenVideos={() => openScreenFromDrawer('videos')}
+        onOpenProveedores={() => openScreenFromDrawer('proveedores')}
         onOpenAdminSecret={() => openModalFromDrawer('adminAuth')}
         tallerOnboardingComplete={tallerOnboardingComplete}
         canOrganizeHomeMenu={homeMenuTier === 'pro_annual'}

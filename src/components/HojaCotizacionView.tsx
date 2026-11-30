@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   buildHojaShoppingList,
   buildHojaShoppingListWhatsAppText,
+  buildKitCompletoMostrador,
+  buildOrdenMostradorWhatsappText,
   buildWhatsAppDirectUrl,
   COLORES_CONFIG,
   consolidarMaterialesObra,
@@ -15,6 +17,11 @@ import {
   PRE_CUT_WARNING_TEXT,
   round2,
 } from '../utils/alumineroLogic';
+import {
+  suggestCostSavingsWithGemini,
+  type CostSavingAdvisorResponse,
+} from '../utils/geminiClient';
+import { PedidosProveedoresPanel } from './PedidosProveedoresPanel';
 import {
   analyzeHojaProfileWasteVsInventory,
   optimizarPartidasTramos1D,
@@ -75,6 +82,7 @@ interface Props {
   taller: TallerConfig;
   contratoCliente: ContratoClienteInfo;
   inventario: Record<string, number>;
+  inventarioHerrajes?: Record<string, number>;
   sobrantes?: SobranteItem[];
   obrasAprobadas: ObraAprobadaApartado[];
   perfilFotos: PerfilFotosMap;
@@ -103,6 +111,9 @@ interface Props {
   onRequestPushPermission?: () => Promise<NotificationPermission | 'unsupported'>;
   onRecordFinalPdf?: (res: CotizacionPdfBlobResult) => void;
   proActive?: boolean;
+  isVitalicio?: boolean;
+  deviceId?: string;
+  onOpenProModal?: () => void;
   isAdmin?: boolean;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -112,6 +123,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   taller,
   contratoCliente,
   inventario,
+  inventarioHerrajes = {},
   sobrantes = [],
   obrasAprobadas,
   perfilFotos,
@@ -140,9 +152,15 @@ export const HojaCotizacionView: React.FC<Props> = ({
   onRequestPushPermission,
   onRecordFinalPdf,
   proActive = false,
+  isVitalicio = false,
+  deviceId = '',
+  onOpenProModal,
   isAdmin = false,
   onShowToast,
 }) => {
+  const [costSavingLoading, setCostSavingLoading] = useState(false);
+  const [costSavingError, setCostSavingError] = useState<string | null>(null);
+  const [costSavingResult, setCostSavingResult] = useState<CostSavingAdvisorResponse | null>(null);
   const [showDespieceObra, setShowDespieceObra] = useState(false);
   const [accClienteOpen, setAccClienteOpen] = useState(false);
   const [accPartidasOpen, setAccPartidasOpen] = useState(true);
@@ -234,6 +252,81 @@ export const HojaCotizacionView: React.FC<Props> = ({
     () => buildWhatsAppDirectUrl('', shoppingWhatsAppText),
     [shoppingWhatsAppText]
   );
+
+  const kitMostrador = useMemo(
+    () =>
+      buildKitCompletoMostrador(
+        {
+          proyecto: hoja.proyecto,
+          cliente: hoja.proyecto,
+          folio: currentFolio,
+          partidas: hoja.partidas,
+        },
+        consolidado,
+        inventarioHerrajes
+      ),
+    [hoja.proyecto, hoja.partidas, currentFolio, consolidado, inventarioHerrajes]
+  );
+
+  const handleCopyOrdenMostrador = async () => {
+    const texto = buildOrdenMostradorWhatsappText(kitMostrador, {
+      tallerNombre: taller.nombre,
+      soloFaltantes: false,
+    });
+    try {
+      await navigator.clipboard.writeText(texto);
+      onShowToast('Orden completa para Mostrador / WhatsApp copiada al portapapeles', true);
+    } catch {
+      onShowToast('No se pudo copiar automáticamente al portapapeles.');
+    }
+  };
+
+  const handleAskAiCostSavings = async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const msg =
+        'Sin conexión a internet: las sugerencias con IA para bajar costo requieren conexión activa.';
+      setCostSavingError(msg);
+      onShowToast(msg);
+      return;
+    }
+    if (hoja.partidas.length === 0) {
+      onShowToast('Agrega al menos una partida para analizar alternativas de ahorro.');
+      return;
+    }
+    setCostSavingLoading(true);
+    setCostSavingError(null);
+    try {
+      const partidasResumen = hoja.partidas.map(
+        (p) =>
+          `${p.cantidad}x ${p.descripcion || p.apertura} (${LINEAS_CONFIG[p.linea]?.nombre ?? p.linea}, ${COLORES_CONFIG[p.color]?.nombre ?? p.color}, ${p.anchoCm}x${p.altoCm} cm, ${p.hojas} hojas) = $${Math.round(p.totalLinea)}`
+      );
+      const perfilesResumen = kitMostrador.perfiles.map(
+        (p) => `[${p.claveOficial}] ${p.nombreTecnico} · ${p.cantidadRequerida} ${p.unidad} · ${p.colorAcabado}`
+      );
+      const herrajesResumen = kitMostrador.accesorios.map(
+        (a) => `[${a.claveOficial}] ${a.nombreTecnico} · ${a.cantidadRequerida} ${a.unidad} · ${a.colorAcabado}`
+      );
+      const totalApprox = hoja.partidas.reduce((acc, p) => acc + p.totalLinea, 0);
+      const res = await suggestCostSavingsWithGemini({
+        proyecto: hoja.proyecto || 'Cotización actual',
+        totalMXN: totalApprox,
+        partidasResumen,
+        perfilesResumen,
+        herrajesResumen,
+      });
+      setCostSavingResult(res);
+      onShowToast('Sugerencias de ahorro generadas con Gemini IA', true);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : String(err || 'Error al consultar alternativas de ahorro con Gemini.');
+      setCostSavingError(msg);
+      onShowToast(msg);
+    } finally {
+      setCostSavingLoading(false);
+    }
+  };
 
   const handleCopyShoppingList = async () => {
     try {
@@ -1184,6 +1277,184 @@ export const HojaCotizacionView: React.FC<Props> = ({
                       </div>
                     );
                   })()}
+
+                  {/* Lista Inteligente de Mostrador: Kit Completo (Herrajes, Escuadras, Felpas y Viniles) */}
+                  <div
+                    id="hoja-kit-completo-mostrador"
+                    className="mt-4 pt-4 border-t border-slate-200 flex flex-col gap-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="m-0 text-[14px] font-black text-slate-900">
+                          🛠️ Lista Inteligente de Mostrador — Kit Completo (Herrajes, Escuadras, Felpas y Viniles)
+                        </h4>
+                        <p className="m-0 mt-0.5 text-[11.5px] text-slate-600">
+                          Incluye claves oficiales, nombre técnico, cantidad, color/acabado y cruce directo contra Mi Inventario sin depender del vendedor.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-700">
+                          ✓ {kitMostrador.totalEnInventario} en inventario
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-300 text-orange-700">
+                          🛒 {kitMostrador.totalFaltantesTipos} faltante(s) por pedir
+                        </span>
+                      </div>
+                    </div>
+
+                    {kitMostrador.accesorios.length > 0 && (
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full border-collapse text-[11px] table-auto">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                              <th className="px-2 py-1.5 text-left whitespace-nowrap">Clave</th>
+                              <th className="px-2 py-1.5 text-left">Pieza Técnica</th>
+                              <th className="px-1.5 py-1.5 text-center whitespace-nowrap">Cant.</th>
+                              <th className="px-1.5 py-1.5 text-left whitespace-nowrap">Color</th>
+                              <th className="px-2 py-1.5 text-right whitespace-nowrap">Stock / Pedido</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {kitMostrador.accesorios.map((item) => (
+                              <tr
+                                key={item.id}
+                                data-kit-categoria={item.categoria}
+                                className="border-b border-slate-100 last:border-b-0 align-middle"
+                              >
+                                <td className="px-2 py-1.5 whitespace-nowrap">
+                                  <span className="mono px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-black text-[10px]">
+                                    {item.claveOficial}
+                                  </span>
+                                  <span className="block text-[9px] text-slate-500 font-bold mt-0.5">
+                                    {item.categoria}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-1.5 min-w-[120px]">
+                                  <strong className="text-slate-900 block leading-tight text-[11px]">
+                                    {item.nombreTecnico}
+                                  </strong>
+                                  {item.marcaRef && (
+                                    <span className="text-[9.5px] text-slate-500 leading-tight block">
+                                      {item.marcaRef}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-1.5 py-1.5 text-center mono font-extrabold text-slate-900 whitespace-nowrap text-[11px]">
+                                  {item.cantidadRequerida} {item.unidad}
+                                </td>
+                                <td className="px-1.5 py-1.5">
+                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-bold text-[10px] whitespace-nowrap">
+                                    {item.colorAcabado}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  {item.estatusStock === 'en_inventario' ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 font-extrabold text-[10px]">
+                                      ✓ Stock ({item.enInventario})
+                                    </span>
+                                  ) : item.estatusStock === 'parcial' ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-extrabold text-[10px] mono">
+                                      Hay {item.enInventario} · Pedir {item.faltante}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-red-50 text-orange-700 border border-orange-300 font-extrabold text-[10px] mono">
+                                      Pedir {item.faltante} {item.unidad}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Botones principales de Mostrador + Asesor IA para bajar costo */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        id="btn-copiar-orden-mostrador"
+                        onClick={() => void handleCopyOrdenMostrador()}
+                        className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12.5px] cursor-pointer transition-colors"
+                      >
+                        📋 Copiar Orden Completa para Mostrador / WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-ia-bajar-costo"
+                        disabled={costSavingLoading}
+                        onClick={() => void handleAskAiCostSavings()}
+                        className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-extrabold text-[12.5px] cursor-pointer disabled:opacity-60 transition-all"
+                      >
+                        {costSavingLoading
+                          ? '✨ Analizando alternativas con Gemini IA...'
+                          : '💡 ¿Cómo bajar el costo de este armado?'}
+                      </button>
+                    </div>
+
+                    {costSavingError && (
+                      <div
+                        id="ia-cost-savings-error"
+                        role="alert"
+                        className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-[12px] font-bold"
+                      >
+                        {costSavingError}
+                      </div>
+                    )}
+
+                    {costSavingResult && (
+                      <div
+                        id="ia-cost-savings-card"
+                        className="p-3.5 rounded-xl border-2 border-indigo-300 bg-indigo-50/75 text-slate-900 flex flex-col gap-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <strong className="text-[13.5px] font-black text-indigo-950">
+                            💡 Alternativas IA para bajar el costo del armado
+                          </strong>
+                          <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-black">
+                            Ahorro est.: {costSavingResult.ahorroEstimadoGlobal}
+                          </span>
+                        </div>
+                        <p className="m-0 text-[12px] text-slate-700 leading-relaxed">
+                          {costSavingResult.resumen}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {costSavingResult.sugerencias.map((sug, idx) => (
+                            <div
+                              key={`${sug.titulo}-${idx}`}
+                              className="p-2.5 rounded-lg bg-white border border-indigo-200 flex flex-col gap-1"
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <strong className="text-[12px] text-slate-900 leading-tight">
+                                  {sug.titulo}
+                                </strong>
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black whitespace-nowrap">
+                                  -{sug.ahorroEstimadoPct}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-indigo-800 font-bold">
+                                Línea: {sug.lineaAlternativa} · Herraje: {sug.herrajeAlternativo}
+                              </div>
+                              <p className="m-0 text-[11px] text-slate-600 leading-snug">
+                                {sug.detalle}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Envío y seguimiento visual de pedidos a proveedores (Exclusivo Versión Vitalicia) */}
+                  <PedidosProveedoresPanel
+                    isVitalicio={isVitalicio}
+                    deviceId={deviceId}
+                    tallerNombre={taller.nombre}
+                    tallerTelefono={taller.tel}
+                    kit={kitMostrador}
+                    onOpenProModal={onOpenProModal}
+                    onShowToast={onShowToast}
+                  />
 
                   <div className="flex flex-col gap-2 mt-3">
                     <button

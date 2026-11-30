@@ -18,6 +18,7 @@ import {
   Palette,
   RefreshCw,
   Scale,
+  Store,
   Sun,
   Volume2,
   VolumeX,
@@ -84,6 +85,7 @@ export type ScreenId =
   | 'inventario'
   | 'catalogo'
   | 'videos'
+  | 'proveedores'
   | 'terminos'
   | 'privacidad'
   | 'admin';
@@ -447,6 +449,7 @@ interface SideDrawerProps {
   onOpenReminders?: () => void;
   onOpenCotizaciones?: () => void;
   onOpenVideos?: () => void;
+  onOpenProveedores?: () => void;
   onOpenAdminSecret?: () => void;
   tallerOnboardingComplete?: boolean;
   canOrganizeHomeMenu?: boolean;
@@ -558,6 +561,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   onOpenReminders,
   onOpenCotizaciones,
   onOpenVideos,
+  onOpenProveedores,
   onOpenAdminSecret,
   tallerOnboardingComplete = true,
   canOrganizeHomeMenu = false,
@@ -1920,6 +1924,36 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             <span>💬 Sugerir Línea o Perfil</span>
             <span>›</span>
           </button>
+
+          {/* 5.4 Portal de Proveedores (Acceso por Código Único) */}
+          {onOpenProveedores && (
+            <button
+              type="button"
+              id="btn-drawer-portal-proveedores"
+              onClick={onOpenProveedores}
+              className={`flex items-center justify-between gap-2 w-full min-h-[46px] px-3.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                isDark
+                  ? 'border-emerald-400/50 bg-emerald-600/15 hover:bg-emerald-600/25 text-white'
+                  : 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-950'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Store
+                  className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-extrabold leading-tight">
+                    Portal de Proveedores
+                  </span>
+                  <span className={`block text-[10.5px] leading-snug ${subTextClass}`}>
+                    Acceso por Código Único · Precios y Pedidos
+                  </span>
+                </span>
+              </span>
+              <span className="text-[15px] leading-none shrink-0">›</span>
+            </button>
+          )}
 
           {/* 5.5 Historial de Cotizaciones */}
           {onOpenCotizaciones && (

@@ -172,18 +172,18 @@ const MenuPendingPartidasBadge: React.FC<MenuPendingPartidasBadgeProps> = ({
       data-card-counter={cardKey}
       title={label}
       aria-label={label}
-      className={`menu-pending-pieces-badge mono pointer-events-none absolute top-2 ${
-        isEditModeActive ? 'right-9' : 'right-2'
-      } z-10 inline-flex items-center justify-center gap-1 min-w-[26px] h-[20px] px-1.5 rounded-full text-[10px] font-extrabold leading-none border transition-colors ${
+      className={`menu-pending-pieces-badge mono pointer-events-none absolute -top-1.5 ${
+        isEditModeActive ? 'right-8' : '-right-1.5'
+      } z-20 inline-flex items-center justify-center gap-1 min-w-[24px] h-[20px] px-1.5 rounded-full text-[10px] font-extrabold leading-none border shadow-md transition-colors ${
         hasPending
-          ? 'bg-sky-500/25 border-sky-400/75 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.28)]'
-          : 'bg-slate-900/70 border-slate-500/50 text-slate-300/90'
+          ? 'bg-sky-600 border-sky-300 text-white shadow-[0_2px_10px_rgba(56,189,248,0.42)]'
+          : 'bg-slate-900 border-slate-500/75 text-slate-200'
       }`}
     >
       <span
         aria-hidden="true"
         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-          hasPending ? 'bg-sky-300' : 'bg-slate-400/70'
+          hasPending ? 'bg-sky-200' : 'bg-slate-400/80'
         }`}
       />
       <span>{partidasCount}</span>
@@ -752,18 +752,18 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-ventanas"
             onClick={() => guardActionClick(() => onEntrarTrabajo('ventanas'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[132px] sm:min-h-[146px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
             {renderPendingQuoteCounter('ventanas')}
-            <div className={`flex items-start justify-between gap-1.5 w-full ${canReorder ? 'pr-14' : 'pr-9 sm:pr-10'}`}>
-              <MetallicWindowIcon size={38} className="shrink-0" />
+            <div className={`flex items-start justify-between gap-1.5 w-full ${canReorder ? 'pr-8' : 'pr-3'}`}>
+              <MetallicWindowIcon size={36} className="shrink-0" />
             </div>
-            <div className="mt-0.5 min-w-0">
-              <span className="block text-[15px] sm:text-[17px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
+            <div className="min-w-0">
+              <span className="block text-[13.5px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
                 Ventanas
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12.5px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
                 3", 2", Europea, Cancel y Mosq.
               </span>
             </div>
@@ -776,25 +776,25 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-puertas"
             onClick={() => guardActionClick(() => onEntrarTrabajo('puertas'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[132px] sm:min-h-[146px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
             {renderPendingQuoteCounter('puertas')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <MetallicDoorIcon size={38} className="shrink-0" />
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <MetallicDoorIcon size={36} className="shrink-0" />
               <span
                 className={`${
                   proActive ? 'metal-emerald-pill' : 'metal-gold-pro-badge'
-                } inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6`}
+                } inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5`}
               >
                 {proActive ? 'PRO Activo' : '🔒 PRO'}
               </span>
             </div>
-            <div className="mt-0.5 min-w-0">
-              <span className="block text-[15px] sm:text-[17px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
+            <div className="min-w-0">
+              <span className="block text-[13.5px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
                 Puertas
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12.5px] mt-0.5 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
                 Batiente Alumer, 2" y Europea
               </span>
             </div>
@@ -807,25 +807,25 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-catalogo"
             onClick={() => guardActionClick(() => onGoToView('catalogo'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2.5 w-full h-full min-h-[138px] sm:min-h-[152px] p-3 sm:p-4 pt-3.5 sm:pt-4 pb-5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[130px] sm:min-h-[144px] p-2.5 sm:p-3.5 pb-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
             {renderPendingQuoteCounter('catalogo')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <MetallicProfilesIcon size={38} className="shrink-0" />
-              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <MetallicProfilesIcon size={36} className="shrink-0" />
+              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 3" Gratis
               </span>
             </div>
-            <div className="mt-0.5 min-w-0">
-              <span className="block text-[14.5px] sm:text-[16.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
+            <div className="min-w-0">
+              <span className="block text-[13.5px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
                 Catálogo Perfiles
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12.5px] mt-0.5 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
                 Secciones Alumer y fotos reales
               </span>
             </div>
-            <span className="metal-cat-bottom-pill mono pointer-events-none absolute -bottom-3.5 left-1/2 -translate-x-1/2 inline-flex items-center justify-center px-3.5 py-1 rounded-full text-[11.5px] font-extrabold leading-none whitespace-nowrap z-10">
+            <span className="metal-cat-bottom-pill mono pointer-events-none absolute -bottom-3.5 left-1/2 -translate-x-1/2 inline-flex items-center justify-center px-3.5 py-1 rounded-full text-[11px] font-extrabold leading-none whitespace-nowrap z-10">
               {CATALOGO_PERFILES.length} perf.
             </span>
           </button>
@@ -837,25 +837,25 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-inventario"
             onClick={() => guardActionClick(onEntrarInventario)}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[138px] sm:min-h-[152px] p-3 sm:p-4 pt-3.5 sm:pt-4 pb-5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[130px] sm:min-h-[144px] p-2.5 sm:p-3.5 pb-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
             {renderPendingQuoteCounter('inventario')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <MetallicInventoryBoxIcon size={38} className="shrink-0" />
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <MetallicInventoryBoxIcon size={36} className="shrink-0" />
               <span
                 className={`${
                   proActive ? 'metal-emerald-pill' : 'metal-gold-pro-badge'
-                } mono inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6`}
+                } mono inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5`}
               >
                 {!proActive ? '🔒 PRO' : `${inventarioTramosTotal} tr.`}
               </span>
             </div>
-            <div className="mt-0.5 min-w-0">
-              <span className="block text-[14.5px] sm:text-[16.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
+            <div className="min-w-0">
+              <span className="block text-[13.5px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.01em] break-words">
                 Mi Inventario
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12.5px] mt-0.5 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
                 Existencias, tramos y herrajes
               </span>
             </div>
@@ -868,25 +868,25 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-notas"
             onClick={() => guardActionClick(() => onGoToView('notas'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('notas')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 20h9" />
                   <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
                 </svg>
               </div>
-              <span className="metal-emerald-pill mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-emerald-pill mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 {notasCount > 0 ? `${notasCount} notas` : 'Gratis'}
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Notas de Obra
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Medidas rápidas y fotos en campo
               </span>
             </div>
@@ -899,27 +899,27 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-modulacion"
             onClick={() => guardActionClick(() => onGoToView('modulacion'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('modulacion')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M21 6H3" />
                   <path d="M10 12H3" />
                   <path d="M10 18H3" />
                   <path d="m14 15 3 3 5-5" />
                 </svg>
               </div>
-              <span className="metal-emerald-pill inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-emerald-pill inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 Gratis
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Modulación y Cortes
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Asistente 5 pasos y medidas exactas
               </span>
             </div>
@@ -932,25 +932,25 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-taller"
             onClick={() => guardActionClick(() => onGoToView('taller'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('taller')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                   <path d="M9 22V12h6v10" />
                 </svg>
               </div>
-              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 Tarifas
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Mi Taller y Precios
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Logo, tarifas m², métricas y fórmulas
               </span>
             </div>
@@ -963,27 +963,27 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-antes-despues"
             onClick={() => guardActionClick(onOpenAntesDespues)}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('galeria')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="16" rx="2" />
                   <line x1="12" y1="4" x2="12" y2="20" />
                   <path d="M6.5 14l2-2 2 2" />
                   <path d="M14.5 12l2-2 2 2" />
                 </svg>
               </div>
-              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 Clientes
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Galería (Antes y Después)
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Portafolio y presentación a clientes
               </span>
             </div>
@@ -996,26 +996,26 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-vidrio"
             onClick={() => guardActionClick(() => onGoToView('vidrio'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('vidrio')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="18" height="18" rx="2" />
                   <line x1="11" y1="3" x2="11" y2="21" />
                   <line x1="11" y1="12" x2="21" y2="12" />
                 </svg>
               </div>
-              <span className="metal-bronze-free-badge mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-bronze-free-badge mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 {hojasVidrioCount > 0 ? `${hojasVidrioCount} hojas` : 'Corte 2D'}
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Optimizador de Vidrio (2D)
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Cortes guillotina y % de merma
               </span>
             </div>
@@ -1028,27 +1028,27 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-cotizaciones"
             onClick={() => guardActionClick(() => onGoToView('cotizaciones'))}
-            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2.5 w-full h-full min-h-[130px] sm:min-h-[138px] p-3 sm:p-4 pt-3.5 sm:pt-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[120px] sm:min-h-[130px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             {renderPendingQuoteCounter('cotizaciones')}
-            <div className="flex items-start justify-between gap-1.5 w-full">
-              <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
                   <rect x="9" y="3" width="6" height="4" rx="1" />
                   <path d="M9 12h6" />
                   <path d="M9 16h4" />
                 </svg>
               </div>
-              <span className="metal-bronze-free-badge mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-6">
+              <span className="metal-bronze-free-badge mono inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 {cotizacionesCount > 0 ? `${cotizacionesCount} folios` : 'Folios'}
               </span>
             </div>
             <div className="min-w-0">
-              <span className="block text-[14px] sm:text-[15.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+              <span className="block text-[13px] sm:text-[14.5px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
                 Historial de Cotizaciones
               </span>
-              <span className="menu-card-sub block text-[11px] sm:text-[12px] mt-1 leading-snug">
+              <span className="menu-card-sub block text-[10.5px] sm:text-[11.5px] mt-0.5 leading-snug">
                 Enviadas, aprobadas y seguimiento
               </span>
             </div>
@@ -1061,28 +1061,30 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-videos"
             onClick={() => guardActionClick(() => onGoToView('videos'))}
-            className="menu-grid-card metal-grid-card relative flex items-center justify-between gap-3 w-full min-h-[88px] p-3.5 sm:p-4 pr-12 sm:pr-14 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985]"
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full min-h-[86px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985]"
           >
             {renderPendingQuoteCounter('videos')}
-            <div className="flex items-center gap-3 min-w-0 flex-1">
-              <div className="metal-icon-btn w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="2" y="4" width="20" height="16" rx="3" />
-                  <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" />
-                </svg>
+            <div className={`flex items-center justify-between gap-2.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="16" rx="3" />
+                    <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[13.5px] sm:text-[15px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+                    Video Tutoriales
+                  </span>
+                  <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
+                    Guías rápidas de ventanas, cortes 6.10 m, vidrio 2D y PDF
+                  </span>
+                </div>
               </div>
-              <div className="min-w-0">
-                <span className="block text-[14.5px] sm:text-[16px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
-                  Video Tutoriales
-                </span>
-                <span className="menu-card-sub block text-[11px] sm:text-[12.5px] mt-0.5 leading-snug">
-                  Guías rápidas de ventanas, cortes 6.10 m, vidrio 2D y PDF
-                </span>
-              </div>
+              <span className="metal-emerald-pill inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold leading-none whitespace-nowrap shrink-0">
+                Academia
+              </span>
             </div>
-            <span className={`metal-emerald-pill inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-5 sm:mt-4 ${isEditModeActive ? 'mr-7' : ''}`}>
-              Academia
-            </span>
           </button>
         );
     }

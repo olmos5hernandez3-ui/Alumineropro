@@ -672,5 +672,145 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(messageId) && isAdmin();
     }
+
+    // =========================================================================
+    // 5. PROVEEDORES Y PEDIDOS DE MATERIALES (EXCLUSIVO PLAN VITALICIO)
+    // =========================================================================
+    function isValidProveedorDoc(data, proveedorId) {
+      return data.keys().hasOnly([
+          'id', 'codigoUnico', 'ownerUid', 'nombreComercial', 'contacto',
+          'telefono', 'ciudad', 'marcas', 'activo', 'clabeSpei', 'banco',
+          'titularCuenta', 'enlacePago', 'notasCobro', 'preciosCatalogo',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidReqString(data, 'id', 3, 128)
+        && data.id == proveedorId
+        && isValidReqString(data, 'codigoUnico', 4, 32)
+        && isValidOptString(data, 'ownerUid', 128)
+        && isValidReqString(data, 'nombreComercial', 2, 140)
+        && isValidOptString(data, 'contacto', 120)
+        && isValidOptString(data, 'telefono', 40)
+        && isValidOptString(data, 'ciudad', 120)
+        && (!('marcas' in data) || (data.marcas is list && data.marcas.size() <= 20))
+        && data.activo is bool
+        && isValidOptString(data, 'clabeSpei', 18)
+        && isValidOptString(data, 'banco', 80)
+        && isValidOptString(data, 'titularCuenta', 140)
+        && (!('enlacePago' in data) || data.enlacePago == '' || isValidUrlString(data.enlacePago, 500))
+        && isValidOptString(data, 'notasCobro', 400)
+        && (!('preciosCatalogo' in data) || (data.preciosCatalogo is list && data.preciosCatalogo.size() <= 300))
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isPedidoProveedorOwner(proveedorId) {
+      return isSignedIn()
+        && isValidId(proveedorId)
+        && exists(/databases/$(database)/documents/proveedores/$(proveedorId))
+        && get(/databases/$(database)/documents/proveedores/$(proveedorId)).data.get('ownerUid', '') == request.auth.uid;
+    }
+
+    function isValidPedidoProveedorDoc(data, pedidoId) {
+      return data.keys().hasOnly([
+          'id', 'folio', 'proveedorId', 'proveedorNombre', 'proveedorCodigo',
+          'clienteUid', 'clienteDeviceId', 'tallerNombre', 'tallerTelefono',
+          'proyecto', 'itemsFaltantes', 'estatus', 'totalConfirmado',
+          'notaProveedor', 'clabeSpeiSnapshot', 'bancoSnapshot',
+          'titularSnapshot', 'enlacePagoSnapshot', 'comprobantePagoRef',
+          'comprobantePagoDataUrl', 'pagoReportadoAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidReqString(data, 'id', 3, 128)
+        && data.id == pedidoId
+        && isValidReqString(data, 'folio', 4, 40)
+        && isValidReqString(data, 'proveedorId', 3, 128)
+        && isValidReqString(data, 'proveedorNombre', 1, 140)
+        && isValidReqString(data, 'proveedorCodigo', 4, 32)
+        && isValidReqString(data, 'clienteUid', 3, 128)
+        && isValidReqString(data, 'clienteDeviceId', 3, 64)
+        && isValidOptString(data, 'tallerNombre', 140)
+        && isValidOptString(data, 'tallerTelefono', 40)
+        && isValidReqString(data, 'proyecto', 1, 160)
+        && data.itemsFaltantes is list
+        && data.itemsFaltantes.size() >= 1
+        && data.itemsFaltantes.size() <= 200
+        && data.estatus in ['Enviado', 'Recibido', 'En preparación', 'Listo para entrega', 'Entregado']
+        && (!('totalConfirmado' in data) || data.totalConfirmado == null || (data.totalConfirmado is number && data.totalConfirmado >= 0))
+        && isValidOptString(data, 'notaProveedor', 600)
+        && isValidOptString(data, 'clabeSpeiSnapshot', 18)
+        && isValidOptString(data, 'bancoSnapshot', 80)
+        && isValidOptString(data, 'titularSnapshot', 140)
+        && (!('enlacePagoSnapshot' in data) || data.enlacePagoSnapshot == '' || isValidUrlString(data.enlacePagoSnapshot, 500))
+        && isValidOptString(data, 'comprobantePagoRef', 200)
+        && isValidOptString(data, 'comprobantePagoDataUrl', 250000)
+        && isValidOptionalTimestampMs(data, 'pagoReportadoAt')
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    match /proveedores/{proveedorId} {
+      allow read: if isValidId(proveedorId) && isSignedIn();
+      allow create: if isValidId(proveedorId)
+        && isAdmin()
+        && isValidProveedorDoc(incoming(), proveedorId);
+      allow update: if isValidId(proveedorId)
+        && isValidProveedorDoc(incoming(), proveedorId)
+        && incoming().id == existing().id
+        && incoming().codigoUnico == existing().codigoUnico
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && existing().activo == true
+            && incoming().activo == existing().activo
+            && (existing().get('ownerUid', '') == '' || existing().get('ownerUid', '') == request.auth.uid)
+            && incoming().get('ownerUid', '') == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'ownerUid', 'preciosCatalogo', 'clabeSpei', 'banco', 'titularCuenta',
+              'enlacePago', 'notasCobro', 'contacto', 'telefono', 'ciudad', 'marcas', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(proveedorId) && isAdmin();
+    }
+
+    match /pedidos_proveedores/{pedidoId} {
+      allow read: if isValidId(pedidoId)
+        && isSignedIn()
+        && (
+          isAdmin()
+          || existing().clienteUid == request.auth.uid
+          || isPedidoProveedorOwner(existing().proveedorId)
+        );
+      allow create: if isValidId(pedidoId)
+        && isSignedIn()
+        && isValidPedidoProveedorDoc(incoming(), pedidoId)
+        && (isAdmin() || incoming().clienteUid == request.auth.uid)
+        && incoming().estatus == 'Enviado';
+      allow update: if isValidId(pedidoId)
+        && isSignedIn()
+        && isValidPedidoProveedorDoc(incoming(), pedidoId)
+        && incoming().id == existing().id
+        && incoming().folio == existing().folio
+        && incoming().proveedorId == existing().proveedorId
+        && incoming().clienteUid == existing().clienteUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().clienteUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'comprobantePagoRef', 'comprobantePagoDataUrl', 'pagoReportadoAt', 'updatedAt'
+            ])
+          )
+          || (
+            isPedidoProveedorOwner(existing().proveedorId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estatus', 'totalConfirmado', 'notaProveedor', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(pedidoId) && isAdmin();
+    }
   }
 }

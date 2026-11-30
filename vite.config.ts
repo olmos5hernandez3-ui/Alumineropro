@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {build, defineConfig, type Plugin} from 'vite';
+import {build, defineConfig, loadEnv, type Plugin} from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -90,12 +90,17 @@ function createStandaloneDevEndpoint(): Plugin {
               // se compilaba con React en modo desarrollo (jsxDEV, ~3.3 MB y más lento).
               const prevNodeEnv = process.env.NODE_ENV;
               process.env.NODE_ENV = 'production';
+              const env = loadEnv('production', __dirname, '');
+              const geminiKey = env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
               try {
               await build({
                 configFile: false,
                 root: __dirname,
                 mode: 'production',
                 logLevel: 'silent',
+                define: {
+                  'process.env.GEMINI_API_KEY': JSON.stringify(geminiKey),
+                },
                 plugins: [react(), tailwindcss(), createSingleFilePlugin()],
                 resolve: {
                   alias: {
@@ -132,9 +137,14 @@ function createStandaloneDevEndpoint(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
   const isSingleFile = process.env.SINGLE_FILE === '1';
+  const env = loadEnv(mode, __dirname, '');
+  const geminiKey = env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
   return {
+    define: {
+      'process.env.GEMINI_API_KEY': JSON.stringify(geminiKey),
+    },
     plugins: [
       react(),
       tailwindcss(),

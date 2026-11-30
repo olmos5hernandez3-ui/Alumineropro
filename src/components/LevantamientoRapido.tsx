@@ -32,6 +32,7 @@ import {
   SKETCH_SCANNER_OFFLINE_MESSAGE,
   stripBase64DataUrlPrefix,
 } from '../utils/levantamientoLogic';
+import { analyzeSketchWithGemini } from '../utils/geminiClient';
 import {
   calcularDespiece,
   COLORES_CONFIG,
@@ -639,10 +640,10 @@ export const LevantamientoRapido: React.FC<Props> = ({
     new Promise((resolve, reject) => {
       const renderImageToCanvas = (im: HTMLImageElement, cleanup?: () => void) => {
         try {
-          const maxSide = 1024;
+          const maxWidth = 1280;
           const naturalW = im.naturalWidth || im.width || 1;
           const naturalH = im.naturalHeight || im.height || 1;
-          const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
+          const scale = Math.min(1, maxWidth / Math.max(naturalW, naturalH));
           const w = Math.max(1, Math.round(naturalW * scale));
           const h = Math.max(1, Math.round(naturalH * scale));
           const scanCanvas = document.createElement('canvas');
@@ -742,55 +743,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
       const { cleanBase64, thumbDataUrl } = await compressImageForSketchScan(file);
       setSketchPreviewUrl(thumbDataUrl);
 
-      const response = await fetch('/api/scan-sketch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: cleanBase64,
-          mimeType: 'image/jpeg',
-        }),
-      });
-
-      const rawBodyText = await response.text().catch(() => '');
-      let payload: {
-        ok?: boolean;
-        result?: NormalizedSketchScanResult;
-        error?: string;
-        errorCode?: string;
-        detail?: string;
-      } = {};
-      if (rawBodyText) {
-        try {
-          payload = JSON.parse(rawBodyText) as typeof payload;
-        } catch {
-          console.error(
-            '[Escanear Croquis IA] Respuesta no JSON del servidor:',
-            response.status,
-            rawBodyText.slice(0, 260)
-          );
-        }
-      }
-
-      if (!response.ok || !payload.ok || !payload.result) {
-        const detailLog = {
-          status: response.status,
-          errorCode: payload.errorCode || `HTTP_${response.status}`,
-          error: payload.error,
-          detail: payload.detail,
-        };
-        console.error('[Escanear Croquis IA] Error de escaneo:', detailLog);
-
-        const friendlyError =
-          payload.error ||
-          (response.status === 404
-            ? 'El servidor de escáner IA (/api/scan-sketch) no está disponible en este alojamiento (404). Puedes capturar las medidas manualmente abajo.'
-            : response.status === 503
-              ? 'El escáner IA no tiene configurada la API Key de Gemini en el servidor (503). Puedes capturar las medidas manualmente.'
-              : `No se pudo interpretar el croquis (HTTP ${response.status}). Intenta con una foto más clara o captura las medidas manualmente.`);
-        throw new Error(friendlyError);
-      }
-
-      const normalized = normalizeScannedSketchResult(payload.result);
+      const rawGeminiResult = await analyzeSketchWithGemini(cleanBase64);
+      const normalized = normalizeScannedSketchResult(rawGeminiResult);
       setSketchResult(normalized);
       setSketchPanelOpen(false);
       setAccScannerOpen(true);
@@ -831,11 +785,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
         setSketchError(null);
         notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
       } else {
-        console.error('[Escanear Croquis IA] Excepción al procesar foto:', err);
+        console.error('[Escanear Croquis IA] Error directo Gemini:', err);
         const msg =
-          err instanceof Error
+          err instanceof Error && err.message
             ? err.message
-            : 'Error de red al analizar el croquis. Verifica tu conexión o captura las medidas manualmente.';
+            : String(err || 'Error desconocido al analizar el croquis con Gemini.');
         setSketchError(msg);
         notify(msg);
       }

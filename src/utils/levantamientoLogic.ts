@@ -594,6 +594,8 @@ export const SKETCH_SCANNER_OFFLINE_MESSAGE =
 export interface RawSketchScanPayload {
   tipo?: unknown;
   hojas?: unknown;
+  configuracionHojas?: unknown;
+  cantidadHojas?: unknown;
   disposicionHojas?: unknown;
   anchoMm?: unknown;
   altoMm?: unknown;
@@ -604,6 +606,7 @@ export interface RawSketchScanPayload {
   unidadDetectada?: unknown;
   area?: unknown;
   notas?: unknown;
+  observaciones?: unknown;
   confianza?: unknown;
 }
 
@@ -732,22 +735,31 @@ export function mapSketchTypeToLevantamientoTipo(
 export function normalizeScannedSketchResult(
   raw: RawSketchScanPayload
 ): NormalizedSketchScanResult {
-  // Soportar tanto `hojas: "O-X"` (string de distribución) como `disposicionHojas: "OX"` + `hojas: 2`
+  // Soportar configuracionHojas ("O-X"), disposicionHojas ("OX") y hojas ("O-X" o número)
+  const hojasFromConfig = normalizeLeafDisposition(raw.configuracionHojas);
   const hojasFromString =
     typeof raw.hojas === 'string' && /[xXoO0]/.test(raw.hojas)
       ? normalizeLeafDisposition(raw.hojas)
       : '';
-  const disposicionHojas = normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
+  const disposicionHojas =
+    hojasFromConfig || normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
   const hojasDistribucion = formatHojasDashed(disposicionHojas);
   const hojasCorredizas = (disposicionHojas.match(/X/g) || []).length;
   const hojasFijas = (disposicionHojas.match(/O/g) || []).length;
 
+  const rawCantidadNum =
+    typeof raw.cantidadHojas === 'number' && Number.isFinite(raw.cantidadHojas)
+      ? Math.round(raw.cantidadHojas)
+      : typeof raw.cantidadHojas === 'string' && /^\s*\d+\s*$/.test(raw.cantidadHojas)
+        ? Math.round(Number(raw.cantidadHojas))
+        : 0;
   const rawHojasNum =
-    typeof raw.hojas === 'number'
+    rawCantidadNum ||
+    (typeof raw.hojas === 'number'
       ? Math.round(raw.hojas)
       : typeof raw.hojas === 'string' && /^\s*\d+\s*$/.test(raw.hojas)
         ? Math.round(Number(raw.hojas))
-        : 0;
+        : 0);
   const hojas = Math.max(
     1,
     Math.min(8, disposicionHojas.length > 0 ? disposicionHojas.length : rawHojasNum || 2)
@@ -778,7 +790,9 @@ export function normalizeScannedSketchResult(
 
   const tipo = mapSketchTypeToLevantamientoTipo(raw.tipo, disposicionHojas);
   const area = String(raw.area || '').trim().slice(0, 60);
-  const rawNotas = String(raw.notas || '').trim().slice(0, 240);
+  const rawNotas = String(raw.observaciones ?? raw.notas ?? '')
+    .trim()
+    .slice(0, 240);
 
   const rawConf = String(raw.confianza || '')
     .trim()

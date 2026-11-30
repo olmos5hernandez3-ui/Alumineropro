@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.22';
+export const APP_VERSION = '1.0.23';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -7824,6 +7824,670 @@ export function identifyTestDevicesToClean(
     removableAdminKeyIds: Array.from(new Set(removableAdminKeyIds)),
   };
 }
+
+// =========================================================================
+// VERIFICACIÓN DE LICENCIA VITALICIA (PARA PEDIDOS A PROVEEDORES)
+// =========================================================================
+export function isVitalicioLicense(
+  licencia?: {
+    active?: boolean;
+    activa?: boolean;
+    proActive?: boolean;
+    planCode?: string | null;
+    planLabel?: string | null;
+    expiresAt?: number | null;
+    isTrial?: boolean;
+    tipo?: string | null;
+  } | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!licencia) return false;
+  const active = Boolean(licencia.active || licencia.activa || licencia.proActive);
+  if (!active) return false;
+  if (licencia.isTrial) return false;
+  const tipo = String(licencia.tipo || '').trim().toLowerCase();
+  if (tipo.includes('prueba') || tipo.includes('trial') || tipo.includes('demo')) return false;
+  if (typeof licencia.expiresAt === 'number' && licencia.expiresAt > 0 && licencia.expiresAt <= nowMs) {
+    return false;
+  }
+  const code = String(licencia.planCode || '').trim().toUpperCase();
+  const label = String(licencia.planLabel || '').trim().toLowerCase();
+  return (
+    code === 'V' ||
+    code === 'VITALICIO' ||
+    code === 'P' ||
+    licencia.expiresAt === null ||
+    label.includes('vitalici') ||
+    label.includes('permanente')
+  );
+}
+
+// =========================================================================
+// LISTA INTELIGENTE DE MOSTRADOR — KIT COMPLETO (PERFILES + HERRAJES/ESCUADRAS/FELPAS/VINILES)
+// =========================================================================
+export type KitMostradorCategoria = 'Perfil' | 'Herraje' | 'Escuadra' | 'Felpa' | 'Vinil' | 'Consumible';
+export type KitStockStatus = 'en_inventario' | 'parcial' | 'falta_pedir';
+
+export interface KitMostradorItem {
+  id: string;
+  categoria: KitMostradorCategoria;
+  claveOficial: string;
+  nombreTecnico: string;
+  lineaNombre?: string;
+  cantidadRequerida: number;
+  unidad: string;
+  colorAcabado: string;
+  enInventario: number;
+  faltante: number;
+  estatusStock: KitStockStatus;
+  herrajeCatalogId?: string;
+  perfilId?: string;
+  marcaRef?: string;
+}
+
+export interface KitCompletoMostrador {
+  proyecto: string;
+  cliente: string;
+  folio: string;
+  perfiles: KitMostradorItem[];
+  accesorios: KitMostradorItem[];
+  todos: KitMostradorItem[];
+  faltantes: KitMostradorItem[];
+  totalEnInventario: number;
+  totalFaltantesTipos: number;
+}
+
+interface HerrajeOfficialMapping {
+  claveOficial: string;
+  marcaRef: string;
+  categoria: KitMostradorCategoria;
+  catalogId: string;
+  matchColorByPerfil: boolean;
+  defaultColor: string;
+}
+
+function resolveOfficialHerrajeMapping(
+  rawName: string,
+  linea: LineaId,
+  colorNombre: string
+): HerrajeOfficialMapping {
+  const n = rawName.toLowerCase();
+
+  // Felpas
+  if (n.includes('felpa')) {
+    const isAlta = n.includes('alta') || n.includes('9 mm') || linea === 'europea';
+    return {
+      claveOficial: isAlta ? 'AL-FEL-79' : 'AL-FEL-76',
+      marcaRef: 'Alumer / Herralum',
+      categoria: 'Felpa',
+      catalogId: isAlta ? 'felpa_alta' : 'felpa_guardapolvo',
+      matchColorByPerfil: false,
+      defaultColor: 'Gris / Negro',
+    };
+  }
+
+  // Viniles / empaques / cola de rata
+  if (n.includes('vinil') || n.includes('empaque') || n.includes('epdm') || n.includes('cola de rata') || n.includes('burlete')) {
+    if (n.includes('epdm') || linea === 'europea') {
+      return {
+        claveOficial: 'EU-EPDM-01',
+        marcaRef: 'Indalum / Alumer',
+        categoria: 'Vinil',
+        catalogId: 'vinil_epdm_eu',
+        matchColorByPerfil: false,
+        defaultColor: 'Negro',
+      };
+    }
+    if (n.includes('baño') || n.includes('bano') || n.includes('templado') || linea === 'cancel_bano') {
+      return {
+        claveOficial: 'HL-VIN-UH10',
+        marcaRef: 'Herralum',
+        categoria: 'Vinil',
+        catalogId: 'vinil_u_bano',
+        matchColorByPerfil: false,
+        defaultColor: 'Transparente',
+      };
+    }
+    if (n.includes('cola de rata') || n.includes('mosquit')) {
+      return {
+        claveOficial: 'AL-VIN-CR40',
+        marcaRef: 'Alumer',
+        categoria: 'Vinil',
+        catalogId: 'cola_de_rata',
+        matchColorByPerfil: false,
+        defaultColor: 'Negro',
+      };
+    }
+    const is10 = n.includes('#10') || n.includes('4') || linea === '2';
+    return {
+      claveOficial: is10 ? 'AL-VIN-P10' : 'AL-VIN-P11',
+      marcaRef: 'Alumer / Panorama',
+      categoria: 'Vinil',
+      catalogId: is10 ? 'vinil_pata_10' : 'vinil_acristalar',
+      matchColorByPerfil: false,
+      defaultColor: 'Negro',
+    };
+  }
+
+  // Escuadras
+  if (n.includes('escuadra') || n.includes('esquinero')) {
+    if (linea === 'europea' || n.includes('45') || n.includes('tetón') || n.includes('teton')) {
+      return {
+        claveOficial: 'EU-ESC-45',
+        marcaRef: 'Herralum / Indalum',
+        categoria: 'Escuadra',
+        catalogId: 'escuadra_45',
+        matchColorByPerfil: false,
+        defaultColor: 'Aluminio / Fundida',
+      };
+    }
+    if (linea === 'puerta_pesada' || n.includes('puerta') || n.includes('inyectada')) {
+      return {
+        claveOficial: 'HL-ESC-PP',
+        marcaRef: 'Herralum',
+        categoria: 'Escuadra',
+        catalogId: 'escuadra_l_pp',
+        matchColorByPerfil: false,
+        defaultColor: 'Aluminio Reforzado',
+      };
+    }
+    if (n.includes('mosquit')) {
+      return {
+        claveOficial: 'AL-ESC-MQ1',
+        marcaRef: 'Alumer',
+        categoria: 'Escuadra',
+        catalogId: 'escuadra_mosq_plast',
+        matchColorByPerfil: true,
+        defaultColor: colorNombre,
+      };
+    }
+    if (linea === 'cancel_bano' || n.includes('baño') || n.includes('bano')) {
+      return {
+        claveOficial: 'HL-ESC-CB',
+        marcaRef: 'Herralum',
+        categoria: 'Escuadra',
+        catalogId: 'escuadra_cancel_bano',
+        matchColorByPerfil: false,
+        defaultColor: 'Aluminio / Nylon',
+      };
+    }
+    return {
+      claveOficial: 'AL-ESC-90',
+      marcaRef: 'Alumer / Perfileto',
+      categoria: 'Escuadra',
+      catalogId: 'escuadra_ang_90',
+      matchColorByPerfil: false,
+      defaultColor: 'Aluminio Natural',
+    };
+  }
+
+  // Carretillas / rodamientos
+  if (n.includes('carretilla') || n.includes('rodamiento') || n.includes('rodaja')) {
+    if (linea === 'europea' || n.includes('europea')) {
+      return {
+        claveOficial: 'HL-CAR-EU70',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: 'carr_europea',
+        matchColorByPerfil: false,
+        defaultColor: 'Acero / Nylon',
+      };
+    }
+    if (linea === 'cancel_bano' || n.includes('baño') || n.includes('bano')) {
+      return {
+        claveOficial: 'HL-CAR-CB',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: 'carr_cancel_bano',
+        matchColorByPerfil: false,
+        defaultColor: 'Nylon / Acero',
+      };
+    }
+    if (n.includes('mosquit')) {
+      return {
+        claveOficial: 'AL-CAR-MQ',
+        marcaRef: 'Alumer',
+        categoria: 'Herraje',
+        catalogId: 'carr_mosquitero',
+        matchColorByPerfil: false,
+        defaultColor: 'Nylon',
+      };
+    }
+    if (linea === '2' || n.includes('simple') || n.includes('2"')) {
+      return {
+        claveOficial: 'HL-CAR-200',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: 'carr_simple_2',
+        matchColorByPerfil: false,
+        defaultColor: 'Acero / Nylon',
+      };
+    }
+    return {
+      claveOficial: 'HL-CAR-300',
+      marcaRef: 'Herralum',
+      categoria: 'Herraje',
+      catalogId: 'carr_doble_3',
+      matchColorByPerfil: false,
+      defaultColor: 'Acero / Nylon',
+    };
+  }
+
+  // Chapas / cerraduras
+  if (n.includes('chapa') || n.includes('cerradura') || n.includes('multipunto')) {
+    const colorLower = colorNombre.toLowerCase();
+    if (n.includes('multipunto') || linea === 'europea') {
+      return {
+        claveOficial: 'HL-CHP-EU',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: colorLower.includes('blan') ? 'chapa_multipunto_bl' : 'chapa_multipunto_neg',
+        matchColorByPerfil: true,
+        defaultColor: colorNombre,
+      };
+    }
+    if (n.includes('gancho') || n.includes('pico') || n.includes('corrediz')) {
+      return {
+        claveOficial: 'HL-CHP-GAN',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: colorLower.includes('blan') ? 'chapa_gancho_bl' : 'chapa_gancho_neg',
+        matchColorByPerfil: true,
+        defaultColor: colorNombre,
+      };
+    }
+    return {
+      claveOficial: 'HL-CHP-BAT',
+      marcaRef: 'Herralum',
+      categoria: 'Herraje',
+      catalogId: colorLower.includes('blan') ? 'chapa_batiente_bl' : 'chapa_batiente',
+      matchColorByPerfil: true,
+      defaultColor: colorNombre,
+    };
+  }
+
+  // Jaladeras / seguros / cierres
+  if (n.includes('jaladera') || n.includes('seguro') || n.includes('cierre') || n.includes('uñero') || n.includes('unero') || n.includes('manija')) {
+    const colorLower = colorNombre.toLowerCase();
+    if (n.includes('toallero') || linea === 'cancel_bano') {
+      return {
+        claveOficial: 'HL-JAL-CB45',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: colorLower.includes('negr') ? 'jaladera_toallero_neg' : 'jaladera_toallero_cr',
+        matchColorByPerfil: true,
+        defaultColor: colorLower.includes('negr') ? 'Negro Mate' : 'Cromo',
+      };
+    }
+    if (n.includes('embutir') || n.includes('uñero')) {
+      return {
+        claveOficial: 'HL-JAL-EMB',
+        marcaRef: 'Herralum',
+        categoria: 'Herraje',
+        catalogId: colorLower.includes('blan')
+          ? 'jaladera_embutir_bl'
+          : colorLower.includes('nat')
+            ? 'jaladera_embutir_nat'
+            : 'jaladera_embutir_neg',
+        matchColorByPerfil: true,
+        defaultColor: colorNombre,
+      };
+    }
+    return {
+      claveOficial: 'HL-JAL-AUTO',
+      marcaRef: 'Herralum',
+      categoria: 'Herraje',
+      catalogId: colorLower.includes('blan')
+        ? 'jaladera_auto_bl'
+        : colorLower.includes('nat')
+          ? 'jaladera_auto_nat'
+          : 'jaladera_auto',
+      matchColorByPerfil: true,
+      defaultColor: colorNombre,
+    };
+  }
+
+  // Bisagras
+  if (n.includes('bisagra')) {
+    const isEu = linea === 'europea' || n.includes('3d') || n.includes('europea');
+    return {
+      claveOficial: isEu ? 'HL-BIS-3D' : 'HL-BIS-REF',
+      marcaRef: 'Herralum',
+      categoria: 'Herraje',
+      catalogId: isEu ? 'bisagra_europea_3d' : 'bisagra_reforzada',
+      matchColorByPerfil: true,
+      defaultColor: colorNombre,
+    };
+  }
+
+  // Silicón / sellador
+  if (n.includes('silic') || n.includes('sellador')) {
+    const isBlack = colorNombre.toLowerCase().includes('negr') || colorNombre.toLowerCase().includes('bronc');
+    return {
+      claveOficial: isBlack ? 'AL-SEL-NEG' : 'AL-SEL-BLA',
+      marcaRef: 'Sista / Pennsylvania',
+      categoria: 'Consumible',
+      catalogId: isBlack ? 'sellador_acrilico_negro' : 'sellador_acrilico_blanco',
+      matchColorByPerfil: false,
+      defaultColor: isBlack ? 'Negro' : 'Blanco',
+    };
+  }
+
+  // Pijas / tornillos / remaches
+  if (n.includes('pija') || n.includes('tornill') || n.includes('remache')) {
+    const isRemache = n.includes('remache');
+    return {
+      claveOficial: isRemache ? 'AL-REM-46' : 'AL-PIJ-1015',
+      marcaRef: 'Ferretería Aluminio',
+      categoria: 'Consumible',
+      catalogId: isRemache ? 'remache_pop_46_negro' : 'pija_10_15',
+      matchColorByPerfil: isRemache,
+      defaultColor: isRemache ? colorNombre : 'Acero / Galvanizado',
+    };
+  }
+
+  return {
+    claveOficial: 'HL-ACC-STD',
+    marcaRef: 'Herralum / Alumer',
+    categoria: 'Herraje',
+    catalogId: '',
+    matchColorByPerfil: true,
+    defaultColor: colorNombre,
+  };
+}
+
+export function buildKitCompletoMostrador(
+  hoja: {
+    proyecto?: string;
+    cliente?: string;
+    folio?: string;
+    partidas: PartidaObra[];
+  },
+  consolidado: MaterialConsolidadoRow[],
+  inventarioHerrajes: Record<string, number> = {}
+): KitCompletoMostrador {
+  const perfiles: KitMostradorItem[] = (consolidado || []).map((row) => {
+    const perfilMeta = CATALOGO_PERFILES.find((p) => p.id === row.perfilId);
+    const claveOficial = (perfilMeta?.codigoRef || row.perfilId || 'PERFIL').trim();
+    const lineaNombre = LINEAS_CONFIG[row.linea]?.nombre ?? row.linea;
+    const colorAcabado = COLORES_CONFIG[row.color]?.nombre ?? row.color;
+    const req = Math.max(0, Math.round(Number(row.tramosRequeridos) || 0));
+    const stock = Math.max(0, round2(Number(row.tramosDisponibles) || 0));
+    const faltante = Math.max(0, Math.round(Number(row.tramosFaltantes) || 0));
+    const estatusStock: KitStockStatus =
+      faltante <= 0 ? 'en_inventario' : stock > 0 ? 'parcial' : 'falta_pedir';
+
+    return {
+      id: `kit-perf:${row.key}`,
+      categoria: 'Perfil',
+      claveOficial,
+      nombreTecnico: `${row.perfilNombre} (${lineaNombre})`,
+      lineaNombre,
+      cantidadRequerida: req,
+      unidad: req === 1 ? 'tramo 6.10 m' : 'tramos 6.10 m',
+      colorAcabado,
+      enInventario: stock,
+      faltante,
+      estatusStock,
+      perfilId: row.perfilId,
+      marcaRef: 'Alumer / Indalum / Cuprum',
+    };
+  });
+
+  // Agregar herrajes, escuadras, felpas y viniles de cada partida
+  const accMap = new Map<
+    string,
+    {
+      categoria: KitMostradorCategoria;
+      claveOficial: string;
+      nombreTecnico: string;
+      cantidadRequerida: number;
+      unidad: string;
+      colorAcabado: string;
+      herrajeCatalogId: string;
+      marcaRef: string;
+    }
+  >();
+
+  const addAcc = (entry: {
+    categoria: KitMostradorCategoria;
+    claveOficial: string;
+    nombreTecnico: string;
+    cantidadRequerida: number;
+    unidad: string;
+    colorAcabado: string;
+    herrajeCatalogId: string;
+    marcaRef: string;
+  }) => {
+    if (entry.cantidadRequerida <= 0) return;
+    const key = `${entry.claveOficial.toUpperCase()}::${entry.nombreTecnico.toLowerCase()}::${entry.colorAcabado.toLowerCase()}::${entry.unidad.toLowerCase()}`;
+    const prev = accMap.get(key);
+    if (prev) {
+      prev.cantidadRequerida = round2(prev.cantidadRequerida + entry.cantidadRequerida);
+    } else {
+      accMap.set(key, { ...entry, cantidadRequerida: round2(entry.cantidadRequerida) });
+    }
+  };
+
+  for (const partida of hoja.partidas || []) {
+    const colorNombre = COLORES_CONFIG[partida.color]?.nombre ?? String(partida.color || 'Natural');
+    const qtyPartida = Math.max(1, Math.round(Number(partida.cantidad) || 1));
+    const anchoM = Math.max(0.2, (Number(partida.anchoCm) || 100) / 100);
+    const altoM = Math.max(0.2, (Number(partida.altoCm) || 100) / 100);
+    const perimetroM = round2(2 * (anchoM + altoM) * qtyPartida);
+    const hojasCount = Math.max(1, Math.round(Number(partida.hojas) || 2));
+
+    let hasEscuadra = false;
+    let hasFelpa = false;
+    let hasVinil = false;
+
+    for (const h of partida.despiece?.herrajes || []) {
+      const nombre = String(h.nombre || '').trim();
+      const qty = round2(Number(h.cantidad) || 0);
+      if (!nombre || qty <= 0) continue;
+      const mapped = resolveOfficialHerrajeMapping(nombre, partida.linea, colorNombre);
+      if (mapped.categoria === 'Escuadra') hasEscuadra = true;
+      if (mapped.categoria === 'Felpa') hasFelpa = true;
+      if (mapped.categoria === 'Vinil') hasVinil = true;
+
+      addAcc({
+        categoria: mapped.categoria,
+        claveOficial: mapped.claveOficial,
+        nombreTecnico: nombre,
+        cantidadRequerida: qty,
+        unidad: (h.unidad || 'pzas').trim(),
+        colorAcabado: mapped.matchColorByPerfil ? colorNombre : mapped.defaultColor,
+        herrajeCatalogId: mapped.catalogId,
+        marcaRef: mapped.marcaRef,
+      });
+    }
+
+    // Garantizar kit completo de mostrador: escuadras, felpa y vinil obligatorios del sistema
+    if (!hasEscuadra) {
+      const escMap = resolveOfficialHerrajeMapping('Escuadra armado', partida.linea, colorNombre);
+      const escQty = (4 + (partida.apertura !== 'fija' ? hojasCount * 4 : 0)) * qtyPartida;
+      const escNombre =
+        partida.linea === 'europea'
+          ? 'Escuadra alineación 45° fundida (Línea Europea)'
+          : partida.linea === 'puerta_pesada'
+            ? 'Escuadra en L reforzada para puerta batiente'
+            : partida.linea === 'cancel_bano'
+              ? 'Escuadra esquinera marco Cancel de Baño'
+              : `Escuadra armado interior 90° (${LINEAS_CONFIG[partida.linea]?.nombre ?? partida.linea})`;
+      addAcc({
+        categoria: 'Escuadra',
+        claveOficial: escMap.claveOficial,
+        nombreTecnico: escNombre,
+        cantidadRequerida: escQty,
+        unidad: 'pzas',
+        colorAcabado: escMap.matchColorByPerfil ? colorNombre : escMap.defaultColor,
+        herrajeCatalogId: escMap.catalogId,
+        marcaRef: escMap.marcaRef,
+      });
+    }
+
+    if (!hasFelpa && partida.apertura !== 'fija') {
+      const felpaMap = resolveOfficialHerrajeMapping('Felpa guardapolvo', partida.linea, colorNombre);
+      const felpaMetros = Math.ceil(perimetroM * 1.4);
+      addAcc({
+        categoria: 'Felpa',
+        claveOficial: felpaMap.claveOficial,
+        nombreTecnico:
+          partida.linea === 'europea'
+            ? 'Felpa guardapolvo alta (7 × 9 mm)'
+            : 'Felpa guardapolvo estándar (7 × 6 mm)',
+        cantidadRequerida: felpaMetros,
+        unidad: 'm',
+        colorAcabado: felpaMap.defaultColor,
+        herrajeCatalogId: felpaMap.catalogId,
+        marcaRef: felpaMap.marcaRef,
+      });
+    }
+
+    if (!hasVinil && partida.vidrio !== 'ninguno') {
+      const vinilMap = resolveOfficialHerrajeMapping('Vinil acristalar', partida.linea, colorNombre);
+      const vinilMetros = Math.ceil(perimetroM * 2.1);
+      const vinilNombre =
+        partida.linea === 'europea'
+          ? 'Vinil / Empaque EPDM perimetral (Línea Europea)'
+          : partida.linea === 'cancel_bano'
+            ? 'Vinil U / H cristal templado 6–10 mm'
+            : partida.linea === '2'
+              ? 'Vinil pata / cuña #10 (vidrio 4–5 mm)'
+              : 'Vinil pata / cuña acristalar #11 (vidrio 6 mm)';
+      addAcc({
+        categoria: 'Vinil',
+        claveOficial: vinilMap.claveOficial,
+        nombreTecnico: vinilNombre,
+        cantidadRequerida: vinilMetros,
+        unidad: 'm',
+        colorAcabado: vinilMap.defaultColor,
+        herrajeCatalogId: vinilMap.catalogId,
+        marcaRef: vinilMap.marcaRef,
+      });
+    }
+  }
+
+  // Descontar contra inventario de herrajes acumulado (respetando saldo remanente si varios renglones comparten catalogId)
+  const remainingHerrajeStock = new Map<string, number>();
+  for (const [k, v] of Object.entries(inventarioHerrajes || {})) {
+    remainingHerrajeStock.set(k, Math.max(0, round2(Number(v) || 0)));
+  }
+
+  const catOrder: Record<KitMostradorCategoria, number> = {
+    Perfil: 0,
+    Herraje: 1,
+    Escuadra: 2,
+    Felpa: 3,
+    Vinil: 4,
+    Consumible: 5,
+  };
+
+  const accesorios: KitMostradorItem[] = Array.from(accMap.entries())
+    .sort((a, b) => catOrder[a[1].categoria] - catOrder[b[1].categoria] || a[1].nombreTecnico.localeCompare(b[1].nombreTecnico, 'es'))
+    .map(([key, item]) => {
+      const available = item.herrajeCatalogId
+        ? remainingHerrajeStock.get(item.herrajeCatalogId) || 0
+        : 0;
+      const usedFromStock = round2(Math.min(available, item.cantidadRequerida));
+      if (item.herrajeCatalogId && available > 0) {
+        remainingHerrajeStock.set(item.herrajeCatalogId, round2(Math.max(0, available - usedFromStock)));
+      }
+      const faltante = round2(Math.max(0, item.cantidadRequerida - usedFromStock));
+      const estatusStock: KitStockStatus =
+        faltante <= 0 ? 'en_inventario' : usedFromStock > 0 ? 'parcial' : 'falta_pedir';
+
+      return {
+        id: `kit-acc:${key}`,
+        categoria: item.categoria,
+        claveOficial: item.claveOficial,
+        nombreTecnico: item.nombreTecnico,
+        cantidadRequerida: item.cantidadRequerida,
+        unidad: item.unidad,
+        colorAcabado: item.colorAcabado,
+        enInventario: usedFromStock,
+        faltante,
+        estatusStock,
+        herrajeCatalogId: item.herrajeCatalogId || undefined,
+        marcaRef: item.marcaRef,
+      };
+    });
+
+  const todos = [...perfiles, ...accesorios];
+  const faltantes = todos.filter((it) => it.faltante > 0);
+  const totalEnInventario = todos.filter((it) => it.estatusStock === 'en_inventario').length;
+
+  return {
+    proyecto: (hoja.proyecto || '').trim() || 'Obra sin nombre',
+    cliente: (hoja.cliente || '').trim(),
+    folio: (hoja.folio || '').trim(),
+    perfiles,
+    accesorios,
+    todos,
+    faltantes,
+    totalEnInventario,
+    totalFaltantesTipos: faltantes.length,
+  };
+}
+
+export function buildOrdenMostradorWhatsappText(
+  kit: KitCompletoMostrador,
+  options?: { tallerNombre?: string; soloFaltantes?: boolean }
+): string {
+  const taller = (options?.tallerNombre || 'Aluminero Pro').trim();
+  const soloFaltantes = options?.soloFaltantes ?? false;
+
+  const formatRow = (it: KitMostradorItem) => {
+    const qty = soloFaltantes ? it.faltante : it.cantidadRequerida;
+    const stockTag =
+      it.estatusStock === 'en_inventario'
+        ? '✅ En Mi Inventario'
+        : it.estatusStock === 'parcial'
+          ? `⚠️ En bodega: ${it.enInventario} · *Pedir: ${it.faltante} ${it.unidad}*`
+          : `🛒 *Falta pedir: ${it.faltante} ${it.unidad}*`;
+    return `• [${it.claveOficial}] *${it.nombreTecnico}* — ${qty} ${it.unidad} · Acabado: ${it.colorAcabado} (${stockTag})`;
+  };
+
+  const perfilesList = soloFaltantes ? kit.perfiles.filter((p) => p.faltante > 0) : kit.perfiles;
+  const accesoriosList = soloFaltantes
+    ? kit.accesorios.filter((a) => a.faltante > 0)
+    : kit.accesorios;
+
+  const lines: string[] = [
+    `📋 *ORDEN COMPLETA PARA MOSTRADOR — ${taller.toUpperCase()}*`,
+    `Proyecto: *${kit.proyecto}*${kit.folio ? ` · Folio: ${kit.folio}` : ''}`,
+  ];
+  if (kit.cliente) lines.push(`Cliente: ${kit.cliente}`);
+  lines.push(
+    soloFaltantes
+      ? 'Modo: Solo faltantes por surtir (descontando Mi Inventario)'
+      : 'Modo: Kit completo de obra (con estado vs Mi Inventario)'
+  );
+  lines.push('');
+
+  lines.push('📏 *1. PERFILES DE ALUMINIO (TRAMOS 6.10 m):*');
+  if (perfilesList.length === 0) {
+    lines.push('✅ Sin perfiles pendientes de surtir.');
+  } else {
+    perfilesList.forEach((p) => lines.push(formatRow(p)));
+  }
+
+  lines.push('');
+  lines.push('🔩 *2. KIT COMPLETO DE HERRAJES, ESCUADRAS, FELPAS Y VINILES:*');
+  if (accesoriosList.length === 0) {
+    lines.push('✅ Sin accesorios pendientes de surtir.');
+  } else {
+    accesoriosList.forEach((a) => lines.push(formatRow(a)));
+  }
+
+  lines.push('');
+  lines.push(
+    `Resumen: ${kit.totalEnInventario} concepto(s) cubiertos en Mi Inventario · ${kit.totalFaltantesTipos} concepto(s) con faltante por pedir.`
+  );
+  lines.push('_Generado con Aluminero Pro · Lista Inteligente de Mostrador_');
+  return lines.join('\n');
+}
+
 
 
 
