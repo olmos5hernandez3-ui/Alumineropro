@@ -21,8 +21,8 @@ import {
   DEFAULT_INVENTARIO_MIN_THRESHOLD,
   DEFAULT_OPTIMIZADOR_CONFIG,
   DEFAULT_REFERENCE_PRICES,
+  getAlertasStockBajoTaller,
   getHerrajeCatalogPrice,
-  getPerfilesBajoStockMinimo,
   getToleranciasDefaultParaLinea,
   HERRAJES_INVENTARIO_CATALOGO,
   LINEAS_CONFIG,
@@ -176,6 +176,7 @@ export const TallerView: React.FC<Props> = ({
   const [descuentosOpen, setDescuentosOpen] = useState(false);
   const [formulasOpen, setFormulasOpen] = useState(false);
   const [historialOpen, setHistorialOpen] = useState(false);
+  const [publicidadOpen, setPublicidadOpen] = useState(false);
   const [respaldoOpen, setRespaldoOpen] = useState(false);
   const [tolLineaSelected, setTolLineaSelected] = useState<LineaId>('3');
   const [herrajeCatSearch, setHerrajeCatSearch] = useState<string>('');
@@ -243,8 +244,14 @@ export const TallerView: React.FC<Props> = ({
     taller.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
   );
   const lowStockPerfiles = useMemo(
-    () => getPerfilesBajoStockMinimo(inventario || {}, stockMinimoPerfiles),
-    [inventario, stockMinimoPerfiles]
+    () =>
+      getAlertasStockBajoTaller({
+        inventario: inventario || {},
+        inventarioHerrajes: backupData?.inventarioHerrajes || {},
+        alertasMap: taller.inventarioAlertas,
+        globalThreshold: stockMinimoPerfiles,
+      }),
+    [inventario, backupData?.inventarioHerrajes, taller.inventarioAlertas, stockMinimoPerfiles]
   );
 
   useEffect(() => {
@@ -444,7 +451,7 @@ export const TallerView: React.FC<Props> = ({
     : 'rounded-xl border border-slate-300 bg-white text-slate-900';
 
   return (
-    <section id="view-taller" className="screen-animate pb-28 sm:pb-14">
+    <section id="view-taller" className="screen-animate pb-28 sm:pb-32">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
@@ -1155,21 +1162,21 @@ export const TallerView: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="m-0 text-[15px] font-extrabold">
-                  Alerta de Stock Mínimo de Perfiles
+                  Alerta de Stock Mínimo (Opcional / Piezas Frecuentes)
                 </h3>
                 <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Define el mínimo de tramos/piezas en bodega para encender la alerta visual en rojo cuando bajen tus existencias.
+                  En <strong>0</strong> (recomendado) las alertas globales quedan desactivadas y solo avisa en los perfiles y herrajes que tú elijas en Mi Inventario.
                 </p>
               </div>
               <div className="inline-flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   id="btn-taller-stock-min-dec"
-                  aria-label="Disminuir nivel mínimo de stock de perfiles"
+                  aria-label="Disminuir nivel mínimo global de stock de perfiles"
                   onClick={() =>
                     onUpdateTaller({
                       stockMinimoPerfiles: sanitizeInventoryMinThreshold(
-                        Math.max(1, stockMinimoPerfiles - 1)
+                        Math.max(0, stockMinimoPerfiles - 1)
                       ),
                     })
                   }
@@ -1184,14 +1191,14 @@ export const TallerView: React.FC<Props> = ({
                 <input
                   id="inp-taller-stock-minimo"
                   type="number"
-                  min={1}
+                  min={0}
                   max={999}
                   step={1}
-                  aria-label="Nivel mínimo de stock de perfiles"
+                  aria-label="Nivel mínimo global opcional de stock (0 = desactivado)"
                   value={stockMinimoPerfiles}
                   onChange={(e) =>
                     onUpdateTaller({
-                      stockMinimoPerfiles: sanitizeInventoryMinThreshold(Number(e.target.value) || 1),
+                      stockMinimoPerfiles: sanitizeInventoryMinThreshold(Number(e.target.value) || 0),
                     })
                   }
                   className={`w-[74px] min-h-[38px] px-2 text-center mono text-[14px] font-extrabold ${inputCls}`}
@@ -1199,7 +1206,7 @@ export const TallerView: React.FC<Props> = ({
                 <button
                   type="button"
                   id="btn-taller-stock-min-inc"
-                  aria-label="Aumentar nivel mínimo de stock de perfiles"
+                  aria-label="Aumentar nivel mínimo global de stock de perfiles"
                   onClick={() =>
                     onUpdateTaller({
                       stockMinimoPerfiles: sanitizeInventoryMinThreshold(stockMinimoPerfiles + 1),
@@ -1214,7 +1221,7 @@ export const TallerView: React.FC<Props> = ({
                   +
                 </button>
                 <span className={`text-[12px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                  pzas
+                  {stockMinimoPerfiles === 0 ? 'solo elegidas' : 'pzas'}
                 </span>
               </div>
             </div>
@@ -1234,7 +1241,10 @@ export const TallerView: React.FC<Props> = ({
                     <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" aria-hidden="true" />
                     <span>
                       ⚠️ {lowStockPerfiles.length}{' '}
-                      {lowStockPerfiles.length === 1 ? 'perfil está' : 'perfiles están'} por debajo del mínimo ({stockMinimoPerfiles} pzas)
+                      {lowStockPerfiles.length === 1
+                        ? 'pieza seleccionada está'
+                        : 'piezas seleccionadas están'}{' '}
+                      por debajo de su stock mínimo
                     </span>
                   </div>
                   <button
@@ -1248,14 +1258,15 @@ export const TallerView: React.FC<Props> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {lowStockPerfiles.slice(0, 5).map((item) => (
                     <span
-                      key={item.key}
+                      key={item.itemKey}
                       className={`mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${
                         isDark
                           ? 'bg-red-900/50 border-red-500/50 text-red-100'
                           : 'bg-white border-red-300 text-red-800'
                       }`}
                     >
-                      {item.perfilNombre} ({item.colorLabel}): {item.cantidad}/{item.threshold}
+                      {item.frecuente ? '★ ' : ''}
+                      {item.nombre} ({item.subtitulo}): {item.cantidad}/{item.threshold}
                     </span>
                   ))}
                   {lowStockPerfiles.length > 5 && (
@@ -1273,7 +1284,9 @@ export const TallerView: React.FC<Props> = ({
                     : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 }`}
               >
-                ✓ Sin alertas de stock bajo (umbral configurado: {stockMinimoPerfiles} pzas).
+                {stockMinimoPerfiles === 0
+                  ? '✓ Alertas globales desactivadas (0). Activa stock mínimo únicamente en las piezas frecuentes que elijas en Mi Inventario.'
+                  : `✓ Sin alertas de stock bajo (umbral global configurado: ${stockMinimoPerfiles} pzas).`}
               </div>
             )}
           </div>
@@ -1996,7 +2009,18 @@ export const TallerView: React.FC<Props> = ({
           document.body
         )}
 
-      <PublicidadTallerCard taller={taller} onShowToast={onShowToast} />
+      {/* 6.5 Tarjeta de Publicidad del Taller (Acordeón cerrado por defecto) */}
+      <CollapsibleAccordion
+        id="acc-taller-publicidad"
+        title="📣 Publicidad y Tarjeta Digital de Mi Taller"
+        summary="Crea y comparte la tarjeta promocional de tu taller con logo, teléfono y WhatsApp"
+        open={publicidadOpen}
+        onToggle={() => setPublicidadOpen((v) => !v)}
+        tone={accordionTone}
+        className="mt-4 shadow-xl"
+      >
+        <PublicidadTallerCard taller={taller} onShowToast={onShowToast} />
+      </CollapsibleAccordion>
 
       {/* 7. Respaldo y Restauración (JSON) */}
       {backupData && onImportBackup && (

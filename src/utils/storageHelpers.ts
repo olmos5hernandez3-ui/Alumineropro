@@ -7,6 +7,7 @@ import {
   DEFAULT_HOME_MENU_LAYOUT,
   DEFAULT_INVENTARIO_MIN_THRESHOLD,
   HomeMenuLayout,
+  InventarioAlertasMap,
   LineaId,
   loadInventoryMinThreshold,
   normalizeDeviceIdInput,
@@ -75,6 +76,7 @@ export const KEYS = {
   HOME_MENU_LAYOUT: 'aluminero_home_menu_layout_v1',
   CATALOG_VIGENCIA_LABEL: 'aluminero_catalog_vigencia_v1',
   REFERRAL_5D_BONUS: 'aluminero_referral_5d_bonus_v1',
+  INVENTARIO_ALERTAS: 'aluminero_inv_alertas_v1',
 };
 
 export const REFERRED_BY_ID_STORAGE_KEY = 'referred_by_id';
@@ -168,6 +170,7 @@ export interface TallerConfig {
   toleranciasPorLinea?: Partial<Record<LineaId, ToleranciasCorte>>;
   optimizador?: Partial<OptimizadorConfig>;
   stockMinimoPerfiles?: number;
+  inventarioAlertas?: InventarioAlertasMap;
   ivaPorDefecto?: boolean;
   termsAcceptedAt?: number | null;
   pdfHeader?: PdfHeaderConfig;
@@ -405,6 +408,43 @@ export const DEFAULT_PDF_HEADER: Required<PdfHeaderConfig> = {
   logoAlign: 'left',
 };
 
+export function sanitizeInventarioAlertasMap(raw: unknown): InventarioAlertasMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: InventarioAlertasMap = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const obj = v as Record<string, unknown>;
+    const frecuente = Boolean(obj.frecuente);
+    const minStock = sanitizeInventoryMinThreshold(obj.minStock);
+    if (frecuente || minStock > 0) {
+      clean[k] = {
+        ...(frecuente ? { frecuente: true } : {}),
+        ...(minStock > 0 ? { minStock } : {}),
+      };
+    }
+  }
+  return clean;
+}
+
+export function loadInventarioAlertas(): InventarioAlertasMap {
+  if (typeof localStorage === 'undefined') return {};
+  return sanitizeInventarioAlertasMap(
+    safeJsonParse<unknown>(localStorage.getItem(KEYS.INVENTARIO_ALERTAS), {})
+  );
+}
+
+export function saveInventarioAlertas(map: InventarioAlertasMap): InventarioAlertasMap {
+  const clean = sanitizeInventarioAlertasMap(map);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(KEYS.INVENTARIO_ALERTAS, JSON.stringify(clean));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return clean;
+}
+
 export const DEFAULT_TALLER: TallerConfig = {
   nombre: '',
   responsable: '',
@@ -421,6 +461,7 @@ export const DEFAULT_TALLER: TallerConfig = {
   toleranciasPorLinea: {},
   optimizador: {},
   stockMinimoPerfiles: DEFAULT_INVENTARIO_MIN_THRESHOLD,
+  inventarioAlertas: {},
   ivaPorDefecto: false,
   termsAcceptedAt: null,
   pdfHeader: { ...DEFAULT_PDF_HEADER },
@@ -431,6 +472,9 @@ export function loadTaller(): TallerConfig {
   const resolvedStockMin = sanitizeInventoryMinThreshold(
     saved.stockMinimoPerfiles ?? loadInventoryMinThreshold()
   );
+  const resolvedAlertas = sanitizeInventarioAlertasMap(
+    saved.inventarioAlertas ?? loadInventarioAlertas()
+  );
   return {
     ...DEFAULT_TALLER,
     ...saved,
@@ -439,6 +483,7 @@ export function loadTaller(): TallerConfig {
         ? saved.toleranciasPorLinea
         : {},
     stockMinimoPerfiles: resolvedStockMin,
+    inventarioAlertas: resolvedAlertas,
     pdfHeader: {
       ...DEFAULT_PDF_HEADER,
       ...(saved.pdfHeader && typeof saved.pdfHeader === 'object' ? saved.pdfHeader : {}),
@@ -450,12 +495,14 @@ export function saveTaller(t: TallerConfig): void {
   const cleanStockMin = sanitizeInventoryMinThreshold(
     t.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
   );
+  const cleanAlertas = saveInventarioAlertas(t.inventarioAlertas ?? {});
   saveInventoryMinThreshold(cleanStockMin);
   localStorage.setItem(
     KEYS.TALLER,
     JSON.stringify({
       ...t,
       stockMinimoPerfiles: cleanStockMin,
+      inventarioAlertas: cleanAlertas,
     })
   );
 }

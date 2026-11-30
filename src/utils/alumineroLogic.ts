@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.20';
+export const APP_VERSION = '1.0.22';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -2572,14 +2572,19 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       }
     );
   } else if (linea === 'cancel-bano') {
-    const rielSup = round1(Math.max(20, A));
+    const cancelMarcoHFactory = LINEAS_CONFIG['cancel-bano'].toleranciasDefault.marcoH;
+    const cancelHasCustomMarcoH = Math.abs(tolerancias.marcoH - cancelMarcoHFactory) > 0.001;
+    // Riel superior y Guía inferior llevan exactamente la misma medida (0 mm de diferencia)
+    const rielSup = cancelHasCustomMarcoH
+      ? round2(Math.max(20, A - tolerancias.marcoH))
+      : round2(Math.max(20, A));
     const guiaInf = rielSup;
     // Cancel de Baño: Jambas (2) Alto - 4.0 cm (editable en Mi Taller)
     const jambaH = round1(Math.max(15, H - adj.cancelBanoJambaAlto));
     const numHojas = Math.max(2, Math.min(3, hojas || 2));
     // Cancel Corredizo: Hojas Alto - 3.6 cm
     const hojaV = round1(Math.max(15, H - adj.cancelCorrHojaAlto));
-    const hojaH = round1(Math.max(15, (A - tolerancias.hojaH) / numHojas + 2.0));
+    const hojaH = calcularMedidaZocloCorredizo(A, tolerancias.hojaH, numHojas);
     const marcoId: PerfilCatalogoId =
       cancelEstilo === 'economico'
         ? 'alumer_11035'
@@ -3432,9 +3437,9 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       const contramarcoHoriz =
         esL2 || esL3
           ? hasCustomMarcoH
-            ? round1(Math.max(10, A - tolerancias.marcoH))
-            : round1(A)
-          : marcoHoriz;
+            ? round2(Math.max(10, A - tolerancias.marcoH))
+            : round2(A)
+          : round2(Math.max(10, A - tolerancias.marcoH));
       // Cabezal y Riel del contramarco siempre llevan exactamente la misma medida (0 mm de diferencia)
       const cabezalMed = contramarcoHoriz;
       const rielMed = contramarcoHoriz;
@@ -7425,12 +7430,25 @@ export function buildHojaShoppingListWhatsAppText(
 }
 
 // =========================================================================
-// INVENTARIO DE PERFILES — UMBRAL MÍNIMO CONFIGURABLE Y BADGE VERDE/ROJO
+// INVENTARIO DE PERFILES Y HERRAJES — STOCK MÍNIMO OPCIONAL POR PIEZA ELEGIDA
 // =========================================================================
 export const INVENTARIO_MIN_THRESHOLD_KEY = 'aluminero_inv_min_threshold_v1';
-export const DEFAULT_INVENTARIO_MIN_THRESHOLD = 3;
+/** Por defecto 0 (desactivado) para no llenar la pantalla de alertas en los 471 perfiles */
+export const DEFAULT_INVENTARIO_MIN_THRESHOLD = 0;
 
-export type PerfilStockLevel = 'ok' | 'low';
+export interface InventarioItemAlertConfig {
+  frecuente?: boolean;
+  /** 0 o indefinido = sin alerta; > 0 = umbral mínimo activo solo para esta pieza */
+  minStock?: number;
+}
+
+export type InventarioAlertasMap = Record<string, InventarioItemAlertConfig>;
+
+export function makeHerrajeAlertKey(herrajeId: string): string {
+  return `herraje::${herrajeId}`;
+}
+
+export type PerfilStockLevel = 'ok' | 'low' | 'none';
 
 export interface PerfilStockBadgeStatus {
   level: PerfilStockLevel;
@@ -7441,8 +7459,8 @@ export interface PerfilStockBadgeStatus {
 
 export function sanitizeInventoryMinThreshold(raw: unknown): number {
   const num = Number(raw);
-  if (!Number.isFinite(num) || num < 1) return DEFAULT_INVENTARIO_MIN_THRESHOLD;
-  return Math.min(999, Math.max(1, Math.round(num)));
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(999, Math.round(num));
 }
 
 export function loadInventoryMinThreshold(): number {
@@ -7470,11 +7488,31 @@ export function saveInventoryMinThreshold(threshold: number): number {
   return clean;
 }
 
+export function getItemEffectiveMinStock(
+  itemKey: string,
+  alertasMap?: InventarioAlertasMap | null,
+  globalThreshold: number = 0
+): number {
+  const itemCfg = alertasMap?.[itemKey];
+  if (itemCfg && typeof itemCfg.minStock === 'number' && Number.isFinite(itemCfg.minStock)) {
+    return sanitizeInventoryMinThreshold(itemCfg.minStock);
+  }
+  return sanitizeInventoryMinThreshold(globalThreshold);
+}
+
 export function getPerfilStockBadgeStatus(
   cantidad: number,
   minThreshold: number
 ): PerfilStockBadgeStatus {
   const safeThreshold = sanitizeInventoryMinThreshold(minThreshold);
+  if (safeThreshold <= 0) {
+    return {
+      level: 'none',
+      isLow: false,
+      label: 'Sin alerta',
+      threshold: 0,
+    };
+  }
   const safeQty = Number.isFinite(Number(cantidad)) ? Math.max(0, Number(cantidad)) : 0;
   const isLow = safeQty < safeThreshold;
   return {
@@ -7496,35 +7534,141 @@ export interface LowStockPerfilAlertItem {
   cantidad: number;
   threshold: number;
   faltante: number;
+  frecuente?: boolean;
+}
+
+export interface LowStockWorkshopAlertItem {
+  tipo: 'perfil' | 'herraje';
+  itemKey: string;
+  nombre: string;
+  subtitulo: string;
+  cantidad: number;
+  unidad: string;
+  threshold: number;
+  faltante: number;
+  frecuente: boolean;
 }
 
 export function getPerfilesBajoStockMinimo(
   inventario: Record<string, number>,
-  minThreshold: number
+  minThreshold: number = 0,
+  alertasMap?: InventarioAlertasMap | null
 ): LowStockPerfilAlertItem[] {
-  const safeThreshold = sanitizeInventoryMinThreshold(minThreshold);
+  const safeGlobal = sanitizeInventoryMinThreshold(minThreshold);
   const alerts: LowStockPerfilAlertItem[] = [];
-  for (const [key, rawQty] of Object.entries(inventario || {})) {
-    const qty = round2(Math.max(0, Number(rawQty) || 0));
-    if (qty <= 0 || qty >= safeThreshold) continue;
-    const parsed = parseInventarioKey(key);
-    const normLinea = normalizeLineaId(parsed.linea);
-    const perfilCfg = CATALOGO_PERFILES.find((p) => p.id === parsed.perfilId);
-    const colorCfg = COLORES_CONFIG[parsed.color];
-    alerts.push({
-      key,
-      linea: normLinea,
-      perfilId: parsed.perfilId,
-      perfilNombre: perfilCfg?.nombre || parsed.perfilId,
-      color: parsed.color,
-      colorLabel: colorCfg?.corto || parsed.color,
-      marca: parsed.marca || 'Genérico',
-      cantidad: qty,
-      threshold: safeThreshold,
-      faltante: round2(Math.max(0, safeThreshold - qty)),
+  const seen = new Set<string>();
+
+  // 1. Perfiles con stock mínimo opcional configurado explícitamente por el taller
+  if (alertasMap && typeof alertasMap === 'object') {
+    for (const [key, cfg] of Object.entries(alertasMap)) {
+      if (key.startsWith('herraje::') || !cfg) continue;
+      const itemMin = sanitizeInventoryMinThreshold(cfg.minStock);
+      if (itemMin <= 0) continue;
+      const qty = round2(Math.max(0, Number(inventario?.[key] || 0)));
+      seen.add(key);
+      if (qty >= itemMin) continue;
+      const parsed = parseInventarioKey(key);
+      const normLinea = normalizeLineaId(parsed.linea);
+      const perfilCfg = CATALOGO_PERFILES.find((p) => p.id === parsed.perfilId);
+      const colorCfg = COLORES_CONFIG[parsed.color];
+      alerts.push({
+        key,
+        linea: normLinea,
+        perfilId: parsed.perfilId,
+        perfilNombre: perfilCfg?.nombre || parsed.perfilId,
+        color: parsed.color,
+        colorLabel: colorCfg?.corto || parsed.color,
+        marca: parsed.marca || 'Genérico',
+        cantidad: qty,
+        threshold: itemMin,
+        faltante: round2(Math.max(0, itemMin - qty)),
+        frecuente: Boolean(cfg.frecuente),
+      });
+    }
+  }
+
+  // 2. Solo si el usuario habilitó manualmente un umbral global > 0, revisar existencias > 0
+  if (safeGlobal > 0) {
+    for (const [key, rawQty] of Object.entries(inventario || {})) {
+      if (seen.has(key)) continue;
+      const qty = round2(Math.max(0, Number(rawQty) || 0));
+      if (qty <= 0 || qty >= safeGlobal) continue;
+      const parsed = parseInventarioKey(key);
+      const normLinea = normalizeLineaId(parsed.linea);
+      const perfilCfg = CATALOGO_PERFILES.find((p) => p.id === parsed.perfilId);
+      const colorCfg = COLORES_CONFIG[parsed.color];
+      alerts.push({
+        key,
+        linea: normLinea,
+        perfilId: parsed.perfilId,
+        perfilNombre: perfilCfg?.nombre || parsed.perfilId,
+        color: parsed.color,
+        colorLabel: colorCfg?.corto || parsed.color,
+        marca: parsed.marca || 'Genérico',
+        cantidad: qty,
+        threshold: safeGlobal,
+        faltante: round2(Math.max(0, safeGlobal - qty)),
+        frecuente: Boolean(alertasMap?.[key]?.frecuente),
+      });
+    }
+  }
+
+  return alerts.sort((a, b) => a.cantidad - b.cantidad || a.perfilNombre.localeCompare(b.perfilNombre));
+}
+
+export function getAlertasStockBajoTaller(params: {
+  inventario: Record<string, number>;
+  inventarioHerrajes?: Record<string, number>;
+  alertasMap?: InventarioAlertasMap | null;
+  globalThreshold?: number;
+}): LowStockWorkshopAlertItem[] {
+  const { inventario, inventarioHerrajes = {}, alertasMap, globalThreshold = 0 } = params;
+  const out: LowStockWorkshopAlertItem[] = [];
+
+  const perfilesAlerts = getPerfilesBajoStockMinimo(inventario, globalThreshold, alertasMap);
+  for (const p of perfilesAlerts) {
+    out.push({
+      tipo: 'perfil',
+      itemKey: p.key,
+      nombre: p.perfilNombre,
+      subtitulo: `${LINEAS_CONFIG[p.linea]?.nombre || p.linea} · ${p.colorLabel}`,
+      cantidad: p.cantidad,
+      unidad: 'tr.',
+      threshold: p.threshold,
+      faltante: p.faltante,
+      frecuente: Boolean(p.frecuente),
     });
   }
-  return alerts.sort((a, b) => a.cantidad - b.cantidad || a.perfilNombre.localeCompare(b.perfilNombre));
+
+  if (alertasMap && typeof alertasMap === 'object') {
+    for (const [key, cfg] of Object.entries(alertasMap)) {
+      if (!key.startsWith('herraje::') || !cfg) continue;
+      const itemMin = sanitizeInventoryMinThreshold(cfg.minStock);
+      if (itemMin <= 0) continue;
+      const herrajeId = key.slice('herraje::'.length);
+      const qty = round2(Math.max(0, Number(inventarioHerrajes[herrajeId] || 0)));
+      if (qty >= itemMin) continue;
+      const hCfg = HERRAJES_INVENTARIO_CATALOGO.find((h) => h.id === herrajeId);
+      out.push({
+        tipo: 'herraje',
+        itemKey: key,
+        nombre: hCfg?.nombre || herrajeId,
+        subtitulo: [hCfg?.categoria, hCfg?.color].filter(Boolean).join(' · ') || 'Herraje / Insumo',
+        cantidad: qty,
+        unidad: hCfg?.unidad || 'pzas',
+        threshold: itemMin,
+        faltante: round2(Math.max(0, itemMin - qty)),
+        frecuente: Boolean(cfg.frecuente),
+      });
+    }
+  }
+
+  return out.sort(
+    (a, b) =>
+      Number(b.frecuente) - Number(a.frecuente) ||
+      a.cantidad - b.cantidad ||
+      a.nombre.localeCompare(b.nombre)
+  );
 }
 
 // =========================================================================

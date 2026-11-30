@@ -5,6 +5,7 @@ import {
   CATALOGO_PERFILES,
   ColorId,
   COLORES_CONFIG,
+  ConfiguracionHojasCorrediza,
   CortePerfil,
   CorteVidrio,
   getConfiguracionHojasLabel,
@@ -436,12 +437,14 @@ export interface PerfilBaseModulacion {
 
 export function getPerfilesBaseModulacion(
   modeloId: ModulacionModeloId,
-  conMosquitero: boolean
+  conMosquitero: boolean,
+  configuracionHojas: ConfiguracionHojasCorrediza = 'fijo-corredizo'
 ): PerfilBaseModulacion[] {
   const modelo = MODULACION_MODELOS.find((m) => m.id === modeloId) || MODULACION_MODELOS[0];
   const isDoor = modelo.categoria === 'puertas';
   const isFija = modelo.esFija;
   const isGuillotina = modelo.id === 'win-guillotina';
+  const isDosCorredizas = modelo.esCorrediza && !isGuillotina && configuracionHojas === 'dos-corredizas';
 
   const base: PerfilBaseModulacion[] = [
     {
@@ -491,82 +494,136 @@ export function getPerfilesBaseModulacion(
   const zocloPerfil: PerfilCatalogoId = isDoor ? 'zoclo2v' : 'zoclo1v';
 
   if (modelo.esCorrediza) {
-    base.push(
-      {
-        id: 'zoclo_fija',
-        seccion: 'hoja-fija',
-        codigo: PROFILE_CODES[zocloPerfil],
-        perfilId: zocloPerfil,
-        nombre: isGuillotina ? 'Zoclo / Cabecero Hoja Superior Fija' : 'Zoclo / Cabecero Hoja Fija',
-        rol: 'Cabezal y zoclo inferior horizontal de la hoja fija',
-        orientacion: 'horizontal',
-        cantidad: 2,
-        cantidadLabel: 'x2 horizontales',
-        calcRule: 'zoclo',
-      },
-      {
-        id: 'cerco_fija',
-        seccion: 'hoja-fija',
-        codigo: PROFILE_CODES.cerco,
-        perfilId: 'cerco',
-        nombre: 'Cerco Hoja Fija',
-        rol: 'Vertical lateral de cierre contra jamba en hoja fija',
-        orientacion: 'vertical',
-        cantidad: 1,
-        cantidadLabel: 'x1 vertical',
-        calcRule: 'cerco',
-      },
-      {
-        id: 'traslape_fija',
-        seccion: 'hoja-fija',
-        codigo: PROFILE_CODES.traslape,
-        perfilId: 'traslape',
-        nombre: 'Traslape Hoja Fija',
-        rol: 'Vertical central de encuentro con la hoja móvil',
-        orientacion: 'vertical',
-        cantidad: 1,
-        cantidadLabel: 'x1 vertical',
-        calcRule: 'traslape',
-      }
-    );
-    base.push(
-      {
-        id: 'zoclo_movil',
-        seccion: 'hoja-movil',
-        codigo: PROFILE_CODES[zocloPerfil],
-        perfilId: zocloPerfil,
-        nombre: isGuillotina ? 'Zoclo / Cabecero Hoja Inferior Móvil' : 'Zoclo / Cabecero Hoja Móvil',
-        rol: 'Cabezal y zoclo inferior horizontal con carretillas de hoja móvil',
-        orientacion: 'horizontal',
-        cantidad: 2,
-        cantidadLabel: 'x2 horizontales',
-        calcRule: 'zoclo',
-      },
-      {
-        id: 'cerco_movil',
-        seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.cerco,
-        perfilId: 'cerco',
-        nombre: 'Cerco Hoja Móvil',
-        rol: 'Vertical exterior con alojamiento de jaladera / chapa',
-        orientacion: 'vertical',
-        cantidad: 1,
-        cantidadLabel: 'x1 vertical',
-        calcRule: 'cerco',
-      },
-      {
-        id: 'traslape_movil',
-        seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.traslape,
-        perfilId: 'traslape',
-        nombre: 'Traslape Hoja Móvil',
-        rol: 'Vertical central de sello con felpa guardapolvo',
-        orientacion: 'vertical',
-        cantidad: 1,
-        cantidadLabel: 'x1 vertical',
-        calcRule: 'traslape',
-      }
-    );
+    if (isDosCorredizas) {
+      // 2 Corredizas (X-X): 2 juegos completos de hoja móvil (4 verticales + 4 horizontales), sin perfil fijo
+      base.push(
+        {
+          id: 'cabezal_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES.cabecero,
+          perfilId: 'cabecero',
+          nombre: 'Cabezal de Hoja Corrediza (X-X)',
+          rol: '2 cabezales horizontales de hojas corredizas móviles',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        },
+        {
+          id: 'zoclo_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES[zocloPerfil],
+          perfilId: zocloPerfil,
+          nombre: 'Zoclo Hoja Corrediza (X-X)',
+          rol: '2 zoclos inferiores horizontales con carretillas (ambas hojas móviles)',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        },
+        {
+          id: 'cerco_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES.cerco,
+          perfilId: 'cerco',
+          nombre: 'Cerco Hoja Corrediza (X-X)',
+          rol: '2 verticales exteriores móviles con jaladera/seguro',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'traslape_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES.traslape,
+          perfilId: 'traslape',
+          nombre: 'Traslape Hoja Corrediza (X-X)',
+          rol: '2 verticales centrales móviles de encuentro con felpa',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'traslape',
+        }
+      );
+    } else {
+      base.push(
+        {
+          id: 'zoclo_fija',
+          seccion: 'hoja-fija',
+          codigo: PROFILE_CODES[zocloPerfil],
+          perfilId: zocloPerfil,
+          nombre: isGuillotina ? 'Zoclo / Cabecero Hoja Superior Fija' : 'Zoclo / Cabecero Hoja Fija',
+          rol: 'Cabezal y zoclo inferior horizontal de la hoja fija',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        },
+        {
+          id: 'cerco_fija',
+          seccion: 'hoja-fija',
+          codigo: PROFILE_CODES.cerco,
+          perfilId: 'cerco',
+          nombre: 'Cerco Hoja Fija',
+          rol: 'Vertical lateral de cierre contra jamba en hoja fija',
+          orientacion: 'vertical',
+          cantidad: 1,
+          cantidadLabel: 'x1 vertical',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'traslape_fija',
+          seccion: 'hoja-fija',
+          codigo: PROFILE_CODES.traslape,
+          perfilId: 'traslape',
+          nombre: 'Traslape Hoja Fija',
+          rol: 'Vertical central de encuentro con la hoja móvil',
+          orientacion: 'vertical',
+          cantidad: 1,
+          cantidadLabel: 'x1 vertical',
+          calcRule: 'traslape',
+        }
+      );
+      base.push(
+        {
+          id: 'zoclo_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES[zocloPerfil],
+          perfilId: zocloPerfil,
+          nombre: isGuillotina ? 'Zoclo / Cabecero Hoja Inferior Móvil' : 'Zoclo / Cabecero Hoja Móvil',
+          rol: 'Cabezal y zoclo inferior horizontal con carretillas de hoja móvil',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        },
+        {
+          id: 'cerco_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES.cerco,
+          perfilId: 'cerco',
+          nombre: 'Cerco Hoja Móvil',
+          rol: 'Vertical exterior con alojamiento de jaladera / chapa',
+          orientacion: 'vertical',
+          cantidad: 1,
+          cantidadLabel: 'x1 vertical',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'traslape_movil',
+          seccion: 'hoja-movil',
+          codigo: PROFILE_CODES.traslape,
+          perfilId: 'traslape',
+          nombre: 'Traslape Hoja Móvil',
+          rol: 'Vertical central de sello con felpa guardapolvo',
+          orientacion: 'vertical',
+          cantidad: 1,
+          cantidadLabel: 'x1 vertical',
+          calcRule: 'traslape',
+        }
+      );
+    }
   } else if (isFija) {
     base.push(
       {
@@ -688,6 +745,7 @@ export function calcularModulacionCortes(input: {
   sublineaId: ModulacionSublineaId;
   anchoCm: number;
   altoCm: number;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
 }): ModulacionCalculoResult {
   const modelo = MODULACION_MODELOS.find((m) => m.id === input.modeloId) || MODULACION_MODELOS[0];
@@ -729,15 +787,16 @@ export function calcularModulacionCortes(input: {
 
   const perfiles: ModulacionPerfilCorteRow[] = getPerfilesBaseModulacion(
     modelo.id,
-    input.conMosquitero
+    input.conMosquitero,
+    input.configuracionHojas || 'fijo-corredizo'
   ).map((item) => {
     let medidaCm = 0;
     let formulaTexto = '';
     let angulo: '90°' | '45°' = '90°';
 
     if (item.calcRule === 'contramarco') {
-      const desc = round1(d.contramarco);
-      medidaCm = round1(Math.max(10, ancho - desc));
+      const desc = round2(d.contramarco);
+      medidaCm = round2(Math.max(10, ancho - desc));
       formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
       angulo = anguloMarco;
     } else if (item.calcRule === 'jamba') {
@@ -747,8 +806,8 @@ export function calcularModulacionCortes(input: {
       angulo = anguloMarco;
     } else if (item.calcRule === 'riel') {
       // Cabezal (contramarco) y Riel llevan exactamente la misma medida (sin diferencia de 2 mm)
-      const desc = round1(d.contramarco);
-      medidaCm = round1(Math.max(10, ancho - desc));
+      const desc = round2(d.contramarco);
+      medidaCm = round2(Math.max(10, ancho - desc));
       formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
       angulo = anguloMarco;
     } else if (item.calcRule === 'zoclo') {

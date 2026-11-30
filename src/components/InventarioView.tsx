@@ -7,15 +7,18 @@ import {
   COLORES_CONFIG,
   ColorId,
   ExistenciasPriceContext,
+  getAlertasStockBajoTaller,
   getHerrajeCatalogPrice,
-  getPerfilesBajoStockMinimo,
+  getItemEffectiveMinStock,
   getPerfilStockBadgeStatus,
   HERRAJES_INVENTARIO_CATALOGO,
   HerrajeCategoria,
   INVENTARIO_DEFAULT_MARCA,
+  InventarioAlertasMap,
   LINEAS_CONFIG,
   LineaId,
   loadInventoryMinThreshold,
+  makeHerrajeAlertKey,
   makeInventarioKey,
   parseInventarioKey,
   PerfilCatalogoId,
@@ -31,8 +34,10 @@ import {
   getPerfilFotoUrl,
   HojaCategoriaId,
   HojaVidrioItem,
+  loadInventarioAlertas,
   ObraAprobadaApartado,
   PerfilFotosMap,
+  saveInventarioAlertas,
   SobranteItem,
 } from '../utils/storageHelpers';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
@@ -71,6 +76,8 @@ interface Props {
   existenciasPriceCtx?: ExistenciasPriceContext;
   stockMinimoPerfiles?: number;
   onUpdateStockMinimoPerfiles?: (nextThreshold: number) => void;
+  inventarioAlertas?: InventarioAlertasMap;
+  onUpdateInventarioAlertas?: (next: InventarioAlertasMap) => void;
   onSaveExistenciasPrices?: (next: {
     inventarioPreciosUnitarios: Record<string, number>;
     herrajesPrecios: Record<string, number>;
@@ -202,6 +209,8 @@ export const InventarioView: React.FC<Props> = ({
   existenciasPriceCtx,
   stockMinimoPerfiles,
   onUpdateStockMinimoPerfiles,
+  inventarioAlertas: controlledInventarioAlertas,
+  onUpdateInventarioAlertas,
   onSaveExistenciasPrices,
   onShowToast,
 }) => {
@@ -215,6 +224,9 @@ export const InventarioView: React.FC<Props> = ({
   const [expandedExistenciaId, setExpandedExistenciaId] = useState<string | null>(null);
   const [existenciasFiltroTipo, setExistenciasFiltroTipo] = useState<'todos' | 'perfil' | 'herraje' | 'vidrio'>('todos');
   const [existenciasQuery, setExistenciasQuery] = useState('');
+  const [onlyFrecuentesExistencias, setOnlyFrecuentesExistencias] = useState(false);
+  const [onlyFrecuentesPerfiles, setOnlyFrecuentesPerfiles] = useState(false);
+  const [onlyFrecuentesHerrajes, setOnlyFrecuentesHerrajes] = useState(false);
   const [selectedExistenciasIds, setSelectedExistenciasIds] = useState<string[]>([]);
   const [bulkPriceMode, setBulkPriceMode] = useState<'incremento' | 'descuento'>('incremento');
   const [bulkPricePct, setBulkPricePct] = useState<string>('10');
@@ -223,11 +235,48 @@ export const InventarioView: React.FC<Props> = ({
     herrajesPrecios: Record<string, number>;
     summary: string;
   } | null>(null);
-  const [accResumenBodegaOpen, setAccResumenBodegaOpen] = useState(true);
-  const [accObrasAprobadasOpen, setAccObrasAprobadasOpen] = useState(true);
+  const [accBulkPriceOpen, setAccBulkPriceOpen] = useState(false);
+  const [accResumenBodegaOpen, setAccResumenBodegaOpen] = useState(false);
+  const [accObrasAprobadasOpen, setAccObrasAprobadasOpen] = useState(false);
   const [minStockThreshold, setMinStockThreshold] = useState<number>(() =>
     sanitizeInventoryMinThreshold(stockMinimoPerfiles ?? loadInventoryMinThreshold())
   );
+  const [localAlertasMap, setLocalAlertasMap] = useState<InventarioAlertasMap>(() =>
+    controlledInventarioAlertas ?? loadInventarioAlertas()
+  );
+
+  useEffect(() => {
+    if (controlledInventarioAlertas !== undefined) {
+      setLocalAlertasMap(controlledInventarioAlertas);
+    }
+  }, [controlledInventarioAlertas]);
+
+  const alertasMap = controlledInventarioAlertas ?? localAlertasMap;
+
+  const handleUpdateItemAlert = (
+    itemKey: string,
+    patch: { frecuente?: boolean; minStock?: number }
+  ) => {
+    const prev = alertasMap[itemKey] || { frecuente: false, minStock: 0 };
+    const nextMin =
+      patch.minStock !== undefined
+        ? sanitizeInventoryMinThreshold(patch.minStock)
+        : sanitizeInventoryMinThreshold(prev.minStock);
+    const nextFrecuente =
+      patch.frecuente !== undefined ? Boolean(patch.frecuente) : Boolean(prev.frecuente);
+    const nextMap: InventarioAlertasMap = { ...alertasMap };
+    if (!nextFrecuente && nextMin <= 0) {
+      delete nextMap[itemKey];
+    } else {
+      nextMap[itemKey] = {
+        frecuente: nextFrecuente,
+        minStock: nextMin,
+      };
+    }
+    const saved = saveInventarioAlertas(nextMap);
+    setLocalAlertasMap(saved);
+    onUpdateInventarioAlertas?.(saved);
+  };
 
   useEffect(() => {
     if (typeof stockMinimoPerfiles === 'number' && Number.isFinite(stockMinimoPerfiles)) {
@@ -243,9 +292,23 @@ export const InventarioView: React.FC<Props> = ({
     }
   };
 
-  const lowStockPerfiles = useMemo(
-    () => getPerfilesBajoStockMinimo(inventario, minStockThreshold),
-    [inventario, minStockThreshold]
+  const lowStockAlertas = useMemo(
+    () =>
+      getAlertasStockBajoTaller({
+        inventario,
+        inventarioHerrajes,
+        alertasMap,
+        globalThreshold: minStockThreshold,
+      }),
+    [inventario, inventarioHerrajes, alertasMap, minStockThreshold]
+  );
+
+  const frecuentesConfiguredCount = useMemo(
+    () =>
+      Object.values(alertasMap).filter(
+        (cfg) => Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0
+      ).length,
+    [alertasMap]
   );
 
   const effectivePriceCtx: ExistenciasPriceContext = existenciasPriceCtx ?? {
@@ -264,6 +327,18 @@ export const InventarioView: React.FC<Props> = ({
     const q = existenciasQuery.trim().toLowerCase();
     return compactExistencias.filter((item) => {
       if (existenciasFiltroTipo !== 'todos' && item.tipo !== existenciasFiltroTipo) return false;
+      if (onlyFrecuentesExistencias) {
+        const alertKey =
+          item.tipo === 'perfil'
+            ? item.inventarioKey
+            : item.tipo === 'herraje' && item.herrajeId
+              ? makeHerrajeAlertKey(item.herrajeId)
+              : undefined;
+        const cfg = alertKey ? alertasMap[alertKey] : undefined;
+        const isMonitored =
+          Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0;
+        if (!isMonitored) return false;
+      }
       if (!q) return true;
       return (
         item.titulo.toLowerCase().includes(q) ||
@@ -271,7 +346,7 @@ export const InventarioView: React.FC<Props> = ({
         (item.marca || '').toLowerCase().includes(q)
       );
     });
-  }, [compactExistencias, existenciasFiltroTipo, existenciasQuery]);
+  }, [compactExistencias, existenciasFiltroTipo, existenciasQuery, onlyFrecuentesExistencias, alertasMap]);
 
   const handleQuickDeductExistencia = (item: (typeof compactExistencias)[number], amount = 1) => {
     if (item.tipo === 'perfil' && item.inventarioKey) {
@@ -478,6 +553,12 @@ export const InventarioView: React.FC<Props> = ({
         cat,
         items: HERRAJES_INVENTARIO_CATALOGO.filter((h) => {
           if (h.categoria !== cat) return false;
+          if (onlyFrecuentesHerrajes) {
+            const cfg = alertasMap[makeHerrajeAlertKey(h.id)];
+            const isMonitored =
+              Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0;
+            if (!isMonitored) return false;
+          }
           if (!q) return true;
           return (
             h.nombre.toLowerCase().includes(q) ||
@@ -488,7 +569,7 @@ export const InventarioView: React.FC<Props> = ({
         }),
       }))
       .filter((group) => group.items.length > 0);
-  }, [herrajesCategorias, herrajeCatFilter, herrajeBusqueda]);
+  }, [herrajesCategorias, herrajeCatFilter, herrajeBusqueda, onlyFrecuentesHerrajes, alertasMap]);
 
   const handleApartarManual = () => {
     const proyecto = aprProyecto.trim();
@@ -556,7 +637,7 @@ export const InventarioView: React.FC<Props> = ({
   };
 
   return (
-    <section id="view-inventario" className="screen-animate">
+    <section id="view-inventario" className="screen-animate pb-28 sm:pb-32">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-white">Mi Inventario de Taller</h1>
@@ -589,8 +670,8 @@ export const InventarioView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Alerta visual global cuando existencias de perfiles caen por debajo del stock mínimo configurado en Mi Taller */}
-      {lowStockPerfiles.length > 0 && (
+      {/* Alerta visual SOLO cuando piezas elegidas por el taller (con mínimo > 0) caen por debajo de su stock mínimo */}
+      {lowStockAlertas.length > 0 && (
         <div
           id="inv-low-stock-alert-banner"
           role="alert"
@@ -600,32 +681,47 @@ export const InventarioView: React.FC<Props> = ({
             <div className="flex items-center gap-2 text-[13.5px] font-extrabold">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-400 animate-pulse shrink-0" />
               <span>
-                ⚠️ Alerta de Stock Bajo: {lowStockPerfiles.length}{' '}
-                {lowStockPerfiles.length === 1 ? 'perfil está' : 'perfiles están'} por debajo del mínimo configurado ({minStockThreshold} pzas)
+                ⚠️ Alerta de Resurtido: {lowStockAlertas.length}{' '}
+                {lowStockAlertas.length === 1
+                  ? 'pieza seleccionada está'
+                  : 'piezas seleccionadas están'}{' '}
+                por debajo de su stock mínimo
               </span>
             </div>
-            {invTab !== 'perfiles' && (
-              <button
-                type="button"
-                onClick={() => setInvTab('perfiles')}
-                className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11.5px] font-extrabold cursor-pointer"
-              >
-                Reponer en Perfiles (6.10 m)
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {invTab !== 'perfiles' && lowStockAlertas.some((a) => a.tipo === 'perfil') && (
+                <button
+                  type="button"
+                  onClick={() => setInvTab('perfiles')}
+                  className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11.5px] font-extrabold cursor-pointer"
+                >
+                  Reponer Perfiles
+                </button>
+              )}
+              {invTab !== 'herrajes' && lowStockAlertas.some((a) => a.tipo === 'herraje') && (
+                <button
+                  type="button"
+                  onClick={() => setInvTab('herrajes')}
+                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11.5px] font-extrabold cursor-pointer"
+                >
+                  Reponer Herrajes
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {lowStockPerfiles.slice(0, 6).map((item) => (
+            {lowStockAlertas.slice(0, 6).map((item) => (
               <span
-                key={item.key}
+                key={item.itemKey}
                 className="mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-red-900/80 border border-red-400/60 text-red-100"
               >
-                {item.perfilNombre} ({item.colorLabel}): {item.cantidad} / mín. {item.threshold}
+                {item.frecuente ? '★ ' : ''}
+                {item.nombre} ({item.subtitulo}): {item.cantidad} / mín. {item.threshold} {item.unidad}
               </span>
             ))}
-            {lowStockPerfiles.length > 6 && (
+            {lowStockAlertas.length > 6 && (
               <span className="mono text-[11px] font-bold text-red-200 px-1.5 py-0.5">
-                +{lowStockPerfiles.length - 6} perfil(es) más
+                +{lowStockAlertas.length - 6} pieza(s) más
               </span>
             )}
           </div>
@@ -693,20 +789,25 @@ export const InventarioView: React.FC<Props> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 border border-slate-300 text-[11px] font-bold text-slate-800">
-                <span>Umbral mín.:</span>
+              <div
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 border border-slate-300 text-[11px] font-bold text-slate-800"
+                title="0 = desactivado globalmente; activa alertas solo en las piezas que elijas"
+              >
+                <span>Mín. global:</span>
                 <input
                   id="inp-existencias-min-threshold"
                   type="number"
-                  min={1}
+                  min={0}
                   max={999}
                   step={1}
-                  aria-label="Umbral mínimo de piezas para alerta de inventario"
+                  aria-label="Umbral mínimo global opcional de inventario (0 = desactivado)"
                   value={minStockThreshold}
-                  onChange={(e) => handleUpdateMinStockThreshold(Number(e.target.value) || 1)}
+                  onChange={(e) => handleUpdateMinStockThreshold(Number(e.target.value) || 0)}
                   className="w-12 h-6 rounded border border-slate-300 bg-white text-center mono text-[11.5px] font-extrabold text-slate-900"
                 />
-                <span>pzas</span>
+                <span className="text-[10px] text-slate-500">
+                  {minStockThreshold === 0 ? 'solo elegidas' : 'pzas'}
+                </span>
               </div>
               <span className="mono px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11.5px] font-extrabold">
                 {compactExistencias.length} con existencia
@@ -753,6 +854,18 @@ export const InventarioView: React.FC<Props> = ({
                   {f.label}
                 </button>
               ))}
+              <button
+                type="button"
+                id="btn-existencias-filter-frecuentes"
+                onClick={() => setOnlyFrecuentesExistencias((prev) => !prev)}
+                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer ${
+                  onlyFrecuentesExistencias
+                    ? 'bg-amber-500 text-slate-950 border-amber-600'
+                    : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                ★ Frecuentes / Con alerta ({frecuentesConfiguredCount})
+              </button>
             </div>
             <input
               type="search"
@@ -763,136 +876,145 @@ export const InventarioView: React.FC<Props> = ({
             />
           </div>
 
-          {/* Herramienta de ajuste masivo de precio (%) por proveedor */}
+          {/* Herramienta de ajuste masivo de precio (%) por proveedor (acordeón cerrado por defecto) */}
           {compactExistencias.length > 0 && (
-            <div
-              id="inv-bulk-price-panel"
-              className="mb-3 p-3 rounded-xl border border-slate-300 bg-slate-50 flex flex-col gap-2.5"
+            <CollapsibleAccordion
+              id="acc-inv-bulk-price"
+              title="💲 Actualización Masiva de Precios (Proveedor)"
+              summary={
+                selectedExistenciasItems.length > 0
+                  ? `${selectedExistenciasItems.length} material(es) seleccionado(s) · ${bulkPriceMode === 'incremento' ? '+' : '−'}${Math.abs(Number(bulkPricePct) || 0)}%`
+                  : 'Marca varios materiales y aplica un incremento o descuento porcentual al instante'
+              }
+              open={accBulkPriceOpen}
+              onToggle={() => setAccBulkPriceOpen((prev) => !prev)}
+              tone="light"
+              className="mb-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <strong className="block text-[13px] font-extrabold text-[#1E293B]">
-                    Actualización Masiva de Precios (Proveedor)
-                  </strong>
+              <div
+                id="inv-bulk-price-panel"
+                className="flex flex-col gap-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="block text-[11.5px] text-slate-600">
-                    Marca varios materiales y aplica un incremento o descuento porcentual al instante.
+                    Marca varios materiales en la lista y aplica un incremento o descuento porcentual al instante.
                   </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    id="btn-existencias-select-all"
-                    onClick={handleToggleSelectAllVisible}
-                    className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11.5px] font-extrabold cursor-pointer"
-                  >
-                    {allVisibleSelected
-                      ? `Quitar visibles (${compactExistenciasFiltradas.length})`
-                      : `Seleccionar visibles (${compactExistenciasFiltradas.length})`}
-                  </button>
-                  {selectedExistenciasItems.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      id="btn-existencias-clear-selection"
-                      onClick={() => setSelectedExistenciasIds([])}
-                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-[11.5px] font-bold cursor-pointer"
+                      id="btn-existencias-select-all"
+                      onClick={handleToggleSelectAllVisible}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11.5px] font-extrabold cursor-pointer"
                     >
-                      Limpiar ({selectedExistenciasItems.length})
+                      {allVisibleSelected
+                        ? `Quitar visibles (${compactExistenciasFiltradas.length})`
+                        : `Seleccionar visibles (${compactExistenciasFiltradas.length})`}
                     </button>
-                  )}
-                  {lastBulkUndoSnapshot && (
+                    {selectedExistenciasItems.length > 0 && (
+                      <button
+                        type="button"
+                        id="btn-existencias-clear-selection"
+                        onClick={() => setSelectedExistenciasIds([])}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-[11.5px] font-bold cursor-pointer"
+                      >
+                        Limpiar ({selectedExistenciasItems.length})
+                      </button>
+                    )}
+                    {lastBulkUndoSnapshot && (
+                      <button
+                        type="button"
+                        id="btn-undo-bulk-existencias-price"
+                        onClick={handleUndoBulkExistenciasPrice}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11.5px] font-extrabold cursor-pointer"
+                      >
+                        ↩ Deshacer ({lastBulkUndoSnapshot.summary})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="Tipo de ajuste de precio"
+                    className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shrink-0"
+                  >
                     <button
                       type="button"
-                      id="btn-undo-bulk-existencias-price"
-                      onClick={handleUndoBulkExistenciasPrice}
-                      className="min-h-[32px] px-2.5 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11.5px] font-extrabold cursor-pointer"
-                    >
-                      ↩ Deshacer ({lastBulkUndoSnapshot.summary})
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div
-                  role="group"
-                  aria-label="Tipo de ajuste de precio"
-                  className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shrink-0"
-                >
-                  <button
-                    type="button"
-                    id="btn-bulk-mode-inc"
-                    onClick={() => setBulkPriceMode('incremento')}
-                    className={`min-h-[34px] px-2.5 rounded-md text-[11.5px] font-extrabold cursor-pointer transition-colors ${
-                      bulkPriceMode === 'incremento'
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-transparent text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    + Incremento
-                  </button>
-                  <button
-                    type="button"
-                    id="btn-bulk-mode-dec"
-                    onClick={() => setBulkPriceMode('descuento')}
-                    className={`min-h-[34px] px-2.5 rounded-md text-[11.5px] font-extrabold cursor-pointer transition-colors ${
-                      bulkPriceMode === 'descuento'
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-transparent text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    − Descuento
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <input
-                    id="input-bulk-price-pct"
-                    type="number"
-                    min="0.5"
-                    max={bulkPriceMode === 'descuento' ? '90' : '200'}
-                    step="0.5"
-                    value={bulkPricePct}
-                    onChange={(e) => setBulkPricePct(e.target.value)}
-                    aria-label="Porcentaje de ajuste de precio"
-                    className="w-[74px] min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-extrabold text-right mono text-slate-900"
-                  />
-                  <span className="text-[13px] font-extrabold text-slate-700">%</span>
-                </div>
-
-                <div className="flex items-center gap-1 flex-wrap">
-                  {[5, 10, 15, 20].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setBulkPricePct(String(preset))}
-                      className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-extrabold mono cursor-pointer ${
-                        Number(bulkPricePct) === preset
-                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      id="btn-bulk-mode-inc"
+                      onClick={() => setBulkPriceMode('incremento')}
+                      className={`min-h-[34px] px-2.5 rounded-md text-[11.5px] font-extrabold cursor-pointer transition-colors ${
+                        bulkPriceMode === 'incremento'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-transparent text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      {bulkPriceMode === 'incremento' ? `+${preset}%` : `-${preset}%`}
+                      + Incremento
                     </button>
-                  ))}
-                </div>
+                    <button
+                      type="button"
+                      id="btn-bulk-mode-dec"
+                      onClick={() => setBulkPriceMode('descuento')}
+                      className={`min-h-[34px] px-2.5 rounded-md text-[11.5px] font-extrabold cursor-pointer transition-colors ${
+                        bulkPriceMode === 'descuento'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-transparent text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      − Descuento
+                    </button>
+                  </div>
 
-                <button
-                  type="button"
-                  id="btn-apply-bulk-existencias-price"
-                  disabled={selectedExistenciasItems.length === 0}
-                  onClick={handleApplyBulkExistenciasPrice}
-                  className={`ml-auto min-h-[38px] px-3.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                    bulkPriceMode === 'incremento'
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                      : 'bg-rose-600 hover:bg-rose-700 text-white'
-                  }`}
-                >
-                  Aplicar {bulkPriceMode === 'incremento' ? '+' : '−'}
-                  {Math.abs(Number(bulkPricePct) || 0)}% a {selectedExistenciasItems.length}{' '}
-                  {selectedExistenciasItems.length === 1 ? 'material' : 'materiales'}
-                </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <input
+                      id="input-bulk-price-pct"
+                      type="number"
+                      min="0.5"
+                      max={bulkPriceMode === 'descuento' ? '90' : '200'}
+                      step="0.5"
+                      value={bulkPricePct}
+                      onChange={(e) => setBulkPricePct(e.target.value)}
+                      aria-label="Porcentaje de ajuste de precio"
+                      className="w-[74px] min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] font-extrabold text-right mono text-slate-900"
+                    />
+                    <span className="text-[13px] font-extrabold text-slate-700">%</span>
+                  </div>
+
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[5, 10, 15, 20].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setBulkPricePct(String(preset))}
+                        className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-extrabold mono cursor-pointer ${
+                          Number(bulkPricePct) === preset
+                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {bulkPriceMode === 'incremento' ? `+${preset}%` : `-${preset}%`}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    id="btn-apply-bulk-existencias-price"
+                    disabled={selectedExistenciasItems.length === 0}
+                    onClick={handleApplyBulkExistenciasPrice}
+                    className={`ml-auto min-h-[38px] px-3.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                      bulkPriceMode === 'incremento'
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white'
+                    }`}
+                  >
+                    Aplicar {bulkPriceMode === 'incremento' ? '+' : '−'}
+                    {Math.abs(Number(bulkPricePct) || 0)}% a {selectedExistenciasItems.length}{' '}
+                    {selectedExistenciasItems.length === 1 ? 'material' : 'materiales'}
+                  </button>
+                </div>
               </div>
-            </div>
+            </CollapsibleAccordion>
           )}
 
           {compactExistenciasFiltradas.length === 0 ? (
@@ -927,6 +1049,21 @@ export const InventarioView: React.FC<Props> = ({
                 const badgeText =
                   item.tipo === 'perfil' ? 'Perfil' : item.tipo === 'herraje' ? 'Herraje' : 'Hoja';
 
+                const alertKey =
+                  item.tipo === 'perfil'
+                    ? item.inventarioKey
+                    : item.tipo === 'herraje' && item.herrajeId
+                      ? makeHerrajeAlertKey(item.herrajeId)
+                      : undefined;
+                const alertCfg = alertKey ? alertasMap[alertKey] : undefined;
+                const effectiveMin = alertKey
+                  ? getItemEffectiveMinStock(alertKey, alertasMap, minStockThreshold)
+                  : 0;
+                const itemStockBadge =
+                  alertKey && effectiveMin > 0
+                    ? getPerfilStockBadgeStatus(item.cantidad, effectiveMin)
+                    : null;
+
                 return (
                   <div
                     key={item.id}
@@ -957,6 +1094,14 @@ export const InventarioView: React.FC<Props> = ({
                         >
                           {badgeText}
                         </span>
+                        {alertCfg?.frecuente && (
+                          <span
+                            title="Pieza frecuente / más usada en taller"
+                            className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold shrink-0"
+                          >
+                            ★ Frecuente
+                          </span>
+                        )}
                         {item.marca && (
                           <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold shrink-0">
                             {item.marca}
@@ -1007,38 +1152,35 @@ export const InventarioView: React.FC<Props> = ({
                             </span>
                           )}
                         </span>
-                        {item.tipo === 'perfil' ? (() => {
-                          const stockBadge = getPerfilStockBadgeStatus(item.cantidad, minStockThreshold);
-                          return (
+                        {itemStockBadge ? (
+                          <span
+                            data-stock-badge={itemStockBadge.level}
+                            title={
+                              itemStockBadge.isLow
+                                ? `Stock bajo: ${item.cantidad} < mínimo (${effectiveMin})`
+                                : `Stock óptimo: ${item.cantidad} ≥ mínimo (${effectiveMin})`
+                            }
+                            className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums ${
+                              itemStockBadge.isLow
+                                ? 'bg-red-500/15 border-red-400/70 text-red-700'
+                                : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-800'
+                            }`}
+                          >
                             <span
-                              data-stock-badge={stockBadge.level}
-                              title={
-                                stockBadge.isLow
-                                  ? `Stock bajo: ${item.cantidad} < mínimo (${minStockThreshold})`
-                                  : `Stock óptimo: ${item.cantidad} ≥ mínimo (${minStockThreshold})`
-                              }
-                              className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums ${
-                                stockBadge.isLow
-                                  ? 'bg-red-500/15 border-red-400/70 text-red-700'
-                                  : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-800'
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                itemStockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
                               }`}
-                            >
-                              <span
-                                className={`w-2 h-2 rounded-full shrink-0 ${
-                                  stockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span>
-                                {item.cantidad} {item.unidad}
-                              </span>
-                              <span className="text-[10px] font-extrabold">
-                                · {stockBadge.isLow ? 'Bajo' : 'OK'}
-                              </span>
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {item.cantidad} {item.unidad}
                             </span>
-                          );
-                        })() : (
-                          <span className="mono px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-800 text-[12px] font-extrabold tabular-nums">
+                            <span className="text-[10px] font-extrabold">
+                              · {itemStockBadge.isLow ? 'Bajo' : 'OK'}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 text-[12px] font-extrabold tabular-nums">
                             {item.cantidad} {item.unidad}
                           </span>
                         )}
@@ -1057,6 +1199,42 @@ export const InventarioView: React.FC<Props> = ({
                       <div className="px-3 pb-2.5 pt-1.5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[12px]">
                         <div className="text-slate-600 font-semibold">{item.subtitulo}</div>
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {alertKey && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateItemAlert(alertKey, {
+                                    frecuente: !alertCfg?.frecuente,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                                  alertCfg?.frecuente
+                                    ? 'bg-amber-500 text-slate-950 border-amber-600'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
+                                }`}
+                              >
+                                {alertCfg?.frecuente ? '★ Frecuente' : '☆ Marcar frecuente'}
+                              </button>
+                              <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                                <span>Mín. alerta:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999}
+                                  step={1}
+                                  aria-label={`Stock mínimo de alerta para ${item.titulo}`}
+                                  value={alertCfg?.minStock ?? 0}
+                                  onChange={(e) =>
+                                    handleUpdateItemAlert(alertKey, {
+                                      minStock: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  className="w-[54px] min-h-[28px] rounded-md border border-slate-300 bg-white px-1.5 text-center text-[11.5px] font-extrabold mono text-slate-900"
+                                />
+                              </label>
+                            </>
+                          )}
                           <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
                             <span>Precio ({priceInfo.unitLabel}): $</span>
                             <input
@@ -1493,6 +1671,18 @@ export const InventarioView: React.FC<Props> = ({
                 {cat}
               </button>
             ))}
+            <button
+              type="button"
+              id="btn-herrajes-filter-frecuentes"
+              onClick={() => setOnlyFrecuentesHerrajes((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
+                onlyFrecuentesHerrajes
+                  ? 'bg-amber-500 text-slate-950 border-amber-600'
+                  : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              ★ Solo frecuentes / con alerta
+            </button>
           </div>
 
           <div className="mb-4">
@@ -1524,6 +1714,11 @@ export const InventarioView: React.FC<Props> = ({
                       const val = Number(inventarioHerrajes[h.id] || 0);
                       const metaParts = [h.modelo, h.tamano, h.color].filter(Boolean);
                       const unitPrice = getHerrajeCatalogPrice(h, existenciasPriceCtx?.herrajesPrecios);
+                      const hAlertKey = makeHerrajeAlertKey(h.id);
+                      const hAlertCfg = alertasMap[hAlertKey];
+                      const hMinStock = sanitizeInventoryMinThreshold(hAlertCfg?.minStock);
+                      const hStockBadge =
+                        hMinStock > 0 ? getPerfilStockBadgeStatus(val, hMinStock) : null;
                       return (
                         <div
                           key={h.id}
@@ -1536,6 +1731,25 @@ export const InventarioView: React.FC<Props> = ({
                               <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
                                 {h.unidad}
                               </span>
+                              {hStockBadge && (
+                                <span
+                                  data-stock-badge={hStockBadge.level}
+                                  data-herraje-stock-badge={h.id}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 ${
+                                    hStockBadge.isLow
+                                      ? 'bg-red-500/15 border-red-400/70 text-red-700'
+                                      : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-700'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      hStockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  {hStockBadge.label}
+                                </span>
+                              )}
                             </div>
                             {metaParts.length > 0 && (
                               <span className="block text-[11px] text-blue-700 font-semibold">
@@ -1547,7 +1761,7 @@ export const InventarioView: React.FC<Props> = ({
                                 {h.descripcion}
                               </span>
                             )}
-                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5">
                               <span className="text-[11px] text-slate-600 mono font-semibold">
                                 Disponible: {val} {h.unidad}
                               </span>
@@ -1576,6 +1790,40 @@ export const InventarioView: React.FC<Props> = ({
                                   className="w-[70px] h-7 rounded-md border border-slate-300 bg-slate-50 px-1.5 text-right mono text-[11.5px] font-extrabold text-slate-900"
                                 />
                                 <span className="text-[10px] text-slate-500">/{h.unidad}</span>
+                              </label>
+                              <button
+                                type="button"
+                                data-herraje-frecuente-toggle={h.id}
+                                onClick={() =>
+                                  handleUpdateItemAlert(hAlertKey, {
+                                    frecuente: !hAlertCfg?.frecuente,
+                                  })
+                                }
+                                className={`h-7 px-2 rounded-md border text-[10.5px] font-extrabold cursor-pointer ${
+                                  hAlertCfg?.frecuente
+                                    ? 'bg-amber-500 text-slate-950 border-amber-600'
+                                    : 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-amber-50'
+                                }`}
+                              >
+                                {hAlertCfg?.frecuente ? '★ Frecuente' : '☆ Frecuente'}
+                              </button>
+                              <label className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
+                                <span>Mín. alerta:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999}
+                                  step={1}
+                                  data-herraje-min-stock={h.id}
+                                  aria-label={`Stock mínimo de alerta para ${h.nombre}`}
+                                  value={hMinStock}
+                                  onChange={(e) =>
+                                    handleUpdateItemAlert(hAlertKey, {
+                                      minStock: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  className="w-12 h-7 rounded-md border border-slate-300 bg-slate-50 px-1 text-center mono text-[11px] font-extrabold text-slate-900"
+                                />
                               </label>
                             </div>
                           </div>
@@ -2046,24 +2294,36 @@ export const InventarioView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Barra de umbral mínimo configurable para alerta verde/rojo de stock */}
+            {/* Barra de alertas opcionales: por defecto 0 (desactivado), solo en las piezas que el taller elija */}
             <div
               id="inv-min-threshold-bar"
               className="flex flex-wrap items-center justify-between gap-2 p-2.5 mb-3 rounded-xl bg-slate-50 border border-slate-200"
             >
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  id="btn-perfiles-filter-frecuentes"
+                  onClick={() => setOnlyFrecuentesPerfiles((prev) => !prev)}
+                  className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                    onlyFrecuentesPerfiles
+                      ? 'bg-amber-500 text-slate-950 border-amber-600'
+                      : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  ★ Solo frecuentes / con alerta
+                </button>
                 <label
                   htmlFor="inp-inv-min-threshold"
-                  className="text-[11.5px] font-extrabold text-slate-700"
+                  className="text-[11px] font-extrabold text-slate-700"
                 >
-                  Umbral mínimo de stock (piezas/tramos):
+                  Mín. global opcional (0 = solo piezas elegidas):
                 </label>
                 <div className="inline-flex items-center gap-1">
                   <button
                     type="button"
                     id="btn-inv-threshold-dec"
-                    aria-label="Disminuir umbral mínimo de stock"
-                    onClick={() => handleUpdateMinStockThreshold(Math.max(1, minStockThreshold - 1))}
+                    aria-label="Disminuir umbral mínimo global de stock"
+                    onClick={() => handleUpdateMinStockThreshold(Math.max(0, minStockThreshold - 1))}
                     className="w-7 h-7 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[14px] font-extrabold cursor-pointer"
                   >
                     −
@@ -2071,17 +2331,17 @@ export const InventarioView: React.FC<Props> = ({
                   <input
                     id="inp-inv-min-threshold"
                     type="number"
-                    min={1}
+                    min={0}
                     max={999}
                     step={1}
                     value={minStockThreshold}
-                    onChange={(e) => handleUpdateMinStockThreshold(Number(e.target.value) || 1)}
-                    className="w-14 h-7 rounded-lg border border-slate-300 bg-white text-center mono text-[12.5px] font-extrabold text-slate-900"
+                    onChange={(e) => handleUpdateMinStockThreshold(Number(e.target.value) || 0)}
+                    className="w-12 h-7 rounded-lg border border-slate-300 bg-white text-center mono text-[12px] font-extrabold text-slate-900"
                   />
                   <button
                     type="button"
                     id="btn-inv-threshold-inc"
-                    aria-label="Aumentar umbral mínimo de stock"
+                    aria-label="Aumentar umbral mínimo global de stock"
                     onClick={() => handleUpdateMinStockThreshold(minStockThreshold + 1)}
                     className="w-7 h-7 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[14px] font-extrabold cursor-pointer"
                   >
@@ -2089,20 +2349,20 @@ export const InventarioView: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-[10.5px] font-extrabold">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/60 text-emerald-700">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                  ≥ {minStockThreshold} Verde (OK)
-                </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-500/15 border border-red-400/60 text-red-700">
-                  <span className="w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
-                  &lt; {minStockThreshold} Rojo (Bajo)
-                </span>
+              <div className="text-[10.5px] font-bold text-slate-600">
+                Activa <strong className="text-amber-800">★ Frecuente</strong> y su{' '}
+                <strong className="text-slate-900">Mín. alerta</strong> solo en los perfiles que más usas
               </div>
             </div>
 
             <div className="flex flex-col max-h-[680px] overflow-y-auto pr-1">
-              {CATALOGO_PERFILES.map((perfil) => {
+              {CATALOGO_PERFILES.filter((perfil) => {
+                if (!onlyFrecuentesPerfiles) return true;
+                const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
+                const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);
+                const cfg = alertasMap[brandedKey] || alertasMap[legacyKey];
+                return Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0;
+              }).map((perfil) => {
                 const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
                 const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);
                 const useLegacy =
@@ -2113,6 +2373,11 @@ export const InventarioView: React.FC<Props> = ({
                 const tramos = Number(inventario[key] || 0);
                 const metros = round2(tramos * TRAMO_STD_M);
                 const cmTotales = Math.round(tramos * TRAMO_STD_M * 100);
+                const perfilAlertCfg = alertasMap[key];
+                const perfilMinCustom = sanitizeInventoryMinThreshold(perfilAlertCfg?.minStock);
+                const effectiveMin = getItemEffectiveMinStock(key, alertasMap, minStockThreshold);
+                const stockBadge =
+                  effectiveMin > 0 ? getPerfilStockBadgeStatus(tramos, effectiveMin) : null;
                 const displayedFromStore =
                   perfilInputUnit === 'tramos'
                     ? String(tramos)
@@ -2151,6 +2416,7 @@ export const InventarioView: React.FC<Props> = ({
                 return (
                   <div
                     key={key}
+                    data-inv-perfil-id={perfil.id}
                     className="flex flex-wrap items-center justify-between gap-2.5 py-3 border-b border-slate-200 last:border-b-0"
                   >
                     <div className="min-w-0 flex-1 basis-[170px] flex items-center gap-2.5">
@@ -2201,39 +2467,83 @@ export const InventarioView: React.FC<Props> = ({
                             />
                             {(COLORES_CONFIG[invColor] || COLORES_CONFIG.natural).corto}
                           </span>
-                          {(() => {
-                            const stockBadge = getPerfilStockBadgeStatus(tramos, minStockThreshold);
-                            return (
+                          {stockBadge && (
+                            <span
+                              data-stock-badge={stockBadge.level}
+                              data-perfil-stock-badge={perfil.id}
+                              title={
+                                stockBadge.isLow
+                                  ? `Stock bajo: ${round2(tramos)} tramos (mínimo configurado: ${effectiveMin})`
+                                  : `Stock óptimo: ${round2(tramos)} tramos (mínimo configurado: ${effectiveMin})`
+                              }
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold shrink-0 ${
+                                stockBadge.isLow
+                                  ? 'bg-red-500/15 border-red-400/70 text-red-700'
+                                  : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-700'
+                              }`}
+                            >
                               <span
-                                data-stock-badge={stockBadge.level}
-                                data-perfil-stock-badge={perfil.id}
-                                title={
-                                  stockBadge.isLow
-                                    ? `Stock bajo: ${round2(tramos)} piezas/tramos (mínimo configurado: ${minStockThreshold})`
-                                    : `Stock óptimo: ${round2(tramos)} piezas/tramos (mínimo configurado: ${minStockThreshold})`
-                                }
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold shrink-0 ${
-                                  stockBadge.isLow
-                                    ? 'bg-red-500/15 border-red-400/70 text-red-700'
-                                    : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-700'
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  stockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
                                 }`}
-                              >
-                                <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    stockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span>{stockBadge.label}</span>
-                              </span>
-                            );
-                          })()}
+                                aria-hidden="true"
+                              />
+                              <span>{stockBadge.label}</span>
+                            </span>
+                          )}
                         </div>
                         <span className="block text-[11.5px] text-slate-600 break-words">{perfil.uso}</span>
-                        <div className={`mono text-[11.5px] font-bold mt-0.5 ${tramos >= minStockThreshold ? 'text-emerald-700' : 'text-red-600'}`}>
+                        <div
+                          className={`mono text-[11.5px] font-bold mt-0.5 ${
+                            stockBadge?.isLow
+                              ? 'text-red-600'
+                              : tramos > 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
+                          }`}
+                        >
                           {tramos > 0
                             ? `Disponible: ${metros.toFixed(2)} m (${cmTotales} cm) · ${round2(tramos)} tr.`
                             : 'Sin existencia (0.00 m · 0 cm)'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <button
+                            type="button"
+                            data-perfil-frecuente-toggle={perfil.id}
+                            onClick={() =>
+                              handleUpdateItemAlert(key, {
+                                frecuente: !perfilAlertCfg?.frecuente,
+                              })
+                            }
+                            className={`h-6 px-2 rounded-md border text-[10px] font-extrabold cursor-pointer ${
+                              perfilAlertCfg?.frecuente
+                                ? 'bg-amber-500 text-slate-950 border-amber-600'
+                                : 'bg-slate-50 text-slate-600 border-slate-300 hover:bg-amber-50'
+                            }`}
+                          >
+                            {perfilAlertCfg?.frecuente ? '★ Frecuente / Más usado' : '☆ Marcar frecuente'}
+                          </button>
+                          <label className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
+                            <span>Mín. alerta:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999}
+                              step={1}
+                              data-perfil-min-stock={perfil.id}
+                              aria-label={`Stock mínimo de alerta para ${perfil.nombre}`}
+                              value={perfilMinCustom}
+                              onChange={(e) =>
+                                handleUpdateItemAlert(key, {
+                                  minStock: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-11 h-6 rounded-md border border-slate-300 bg-white px-1 text-center mono text-[11px] font-extrabold text-slate-900"
+                            />
+                            <span className="text-[10px] text-slate-500">
+                              {perfilMinCustom > 0 ? 'tr.' : 'off'}
+                            </span>
+                          </label>
                         </div>
                         {eqFromDraft && (
                           <div className="mono text-[10.5px] font-bold text-blue-700 mt-0.5">

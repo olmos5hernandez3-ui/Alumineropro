@@ -541,6 +541,9 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   const debouncedOfficialQuery = useDebouncedValue(officialQuery, 220);
   const [zoomOfficialItem, setZoomOfficialItem] = useState<OfficialCatalogItem | null>(null);
   const [showWorkshopCatalog, setShowWorkshopCatalog] = useState(false);
+  const [euroalumTablesOpen, setEuroalumTablesOpen] = useState(false);
+  const [lineasMexicoOpen, setLineasMexicoOpen] = useState(false);
+  const [herrajesTallerOpen, setHerrajesTallerOpen] = useState(false);
 
   // Catálogos Oficiales PDF / Series Completas (public/catalogos/catalogos-oficiales.json)
   const [officialJsonOpen, setOfficialJsonOpen] = useState(false);
@@ -712,10 +715,13 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   };
 
   return (
-    <section id="view-catalogo" className="screen-animate">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2 mb-1.5">
+    <section id="view-catalogo" className="screen-animate pb-28 sm:pb-32">
+      <div id="catalogo-header" className="mb-4 flex flex-col gap-2.5">
+        <div
+          id="catalogo-header-top-row"
+          className="flex flex-wrap items-center justify-between gap-2 w-full"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span
               id="catalogo-vigencia-badge"
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 text-emerald-100 text-[11.5px] font-extrabold shadow-sm"
@@ -727,22 +733,24 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
               {OFFICIAL_CATALOG_2026.length} claves oficiales · Tramo 6.10 m
             </span>
           </div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">
+          <button
+            type="button"
+            id="btn-catalogo-sugerencias"
+            onClick={onOpenSugerencias}
+            className="inline-flex items-center justify-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-[12px] border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-[12.5px] font-extrabold cursor-pointer shrink-0 transition-colors"
+          >
+            <span>💬</span>
+            <span>Sugerir Línea o Perfil</span>
+          </button>
+        </div>
+        <div className="w-full min-w-0">
+          <h1 className="m-0 w-full text-[21px] sm:text-[23px] font-extrabold text-white leading-tight">
             Catálogo Oficial de Perfiles y Herrajes (México)
           </h1>
-          <p className="m-0 text-[12.5px] text-slate-300 mt-0.5">
+          <p className="m-0 w-full text-[12.5px] text-slate-300 mt-1 leading-snug">
             Claves oficiales vigentes de Panorama / Cuprum, Perfiletto, Indalum / EuroAlum, Extrusiones Metálicas y Herralum 2026 con dibujos técnicos CAD
           </p>
         </div>
-        <button
-          type="button"
-          id="btn-catalogo-sugerencias"
-          onClick={onOpenSugerencias}
-          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-[12px] border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-[13px] font-extrabold cursor-pointer shrink-0 transition-colors"
-        >
-          <span>💬</span>
-          <span>Sugerir Línea o Perfil</span>
-        </button>
       </div>
 
       <div className="inv-segmented-tabs grid grid-cols-2 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30 mb-4">
@@ -878,11 +886,15 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             </div>
           </div>
 
-          {/* Bloque 2: Catálogo general de taller (Inventario) */}
-          <div className="pt-4 border-t-2 border-slate-200">
-            <h3 className="m-0 text-[15px] font-extrabold text-slate-900 mb-2">
-              Accesorios y Herrajes de Uso Frecuente en Taller ({herrajesFiltrados.length})
-            </h3>
+          {/* Bloque 2: Catálogo general de taller (Inventario) en acordeón colapsable */}
+          <CollapsibleAccordion
+            id="acc-catalogo-herrajes-taller"
+            title={`Accesorios y Herrajes de Uso Frecuente en Taller (${herrajesFiltrados.length})`}
+            summary="Viniles, carretillas, selladores, remaches, escuadras y consumibles de uso diario"
+            open={herrajesTallerOpen}
+            onToggle={() => setHerrajesTallerOpen((prev) => !prev)}
+            tone="light"
+          >
             <div className="flex flex-wrap gap-1.5 mb-3">
               <button
                 type="button"
@@ -939,7 +951,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleAccordion>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -1349,21 +1361,15 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           </CollapsibleAccordion>
 
           {/* TABLAS OFICIALES DE DESCUENTO DE CORTE: EUROALUM 2500, 2800 Y 3800 */}
-          <div
+          <CollapsibleAccordion
             id="official-euroalum-cut-tables"
-            className="bg-white text-[#1E293B] border-[1.5px] border-emerald-300 rounded-[18px] p-4 sm:p-5 shadow-xl min-w-0"
+            title="📐 Tablas Oficiales de Descuento de Corte — Indalum EuroAlum"
+            summary={`${OFFICIAL_EUROALUM_CUT_TABLES.length} tablas integradas (EuroAlum 2500, 2800 y 3800 · H = Ancho mm, V = Alto mm)`}
+            open={euroalumTablesOpen}
+            onToggle={() => setEuroalumTablesOpen((prev) => !prev)}
+            tone="light"
+            className="shadow-xl border-emerald-300"
           >
-            <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-              <div>
-                <h2 className="m-0 text-[17px] font-extrabold text-[#0B2545]">
-                  Tablas Oficiales de Descuento de Corte — Indalum EuroAlum
-                </h2>
-                <p className="m-0 text-[12px] text-slate-600 mt-0.5">
-                  Integradas directamente en el motor de cálculo (fórmulas en milímetros: H = Ancho mm, V = Alto mm)
-                </p>
-              </div>
-            </div>
-
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
               {OFFICIAL_EUROALUM_CUT_TABLES.map((tbl) => (
                 <div
@@ -1420,316 +1426,295 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleAccordion>
 
           {/* SECCIÓN FOTOS REALES DE PERFILES DEL TALLER (COLAPSABLE) */}
-          <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 sm:p-5 shadow-xl min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="m-0 text-[16px] font-extrabold text-[#1E293B]">
-                  Secciones con Foto Real de Taller ({CATALOGO_PERFILES.length} perfiles base)
-                </h2>
-                <p className="m-0 text-[12px] text-slate-600 mt-0.5">
-                  Personaliza con fotografías reales de tu cámara o galería los perfiles utilizados en despieces
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWorkshopCatalog((prev) => !prev)}
-                className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900 text-[12px] font-extrabold cursor-pointer"
-              >
-                {showWorkshopCatalog ? 'Ocultar perfiles con foto ▲' : 'Ver / Subir fotos reales ▼'}
-              </button>
-            </div>
-
-            {showWorkshopCatalog && (
-              <div className="mt-4">
-                <div className="mb-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <label
-                      htmlFor="sel-catalogo-marca"
-                      className="text-[11.5px] font-extrabold uppercase tracking-wide text-slate-700"
-                    >
-                      Catálogo / Marca comercial (México)
-                    </label>
-                    <select
-                      id="sel-catalogo-marca"
-                      value={marcaFilter}
-                      onChange={(e) => setMarcaFilter(e.target.value)}
-                      className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-[12px] font-extrabold text-slate-900"
-                    >
-                      <option value="Todos">Todas las marcas</option>
-                      {CATALOGO_MARCAS_MEXICO.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['Todos', ...CATALOGO_MARCAS_MEXICO].map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        data-marca-filter={m}
-                        onClick={() => setMarcaFilter(m)}
-                        className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                          marcaFilter === m
-                            ? m === 'Perfileto'
-                              ? 'bg-emerald-600 text-white border-emerald-700'
-                              : 'bg-blue-700 text-white border-blue-800'
-                            : m === 'Perfileto'
-                              ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {m === 'Perfileto' ? '★ Perfiletto' : m}
-                      </button>
+          <CollapsibleAccordion
+            id="acc-catalogo-fotos-taller"
+            title={`📷 Secciones con Foto Real de Taller (${CATALOGO_PERFILES.length} perfiles base)`}
+            summary="Personaliza con fotografías reales de tu cámara o galería los perfiles utilizados en despieces"
+            open={showWorkshopCatalog}
+            onToggle={() => setShowWorkshopCatalog((prev) => !prev)}
+            tone="light"
+            className="shadow-xl"
+          >
+            <div>
+              <div className="mb-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <label
+                    htmlFor="sel-catalogo-marca"
+                    className="text-[11.5px] font-extrabold uppercase tracking-wide text-slate-700"
+                  >
+                    Catálogo / Marca comercial (México)
+                  </label>
+                  <select
+                    id="sel-catalogo-marca"
+                    value={marcaFilter}
+                    onChange={(e) => setMarcaFilter(e.target.value)}
+                    className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-[12px] font-extrabold text-slate-900"
+                  >
+                    <option value="Todos">Todas las marcas</option>
+                    {CATALOGO_MARCAS_MEXICO.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </div>
-
-                <div className="flex flex-wrap gap-1.5 mb-3">
-                  {FAMILIAS_CATALOGO.map((f) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {['Todos', ...CATALOGO_MARCAS_MEXICO].map((m) => (
                     <button
-                      key={f.id}
+                      key={m}
                       type="button"
-                      onClick={() => setFamiliaFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
-                        familiaFilter === f.id
-                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                      data-marca-filter={m}
+                      onClick={() => setMarcaFilter(m)}
+                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                        marcaFilter === m
+                          ? m === 'Perfileto'
+                            ? 'bg-emerald-600 text-white border-emerald-700'
+                            : 'bg-blue-700 text-white border-blue-800'
+                          : m === 'Perfileto'
+                            ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {f.label}
+                      {m === 'Perfileto' ? '★ Perfiletto' : m}
                     </button>
                   ))}
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                  <input
-                    type="search"
-                    value={busqueda}
-                    onChange={(e) => setBusqueda(e.target.value)}
-                    placeholder="Buscar perfil, marca o clave oficial..."
-                    className="w-full sm:w-auto sm:flex-1 min-w-0 min-h-[44px] rounded-xl border border-slate-200 px-3 text-[13.5px] font-semibold"
-                  />
-                  <span className="text-[12px] font-bold text-slate-500 mono shrink-0">
-                    {filtrados.length} de {CATALOGO_PERFILES.length} perfiles
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {filtrados.map((p) => {
-                    const fotoUrl = getPerfilFotoUrl(perfilFotos, p.id);
-                    const tieneFoto = Boolean(fotoUrl);
-                    const placeholderAsset = getCatalogProfilePlaceholder(p.familia);
-                    const marcaLabel = p.marcaCatalogo || 'Panorama / Cuprum';
-                    return (
-                      <div
-                        key={p.id}
-                        className="flex flex-col justify-between p-3.5 rounded-[14px] border-[1.5px] border-slate-300 bg-white text-[#1E293B] hover:border-blue-500 hover:shadow-md transition-all min-w-0 overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onOpenPerfilModal(p.id)}
-                          className="text-left bg-transparent border-0 p-0 cursor-pointer w-full min-w-0"
-                        >
-                          <div
-                            data-preserve-light="true"
-                            className="relative w-full h-[142px] rounded-[11px] bg-white border border-slate-300 flex items-center justify-center mb-2.5 overflow-hidden"
-                          >
-                            {tieneFoto ? (
-                              <div className="p-2 w-full h-full flex items-center justify-center">
-                                <PerfilSectionSvg perfilId={p.id} fotoRealUrl={fotoUrl} size={112} />
-                              </div>
-                            ) : (
-                              <>
-                                <img
-                                  src={placeholderAsset.src}
-                                  alt={placeholderAsset.alt}
-                                  referrerPolicy="no-referrer"
-                                  loading="lazy"
-                                  data-catalog-placeholder={p.familia}
-                                  className="w-full h-full object-cover"
-                                />
-                                <div
-                                  data-preserve-light="true"
-                                  title="Sección transversal técnica"
-                                  className="absolute bottom-1.5 right-1.5 w-[50px] h-[50px] rounded-lg bg-white/95 border border-slate-300 shadow-md p-1 flex items-center justify-center"
-                                >
-                                  <PerfilSectionSvg perfilId={p.id} size={40} />
-                                </div>
-                                <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-slate-900/75 text-white text-[9.5px] font-extrabold backdrop-blur-[2px]">
-                                  Referencia · Sube tu foto
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wide ${
-                                marcaLabel.toLowerCase().includes('perfilet')
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-blue-600 text-white'
-                              }`}
-                            >
-                              {marcaLabel}
-                            </span>
-                            {p.sistemaCatalogo && (
-                              <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
-                                {p.sistemaCatalogo}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-start justify-between gap-2 min-w-0 flex-wrap">
-                            <strong className="text-[14px] text-[#1E293B] break-words min-w-0 flex-1">{p.nombre}</strong>
-                            {tieneFoto && (
-                              <span className="text-[10.5px] font-extrabold text-emerald-700 shrink-0">Foto real</span>
-                            )}
-                          </div>
-                          <div className="mono text-[11.5px] font-bold text-blue-600 mt-0.5 break-words">{p.codigoRef}</div>
-                          <div className="mono text-[11px] text-slate-600 mt-0.5 break-words">{p.dimensiones}</div>
-                          <p className="text-[12px] text-slate-700 mt-1 mb-2 leading-snug break-words">{p.uso}</p>
-                        </button>
-
-                        <div className="flex flex-col gap-1.5">
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => triggerUpload(p.id, 'camera', e)}
-                              className="flex flex-col items-center justify-center gap-1 min-h-[54px] px-2 py-1.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11px] font-extrabold cursor-pointer text-center"
-                            >
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-                                <circle cx="12" cy="13" r="3.5" />
-                              </svg>
-                              <span className="leading-tight">Tomar Foto (Cámara)</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => triggerUpload(p.id, 'gallery', e)}
-                              className="flex flex-col items-center justify-center gap-1 min-h-[54px] px-2 py-1.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900 text-[11px] font-extrabold cursor-pointer text-center"
-                            >
-                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <rect x="3" y="3" width="18" height="18" rx="3" />
-                                <circle cx="8.5" cy="8.5" r="1.5" />
-                                <path d="m21 15-5-5L5 21" />
-                              </svg>
-                              <span className="leading-tight">Elegir de Galería</span>
-                            </button>
-                          </div>
-                          {tieneFoto && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRemovePerfilFoto(p.id);
-                              }}
-                              className="w-full min-h-[34px] px-2.5 py-1 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11.5px] font-bold cursor-pointer"
-                            >
-                              Quitar foto
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Catálogo Integral de Líneas Comerciales de Aluminio en México */}
-            <div
-              id="catalogo-lineas-mexico"
-              className="mt-5 pt-4 border-t-2 border-slate-200"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-                <div>
-                  <h2 className="m-0 text-[16px] font-extrabold text-[#1E293B]">
-                    🇲🇽 Líneas y Sistemas Comerciales de Aluminio en México
-                  </h2>
-                  <p className="m-0 text-[12px] text-slate-600 mt-0.5">
-                    Línea Nacional (Panorama / Cuprum / Indalum / Perfiletto), Línea Española (Extrusiones Metálicas), Línea Europea (EuroAlum / Perfiletto) y Estructurales
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-extrabold mono shrink-0">
-                  {MEXICO_ALUMINUM_SYSTEMS.length} sistemas
-                </span>
               </div>
 
               <div className="flex flex-wrap gap-1.5 mb-3">
-                <button
-                  type="button"
-                  onClick={() => setMxCatFilter('all')}
-                  className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
-                    mxCatFilter === 'all'
-                      ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                  }`}
-                >
-                  Todas las líneas
-                </button>
-                {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
+                {FAMILIAS_CATALOGO.map((f) => (
                   <button
-                    key={cat.id}
+                    key={f.id}
                     type="button"
-                    onClick={() => setMxCatFilter(cat.id)}
+                    onClick={() => setFamiliaFilter(f.id)}
                     className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
-                      mxCatFilter === cat.id
+                      familiaFilter === f.id
                         ? 'bg-[#0B2545] text-white border-[#0B2545]'
                         : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
                     }`}
                   >
-                    {cat.id === 'nacional'
-                      ? 'Línea Nacional (90°)'
-                      : cat.id === 'espanola'
-                        ? 'Línea Española (45°)'
-                        : cat.id === 'europea'
-                          ? 'Línea Europea (45°)'
-                          : 'Estructurales / Industriales'}
+                    {f.label}
                   </button>
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {MEXICO_ALUMINUM_SYSTEMS.filter((s) => {
-                  const matchCat = mxCatFilter === 'all' || s.categoria === mxCatFilter;
-                  const q = officialQuery.trim().toLowerCase();
-                  const matchText =
-                    !q ||
-                    s.nombre.toLowerCase().includes(q) ||
-                    s.fabricantes.toLowerCase().includes(q) ||
-                    s.tipoCorte.toLowerCase().includes(q) ||
-                    s.aplicacion.toLowerCase().includes(q);
-                  return matchCat && matchText;
-                }).map((sys) => (
-                  <div
-                    key={sys.id}
-                    className="p-3.5 rounded-[14px] border border-slate-300 bg-slate-50/80 text-[#1E293B] flex flex-col justify-between gap-1.5"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-blue-700">
-                          {sys.fabricantes}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-extrabold">
-                          {sys.tipoCorte}
-                        </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <input
+                  type="search"
+                  value={busqueda}
+                  onChange={(e) => setBusqueda(e.target.value)}
+                  placeholder="Buscar perfil, marca o clave oficial..."
+                  className="w-full sm:w-auto sm:flex-1 min-w-0 min-h-[44px] rounded-xl border border-slate-200 px-3 text-[13.5px] font-semibold"
+                />
+                <span className="text-[12px] font-bold text-slate-500 mono shrink-0">
+                  {filtrados.length} de {CATALOGO_PERFILES.length} perfiles
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {filtrados.map((p) => {
+                  const fotoUrl = getPerfilFotoUrl(perfilFotos, p.id);
+                  const tieneFoto = Boolean(fotoUrl);
+                  const placeholderAsset = getCatalogProfilePlaceholder(p.familia);
+                  const marcaLabel = p.marcaCatalogo || 'Panorama / Cuprum';
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex flex-col justify-between p-3.5 rounded-[14px] border-[1.5px] border-slate-300 bg-white text-[#1E293B] hover:border-blue-500 hover:shadow-md transition-all min-w-0 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenPerfilModal(p.id)}
+                        className="text-left bg-transparent border-0 p-0 cursor-pointer w-full min-w-0"
+                      >
+                        <div
+                          data-preserve-light="true"
+                          className="relative w-full h-[142px] rounded-[11px] bg-white border border-slate-300 flex items-center justify-center mb-2.5 overflow-hidden"
+                        >
+                          {tieneFoto ? (
+                            <div className="p-2 w-full h-full flex items-center justify-center">
+                              <PerfilSectionSvg perfilId={p.id} fotoRealUrl={fotoUrl} size={112} />
+                            </div>
+                          ) : (
+                            <>
+                              <img
+                                src={placeholderAsset.src}
+                                alt={placeholderAsset.alt}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                data-catalog-placeholder={p.familia}
+                                className="w-full h-full object-cover"
+                              />
+                              <div
+                                data-preserve-light="true"
+                                title="Sección transversal técnica"
+                                className="absolute bottom-1.5 right-1.5 w-[50px] h-[50px] rounded-lg bg-white/95 border border-slate-300 shadow-md p-1 flex items-center justify-center"
+                              >
+                                <PerfilSectionSvg perfilId={p.id} size={40} />
+                              </div>
+                              <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-slate-900/75 text-white text-[9.5px] font-extrabold backdrop-blur-[2px]">
+                                Referencia · Sube tu foto
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wide ${
+                              marcaLabel.toLowerCase().includes('perfilet')
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-blue-600 text-white'
+                            }`}
+                          >
+                            {marcaLabel}
+                          </span>
+                          {p.sistemaCatalogo && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                              {p.sistemaCatalogo}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-start justify-between gap-2 min-w-0 flex-wrap">
+                          <strong className="text-[14px] text-[#1E293B] break-words min-w-0 flex-1">{p.nombre}</strong>
+                          {tieneFoto && (
+                            <span className="text-[10.5px] font-extrabold text-emerald-700 shrink-0">Foto real</span>
+                          )}
+                        </div>
+                        <div className="mono text-[11.5px] font-bold text-blue-600 mt-0.5 break-words">{p.codigoRef}</div>
+                        <div className="mono text-[11px] text-slate-600 mt-0.5 break-words">{p.dimensiones}</div>
+                        <p className="text-[12px] text-slate-700 mt-1 mb-2 leading-snug break-words">{p.uso}</p>
+                      </button>
+
+                      <div className="flex flex-col gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => triggerUpload(p.id, 'camera', e)}
+                            className="flex flex-col items-center justify-center gap-1 min-h-[54px] px-2 py-1.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11px] font-extrabold cursor-pointer text-center"
+                          >
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                              <circle cx="12" cy="13" r="3.5" />
+                            </svg>
+                            <span className="leading-tight">Tomar Foto (Cámara)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => triggerUpload(p.id, 'gallery', e)}
+                            className="flex flex-col items-center justify-center gap-1 min-h-[54px] px-2 py-1.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900 text-[11px] font-extrabold cursor-pointer text-center"
+                          >
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="3" y="3" width="18" height="18" rx="3" />
+                              <circle cx="8.5" cy="8.5" r="1.5" />
+                              <path d="m21 15-5-5L5 21" />
+                            </svg>
+                            <span className="leading-tight">Elegir de Galería</span>
+                          </button>
+                        </div>
+                        {tieneFoto && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemovePerfilFoto(p.id);
+                            }}
+                            className="w-full min-h-[34px] px-2.5 py-1 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11.5px] font-bold cursor-pointer"
+                          >
+                            Quitar foto
+                          </button>
+                        )}
                       </div>
-                      <strong className="block text-[13.5px] text-[#1E293B] mt-1">{sys.nombre}</strong>
-                      <p className="text-[11.5px] text-slate-600 mt-1 mb-0 leading-snug">
-                        {sys.aplicacion}
-                      </p>
                     </div>
-                    <div className="pt-1.5 mt-1 border-t border-slate-200 text-[11px] font-semibold text-slate-700">
-                      Cristal / uso: <strong className="text-slate-900">{sys.cristalRecomendado}</strong>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          </div>
+          </CollapsibleAccordion>
+
+          {/* Catálogo Integral de Líneas Comerciales de Aluminio en México */}
+          <CollapsibleAccordion
+            id="catalogo-lineas-mexico"
+            title="🇲🇽 Líneas y Sistemas Comerciales de Aluminio en México"
+            summary={`${MEXICO_ALUMINUM_SYSTEMS.length} sistemas · Línea Nacional (90°), Española (45°), Europea (45°) y Estructurales`}
+            open={lineasMexicoOpen}
+            onToggle={() => setLineasMexicoOpen((prev) => !prev)}
+            tone="light"
+            className="shadow-xl"
+          >
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              <button
+                type="button"
+                onClick={() => setMxCatFilter('all')}
+                className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
+                  mxCatFilter === 'all'
+                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                }`}
+              >
+                Todas las líneas
+              </button>
+              {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setMxCatFilter(cat.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[12px] font-extrabold border cursor-pointer ${
+                    mxCatFilter === cat.id
+                      ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  {cat.id === 'nacional'
+                    ? 'Línea Nacional (90°)'
+                    : cat.id === 'espanola'
+                      ? 'Línea Española (45°)'
+                      : cat.id === 'europea'
+                        ? 'Línea Europea (45°)'
+                        : 'Estructurales / Industriales'}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {MEXICO_ALUMINUM_SYSTEMS.filter((s) => {
+                const matchCat = mxCatFilter === 'all' || s.categoria === mxCatFilter;
+                const q = officialQuery.trim().toLowerCase();
+                const matchText =
+                  !q ||
+                  s.nombre.toLowerCase().includes(q) ||
+                  s.fabricantes.toLowerCase().includes(q) ||
+                  s.tipoCorte.toLowerCase().includes(q) ||
+                  s.aplicacion.toLowerCase().includes(q);
+                return matchCat && matchText;
+              }).map((sys) => (
+                <div
+                  key={sys.id}
+                  className="p-3.5 rounded-[14px] border border-slate-300 bg-slate-50/80 text-[#1E293B] flex flex-col justify-between gap-1.5"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-blue-700">
+                        {sys.fabricantes}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                        {sys.tipoCorte}
+                      </span>
+                    </div>
+                    <strong className="block text-[13.5px] text-[#1E293B] mt-1">{sys.nombre}</strong>
+                    <p className="text-[11.5px] text-slate-600 mt-1 mb-0 leading-snug">
+                      {sys.aplicacion}
+                    </p>
+                  </div>
+                  <div className="pt-1.5 mt-1 border-t border-slate-200 text-[11px] font-semibold text-slate-700">
+                    Cristal / uso: <strong className="text-slate-900">{sys.cristalRecomendado}</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CollapsibleAccordion>
         </div>
       )}
 

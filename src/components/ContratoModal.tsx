@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { COLORES_CONFIG, getRellenoLabel, LINEAS_CONFIG, round2 } from '../utils/alumineroLogic';
 import { buildPdfContratoServicioFile, ContratoPdfFileResult } from '../utils/pdfExport';
 import {
@@ -77,6 +78,8 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   const [renderingPdfPages, setRenderingPdfPages] = useState<boolean>(false);
   const [pdfRenderError, setPdfRenderError] = useState<string | null>(null);
   const [gateAlertMsg, setGateAlertMsg] = useState<string | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const setupCardRef = useRef<HTMLDivElement | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
   const pdfPagesContainerRef = useRef<HTMLDivElement | null>(null);
   const previewOverlayTokenRef = useRef<number | null>(null);
@@ -148,9 +151,33 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   }, [open, phase, cleanPreview, signatureTarget]);
 
   useEffect(() => {
-    if (open && phase === 'preview' && previewCardRef.current) {
-      previewCardRef.current.scrollTop = 0;
-    }
+    if (!open) return;
+    const resetModalScroll = () => {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo(0, 0);
+      }
+      if (overlayRef.current) {
+        if (typeof overlayRef.current.scrollTo === 'function') {
+          overlayRef.current.scrollTo(0, 0);
+        }
+        overlayRef.current.scrollTop = 0;
+      }
+      if (setupCardRef.current) {
+        if (typeof setupCardRef.current.scrollTo === 'function') {
+          setupCardRef.current.scrollTo(0, 0);
+        }
+        setupCardRef.current.scrollTop = 0;
+      }
+      if (previewCardRef.current) {
+        if (typeof previewCardRef.current.scrollTo === 'function') {
+          previewCardRef.current.scrollTo(0, 0);
+        }
+        previewCardRef.current.scrollTop = 0;
+      }
+    };
+    resetModalScroll();
+    const rafId = window.requestAnimationFrame(resetModalScroll);
+    return () => window.cancelAnimationFrame(rafId);
   }, [open, phase, cleanPreview, previewTab]);
 
   // Renderizado real del PDF del contrato en la pestaña "Vista PDF" (reflejando firmas aplicadas)
@@ -447,10 +474,11 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     onShowToast('PDF descargado y WhatsApp abierto para adjuntar el contrato', true);
   };
 
-  return (
+  const modalMarkup = (
     <div
+      ref={overlayRef}
       id="modal-contrato"
-      className="fixed inset-0 z-50 bg-slate-950/85 flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 flex items-start justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Contrato de Prestación de Servicios"
@@ -461,9 +489,11 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       {/* ==================== PASO 1: CONFIGURACIÓN RÁPIDA ANTES DE GENERAR ==================== */}
       {phase === 'setup' ? (
         <div
+          ref={setupCardRef}
+          id="contrato-setup-card"
           data-preserve-light="true"
-          style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
-          className="contrato-no-print w-full max-w-[560px] bg-white text-[#1E293B] border border-slate-300 rounded-[22px] p-5 sm:p-6 shadow-2xl max-h-[94vh] overflow-y-auto my-auto"
+          style={{ backgroundColor: '#ffffff', color: '#0f172a', colorScheme: 'light' }}
+          className="contrato-no-print w-full max-w-[580px] bg-white text-slate-900 border border-slate-300 rounded-[22px] p-4 sm:p-6 shadow-2xl max-h-[94vh] overflow-y-auto mt-0 sm:mt-1 mb-4"
         >
           <div className="flex items-start justify-between gap-2 pb-3 mb-4 border-b border-slate-200">
             <div>
@@ -538,24 +568,40 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
               </div>
 
               <div>
-                <label htmlFor="inp-contrato-entrega" className="block text-[11.5px] font-extrabold text-slate-700 mb-1" style={{ color: '#334155' }}>
+                <label htmlFor="inp-contrato-entrega" className="block text-[11.5px] font-extrabold text-slate-900 mb-1" style={{ color: '#0f172a' }}>
                   Fecha estimada de entrega
                 </label>
                 <input
                   id="inp-contrato-entrega"
                   type="date"
+                  data-preserve-light="true"
                   value={cliente.fechaEntregaEstimada || ''}
                   onChange={(e) => onUpdateCliente({ fechaEntregaEstimada: e.target.value })}
-                  style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-[13px] font-bold bg-white"
+                  style={{ backgroundColor: '#ffffff', color: '#0f172a', colorScheme: 'light' }}
+                  className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-[13px] font-bold bg-white text-slate-900"
                 />
+                <span
+                  id="contrato-entrega-legible"
+                  className="block text-[11px] font-bold text-slate-700 mt-1"
+                  style={{ color: '#1e293b' }}
+                >
+                  {cliente.fechaEntregaEstimada ? `📅 ${fechaEntregaTexto}` : 'Sin fecha fija (a convenir)'}
+                </span>
               </div>
             </div>
 
-            {/* Anticipo recibido ($) + cálculo automático de saldo restante */}
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-300 flex flex-col gap-2.5" style={{ backgroundColor: '#f8fafc', color: '#0f172a' }}>
+            {/* Anticipo recibido ($) + cálculo automático de saldo restante (alto contraste garantizado) */}
+            <div
+              id="contrato-setup-pagos-box"
+              className="contrato-pagos-dark-box p-3.5 rounded-2xl bg-slate-900 border border-slate-700 text-slate-100 flex flex-col gap-3 shadow-sm"
+              style={{ backgroundColor: '#0f172a', color: '#f1f5f9', borderColor: '#334155' }}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="inp-contrato-anticipo-mxn" className="text-[12px] font-extrabold text-slate-800" style={{ color: '#1e293b' }}>
+                <label
+                  htmlFor="inp-contrato-anticipo-mxn"
+                  className="text-[12.5px] font-extrabold text-slate-100"
+                  style={{ color: '#f1f5f9' }}
+                >
                   Anticipo recibido ($ MXN)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -571,10 +617,15 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                             anticipoRecibido: round2(total * (pct / 100)),
                           })
                         }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold mono border cursor-pointer ${
+                        style={
                           active
-                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                            ? { backgroundColor: '#10b981', color: '#022c22', borderColor: '#34d399' }
+                            : { backgroundColor: '#1e293b', color: '#f1f5f9', borderColor: '#475569' }
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold mono border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-slate-800 text-slate-100 border-slate-600 hover:bg-slate-700'
                         }`}
                       >
                         {pct}%
@@ -586,12 +637,16 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
                 <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-bold text-[14px]">
+                  <span
+                    className="absolute left-3 top-1/2 -translate-y-1/2 font-extrabold text-[14px]"
+                    style={{ color: '#0f172a' }}
+                  >
                     $
                   </span>
                   <input
                     id="inp-contrato-anticipo-mxn"
                     type="number"
+                    data-preserve-light="true"
                     min={0}
                     max={Math.max(0, round2(total))}
                     step={50}
@@ -604,25 +659,37 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                         anticipoPct: pct,
                       });
                     }}
-                    style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 pl-7 pr-3 mono text-[15px] font-extrabold bg-white"
+                    style={{ backgroundColor: '#ffffff', color: '#0f172a', colorScheme: 'light' }}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 pl-7 pr-3 mono text-[15px] font-extrabold bg-white text-slate-900"
                   />
                 </div>
-                <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between text-[12px]" style={{ backgroundColor: '#ffffff' }}>
-                  <span className="font-bold text-slate-600" style={{ color: '#475569' }}>Saldo Restante:</span>
-                  <strong id="contrato-setup-saldo" className="mono text-[15px] font-black text-[#0B2545]" style={{ color: '#0B2545' }}>
+                <div
+                  className="contrato-saldo-card p-2.5 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-between text-[12px]"
+                  style={{ backgroundColor: '#1e293b', borderColor: '#475569', color: '#f1f5f9' }}
+                >
+                  <span className="font-bold text-slate-100" style={{ color: '#e2e8f0' }}>
+                    Saldo Restante:
+                  </span>
+                  <strong
+                    id="contrato-setup-saldo"
+                    className="contrato-saldo-val mono text-[15px] font-black text-emerald-400"
+                    style={{ color: '#34d399' }}
+                  >
                     {formatMXN(saldoMonto)}
                   </strong>
                 </div>
               </div>
 
               {/* Interruptor opcional Incluir IVA (16%) */}
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+              <div
+                className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-700"
+                style={{ borderColor: '#334155' }}
+              >
                 <div>
-                  <span className="block text-[12.5px] font-extrabold text-slate-800" style={{ color: '#1e293b' }}>
+                  <span className="block text-[12.5px] font-extrabold text-slate-100" style={{ color: '#f8fafc' }}>
                     Incluir IVA (16%)
                   </span>
-                  <span className="block text-[11px] text-slate-500" style={{ color: '#64748b' }}>
+                  <span className="block text-[11px] text-slate-300" style={{ color: '#cbd5e1' }}>
                     Desactivado por defecto para presupuestos netos
                   </span>
                 </div>
@@ -633,7 +700,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   aria-checked={hoja.incluirIva}
                   onClick={() => onToggleIva(!hoja.incluirIva)}
                   className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                    hoja.incluirIva ? 'bg-blue-600' : 'bg-slate-300'
+                    hoja.incluirIva ? 'bg-emerald-500' : 'bg-slate-600'
                   }`}
                 >
                   <span
@@ -644,18 +711,33 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-center text-[11.5px]">
+              <div
+                className="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-700 text-center text-[11.5px]"
+                style={{ borderColor: '#334155' }}
+              >
                 <div>
-                  <span className="block text-slate-500" style={{ color: '#64748b' }}>Subtotal</span>
-                  <strong className="mono text-slate-800" style={{ color: '#1e293b' }}>{formatMXN(baseDesc)}</strong>
+                  <span className="block text-slate-300 font-semibold" style={{ color: '#cbd5e1' }}>
+                    Subtotal
+                  </span>
+                  <strong className="mono text-slate-100 font-extrabold" style={{ color: '#f8fafc' }}>
+                    {formatMXN(baseDesc)}
+                  </strong>
                 </div>
                 <div>
-                  <span className="block text-slate-500" style={{ color: '#64748b' }}>IVA (16%)</span>
-                  <strong className="mono text-slate-800" style={{ color: '#1e293b' }}>{formatMXN(ivaVal)}</strong>
+                  <span className="block text-slate-300 font-semibold" style={{ color: '#cbd5e1' }}>
+                    IVA (16%)
+                  </span>
+                  <strong className="mono text-slate-100 font-extrabold" style={{ color: '#f8fafc' }}>
+                    {formatMXN(ivaVal)}
+                  </strong>
                 </div>
                 <div>
-                  <span className="block text-blue-700 font-bold" style={{ color: '#1d4ed8' }}>Gran Total</span>
-                  <strong className="mono text-blue-700 font-black" style={{ color: '#1d4ed8' }}>{formatMXN(total)}</strong>
+                  <span className="block text-emerald-300 font-bold" style={{ color: '#6ee7b7' }}>
+                    Gran Total
+                  </span>
+                  <strong className="mono text-emerald-400 font-black" style={{ color: '#34d399' }}>
+                    {formatMXN(total)}
+                  </strong>
                 </div>
               </div>
             </div>
@@ -664,9 +746,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
               <button
                 type="button"
                 id="btn-contrato-cancelar"
+                data-preserve-light="true"
                 onClick={handleCloseModal}
-                style={{ backgroundColor: '#ffffff', color: '#334155' }}
-                className="w-full min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[13px] font-bold cursor-pointer"
+                style={{ backgroundColor: '#f1f5f9', color: '#0f172a', borderColor: '#cbd5e1' }}
+                className="w-full min-h-[44px] px-4 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900 text-[13px] font-extrabold cursor-pointer"
               >
                 Cancelar
               </button>
@@ -694,13 +777,18 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
           ref={previewCardRef}
           id="contrato-preview-container"
           data-preserve-light="true"
-          style={{ backgroundColor: '#f8fafc', color: '#0f172a' }}
-          className="w-full max-w-[880px] bg-slate-50 text-[#1E293B] border border-slate-300 rounded-[20px] p-3 sm:p-6 shadow-2xl max-h-[94vh] overflow-y-auto my-auto flex flex-col gap-4"
+          style={{ backgroundColor: '#f8fafc', color: '#0f172a', colorScheme: 'light' }}
+          className="w-full max-w-[880px] bg-slate-50 text-slate-900 border border-slate-300 rounded-[20px] p-0 shadow-2xl max-h-[94vh] overflow-y-auto mt-0 sm:mt-1 mb-4 flex flex-col"
         >
-          {/* Barra superior de edición rápida y pestañas Vista Documento / Vista PDF */}
-          <div className="contrato-no-print flex flex-col gap-2.5 pb-3 border-b border-slate-300">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          {/* Barra fija superior con pestañas (Vista Documento / Vista PDF), Firmas y Descargar PDF */}
+          <div
+            id="contrato-sticky-topbar"
+            data-preserve-light="true"
+            style={{ backgroundColor: '#ffffff', color: '#0f172a', borderColor: '#cbd5e1' }}
+            className="contrato-no-print sticky top-0 z-20 px-3 sm:px-6 py-3 bg-white border-b border-slate-300 shadow-sm flex flex-col gap-2.5 shrink-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                 <button
                   type="button"
                   id="btn-contrato-volver-datos"
@@ -711,17 +799,17 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                       setPhase('setup');
                     }
                   }}
-                  style={{ backgroundColor: '#e2e8f0', color: '#0f172a' }}
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-slate-200 hover:bg-slate-300 text-slate-900 text-[12px] font-extrabold cursor-pointer"
+                  style={{ backgroundColor: '#e2e8f0', color: '#0f172a', borderColor: '#cbd5e1' }}
+                  className="min-h-[36px] px-2.5 sm:px-3 rounded-xl border border-slate-300 bg-slate-200 hover:bg-slate-300 text-slate-900 text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer"
                 >
-                  {cleanPreview ? '← Salir de vista previa' : '← Ajustar datos'}
+                  {cleanPreview ? '← Salir vista limpia' : '← Ajustar datos'}
                 </button>
                 {previewTab === 'documento' && !cleanPreview && (
                   <button
                     type="button"
                     onClick={() => setEditarClausulas((p) => !p)}
-                    style={{ backgroundColor: '#eff6ff', color: '#1e40af' }}
-                    className="min-h-[38px] px-3 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800 text-[12px] font-extrabold cursor-pointer"
+                    style={{ backgroundColor: '#eff6ff', color: '#1e40af', borderColor: '#93c5fd' }}
+                    className="min-h-[36px] px-2.5 sm:px-3 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800 text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer"
                   >
                     {editarClausulas ? 'Ocultar cláusulas' : '✏️ Editar cláusulas'}
                   </button>
@@ -737,8 +825,8 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                         previewCardRef.current.scrollTo({ top: 0, behavior: 'smooth' });
                       }
                     }}
-                    style={{ backgroundColor: '#eef2ff', color: '#3730a3' }}
-                    className="min-h-[38px] px-3 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[12px] font-extrabold cursor-pointer"
+                    style={{ backgroundColor: '#eef2ff', color: '#3730a3', borderColor: '#a5b4fc' }}
+                    className="min-h-[36px] px-2.5 sm:px-3 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer"
                   >
                     {cleanPreview ? '✏️ Editar vista' : '👁 Vista limpia'}
                   </button>
@@ -755,11 +843,13 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
               </button>
             </div>
 
-            {/* Selector de pestañas Vista Documento / Vista PDF */}
+            {/* Selector de pestañas Vista Documento | Vista PDF */}
             <div
               role="tablist"
               aria-label="Modo de vista previa del contrato"
-              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/90 border border-slate-300"
+              data-preserve-light="true"
+              style={{ backgroundColor: '#e2e8f0', borderColor: '#cbd5e1' }}
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200 border border-slate-300"
             >
               <button
                 type="button"
@@ -768,10 +858,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                 aria-selected={previewTab === 'documento'}
                 onClick={() => setPreviewTab('documento')}
                 style={{
-                  backgroundColor: previewTab === 'documento' ? '#0B2545' : 'transparent',
-                  color: previewTab === 'documento' ? '#ffffff' : '#334155',
+                  backgroundColor: previewTab === 'documento' ? '#0B2545' : '#ffffff',
+                  color: previewTab === 'documento' ? '#ffffff' : '#0f172a',
                 }}
-                className="min-h-[36px] rounded-lg text-[12.5px] font-extrabold cursor-pointer transition-colors"
+                className="min-h-[36px] rounded-lg text-[12px] sm:text-[12.5px] font-extrabold cursor-pointer transition-colors shadow-xs"
               >
                 📄 Vista Documento
               </button>
@@ -785,16 +875,57 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   setPreviewTab('pdf');
                 }}
                 style={{
-                  backgroundColor: previewTab === 'pdf' ? '#0B2545' : 'transparent',
-                  color: previewTab === 'pdf' ? '#ffffff' : '#334155',
+                  backgroundColor: previewTab === 'pdf' ? '#0B2545' : '#ffffff',
+                  color: previewTab === 'pdf' ? '#ffffff' : '#0f172a',
                 }}
-                className="min-h-[36px] rounded-lg text-[12.5px] font-extrabold cursor-pointer transition-colors"
+                className="min-h-[36px] rounded-lg text-[12px] sm:text-[12.5px] font-extrabold cursor-pointer transition-colors shadow-xs"
               >
                 📑 Vista PDF
               </button>
             </div>
+
+            {/* Botones de Firma Prestador, Firma Cliente y Descargar PDF siempre accesibles arriba */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                id="btn-contrato-firmar-prestador"
+                onClick={() => setSignatureTarget('provider')}
+                style={
+                  providerSignatureUrl
+                    ? { backgroundColor: '#059669', color: '#ffffff', borderColor: '#047857' }
+                    : { backgroundColor: '#fef3c7', color: '#78350f', borderColor: '#f59e0b' }
+                }
+                className="min-h-[38px] px-2.5 rounded-xl border text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer transition-colors shadow-xs"
+              >
+                {providerSignatureUrl ? '✓ Firma Prestador' : '✍️ Firma Prestador'}
+              </button>
+              <button
+                type="button"
+                id="btn-contrato-firmar-cliente"
+                onClick={() => setSignatureTarget('client')}
+                style={
+                  clientSignatureUrl
+                    ? { backgroundColor: '#059669', color: '#ffffff', borderColor: '#047857' }
+                    : { backgroundColor: '#fef3c7', color: '#78350f', borderColor: '#f59e0b' }
+                }
+                className="min-h-[38px] px-2.5 rounded-xl border text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer transition-colors shadow-xs"
+              >
+                {clientSignatureUrl ? '✓ Firma Cliente' : '✍️ Firma Cliente'}
+              </button>
+              <button
+                type="button"
+                id="btn-contrato-pdf"
+                disabled={generatingContract}
+                onClick={() => void handleSaveGeneratedPdf()}
+                style={{ backgroundColor: '#2563eb', color: '#ffffff', borderColor: '#1d4ed8' }}
+                className="col-span-2 sm:col-span-1 min-h-[38px] px-3 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-all shadow-xs disabled:opacity-60"
+              >
+                {generatingContract ? '⏳ Generando PDF...' : '📄 Descargar PDF'}
+              </button>
+            </div>
           </div>
 
+          <div className="p-3 sm:p-6 flex flex-col gap-4">
           {/* Editor opcional de proyecto y 4 cláusulas */}
           {editarClausulas && (
             <div
@@ -1240,8 +1371,8 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
           </div>
           )}
 
-          {/* Barra inferior fija: Firmas + Generar Contrato (Naranja -> Verde) + Guardar PDF + WhatsApp (sin Imprimir) */}
-          <div className="contrato-no-print sticky bottom-0 z-10 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 pt-3 pb-4 rounded-b-[19px] bg-[#0f172a] border-t border-slate-700 flex flex-col gap-2.5">
+          {/* Barra inferior compacta: Generar Contrato + Compartir PDF / WhatsApp */}
+          <div className="contrato-no-print -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 pt-3 pb-4 rounded-b-[19px] bg-[#0f172a] border-t border-slate-700 flex flex-col gap-2.5">
             {gateAlertMsg && (
               <div
                 id="contrato-gate-alert"
@@ -1252,43 +1383,15 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
               </div>
             )}
 
-            {/* Fila de firmas (Prestador y Cliente) */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                id="btn-contrato-firmar-prestador"
-                onClick={() => setSignatureTarget('provider')}
-                className={`min-h-[40px] px-3 rounded-xl border text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer transition-colors ${
-                  providerSignatureUrl
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
-                    : 'border-amber-400/60 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
-                }`}
-              >
-                {providerSignatureUrl ? '✓ Firma Prestador' : '✍️ Firma Prestador'}
-              </button>
-              <button
-                type="button"
-                id="btn-contrato-firmar-cliente"
-                onClick={() => setSignatureTarget('client')}
-                className={`min-h-[40px] px-3 rounded-xl border text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer transition-colors ${
-                  clientSignatureUrl
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
-                    : 'border-amber-400/60 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
-                }`}
-              >
-                {clientSignatureUrl ? '✓ Firma Cliente' : '✍️ Firma Cliente'}
-              </button>
-            </div>
-
-            {/* Fila principal de acciones: Generar Contrato -> Guardar PDF -> WhatsApp */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {/* Acciones de generación y envío por WhatsApp */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 id="btn-contrato-generar"
                 disabled={generatingContract}
                 data-generated={generatedContract ? 'true' : 'false'}
                 onClick={() => void handleGenerateContractPdf()}
-                className={`min-h-[46px] px-3.5 rounded-xl border text-[13px] font-black cursor-pointer transition-all shadow-sm disabled:opacity-60 ${
+                className={`min-h-[44px] px-3.5 rounded-xl border text-[13px] font-black cursor-pointer transition-all shadow-sm disabled:opacity-60 ${
                   generatedContract
                     ? 'bg-emerald-500/20 border-emerald-500/65 hover:bg-emerald-500/30 text-emerald-100'
                     : 'bg-orange-500/20 border-orange-500/65 hover:bg-orange-500/30 text-orange-100'
@@ -1303,24 +1406,15 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
               <button
                 type="button"
-                id="btn-contrato-pdf"
-                disabled={generatingContract}
-                onClick={() => void handleSaveGeneratedPdf()}
-                className="min-h-[46px] px-3.5 rounded-xl border border-blue-400/65 bg-blue-600 hover:bg-blue-500 text-white text-[13px] font-extrabold cursor-pointer transition-all shadow-sm disabled:opacity-60"
-              >
-                📄 Descargar PDF
-              </button>
-
-              <button
-                type="button"
                 id="btn-contrato-whatsapp"
                 disabled={generatingContract}
                 onClick={() => void handleShareWhatsApp()}
-                className="min-h-[46px] px-3.5 rounded-xl border border-emerald-400/65 bg-emerald-600 hover:bg-emerald-500 text-white text-[13px] font-extrabold cursor-pointer transition-all shadow-sm disabled:opacity-60"
+                className="min-h-[44px] px-3.5 rounded-xl border border-emerald-400/65 bg-emerald-600 hover:bg-emerald-500 text-white text-[13px] font-extrabold cursor-pointer transition-all shadow-sm disabled:opacity-60"
               >
                 💬 Compartir PDF / WhatsApp
               </button>
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -1355,4 +1449,6 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       />
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalMarkup, document.body) : modalMarkup;
 };

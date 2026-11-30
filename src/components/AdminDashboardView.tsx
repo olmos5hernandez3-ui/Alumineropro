@@ -57,6 +57,7 @@ import {
   signOutFirebase,
   subscribeFirebaseAuth,
 } from '../firebase';
+import { CollapsibleAccordion } from './CollapsibleAccordion';
 import {
   extractFirebaseAuthCode,
   formatAdminAuthDiagnostic,
@@ -351,6 +352,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
+  const [accCloudUsuariosOpen, setAccCloudUsuariosOpen] = useState(false);
+  const [accAuditoriaUsuariosOpen, setAccAuditoriaUsuariosOpen] = useState(false);
+  const [accHerramientasRespaldoOpen, setAccHerramientasRespaldoOpen] = useState(false);
+  const [accGaleriaAntesDespuesOpen, setAccGaleriaAntesDespuesOpen] = useState(false);
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [phonePlaceholder] = useState<string>(() => generateRandomMxPhonePlaceholder());
@@ -2438,21 +2443,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
 
           {/* 2.5 Registro de Usuarios en la Nube (`usuarios`) e Historial de Sesiones */}
-          <div
+          <CollapsibleAccordion
             id="admin-cloud-usuarios-section"
-            className="rounded-2xl border border-sky-500/40 bg-slate-900/95 p-4 sm:p-5 shadow-md space-y-3.5"
+            title={`☁️ Usuarios Registrados en la Nube e Historial de Sesiones (${serverUsuariosList ? serverUsuariosList.length : 0})`}
+            summary={`Consulta directa al servidor Firebase (colección usuarios) · ${serverRecentSessions.length} sesiones recientes`}
+            open={accCloudUsuariosOpen}
+            onToggle={() => setAccCloudUsuariosOpen((v) => !v)}
+            tone="dark"
+            className="border-sky-500/40"
           >
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <div>
-                <h2 className="m-0 text-[16px] font-extrabold text-white flex items-center gap-2">
-                  <Users className="w-4.5 h-4.5 text-sky-400 shrink-0" aria-hidden="true" />
-                  <span>Usuarios Registrados en la Nube e Historial de Sesiones</span>
-                </h2>
-                <p className="m-0 mt-0.5 text-[12px] text-slate-300">
-                  Consulta directa al servidor Firebase (colección <code className="mono text-sky-300">usuarios</code>) · Sin caché local
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   id="btn-cloud-subtab-usuarios"
@@ -2479,7 +2480,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <span>Historial de Sesiones ({serverRecentSessions.length})</span>
                 </button>
               </div>
-            </div>
 
             <div className="relative">
               <Search
@@ -2623,21 +2623,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 );
               })()
             )}
-          </div>
+            </div>
+          </CollapsibleAccordion>
 
           {/* 3. Sección Inferior: Relación y Auditoría Detallada de Usuarios */}
-          <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 sm:p-5 shadow-md">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
-              <div>
-                <h2 className="m-0 text-[16px] font-extrabold text-white flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                  <span>Relación y Auditoría de Usuarios ({filteredUsers.length})</span>
-                </h2>
-                <p className="m-0 mt-0.5 text-[12px] text-slate-400">
-                  Control de promociones activadas, bloqueo de uso único de Promo Colega y gestión directa de planes
-                </p>
-              </div>
-
+          <CollapsibleAccordion
+            id="acc-admin-auditoria-usuarios"
+            title={`📊 Relación y Auditoría de Usuarios (${filteredUsers.length})`}
+            summary="Control de promociones activadas, bloqueo de uso único de Promo Colega y gestión directa de planes"
+            open={accAuditoriaUsuariosOpen}
+            onToggle={() => setAccAuditoriaUsuariosOpen((v) => !v)}
+            tone="dark"
+          >
+            <div className="flex flex-col md:flex-row md:items-center md:justify-end gap-3 mb-4">
               {/* Buscador rápido + Limpiar equipos de prueba */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
                 <button
@@ -2982,7 +2980,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 })}
               </div>
             )}
-          </div>
+          </CollapsibleAccordion>
         </div>
       )}
 
@@ -4089,12 +4087,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* ==================== TAB 4: HERRAMIENTAS, RESPALDO Y PUBLICACIÓN ==================== */}
       {activeTab === 'herramientas' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {/* Respaldo completo y Fórmulas */}
-          <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 sm:p-5 flex flex-col gap-3">
-            <h2 className="m-0 text-[15px] font-extrabold text-white">
-              Respaldo JSON y Fórmulas de Taller
-            </h2>
+          <CollapsibleAccordion
+            id="acc-admin-herramientas-respaldo"
+            title="💾 Respaldo JSON, Fórmulas y Publicación"
+            summary={`Respaldo total, ${formulas.length} fórmulas, exportación Cloudflare Pages y WhatsApp de sugerencias`}
+            open={accHerramientasRespaldoOpen}
+            onToggle={() => setAccHerramientasRespaldoOpen((v) => !v)}
+            tone="dark"
+          >
+            <div className="flex flex-col gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
@@ -4263,13 +4266,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 )}
               </div>
             </div>
-          </div>
+            </div>
+          </CollapsibleAccordion>
 
           {/* Galería Antes y Después */}
-          <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 sm:p-5 flex flex-col gap-3">
-            <h2 className="m-0 text-[15px] font-extrabold text-white">
-              Galería Antes y Después ({trabajosAntesDespues.length})
-            </h2>
+          <CollapsibleAccordion
+            id="acc-admin-galeria-antes-despues"
+            title={`🖼️ Galería Antes y Después (${trabajosAntesDespues.length})`}
+            summary="Publica o elimina fotografías de trabajos reales aprobados para la galería"
+            open={accGaleriaAntesDespuesOpen}
+            onToggle={() => setAccGaleriaAntesDespuesOpen((v) => !v)}
+            tone="dark"
+          >
+            <div className="flex flex-col gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
@@ -4384,7 +4393,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+            </div>
+          </CollapsibleAccordion>
         </div>
       )}
 

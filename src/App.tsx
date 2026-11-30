@@ -4187,6 +4187,7 @@ export default function App() {
           <MainMenuView
             proActive={proActive}
             hojaPiezasCount={hojaPiezasCount}
+            hojaPartidasCount={hoja.partidas.length}
             hojaTotal={hojaTotalAprox}
             inventarioTramosTotal={inventarioTramosTotal}
             hojasVidrioCount={hojasVidrioTotalCount}
@@ -4640,6 +4641,13 @@ export default function App() {
                 setTaller((prev) => ({
                   ...prev,
                   stockMinimoPerfiles: nextThreshold,
+                }))
+              }
+              inventarioAlertas={taller.inventarioAlertas || {}}
+              onUpdateInventarioAlertas={(nextAlertas) =>
+                setTaller((prev) => ({
+                  ...prev,
+                  inventarioAlertas: nextAlertas,
                 }))
               }
               onSaveExistenciasPrices={({ inventarioPreciosUnitarios, herrajesPrecios }) => {

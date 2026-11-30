@@ -373,7 +373,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
     .join(' · ');
 
   return (
-    <section id="view-hoja" className="screen-animate">
+    <section id="view-hoja" className="screen-animate pb-28 sm:pb-32">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-white">Hoja de Cotización</h1>
