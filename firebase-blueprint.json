@@ -131,6 +131,16 @@
           "description": "Teléfono o WhatsApp del taller.",
           "maxLength": 40
         },
+        "estado": {
+          "type": "string",
+          "description": "Estado estandarizado de la República Mexicana (catálogo de 32 estados).",
+          "maxLength": 60
+        },
+        "municipio": {
+          "type": "string",
+          "description": "Municipio o ciudad del taller.",
+          "maxLength": 100
+        },
         "ubicacion": {
           "type": "string",
           "description": "Ciudad y estado del taller.",
@@ -539,6 +549,9 @@
         "nombreTaller": { "type": "string", "maxLength": 120 },
         "responsable": { "type": "string", "maxLength": 120 },
         "telefono": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "maxLength": 60 },
+        "municipio": { "type": "string", "maxLength": 100 },
+        "ubicacion": { "type": "string", "maxLength": 200 },
         "preferredSkin": { "type": "string", "maxLength": 24 },
         "preferredSkinVariant": { "type": "string", "maxLength": 24 },
         "role": { "type": "string", "maxLength": 24 },
@@ -557,6 +570,9 @@
         "nombre": { "type": "string", "maxLength": 120 },
         "responsable": { "type": "string", "maxLength": 120 },
         "tel": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "maxLength": 60 },
+        "municipio": { "type": "string", "maxLength": 100 },
+        "ubicacion": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" }
       },
@@ -584,6 +600,8 @@
         "correo": { "type": "string", "maxLength": 160 },
         "tallerNombre": { "type": "string", "maxLength": 140 },
         "telefono": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "maxLength": 60 },
+        "municipio": { "type": "string", "maxLength": 100 },
         "ubicacion": { "type": "string", "maxLength": 200 },
         "dispositivo": { "type": "string", "minLength": 1, "maxLength": 120 },
         "navegador": { "type": "string", "maxLength": 120 },
@@ -615,6 +633,8 @@
         "nombreComercial": { "type": "string", "minLength": 2, "maxLength": 140 },
         "contacto": { "type": "string", "maxLength": 120 },
         "telefono": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "maxLength": 60 },
+        "municipio": { "type": "string", "maxLength": 100 },
         "ciudad": { "type": "string", "maxLength": 120 },
         "marcas": { "type": "array", "description": "Marcas oficiales que maneja (Herralum, Panorama, Indalum, Perfileto, Alumer, Cuprum)." },
         "activo": { "type": "boolean" },
@@ -659,6 +679,50 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "folio", "proveedorId", "proveedorNombre", "proveedorCodigo", "clienteUid", "clienteDeviceId", "proyecto", "itemsFaltantes", "estatus", "createdAt", "updatedAt"]
+    },
+    "MarketplaceMaterial": {
+      "title": "MarketplaceMaterial",
+      "description": "Publicación comunitaria de compra o venta de sobrantes, perfiles, vidrio y herrajes en la Bolsa de Materiales (vigencia automática de 30 días).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tipo": { "type": "string", "enum": ["venta", "compra"] },
+        "categoria": { "type": "string", "enum": ["perfiles", "herrajes", "vidrio", "sobrantes"] },
+        "titulo": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "marcaLinea": { "type": "string", "maxLength": 80 },
+        "claveMedida": { "type": "string", "maxLength": 80 },
+        "colorAcabado": { "type": "string", "maxLength": 40 },
+        "cantidad": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "precioMxn": { "type": "number" },
+        "descripcion": { "type": "string", "maxLength": 500 },
+        "estado": { "type": "string", "minLength": 4, "maxLength": 60 },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "whatsapp": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "autorNombre": { "type": "string", "maxLength": 120 },
+        "autorTaller": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "autorUid": { "type": "string", "maxLength": 128 },
+        "autorDeviceId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "estatus": { "type": "string", "enum": ["activo", "cerrado"] },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": [
+        "id",
+        "tipo",
+        "categoria",
+        "titulo",
+        "cantidad",
+        "estado",
+        "municipio",
+        "whatsapp",
+        "autorTaller",
+        "autorDeviceId",
+        "estatus",
+        "createdAt",
+        "expiresAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -721,6 +785,10 @@
     "/pedidos_proveedores/{pedidoId}": {
       "schema": { "$ref": "#/entities/PedidoProveedor" },
       "description": "Pedidos de faltantes enviados por usuarios Vitalicios y seguimiento en tiempo real."
+    },
+    "/marketplace_materiales/{postId}": {
+      "schema": { "$ref": "#/entities/MarketplaceMaterial" },
+      "description": "Bolsa de Materiales comunitaria entre colegas (compra/venta de sobrantes filtrada por los 32 Estados de México, vigencia 30 días)."
     }
   }
 }

@@ -105,7 +105,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasOnly([
-          'uid', 'email', 'nombreTaller', 'responsable', 'telefono', 'ubicacion',
+          'uid', 'email', 'nombreTaller', 'responsable', 'telefono', 'estado', 'municipio', 'ubicacion',
           'deviceId', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'role', 'proActive', 'planCode', 'planLabel', 'expiresAt',
           'trialActive', 'trialExpiresAt', 'promo_colega_usada', 'fecha_activacion_colega',
@@ -118,6 +118,8 @@ service cloud.firestore {
         && isValidOptString(data, 'nombreTaller', 120)
         && isValidOptString(data, 'responsable', 120)
         && isValidOptString(data, 'telefono', 40)
+        && isValidOptString(data, 'estado', 60)
+        && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ubicacion', 200)
         && isValidOptString(data, 'deviceId', 64)
         && isValidOptString(data, 'preferredTheme', 16)
@@ -155,7 +157,7 @@ service cloud.firestore {
 
     function isValidTallerDoc(data, userId) {
       return data.keys().hasOnly([
-          'uid', 'deviceId', 'nombre', 'responsable', 'tel', 'ubicacion',
+          'uid', 'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
           'clienteDefault', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'termsAcceptedAt', 'createdAt', 'updatedAt'
         ])
@@ -165,6 +167,8 @@ service cloud.firestore {
         && isValidOptString(data, 'nombre', 120)
         && isValidOptString(data, 'responsable', 120)
         && isValidOptString(data, 'tel', 40)
+        && isValidOptString(data, 'estado', 60)
+        && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ubicacion', 200)
         && isValidOptString(data, 'clienteDefault', 120)
         && isValidOptString(data, 'preferredTheme', 16)
@@ -178,7 +182,7 @@ service cloud.firestore {
     function isValidDeviceDoc(data, deviceId) {
       return data.keys().hasOnly([
           'deviceId', 'ownerUid', 'cliente', 'tallerNombre', 'nombreTaller', 'tallerResponsable', 'tallerWhatsapp',
-          'ubicacion', 'deviceLabel', 'status', 'plan', 'proActive', 'planCode', 'planLabel', 'expiresAt',
+          'estado', 'municipio', 'ubicacion', 'deviceLabel', 'status', 'plan', 'proActive', 'planCode', 'planLabel', 'expiresAt',
           'lastKey', 'trialActive', 'trialExpiresAt', 'adminAssigned', 'revoked', 'revokedAt',
           'blocked', 'blockedAt', 'promo_colega_usada', 'fecha_activacion_colega',
           'termsAcceptedAt', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
@@ -193,6 +197,8 @@ service cloud.firestore {
         && isValidOptString(data, 'nombreTaller', 120)
         && isValidOptString(data, 'tallerResponsable', 120)
         && isValidOptString(data, 'tallerWhatsapp', 40)
+        && isValidOptString(data, 'estado', 60)
+        && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ubicacion', 200)
         && isValidOptString(data, 'deviceLabel', 80)
         && (!('status' in data) || data.status in ['free', 'pro', 'blocked'])
@@ -381,7 +387,7 @@ service cloud.firestore {
 
     function isValidUsuarioDoc(data, uid) {
       return data.keys().hasOnly([
-          'uid', 'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'ubicacion',
+          'uid', 'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'estado', 'municipio', 'ubicacion',
           'dispositivo', 'navegador', 'deviceId', 'authProvider', 'plan',
           'termsAccepted', 'termsAcceptedAt', 'fechaRegistro', 'fechaRegistroMs',
           'ultimaConexion', 'ultimaConexionMs', 'totalSesiones', 'historialSesiones'
@@ -392,6 +398,8 @@ service cloud.firestore {
         && isValidOptString(data, 'correo', 160)
         && isValidOptString(data, 'tallerNombre', 140)
         && isValidOptString(data, 'telefono', 40)
+        && isValidOptString(data, 'estado', 60)
+        && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ubicacion', 200)
         && isValidReqString(data, 'dispositivo', 1, 120)
         && isValidOptString(data, 'navegador', 120)
@@ -442,7 +450,7 @@ service cloud.firestore {
             isOwner(uid)
             && incoming().get('plan', 'gratis') == existing().get('plan', 'gratis')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'ubicacion',
+              'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'estado', 'municipio', 'ubicacion',
               'dispositivo', 'navegador', 'deviceId', 'authProvider',
               'termsAccepted', 'termsAcceptedAt', 'fechaRegistro', 'fechaRegistroMs',
               'ultimaConexion', 'ultimaConexionMs', 'totalSesiones', 'historialSesiones'
@@ -453,7 +461,7 @@ service cloud.firestore {
             && existing().get('authProvider', '') == 'manual'
             && existing().get('plan', 'gratis') == 'gratis'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'ubicacion',
+              'nombreCompleto', 'correo', 'tallerNombre', 'telefono', 'estado', 'municipio', 'ubicacion',
               'dispositivo', 'navegador', 'deviceId',
               'termsAccepted', 'termsAcceptedAt', 'fechaRegistro', 'fechaRegistroMs',
               'ultimaConexion', 'ultimaConexionMs', 'totalSesiones', 'historialSesiones'
@@ -477,7 +485,7 @@ service cloud.firestore {
           || (
             isOwner(userId)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'email', 'nombreTaller', 'responsable', 'telefono', 'ubicacion',
+              'email', 'nombreTaller', 'responsable', 'telefono', 'estado', 'municipio', 'ubicacion',
               'deviceId', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
               'termsAcceptedAt', 'updatedAt'
             ])
@@ -497,7 +505,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (isOwner(userId) || isAdmin())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'deviceId', 'nombre', 'responsable', 'tel', 'ubicacion',
+          'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
           'clienteDefault', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'termsAcceptedAt', 'updatedAt'
         ]);
@@ -528,7 +536,7 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'ownerUid', 'cliente', 'tallerNombre', 'nombreTaller', 'tallerResponsable', 'tallerWhatsapp',
-          'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
+          'estado', 'municipio', 'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
           'preferredSkinVariant', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
           'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'plan'
         ])
@@ -544,7 +552,7 @@ service cloud.firestore {
         && resource.data.get('planCode', '') == 'FREE'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'cliente', 'tallerNombre', 'nombreTaller', 'tallerResponsable', 'tallerWhatsapp',
-          'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
+          'estado', 'municipio', 'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
           'preferredSkinVariant', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
           'activeDays', 'updatedAt', 'plan'
         ]);
@@ -679,7 +687,7 @@ service cloud.firestore {
     function isValidProveedorDoc(data, proveedorId) {
       return data.keys().hasOnly([
           'id', 'codigoUnico', 'ownerUid', 'nombreComercial', 'contacto',
-          'telefono', 'ciudad', 'marcas', 'activo', 'clabeSpei', 'banco',
+          'telefono', 'estado', 'municipio', 'ciudad', 'marcas', 'activo', 'clabeSpei', 'banco',
           'titularCuenta', 'enlacePago', 'notasCobro', 'preciosCatalogo',
           'createdAt', 'updatedAt'
         ])
@@ -690,6 +698,8 @@ service cloud.firestore {
         && isValidReqString(data, 'nombreComercial', 2, 140)
         && isValidOptString(data, 'contacto', 120)
         && isValidOptString(data, 'telefono', 40)
+        && isValidOptString(data, 'estado', 60)
+        && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ciudad', 120)
         && (!('marcas' in data) || (data.marcas is list && data.marcas.size() <= 20))
         && data.activo is bool
@@ -767,7 +777,7 @@ service cloud.firestore {
             && incoming().get('ownerUid', '') == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'ownerUid', 'preciosCatalogo', 'clabeSpei', 'banco', 'titularCuenta',
-              'enlacePago', 'notasCobro', 'contacto', 'telefono', 'ciudad', 'marcas', 'updatedAt'
+              'enlacePago', 'notasCobro', 'contacto', 'telefono', 'estado', 'municipio', 'ciudad', 'marcas', 'updatedAt'
             ])
           )
         );
@@ -811,6 +821,77 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(pedidoId) && isAdmin();
+    }
+
+    // =========================================================================
+    // 6. BOLSA DE MATERIALES ENTRE COLEGAS (COMUNIDAD 32 ESTADOS, TTL 30 DÍAS)
+    // =========================================================================
+    function isValidMarketplaceMaterialDoc(data, postId) {
+      return data.keys().hasAll([
+          'id', 'tipo', 'categoria', 'titulo', 'cantidad', 'estado', 'municipio',
+          'whatsapp', 'autorTaller', 'autorDeviceId', 'estatus', 'createdAt', 'expiresAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tipo', 'categoria', 'titulo', 'marcaLinea', 'claveMedida', 'colorAcabado',
+          'cantidad', 'precioMxn', 'descripcion', 'estado', 'municipio', 'whatsapp',
+          'autorNombre', 'autorTaller', 'autorUid', 'autorDeviceId',
+          'estatus', 'createdAt', 'expiresAt', 'updatedAt'
+        ])
+        && isValidReqString(data, 'id', 3, 128)
+        && data.id == postId
+        && data.tipo in ['venta', 'compra']
+        && data.categoria in ['perfiles', 'herrajes', 'vidrio', 'sobrantes']
+        && isValidReqString(data, 'titulo', 3, 120)
+        && isValidOptString(data, 'marcaLinea', 80)
+        && isValidOptString(data, 'claveMedida', 80)
+        && isValidOptString(data, 'colorAcabado', 40)
+        && isValidReqString(data, 'cantidad', 1, 60)
+        && (!('precioMxn' in data) || data.precioMxn == null || (data.precioMxn is number && data.precioMxn >= 0 && data.precioMxn <= 50000000))
+        && isValidOptString(data, 'descripcion', 500)
+        && isValidReqString(data, 'estado', 4, 60)
+        && isValidReqString(data, 'municipio', 2, 100)
+        && isValidReqString(data, 'whatsapp', 10, 32)
+        && isValidOptString(data, 'autorNombre', 120)
+        && isValidReqString(data, 'autorTaller', 1, 120)
+        && isValidOptString(data, 'autorUid', 128)
+        && isValidReqString(data, 'autorDeviceId', 3, 64)
+        && data.estatus in ['activo', 'cerrado']
+        && isValidTimestampMs(data.createdAt)
+        && data.expiresAt is int
+        && data.expiresAt >= data.createdAt
+        && data.expiresAt <= data.createdAt + 2678400000
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    match /marketplace_materiales/{postId} {
+      allow get: if isValidId(postId)
+        && isSignedIn()
+        && (existing().estatus == 'activo' || existing().autorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().estatus == 'activo' || existing().autorUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(postId)
+        && isSignedIn()
+        && isValidMarketplaceMaterialDoc(incoming(), postId)
+        && incoming().estatus == 'activo'
+        && (isAdmin() || incoming().autorUid == request.auth.uid);
+      allow update: if isValidId(postId)
+        && isSignedIn()
+        && isValidMarketplaceMaterialDoc(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().autorUid == existing().autorUid
+        && incoming().autorDeviceId == existing().autorDeviceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && (
+          isAdmin()
+          || (
+            existing().estatus == 'activo'
+            && existing().autorUid == request.auth.uid
+            && incoming().estatus == 'cerrado'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(postId) && isAdmin();
     }
   }
 }

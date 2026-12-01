@@ -133,6 +133,7 @@ const CARD_DISPLAY_LABELS: Record<HomeMenuCardId, string> = {
   vidrio: 'Optimizador de Vidrio (2D)',
   cotizaciones: 'Historial de Cotizaciones',
   videos: 'Video Tutoriales',
+  bolsa: 'Bolsa de Materiales',
 };
 
 const SteelCornerAccent: React.FC<{ gold?: boolean }> = () => null;
@@ -1083,6 +1084,41 @@ export const MainMenuView: React.FC<Props> = ({
               </div>
               <span className="metal-emerald-pill inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold leading-none whitespace-nowrap shrink-0">
                 Academia
+              </span>
+            </div>
+          </button>
+        );
+
+      case 'bolsa':
+        return (
+          <button
+            type="button"
+            id="btn-menu-bolsa-materiales"
+            onClick={() => guardActionClick(() => onGoToView('bolsa'))}
+            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full min-h-[86px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985]"
+          >
+            {renderPendingQuoteCounter('bolsa')}
+            <div className={`flex items-center justify-between gap-2.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M8 3 4 7l4 4" />
+                    <path d="M4 7h16" />
+                    <path d="m16 21 4-4-4-4" />
+                    <path d="M20 17H4" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[13.5px] sm:text-[15px] font-extrabold text-slate-900 dark:text-white leading-tight break-words">
+                    Bolsa de Materiales
+                  </span>
+                  <span className="menu-card-sub block text-[10.5px] sm:text-[12px] mt-0.5 leading-snug">
+                    Compra y venta de sobrantes entre colegas por Estado
+                  </span>
+                </div>
+              </div>
+              <span className="metal-emerald-pill inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold leading-none whitespace-nowrap shrink-0">
+                Comunidad
               </span>
             </div>
           </button>

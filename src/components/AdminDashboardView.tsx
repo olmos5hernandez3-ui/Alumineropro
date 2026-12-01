@@ -90,7 +90,9 @@ import {
   buildTopMaterialsSeries,
   buildWhatsAppDirectUrl,
   CloudDeviceRecord,
+  countWorkshopsByEstado,
   DEFAULT_REFERENCE_PRICES,
+  ESTADOS_MEXICO,
   filterAdminRecordsByResetBaseline,
   formatClientHeaderDisplay,
   formatCombinedClientLabel,
@@ -99,6 +101,7 @@ import {
   generatePermanentTestKey,
   generateRandomMxPhonePlaceholder,
   identifyTestDevicesToClean,
+  inferEstadoFromUbicacion,
   isColleaguePromoPlan,
   isFreeTestProRecord,
   isProActive,
@@ -106,11 +109,13 @@ import {
   LineaId,
   LINEAS_CONFIG,
   normalizeDeviceIdInput,
+  normalizeEstadoMexico,
   parseTutorialVideoUrl,
   parseWhatsappKeyRequestMessage,
   PLANS,
   ReferencePriceItem,
   ReferencePricesDoc,
+  TODO_MEXICO_FILTER,
   TUTORIAL_VIDEO_CATEGORIES,
   TutorialVideoCategoryId,
   UsageStats30d,
@@ -2757,7 +2762,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   className="min-h-[36px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-white text-[12px] font-bold"
                 >
                   <option value={TODO_MEXICO_FILTER}>
-                    Todo México ({workshopsByEstado.total})
+                    Todo México ({auditUsers.length})
                   </option>
                   {ESTADOS_MEXICO.map((st) => {
                     const c = workshopsByEstado.countsMap[st] || 0;
@@ -2767,9 +2772,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       </option>
                     );
                   })}
-                  {workshopsByEstado.sinEstado > 0 && (
+                  {workshopsByEstado.unassignedCount > 0 && (
                     <option value="SIN_ESTADO">
-                      Sin estado especificado ({workshopsByEstado.sinEstado})
+                      Sin estado especificado ({workshopsByEstado.unassignedCount})
                     </option>
                   )}
                 </select>
@@ -2786,7 +2791,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    Todo México · {workshopsByEstado.total}
+                    Todo México · {auditUsers.length}
                   </button>
                   {workshopsByEstado.byEstado.map((item) => {
                     const active = estadoFilter === item.estado;

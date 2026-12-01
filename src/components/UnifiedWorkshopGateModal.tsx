@@ -378,7 +378,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
               <select
                 id="sel-unified-taller-estado"
                 value={estado}
-                onChange={(e) => setEstado(e.target.value)}
+                onChange={(e) => setEstado(normalizeEstadoMexico(e.target.value) || '')}
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-600 bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none"
               >
                 <option value="">Selecciona tu estado...</option>

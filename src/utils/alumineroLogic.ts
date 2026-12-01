@@ -3441,7 +3441,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
           medidaCm: marcoVert,
         },
         {
-          perfilId: 'alumer_6413',
+          perfilId: 'alumer_6370',
           nombre: 'Barrote Tubular Cuadrado de Protección (1"×1" / 1½")',
           funcion: `${numBarrotes} barrotes verticales de seguridad (paso ~12.5 cm)`,
           pzas: numBarrotes * qty,
@@ -3452,7 +3452,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
 
       if (llevaTravesano) {
         perfiles.push({
-          perfilId: 'alumer_6413',
+          perfilId: 'alumer_6370',
           nombre: 'Travesaño Horizontal Refuerzo Protección',
           funcion: 'Refuerzo central horizontal para alturas >= 120 cm',
           pzas: 1 * qty,

@@ -314,6 +314,9 @@ const VideoTutorialesView = lazy(() => import('./components/VideoTutorialesView'
 const PortalProveedoresView = lazy(() =>
   import('./components/PortalProveedoresView').then((m) => ({ default: m.PortalProveedoresView }))
 );
+const BolsaMaterialesView = lazy(() =>
+  import('./components/BolsaMaterialesView').then((m) => ({ default: m.BolsaMaterialesView }))
+);
 const HojaCotizacionView = lazy(() =>
   import('./components/HojaCotizacionView').then((m) => ({ default: m.HojaCotizacionView }))
 );
@@ -1484,6 +1487,9 @@ export default function App() {
         nombre: taller.nombre,
         responsable: taller.responsable || '',
         tel: taller.tel || '',
+        estado: taller.estado || '',
+        municipio: taller.municipio || '',
+        ubicacion: taller.ubicacion || '',
         termsAcceptedAt: taller.termsAcceptedAt ?? null,
         preferredTheme: resolvedTheme,
         preferredSkin: skin,
@@ -3032,6 +3038,8 @@ export default function App() {
         correo: savedProfile.correo,
         tallerNombre: nextTaller.nombre,
         telefono: nextTaller.tel || '',
+        estado: nextTaller.estado || '',
+        municipio: nextTaller.municipio || '',
         ubicacion: nextTaller.ubicacion || '',
         deviceId,
         authProvider: 'google',
@@ -3046,6 +3054,8 @@ export default function App() {
         nombre: nextTaller.nombre,
         responsable: nextTaller.responsable || nextTaller.nombre,
         tel: nextTaller.tel || '',
+        estado: nextTaller.estado || '',
+        municipio: nextTaller.municipio || '',
         ubicacion: nextTaller.ubicacion || '',
         termsAcceptedAt: nextTaller.termsAcceptedAt || now,
         preferredTheme: resolvedTheme,
@@ -3059,6 +3069,8 @@ export default function App() {
         tallerNombre: nextTaller.nombre,
         tallerResponsable: nextTaller.responsable || nextTaller.nombre,
         tallerWhatsapp: nextTaller.tel || '',
+        estado: nextTaller.estado || '',
+        municipio: nextTaller.municipio || '',
         ubicacion: nextTaller.ubicacion || '',
         termsAcceptedAt: nextTaller.termsAcceptedAt || now,
         deviceLabel: detectDeviceLabel(),
@@ -3124,6 +3136,8 @@ export default function App() {
       correo,
       tallerNombre: taller.nombre || nombreCompleto,
       telefono: taller.tel || '',
+      estado: taller.estado || '',
+      municipio: taller.municipio || '',
       ubicacion: taller.ubicacion || '',
       deviceId,
       authProvider,
@@ -3142,6 +3156,8 @@ export default function App() {
     taller.responsable,
     taller.correo,
     taller.tel,
+    taller.estado,
+    taller.municipio,
     taller.ubicacion,
     taller.termsAcceptedAt,
     proActive,
@@ -4018,6 +4034,7 @@ export default function App() {
     catalogo: 'Catálogo de Perfiles',
     videos: 'Video Tutoriales',
     proveedores: 'Portal de Proveedores',
+    bolsa: 'Bolsa de Materiales',
     terminos: 'Términos y Condiciones',
     privacidad: 'Aviso de Privacidad',
     admin: 'Panel de Administrador',
@@ -4561,6 +4578,7 @@ export default function App() {
             }}
             onOpenPro={() => openGlobalModal('pro')}
             onEntrarInventario={() => handleEntrarInventario()}
+            onEntrarBolsa={() => navigateTo('bolsa')}
             onOpenFormulaModal={() => {
               setEditingFormula(null);
               openGlobalModal('formula');
@@ -4860,6 +4878,24 @@ export default function App() {
             }
           >
             <PortalProveedoresView onBack={requestBack} onShowToast={showToast} />
+          </Suspense>
+        )}
+
+        {displayedView === 'bolsa' && (
+          <Suspense
+            fallback={
+              <div className="p-8 rounded-2xl border border-slate-700/70 bg-slate-900/90 text-center text-slate-300 text-[13px] font-bold">
+                Cargando Bolsa de Materiales...
+              </div>
+            }
+          >
+            <BolsaMaterialesView
+              taller={taller}
+              deviceId={deviceId}
+              userUid={firebaseUser?.uid || null}
+              onBack={requestBack}
+              onShowToast={showToast}
+            />
           </Suspense>
         )}
 
@@ -5219,6 +5255,7 @@ export default function App() {
         onOpenCotizaciones={() => openScreenFromDrawer('cotizaciones')}
         onOpenVideos={() => openScreenFromDrawer('videos')}
         onOpenProveedores={() => openScreenFromDrawer('proveedores')}
+        onOpenBolsa={() => openScreenFromDrawer('bolsa')}
         onOpenAdminSecret={() => openModalFromDrawer('adminAuth')}
         tallerOnboardingComplete={tallerOnboardingComplete}
         canOrganizeHomeMenu={homeMenuTier === 'pro_annual'}
@@ -5918,19 +5955,28 @@ export default function App() {
         onClose={() => {
           setUnifiedGateTarget(null);
         }}
-        onSaveManual={({ nombre, correo, tel, ubicacion, termsAcceptedAt }) => {
+        onSaveManual={({ nombre, correo, tel, estado, municipio, ubicacion, termsAcceptedAt }) => {
           const acceptedTs = termsAcceptedAt || Date.now();
           saveLegalDisclaimerAccepted(true);
           setLegalAccepted(true);
           saveTermsAcceptedAt(acceptedTs);
           const resolvedResponsable = taller.responsable?.trim() || nombre;
+          const resolvedEstado = estado || taller.estado || '';
+          const resolvedMunicipio = municipio || taller.municipio || '';
+          const resolvedUbicacion =
+            ubicacion ||
+            [resolvedMunicipio, resolvedEstado].filter(Boolean).join(', ') ||
+            taller.ubicacion ||
+            '';
           const nextTaller: TallerConfig = {
             ...taller,
             nombre,
             responsable: resolvedResponsable,
             correo,
             tel: tel || taller.tel || '',
-            ubicacion: ubicacion || taller.ubicacion || '',
+            estado: resolvedEstado,
+            municipio: resolvedMunicipio,
+            ubicacion: resolvedUbicacion,
             termsAcceptedAt: acceptedTs,
           };
           saveTaller(nextTaller);
@@ -5952,7 +5998,9 @@ export default function App() {
             correo,
             tallerNombre: nombre,
             telefono: tel || taller.tel || '',
-            ubicacion: ubicacion || taller.ubicacion || '',
+            estado: resolvedEstado,
+            municipio: resolvedMunicipio,
+            ubicacion: resolvedUbicacion,
             deviceId,
             authProvider: 'manual',
             plan: proActive ? 'pro' : 'gratis',
@@ -5966,7 +6014,9 @@ export default function App() {
             nombre,
             responsable: resolvedResponsable,
             tel: tel || taller.tel || '',
-            ubicacion: ubicacion || taller.ubicacion || '',
+            estado: resolvedEstado,
+            municipio: resolvedMunicipio,
+            ubicacion: resolvedUbicacion,
             termsAcceptedAt: acceptedTs,
             preferredTheme: resolvedTheme,
             preferredSkin: skin,
@@ -5978,7 +6028,9 @@ export default function App() {
             tallerNombre: nombre,
             tallerResponsable: resolvedResponsable,
             tallerWhatsapp: tel || taller.tel || '',
-            ubicacion: ubicacion || taller.ubicacion || '',
+            estado: resolvedEstado,
+            municipio: resolvedMunicipio,
+            ubicacion: resolvedUbicacion,
             termsAcceptedAt: acceptedTs,
             deviceLabel: detectDeviceLabel(),
             eventType: 'open',

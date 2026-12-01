@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Bell,
   BellOff,
   Check,
@@ -87,6 +88,7 @@ export type ScreenId =
   | 'catalogo'
   | 'videos'
   | 'proveedores'
+  | 'bolsa'
   | 'terminos'
   | 'privacidad'
   | 'admin';
@@ -476,6 +478,7 @@ interface SideDrawerProps {
   onOpenCotizaciones?: () => void;
   onOpenVideos?: () => void;
   onOpenProveedores?: () => void;
+  onOpenBolsa?: () => void;
   onOpenAdminSecret?: () => void;
   tallerOnboardingComplete?: boolean;
   canOrganizeHomeMenu?: boolean;
@@ -588,6 +591,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
   onOpenCotizaciones,
   onOpenVideos,
   onOpenProveedores,
+  onOpenBolsa,
   onOpenAdminSecret,
   tallerOnboardingComplete = true,
   canOrganizeHomeMenu = false,
@@ -1950,6 +1954,36 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             <span>💬 Sugerir Línea o Perfil</span>
             <span>›</span>
           </button>
+
+          {/* 5.3 Bolsa de Materiales entre Colegas (Comunidad 32 Estados) */}
+          {onOpenBolsa && (
+            <button
+              type="button"
+              id="btn-drawer-bolsa-materiales"
+              onClick={onOpenBolsa}
+              className={`flex items-center justify-between gap-2 w-full min-h-[46px] px-3.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                isDark
+                  ? 'border-sky-400/50 bg-sky-600/15 hover:bg-sky-600/25 text-white'
+                  : 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-950'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <ArrowLeftRight
+                  className={`w-4 h-4 shrink-0 ${isDark ? 'text-sky-300' : 'text-sky-700'}`}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-extrabold leading-tight">
+                    Bolsa de Materiales
+                  </span>
+                  <span className={`block text-[10.5px] leading-snug ${subTextClass}`}>
+                    Compra / venta de sobrantes entre colegas por Estado
+                  </span>
+                </span>
+              </span>
+              <span className="text-[15px] leading-none shrink-0">›</span>
+            </button>
+          )}
 
           {/* 5.4 Portal de Proveedores (Acceso por Código Único) */}
           {onOpenProveedores && (
