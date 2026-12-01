@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -3292,6 +3293,24 @@ export async function saveReferencePricesCloud(input: {
   return payload;
 }
 
+export async function fetchReferencePricesOnce(): Promise<ReferencePricesDoc> {
+  const cached = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
+  if (!isFirebaseSignedIn()) return cached;
+  try {
+    const snap = await getDoc(doc(db, 'reference_prices', 'master'));
+    if (snap.exists()) {
+      const normalized = normalizeReferencePricesDoc(snap.data() as Partial<ReferencePricesDoc>);
+      saveReferencePricesCache(normalized);
+      return normalized;
+    }
+  } catch (err) {
+    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+      console.warn('Error al leer reference_prices:', err);
+    }
+  }
+  return cached;
+}
+
 export function subscribeReferencePrices(
   onUpdate: (docData: ReferencePricesDoc) => void,
   onError?: (err: unknown) => void
@@ -3421,6 +3440,25 @@ export async function deleteAdminMessageCloud(messageId: string): Promise<void> 
   }
 }
 
+export async function fetchAdminMessagesOnce(): Promise<AdminMessageItem[]> {
+  const cached = loadAdminMessagesCache();
+  if (!isFirebaseSignedIn()) return cached;
+  try {
+    const snap = await getDocs(query(collection(db, 'admin_messages'), limit(100)));
+    const list = snap.docs
+      .map((d) => normalizeAdminMessage(d.data() as Partial<AdminMessageItem>, d.id))
+      .filter((m) => m.cuerpo.length > 0)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    saveAdminMessagesCache(list);
+    return list;
+  } catch (err) {
+    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+      console.warn('Error al leer admin_messages:', err);
+    }
+  }
+  return cached;
+}
+
 export function subscribeAdminMessages(
   onUpdate: (messages: AdminMessageItem[]) => void,
   onError?: (err: unknown) => void
@@ -3464,6 +3502,133 @@ export function subscribeAdminMessages(
     if (unsubSnap) unsubSnap();
     unsubAuth();
   };
+}
+
+// =========================================================================
+// COLA DE ANALÍTICA EN LOTES (writeBatch) — REDUCE ESCRITURAS INDIVIDUALES
+// =========================================================================
+
+export interface BatchedDeviceAnalyticsItem {
+  deviceId: string;
+  cliente?: string;
+  tallerNombre?: string;
+  tallerWhatsapp?: string;
+  ubicacion?: string;
+  deviceLabel?: string;
+  minutesDelta: number;
+  lastSeenAt: number;
+  activeDays: string[];
+}
+
+const analyticsBatchQueue = new Map<string, BatchedDeviceAnalyticsItem>();
+let analyticsFlushTimer: number | null = null;
+const ANALYTICS_BATCH_FLUSH_INTERVAL_MS = 5 * 60_000; // 5 min
+const ANALYTICS_BATCH_MAX_SIZE = 5;
+
+export function getPendingAnalyticsQueueSize(): number {
+  return analyticsBatchQueue.size;
+}
+
+export function enqueueDeviceAnalyticsHeartbeat(params: {
+  deviceId: string;
+  cliente?: string;
+  tallerNombre?: string;
+  tallerWhatsapp?: string;
+  ubicacion?: string;
+  deviceLabel?: string;
+  minutesDelta?: number;
+}): number {
+  const normId = toSafeDocId(normalizeDeviceIdInput(params.deviceId));
+  if (!normId) return analyticsBatchQueue.size;
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const existing = analyticsBatchQueue.get(normId);
+  const days = new Set<string>(existing?.activeDays || []);
+  days.add(today);
+
+  analyticsBatchQueue.set(normId, {
+    deviceId: normId,
+    cliente: params.cliente ?? existing?.cliente,
+    tallerNombre: params.tallerNombre ?? existing?.tallerNombre,
+    tallerWhatsapp: params.tallerWhatsapp ?? existing?.tallerWhatsapp,
+    ubicacion: params.ubicacion ?? existing?.ubicacion,
+    deviceLabel: params.deviceLabel ?? existing?.deviceLabel,
+    minutesDelta: (existing?.minutesDelta || 0) + Math.max(1, Math.round(params.minutesDelta || 1)),
+    lastSeenAt: now,
+    activeDays: Array.from(days).slice(-30),
+  });
+
+  if (typeof window !== 'undefined') {
+    if (analyticsBatchQueue.size >= ANALYTICS_BATCH_MAX_SIZE) {
+      void flushAnalyticsBatch();
+    } else if (analyticsFlushTimer === null) {
+      analyticsFlushTimer = window.setTimeout(() => {
+        analyticsFlushTimer = null;
+        void flushAnalyticsBatch();
+      }, ANALYTICS_BATCH_FLUSH_INTERVAL_MS);
+    }
+  }
+  return analyticsBatchQueue.size;
+}
+
+export async function flushAnalyticsBatch(): Promise<number> {
+  if (analyticsFlushTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(analyticsFlushTimer);
+    analyticsFlushTimer = null;
+  }
+  if (analyticsBatchQueue.size === 0) return 0;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
+
+  const items = Array.from(analyticsBatchQueue.values());
+  analyticsBatchQueue.clear();
+
+  if (FIREBASE_DB_URL.trim()) {
+    for (const item of items) {
+      await syncDeviceRtdb(FIREBASE_DB_URL, {
+        deviceId: item.deviceId,
+        cliente: item.cliente || item.tallerNombre,
+        deviceLabel: item.deviceLabel,
+        eventType: 'heartbeat',
+        minutesDelta: item.minutesDelta,
+      }).catch(() => {});
+    }
+    return items.length;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    let queuedCount = 0;
+    for (const item of items) {
+      const payload = buildLeanFreeDeviceUpdatePayload({
+        cliente: item.cliente,
+        tallerNombre: item.tallerNombre,
+        tallerWhatsapp: item.tallerWhatsapp,
+        ubicacion: item.ubicacion,
+        deviceLabel: item.deviceLabel,
+        lastSeenAt: item.lastSeenAt,
+        totalSessions: 1,
+        totalMinutes: item.minutesDelta,
+        activeDays: item.activeDays,
+      });
+      batch.set(doc(db, 'devices', item.deviceId), payload, { merge: true });
+      queuedCount += 1;
+    }
+    if (queuedCount > 0) {
+      await batch.commit();
+    }
+    return queuedCount;
+  } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      for (const item of items) {
+        analyticsBatchQueue.set(item.deviceId, item);
+      }
+      return 0;
+    }
+    if (!isFirestorePermissionDeniedError(err)) {
+      console.warn('Error al enviar lote de analítica Firestore:', err);
+    }
+    return 0;
+  }
 }
 
 // =========================================================================

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AperturaVentanaId,
   CancelEstiloId,
@@ -39,7 +39,6 @@ import {
 } from '../utils/modulacionLogic';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
-import { generarPdfTecnico } from '../utils/pdfExport';
 import { computeSimProgressFromElapsed } from '../utils/blueprintMotion';
 import {
   formatMXN,
@@ -256,58 +255,72 @@ export const TrabajoView: React.FC<Props> = ({
     return aggregateModulacionJobs(jobs);
   }, [selectedLevJobs]);
 
-  const toggleSelectAllLevJobs = (checked: boolean) => {
-    if (!levCutsDraft) return;
-    setSelectedLevJobIds(checked ? levCutsDraft.piezas.map((p) => p.id) : []);
-  };
+  const toggleSelectAllLevJobs = useCallback(
+    (checked: boolean) => {
+      if (!levCutsDraft) return;
+      setSelectedLevJobIds(checked ? levCutsDraft.piezas.map((p) => p.id) : []);
+    },
+    [levCutsDraft]
+  );
 
-  const toggleSingleLevJob = (id: string) => {
+  const toggleSingleLevJob = useCallback((id: string) => {
     setSelectedLevJobIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
-  };
+  }, []);
 
-  const loadLevJobIntoTrabajo = (p: LevantamientoPieza) => {
-    const m = resolveLineaFromLevantamiento(p);
-    setActiveLevJobId(p.id);
-    onSelectLinea(m.linea);
-    onChangeParams({
-      anchoCm: Math.max(20, Number(p.anchoCm) || 120),
-      altoCm: Math.max(20, Number(p.altoCm) || 120),
-      cantidad: Math.max(1, Number(p.cant) || 1),
-      color: resolveColorAluminioFromLevantamiento(p.colorAluminio),
-      apertura: m.apertura,
-    });
-    if (p.area) onChangeAreaText(p.area);
-    onChangeEtiquetaPieza(p.area ? `${p.tipo} · ${p.area}` : p.tipo);
-    onShowToast(`Cargado en Lista de cortes: ${p.tipo} (${p.anchoCm}×${p.altoCm} cm)`, true);
-  };
+  const loadLevJobIntoTrabajo = useCallback(
+    (p: LevantamientoPieza) => {
+      const m = resolveLineaFromLevantamiento(p);
+      setActiveLevJobId(p.id);
+      onSelectLinea(m.linea);
+      onChangeParams({
+        anchoCm: Math.max(20, Number(p.anchoCm) || 120),
+        altoCm: Math.max(20, Number(p.altoCm) || 120),
+        cantidad: Math.max(1, Number(p.cant) || 1),
+        color: resolveColorAluminioFromLevantamiento(p.colorAluminio),
+        apertura: m.apertura,
+      });
+      if (p.area) onChangeAreaText(p.area);
+      onChangeEtiquetaPieza(p.area ? `${p.tipo} · ${p.area}` : p.tipo);
+      onShowToast(`Cargado en Lista de cortes: ${p.tipo} (${p.anchoCm}×${p.altoCm} cm)`, true);
+    },
+    [onSelectLinea, onChangeParams, onChangeAreaText, onChangeEtiquetaPieza, onShowToast]
+  );
+
+  const handleExportPdfTecnico = useCallback(async () => {
+    const { generarPdfTecnico } = await import('../utils/pdfExport');
+    await generarPdfTecnico(params, despiece, cot, taller);
+  }, [params, despiece, cot, taller]);
 
   const lineaCfg = LINEAS_CONFIG[params.linea];
   const colorCfg = COLORES_CONFIG[params.color];
-  const rellenoLabel = getRellenoLabel(params.relleno, params.vidrio);
+  const rellenoLabel = useMemo(
+    () => getRellenoLabel(params.relleno, params.vidrio),
+    [params.relleno, params.vidrio]
+  );
   const esMosq = Boolean(lineaCfg.esMosquitero);
   const esCancel = Boolean(lineaCfg.esCancelBano);
   const esPuerta = lineaCfg.categoria === 'puertas';
 
-  const LINEAS_ORDER: LineaId[] = [
-    '3',
-    '2',
-    'europea',
-    'euroalum-2500',
-    'euroalum-2800',
-    'euroalum-3800',
-    'cancel-bano',
-    'mosq-fijo',
-    'mosq-corredizo',
-    'mosq-abatible',
-    'puerta-2',
-    'puerta-abatible',
-    'puerta-europea',
-  ];
-  const lineasDeCategoria = LINEAS_ORDER.map((id) => LINEAS_CONFIG[id]).filter(
-    (l) => l.categoria === categoria
-  );
+  const lineasDeCategoria = useMemo(() => {
+    const order: LineaId[] = [
+      '3',
+      '2',
+      'europea',
+      'euroalum-2500',
+      'euroalum-2800',
+      'euroalum-3800',
+      'cancel-bano',
+      'mosq-fijo',
+      'mosq-corredizo',
+      'mosq-abatible',
+      'puerta-2',
+      'puerta-abatible',
+      'puerta-europea',
+    ];
+    return order.map((id) => LINEAS_CONFIG[id]).filter((l) => l.categoria === categoria);
+  }, [categoria]);
   const esEuroAlum =
     params.linea === 'euroalum-2500' ||
     params.linea === 'euroalum-2800' ||
@@ -1498,7 +1511,7 @@ export const TrabajoView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void generarPdfTecnico(params, despiece, cot, taller)}
+                onClick={() => void handleExportPdfTecnico()}
                 className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 font-bold text-[13px] cursor-pointer"
               >
                 PDF Taller
@@ -1955,7 +1968,7 @@ export const TrabajoView: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void generarPdfTecnico(params, despiece, cot, taller)}
+                onClick={() => void handleExportPdfTecnico()}
                 className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 font-bold text-[13px] cursor-pointer"
               >
                 PDF Técnico Taller

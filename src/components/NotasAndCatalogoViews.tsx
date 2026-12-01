@@ -53,9 +53,11 @@ interface OfficialCatalogJsonSeries {
   id: string;
   nombre: string;
   tipo: string;
+  categoriaGrupo?: string;
   descripcion: string;
   cristal: string;
   enlaceFicha?: string;
+  enlacesPdf?: Array<{ label: string; url: string }>;
 }
 
 interface OfficialCatalogJsonBrand {
@@ -1318,41 +1320,69 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {brand.series.map((serie) => (
-                        <div
-                          key={serie.id}
-                          data-catalogo-serie-id={serie.id}
-                          className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-1.5"
-                        >
-                          <div>
-                            <div className="flex items-start justify-between gap-2">
-                              <strong className="text-[13px] font-extrabold text-slate-900 leading-snug">
-                                {serie.nombre}
-                              </strong>
-                              <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[10px] font-extrabold shrink-0">
-                                {serie.tipo}
-                              </span>
+                      {brand.series.map((serie) => {
+                        const pdfLinks =
+                          Array.isArray(serie.enlacesPdf) && serie.enlacesPdf.length > 0
+                            ? serie.enlacesPdf
+                            : serie.enlaceFicha
+                              ? [
+                                  {
+                                    label: serie.enlaceFicha.toLowerCase().endsWith('.pdf')
+                                      ? 'Abrir PDF'
+                                      : 'Ficha',
+                                    url: serie.enlaceFicha,
+                                  },
+                                ]
+                              : [];
+                        return (
+                          <div
+                            key={serie.id}
+                            data-catalogo-serie-id={serie.id}
+                            className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-1.5"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <strong className="text-[13px] font-extrabold text-slate-900 leading-snug">
+                                  {serie.nombre}
+                                </strong>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold shrink-0 ${
+                                    serie.categoriaGrupo === 'Series Nuevas / Recientes'
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                      : 'bg-blue-50 border-blue-200 text-blue-800'
+                                  }`}
+                                >
+                                  {serie.tipo}
+                                </span>
+                              </div>
+                              <p className="m-0 mt-1 text-[11.5px] text-slate-600 leading-snug">
+                                {serie.descripcion}
+                              </p>
                             </div>
-                            <p className="m-0 mt-1 text-[11.5px] text-slate-600 leading-snug">
-                              {serie.descripcion}
-                            </p>
+                            <div className="pt-1.5 mt-1 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                              <span className="font-bold text-slate-700 truncate max-w-full">
+                                {serie.cristal}
+                              </span>
+                              {pdfLinks.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                                  {pdfLinks.map((pdf, pIdx) => (
+                                    <a
+                                      key={pIdx}
+                                      href={pdf.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 font-extrabold text-blue-700 hover:text-blue-900 shrink-0 no-underline transition-colors"
+                                    >
+                                      <span>{pdf.label}</span>
+                                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="pt-1.5 mt-1 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px]">
-                            <span className="font-bold text-slate-700 truncate">{serie.cristal}</span>
-                            {serie.enlaceFicha && (
-                              <a
-                                href={serie.enlaceFicha}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-extrabold text-blue-700 hover:text-blue-900 shrink-0 no-underline"
-                              >
-                                <span>Ficha</span>
-                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}

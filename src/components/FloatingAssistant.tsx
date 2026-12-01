@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CATALOGO_PERFILES,
   computeAssistantDailyQuotaState,
@@ -19,27 +19,30 @@ import {
 } from '../utils/storageHelpers';
 import { PhotoPickerButtons } from './PhotoPickerButtons';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
-import {
-  ASSISTANT_CHARACTERS,
+import type {
   AssistantAvatarId,
   AssistantAvatarMood,
-  AssistantCharacterSvg,
+  RobotVariantChoice,
+} from './AssistantCharacters';
+import {
   AVATAR_EVENT_NAME,
   AVATAR_POS_KEY,
   AVATAR_VISIBLE_EVENT_NAME,
-  loadAvatarVisible,
-  loadSelectedAvatar,
-  loadSelectedRobotVariant,
+  getMinimalAvatarMeta,
+  loadAvatarVisibleFast as loadAvatarVisible,
+  loadSelectedAvatarFast as loadSelectedAvatar,
+  loadSelectedRobotVariantFast as loadSelectedRobotVariant,
   ROBOT_VARIANT_EVENT_NAME,
-  ROBOT_VARIANT_OPTIONS,
-  RobotVariantChoice,
-  saveSelectedAvatar,
-  saveSelectedRobotVariant,
-} from './AssistantCharacters';
+  ROBOT_VARIANT_SHORT_LABELS,
+  RobotClassicImmediate,
+  saveSelectedAvatarFast as saveSelectedAvatar,
+  saveSelectedRobotVariantFast as saveSelectedRobotVariant,
+} from './RobotClassicImmediate';
 import {
   ASSISTANT_CELEBRATE_EVENT_NAME,
   ASSISTANT_TAP_PARTICLES,
   AssistantCelebrateDetail,
+  AssistantSoundKind,
   AVATAR_SOUND_EVENT_NAME,
   AVATAR_TIPS_EVENT_NAME,
   computeDragTiltDegrees,
@@ -47,16 +50,48 @@ import {
   getCharacterCelebrationText,
   getCharacterQuickGreeting,
   GHOST_CLICK_SHIELD_MS,
-  initAssistantAudioAutoUnlock,
   isGhostClickShieldActive,
   loadAvatarSoundEnabled,
   loadAvatarTipsEnabled,
-  playAssistantSound,
   saveAvatarSoundEnabled,
   shouldBlockGhostClickTarget,
-  stopCurrentAssistantSound,
-  unlockAssistantAudio,
-} from '../utils/assistantEffects';
+} from '../utils/assistantUiHelpers';
+
+const LazyExtraAssistantCharacter = lazy(() =>
+  import('./AssistantCharacters').then((m) => ({ default: m.AssistantCharacterSvg }))
+);
+const LazyAssistantCharacterGallery = lazy(() => import('./AssistantCharacterGallery'));
+
+type AssistantAudioModule = typeof import('../utils/assistantEffects');
+let assistantAudioModulePromise: Promise<AssistantAudioModule> | null = null;
+function loadAssistantAudioModule(): Promise<AssistantAudioModule> {
+  if (!assistantAudioModulePromise) {
+    assistantAudioModulePromise = import('../utils/assistantEffects');
+  }
+  return assistantAudioModulePromise;
+}
+
+function unlockAssistantAudio(): void {
+  void loadAssistantAudioModule().then((m) => m.unlockAssistantAudio()).catch(() => {});
+}
+
+function playAssistantSound(
+  avatarId: AssistantAvatarId,
+  kind: AssistantSoundKind = 'tap',
+  enabled = true
+): void {
+  if (!enabled) return;
+  void loadAssistantAudioModule()
+    .then((m) => m.playAssistantSound(avatarId, kind, enabled))
+    .catch(() => {});
+}
+
+function stopCurrentAssistantSound(): void {
+  if (!assistantAudioModulePromise) return;
+  void assistantAudioModulePromise
+    .then((m) => m.stopCurrentAssistantSound())
+    .catch(() => {});
+}
 import {
   answerAssistantQuestion,
   ASSISTANT_QUICK_CHIPS,
@@ -264,10 +299,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     longPressTimer: number | null;
   } | null>(null);
 
-  const avatarMeta = useMemo(
-    () => ASSISTANT_CHARACTERS.find((c) => c.id === avatarId) || ASSISTANT_CHARACTERS[0],
-    [avatarId]
-  );
+  const avatarMeta = useMemo(() => getMinimalAvatarMeta(avatarId), [avatarId]);
 
   const triggerCelebration = (reason: 'piece' | 'quote', customMsg?: string) => {
     if (!avatarVisible) return;
@@ -282,10 +314,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       setGestureBanner(null);
     }, 2400);
   };
-
-  useEffect(() => {
-    return initAssistantAudioAutoUnlock();
-  }, []);
 
   useEffect(() => {
     const onRobotVariantEv = (ev: Event) => {
@@ -1125,14 +1153,35 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
             id="assistant-traveling-robot"
             className="robot-3d-glide-center flex items-center justify-center pointer-events-none"
           >
-            <AssistantCharacterSvg
-              avatarId={avatarId}
-              size={74}
-              skin={skin}
-              skinVariant={skinVariant}
-              santaHat={skin === 'navidena'}
-              robotPose={avatarId === 'robot' ? robotVariant : undefined}
-            />
+            {avatarId === 'robot' ? (
+              <RobotClassicImmediate
+                size={74}
+                skin={skin}
+                skinVariant={skinVariant}
+                santaHat={skin === 'navidena'}
+                robotPose={robotVariant}
+              />
+            ) : (
+              <Suspense
+                fallback={
+                  <RobotClassicImmediate
+                    size={74}
+                    skin={skin}
+                    skinVariant={skinVariant}
+                    santaHat={skin === 'navidena'}
+                    robotPose="classic"
+                  />
+                }
+              >
+                <LazyExtraAssistantCharacter
+                  avatarId={avatarId}
+                  size={74}
+                  skin={skin}
+                  skinVariant={skinVariant}
+                  santaHat={skin === 'navidena'}
+                />
+              </Suspense>
+            )}
           </div>
         </div>
       )}
@@ -1179,16 +1228,38 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
           <div className="flex items-center justify-between gap-2.5 pb-2.5 mb-2.5 border-b border-[#4A6072]/45 assistant-card-divider">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="metal-icon-btn w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
-                <AssistantCharacterSvg
-                  avatarId={avatarId}
-                  size={38}
-                  skin={skin}
-                  skinVariant={skinVariant}
-                  santaHat={skin === 'navidena'}
-                  mood="happy"
-                  robotPose={avatarId === 'robot' ? robotVariant : undefined}
-                  withHalo={false}
-                />
+                {avatarId === 'robot' ? (
+                  <RobotClassicImmediate
+                    size={38}
+                    skin={skin}
+                    skinVariant={skinVariant}
+                    santaHat={skin === 'navidena'}
+                    mood="happy"
+                    robotPose={robotVariant}
+                  />
+                ) : (
+                  <Suspense
+                    fallback={
+                      <RobotClassicImmediate
+                        size={38}
+                        skin={skin}
+                        skinVariant={skinVariant}
+                        santaHat={skin === 'navidena'}
+                        mood="happy"
+                      />
+                    }
+                  >
+                    <LazyExtraAssistantCharacter
+                      avatarId={avatarId}
+                      size={38}
+                      skin={skin}
+                      skinVariant={skinVariant}
+                      santaHat={skin === 'navidena'}
+                      mood="happy"
+                      withHalo={false}
+                    />
+                  </Suspense>
+                )}
               </div>
               <div className="min-w-0">
                 <h2 className="m-0 text-[15px] font-extrabold leading-tight truncate">
@@ -1266,7 +1337,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               title="Cambiar asistente (1 toque)"
               summary={
                 avatarId === 'robot'
-                  ? `Seleccionado: ${ROBOT_VARIANT_OPTIONS.find((v) => v.id === robotVariant)?.label || 'Alumi-Bot 3D'}`
+                  ? `Seleccionado: ${ROBOT_VARIANT_SHORT_LABELS[robotVariant] || 'Alumi-Bot Clásico'}`
                   : `Seleccionado: ${avatarMeta.label}`
               }
               open={avatarPickerOpen}
@@ -1277,118 +1348,28 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               tone="dark"
               className="!rounded-2xl !border-[#4A6072]/45 !bg-[#0b1520]/65"
             >
-              {/* 3 vistas del Robot Clásico original */}
-              <div className="mb-2.5">
-                <div className="text-[10px] font-extrabold uppercase tracking-wide text-sky-300 mb-1.5">
-                  Vistas de Alumi-Bot Clásico ({ROBOT_VARIANT_OPTIONS.length})
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {ROBOT_VARIANT_OPTIONS.map((variant) => {
-                    const isSelectedVariant = avatarId === 'robot' && robotVariant === variant.id;
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        id={`btn-quick-robot-${variant.id}`}
-                        data-robot-variant={variant.id}
-                        aria-pressed={isSelectedVariant}
-                        title={variant.label}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          unlockAssistantAudio();
-                        }}
-                        onPointerUp={stopEventBubble}
-                        onTouchStart={(e) => {
-                          e.stopPropagation();
-                          unlockAssistantAudio();
-                        }}
-                        onTouchEnd={stopEventBubble}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleQuickSelectRobotVariant(variant.id);
-                        }}
-                        className={`flex flex-col items-center justify-center min-w-0 px-1.5 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                          isSelectedVariant
-                            ? 'border-sky-400 bg-sky-500/25 ring-1 ring-sky-400/75 text-white'
-                            : 'border-[#4A6072]/40 bg-slate-900/55 hover:border-sky-400/60 text-slate-200'
-                        }`}
-                      >
-                        <span className="w-8 h-8 flex items-center justify-center overflow-visible">
-                          <AssistantCharacterSvg
-                            avatarId="robot"
-                            size={32}
-                            skin={skin}
-                            skinVariant={skinVariant}
-                            santaHat={skin === 'navidena'}
-                            robotPose={variant.id}
-                            withHalo={false}
-                            animated={open && avatarPickerOpen && isSelectedVariant}
-                          />
-                        </span>
-                        <span className="text-[9.5px] font-extrabold leading-tight mt-0.5 truncate max-w-full">
-                          {variant.shortLabel}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Galería completa de personajes */}
-              <div className="text-[10px] font-extrabold uppercase tracking-wide assistant-subtext mb-1.5">
-                Todos los personajes ({ASSISTANT_CHARACTERS.length})
-              </div>
-              <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[210px] overflow-y-auto pr-0.5">
-                {ASSISTANT_CHARACTERS.map((char) => {
-                  const isSelected = char.id === avatarId;
-                  const shortName = char.id === 'robot' ? 'Robot' : char.label.split(' ')[0];
-                  return (
-                    <button
-                      key={char.id}
-                      type="button"
-                      id={`btn-quick-avatar-${char.id}`}
-                      data-quick-avatar={char.id}
-                      aria-pressed={isSelected}
-                      title={`Cambiar a ${char.label}`}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        unlockAssistantAudio();
-                      }}
-                      onPointerUp={stopEventBubble}
-                      onTouchStart={(e) => {
-                        e.stopPropagation();
-                        unlockAssistantAudio();
-                      }}
-                      onTouchEnd={stopEventBubble}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleQuickSelectAvatar(char.id);
-                      }}
-                      className={`flex flex-col items-center justify-center min-w-0 px-1 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                        isSelected
-                          ? 'border-sky-400 bg-sky-500/22 ring-1 ring-sky-400/70'
-                          : 'border-[#4A6072]/40 bg-slate-900/50 hover:border-sky-400/60'
-                      }`}
-                    >
-                      <span className="w-8 h-8 flex items-center justify-center overflow-hidden">
-                        <AssistantCharacterSvg
-                          avatarId={char.id}
-                          size={30}
-                          skin={skin}
-                          skinVariant={skinVariant}
-                          santaHat={skin === 'navidena'}
-                          robotPose={char.id === 'robot' ? robotVariant : undefined}
-                          withHalo={false}
-                          animated={open && avatarPickerOpen && isSelected}
-                        />
-                      </span>
-                      <span className="text-[9.5px] font-extrabold leading-tight mt-0.5 truncate max-w-full">
-                        {shortName}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {avatarPickerOpen && (
+                <Suspense
+                  fallback={
+                    <div className="py-4 text-center text-[11.5px] font-bold text-slate-300">
+                      Cargando galería de personajes...
+                    </div>
+                  }
+                >
+                  <LazyAssistantCharacterGallery
+                    avatarId={avatarId}
+                    robotVariant={robotVariant}
+                    skin={skin}
+                    skinVariant={skinVariant}
+                    open={open}
+                    avatarPickerOpen={avatarPickerOpen}
+                    onUnlockAudio={unlockAssistantAudio}
+                    onStopEventBubble={stopEventBubble}
+                    onSelectRobotVariant={handleQuickSelectRobotVariant}
+                    onSelectAvatar={handleQuickSelectAvatar}
+                  />
+                </Suspense>
+              )}
             </CollapsibleAccordion>
           </div>
 
@@ -2255,22 +2236,50 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                         })}
                       </span>
                     )}
-                    <AssistantCharacterSvg
-                      avatarId={avatarId}
-                      size={92}
-                      skin={skin}
-                      skinVariant={skinVariant}
-                      santaHat={skin === 'navidena'}
-                      gestureActive={gestureActive}
-                      laserFlash={laserFlashActive || hopActive || gestureActive || celebrating}
-                      mood={currentMood}
-                      purring={purringActive && avatarId === 'gatito'}
-                      tapReacting={tapReacting}
-                      gazeOffset={gazeOffset}
-                      robotPose={robotPose}
-                      withHalo={true}
-                      animated={!open}
-                    />
+                    {avatarId === 'robot' ? (
+                      <RobotClassicImmediate
+                        size={92}
+                        skin={skin}
+                        skinVariant={skinVariant}
+                        santaHat={skin === 'navidena'}
+                        gestureActive={gestureActive}
+                        laserFlash={laserFlashActive || hopActive || gestureActive || celebrating}
+                        mood={currentMood}
+                        gazeOffset={gazeOffset}
+                        robotPose={robotPose}
+                        animated={!open}
+                      />
+                    ) : (
+                      <Suspense
+                        fallback={
+                          <RobotClassicImmediate
+                            size={92}
+                            skin={skin}
+                            skinVariant={skinVariant}
+                            santaHat={skin === 'navidena'}
+                            mood={currentMood}
+                            animated={!open}
+                          />
+                        }
+                      >
+                        <LazyExtraAssistantCharacter
+                          avatarId={avatarId}
+                          size={92}
+                          skin={skin}
+                          skinVariant={skinVariant}
+                          santaHat={skin === 'navidena'}
+                          gestureActive={gestureActive}
+                          laserFlash={laserFlashActive || hopActive || gestureActive || celebrating}
+                          mood={currentMood}
+                          purring={purringActive && avatarId === 'gatito'}
+                          tapReacting={tapReacting}
+                          gazeOffset={gazeOffset}
+                          robotPose={robotPose}
+                          withHalo={true}
+                          animated={!open}
+                        />
+                      </Suspense>
+                    )}
                   </span>
                 )}
               </button>

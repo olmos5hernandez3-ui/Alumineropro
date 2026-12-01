@@ -72,7 +72,11 @@ function drawWorkshopLogoInHeader(
 ): void {
   if (!logoDataUrl) return;
   try {
-    const fmt = logoDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    const fmt = logoDataUrl.startsWith('data:image/webp')
+      ? 'WEBP'
+      : logoDataUrl.startsWith('data:image/png')
+        ? 'PNG'
+        : 'JPEG';
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(x, y, metrics.frameW, metrics.frameH, 2, 2, 'F');
     doc.addImage(

@@ -167,14 +167,22 @@ export interface OfficialSupplierKeyTemplate {
 export function buildOfficialSupplierCatalogTemplates(): OfficialSupplierKeyTemplate[] {
   const perfiles: OfficialSupplierKeyTemplate[] = CATALOGO_PERFILES.slice(0, 48).map((p, idx) => {
     const brandPool = ['Alumer', 'Indalum', 'Panorama', 'Perfileto', 'Cuprum'];
-    const marca = brandPool[idx % brandPool.length];
+    const marca = p.marcaCatalogo || brandPool[idx % brandPool.length];
+    const fam = String(p.familia || '');
+    const sistemaLabel = p.sistemaCatalogo || fam || 'Aluminio';
     return {
       clave: (p.codigoRef || p.id).trim(),
-      nombre: `${p.nombre} (${p.linea})`,
+      nombre: `${p.nombre} (${sistemaLabel})`,
       marca,
       categoria: 'Perfil',
       unidad: 'tramo 6.10 m',
-      precioBaseSugerido: p.linea === 'europea' ? 1180 : p.linea === 'puerta_pesada' ? 1050 : p.linea === '2' ? 620 : 860,
+      precioBaseSugerido: fam.includes('euro')
+        ? 1180
+        : fam.includes('puerta')
+          ? 1050
+          : fam === '2'
+            ? 620
+            : 860,
     };
   });
 

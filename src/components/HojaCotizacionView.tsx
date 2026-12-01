@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   buildHojaShoppingList,
@@ -17,10 +17,7 @@ import {
   PRE_CUT_WARNING_TEXT,
   round2,
 } from '../utils/alumineroLogic';
-import {
-  suggestCostSavingsWithGemini,
-  type CostSavingAdvisorResponse,
-} from '../utils/geminiClient';
+import type { CostSavingAdvisorResponse } from '../utils/geminiClient';
 import { PedidosProveedoresPanel } from './PedidosProveedoresPanel';
 import {
   analyzeHojaProfileWasteVsInventory,
@@ -28,10 +25,7 @@ import {
 } from '../utils/modulacionLogic';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
-import {
-  CotizacionPdfBlobResult,
-  generarPdfOrdenProduccionTaller,
-} from '../utils/pdfExport';
+import type { CotizacionPdfBlobResult } from '../utils/pdfExport';
 import {
   ClienteGuardado,
   ContratoClienteInfo,
@@ -54,7 +48,6 @@ import {
   CotizacionReminder,
   CotizacionReminderStatus,
 } from '../utils/pushReminders';
-import { ContratoModal } from './ContratoModal';
 import { CotizacionRemindersPanel } from './CotizacionRemindersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PartidaMiniSvg } from './PartidaMiniSvg';
@@ -65,6 +58,9 @@ import { estimateHojaBaseCost } from '../utils/marginTrafficLight';
 
 const LazyPdfPreviewModal = lazy(() =>
   import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
+);
+const LazyContratoModal = lazy(() =>
+  import('./ContratoModal').then((m) => ({ default: m.ContratoModal }))
 );
 
 const APERTURA_PREVIEW_LABELS: Record<string, string> = {
@@ -216,12 +212,18 @@ export const HojaCotizacionView: React.FC<Props> = ({
     setPdfPreviewOpen(true);
   };
 
-  const comprometidosMap: Record<string, number> = {};
-  for (const ob of obrasAprobadas) {
-    comprometidosMap[ob.key] = (comprometidosMap[ob.key] || 0) + ob.tramos;
-  }
+  const comprometidosMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const ob of obrasAprobadas) {
+      map[ob.key] = (map[ob.key] || 0) + ob.tramos;
+    }
+    return map;
+  }, [obrasAprobadas]);
 
-  const consolidado = consolidarMaterialesObra(hoja.partidas, inventario, comprometidosMap, sobrantes);
+  const consolidado = useMemo(
+    () => consolidarMaterialesObra(hoja.partidas, inventario, comprometidosMap, sobrantes),
+    [hoja.partidas, inventario, comprometidosMap, sobrantes]
+  );
 
   const shoppingList = useMemo(
     () =>
@@ -298,7 +300,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
     try {
       const partidasResumen = hoja.partidas.map(
         (p) =>
-          `${p.cantidad}x ${p.descripcion || p.apertura} (${LINEAS_CONFIG[p.linea]?.nombre ?? p.linea}, ${COLORES_CONFIG[p.color]?.nombre ?? p.color}, ${p.anchoCm}x${p.altoCm} cm, ${p.hojas} hojas) = $${Math.round(p.totalLinea)}`
+          `${p.cantidad}x ${p.etiqueta || p.area || p.apertura} (${LINEAS_CONFIG[p.linea]?.nombre ?? p.linea}, ${COLORES_CONFIG[p.color]?.nombre ?? p.color}, ${p.anchoCm}x${p.altoCm} cm, ${p.hojas} hojas) = $${Math.round(p.totalLinea)}`
       );
       const perfilesResumen = kitMostrador.perfiles.map(
         (p) => `[${p.claveOficial}] ${p.nombreTecnico} · ${p.cantidadRequerida} ${p.unidad} · ${p.colorAcabado}`
@@ -307,6 +309,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
         (a) => `[${a.claveOficial}] ${a.nombreTecnico} · ${a.cantidadRequerida} ${a.unidad} · ${a.colorAcabado}`
       );
       const totalApprox = hoja.partidas.reduce((acc, p) => acc + p.totalLinea, 0);
+      const { suggestCostSavingsWithGemini } = await import('../utils/geminiClient');
       const res = await suggestCostSavingsWithGemini({
         proyecto: hoja.proyecto || 'Cotización actual',
         totalMXN: totalApprox,
@@ -328,14 +331,14 @@ export const HojaCotizacionView: React.FC<Props> = ({
     }
   };
 
-  const handleCopyShoppingList = async () => {
+  const handleCopyShoppingList = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(shoppingWhatsAppText);
       onShowToast('Lista de compras copiada al portapapeles', true);
     } catch {
       onShowToast('No se pudo copiar automáticamente; usa el botón de WhatsApp');
     }
-  };
+  }, [shoppingWhatsAppText, onShowToast]);
 
   const opt1D = useMemo(
     () => optimizarPartidasTramos1D(hoja.partidas, sobrantes, taller.optimizador),
@@ -350,27 +353,50 @@ export const HojaCotizacionView: React.FC<Props> = ({
         comprometidosMap,
         taller.optimizador
       ),
-    [hoja.partidas, inventario, obrasAprobadas, taller.optimizador]
+    [hoja.partidas, inventario, comprometidosMap, taller.optimizador]
   );
 
-  const subtotal = hoja.partidas.reduce((acc, p) => acc + p.totalLinea, 0);
-  const descuentoVal = subtotal * ((hoja.descuentoPct || 0) / 100);
-  const baseDesc = subtotal - descuentoVal;
-  const ivaVal = hoja.incluirIva ? baseDesc * 0.16 : 0;
-  const grandTotal = baseDesc + ivaVal;
-  const anticipoPctVal =
-    typeof hoja.anticipoPct === 'number' && hoja.anticipoPct >= 0 && hoja.anticipoPct <= 100
-      ? Math.round(hoja.anticipoPct)
-      : 60;
-  const anticipoMonto = round2(grandTotal * (anticipoPctVal / 100));
-  const saldoMonto = Math.max(0, round2(grandTotal - anticipoMonto));
+  const {
+    subtotal,
+    descuentoVal,
+    ivaVal,
+    grandTotal,
+    anticipoPctVal,
+    anticipoMonto,
+    saldoMonto,
+  } = useMemo(() => {
+    const sub = hoja.partidas.reduce((acc, p) => acc + p.totalLinea, 0);
+    const desc = sub * ((hoja.descuentoPct || 0) / 100);
+    const base = sub - desc;
+    const iva = hoja.incluirIva ? base * 0.16 : 0;
+    const total = base + iva;
+    const antPct =
+      typeof hoja.anticipoPct === 'number' && hoja.anticipoPct >= 0 && hoja.anticipoPct <= 100
+        ? Math.round(hoja.anticipoPct)
+        : 60;
+    const antMonto = round2(total * (antPct / 100));
+    const salMonto = Math.max(0, round2(total - antMonto));
+    return {
+      subtotal: sub,
+      descuentoVal: desc,
+      ivaVal: iva,
+      grandTotal: total,
+      anticipoPctVal: antPct,
+      anticipoMonto: antMonto,
+      saldoMonto: salMonto,
+    };
+  }, [hoja.partidas, hoja.descuentoPct, hoja.incluirIva, hoja.anticipoPct]);
 
-  const groupedByArea = hoja.partidas.reduce<Record<string, PartidaObra[]>>((acc, p) => {
-    const key = p.area || 'General';
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(p);
-    return acc;
-  }, {});
+  const groupedByArea = useMemo(
+    () =>
+      hoja.partidas.reduce<Record<string, PartidaObra[]>>((acc, p) => {
+        const key = p.area || 'General';
+        if (!acc[key]) acc[key] = [];
+        acc[key].push(p);
+        return acc;
+      }, {}),
+    [hoja.partidas]
+  );
   const buildResumenWhatsAppText = (): string => {
     const vigencia =
       typeof hoja.vigenciaDias === 'number' && hoja.vigenciaDias > 0
@@ -426,16 +452,17 @@ export const HojaCotizacionView: React.FC<Props> = ({
     onShowToast('Resumen listo y abierto en WhatsApp', true);
   };
 
-  const handleDescargarOrdenProduccion = async () => {
+  const handleDescargarOrdenProduccion = useCallback(async () => {
     if (hoja.partidas.length === 0) {
       onShowToast('Agrega al menos una pieza primero');
       return;
     }
+    const { generarPdfOrdenProduccionTaller } = await import('../utils/pdfExport');
     const ok = await generarPdfOrdenProduccionTaller(hoja, taller, opt1D);
     if (ok) {
       onShowToast('PDF Orden de Producción (Para Taller) descargado sin precios', true);
     }
-  };
+  }, [hoja, taller, opt1D, onShowToast]);
 
   const copiarFaltanteWhatsApp = async () => {
     const faltantes = consolidado.filter((r) => r.tramosFaltantes > 0);
@@ -1308,9 +1335,8 @@ export const HojaCotizacionView: React.FC<Props> = ({
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
                               <th className="px-2 py-1.5 text-left whitespace-nowrap">Clave</th>
-                              <th className="px-2 py-1.5 text-left">Pieza Técnica</th>
+                              <th className="px-2 py-1.5 text-left">Pieza y Acabado</th>
                               <th className="px-1.5 py-1.5 text-center whitespace-nowrap">Cant.</th>
-                              <th className="px-1.5 py-1.5 text-left whitespace-nowrap">Color</th>
                               <th className="px-2 py-1.5 text-right whitespace-nowrap">Stock / Pedido</th>
                             </tr>
                           </thead>
@@ -1329,35 +1355,35 @@ export const HojaCotizacionView: React.FC<Props> = ({
                                     {item.categoria}
                                   </span>
                                 </td>
-                                <td className="px-2 py-1.5 min-w-[120px]">
+                                <td className="px-2 py-1.5">
                                   <strong className="text-slate-900 block leading-tight text-[11px]">
                                     {item.nombreTecnico}
                                   </strong>
-                                  {item.marcaRef && (
-                                    <span className="text-[9.5px] text-slate-500 leading-tight block">
-                                      {item.marcaRef}
+                                  <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                    <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-bold text-[9.5px] leading-none">
+                                      {item.colorAcabado}
                                     </span>
-                                  )}
+                                    {item.marcaRef && (
+                                      <span className="text-[9.5px] text-slate-500 leading-tight">
+                                        · {item.marcaRef}
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="px-1.5 py-1.5 text-center mono font-extrabold text-slate-900 whitespace-nowrap text-[11px]">
                                   {item.cantidadRequerida} {item.unidad}
                                 </td>
-                                <td className="px-1.5 py-1.5">
-                                  <span className="inline-block px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-bold text-[10px] whitespace-nowrap">
-                                    {item.colorAcabado}
-                                  </span>
-                                </td>
                                 <td className="px-2 py-1.5 text-right whitespace-nowrap">
                                   {item.estatusStock === 'en_inventario' ? (
-                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 font-extrabold text-[10px]">
+                                    <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 font-extrabold text-[10px]">
                                       ✓ Stock ({item.enInventario})
                                     </span>
                                   ) : item.estatusStock === 'parcial' ? (
-                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-extrabold text-[10px] mono">
+                                    <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-extrabold text-[10px] mono">
                                       Hay {item.enInventario} · Pedir {item.faltante}
                                     </span>
                                   ) : (
-                                    <span className="inline-block px-1.5 py-0.5 rounded-full bg-red-50 text-orange-700 border border-orange-300 font-extrabold text-[10px] mono">
+                                    <span className="inline-block px-2 py-0.5 rounded-full bg-red-50 text-orange-700 border border-orange-300 font-extrabold text-[10px] mono">
                                       Pedir {item.faltante} {item.unidad}
                                     </span>
                                   )}
@@ -1534,20 +1560,30 @@ export const HojaCotizacionView: React.FC<Props> = ({
           title="No se pudo abrir la pantalla de Contrato"
           onGoHome={() => setContratoOpen(false)}
         >
-          <ContratoModal
-            open={contratoOpen}
-            hoja={hoja}
-            taller={taller}
-            cliente={contratoCliente}
-            onUpdateCliente={onUpdateContratoCliente}
-            onUpdateProyecto={(proyecto) => onUpdateHoja({ proyecto })}
-            onToggleIva={(incluirIva) => onUpdateHoja({ incluirIva })}
-            onClose={() => {
-              setContratoOpen(false);
-              onRequestBack?.();
-            }}
-            onShowToast={onShowToast}
-          />
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+                <div className="rounded-2xl bg-white text-slate-900 px-5 py-4 text-[13px] font-extrabold shadow-xl">
+                  Cargando editor de contrato y PDF...
+                </div>
+              </div>
+            }
+          >
+            <LazyContratoModal
+              open={contratoOpen}
+              hoja={hoja}
+              taller={taller}
+              cliente={contratoCliente}
+              onUpdateCliente={onUpdateContratoCliente}
+              onUpdateProyecto={(proyecto) => onUpdateHoja({ proyecto })}
+              onToggleIva={(incluirIva) => onUpdateHoja({ incluirIva })}
+              onClose={() => {
+                setContratoOpen(false);
+                onRequestBack?.();
+              }}
+              onShowToast={onShowToast}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 

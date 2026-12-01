@@ -37,7 +37,6 @@ import {
   sanitizeInventoryMinThreshold,
   ToleranciasCorte,
 } from '../utils/alumineroLogic';
-import { generarPdfHistorialCotizaciones } from '../utils/pdfExport';
 import {
   AlumineroBackupPayload,
   AppSkin,
@@ -1736,10 +1735,14 @@ export const TallerView: React.FC<Props> = ({
               id="btn-exportar-historial-pdf"
               disabled={historial.length === 0}
               onClick={() => {
-                generarPdfHistorialCotizaciones(historial, taller).then((ok) => {
-                  if (ok) onShowToast('Historial de cotizaciones exportado a PDF', true);
-                  else onShowToast('Aún no tienes cotizaciones guardadas para exportar');
-                });
+                void import('../utils/pdfExport')
+                  .then(({ generarPdfHistorialCotizaciones }) =>
+                    generarPdfHistorialCotizaciones(historial, taller)
+                  )
+                  .then((ok) => {
+                    if (ok) onShowToast('Historial de cotizaciones exportado a PDF', true);
+                    else onShowToast('Aún no tienes cotizaciones guardadas para exportar');
+                  });
               }}
               className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors ${
                 historial.length === 0

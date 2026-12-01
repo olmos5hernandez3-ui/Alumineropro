@@ -61,7 +61,11 @@ import {
   CloudSyncSnapshot,
   deleteAdminKeyInCloud,
   detectDeviceLabel,
+  enqueueDeviceAnalyticsHeartbeat,
+  fetchAdminMessagesOnce,
   fetchCloudDevicesState,
+  fetchReferencePricesOnce,
+  flushAnalyticsBatch,
   flushPendingCloudDeviceSync,
   flushPendingCloudUsuarioSync,
   loginCloudAccount,
@@ -333,7 +337,9 @@ const HistorialCotizacionesView = lazy(() =>
 import { AnnualCelebrationOverlay } from './components/AnnualCelebrationOverlay';
 import { FloatingInstallButton } from './components/FloatingInstallButton';
 import { CalculadoraModal } from './components/CalculadoraModal';
-import { LevantamientoRapido } from './components/LevantamientoRapido';
+const LevantamientoRapido = lazy(() =>
+  import('./components/LevantamientoRapido').then((m) => ({ default: m.LevantamientoRapido }))
+);
 import {
   AlumBridgePayload,
   LevantamientoDraft,
@@ -1285,6 +1291,26 @@ export default function App() {
     }
   };
 
+  const [levModuleLoaded, setLevModuleLoaded] = useState(false);
+
+  const openLevantamientoLazy = useCallback(() => {
+    if (levModuleLoaded && window.__alumLev && window.__alumLev.open !== openLevantamientoLazy) {
+      window.__alumLev.open();
+      return;
+    }
+    setLevModuleLoaded(true);
+  }, [levModuleLoaded]);
+
+  useEffect(() => {
+    if (levModuleLoaded) return;
+    window.__alumLev = { open: openLevantamientoLazy };
+    return () => {
+      if (window.__alumLev?.open === openLevantamientoLazy) {
+        delete window.__alumLev;
+      }
+    };
+  }, [levModuleLoaded, openLevantamientoLazy]);
+
   useEffect(() => {
     let active = true;
     clearLegacyAdminKeys();
@@ -1314,7 +1340,69 @@ export default function App() {
       if (active) applyCloudSnapshot(snap);
     })();
 
-    const unsub = subscribeCloudDevices(
+    const heartbeatId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void verifyAndSyncClientStatus();
+      enqueueDeviceAnalyticsHeartbeat({
+        deviceId,
+        cliente: hoja.proyecto.trim() || taller.nombre || '',
+        tallerNombre: taller.nombre || '',
+        tallerWhatsapp: taller.tel || '',
+        ubicacion: taller.ubicacion || '',
+        deviceLabel: label,
+        minutesDelta: 1,
+      });
+    }, 60_000);
+
+    const handleResumeCheck = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        void flushAnalyticsBatch();
+        return;
+      }
+      void verifyAndSyncClientStatus();
+    };
+    const handlePageHideFlush = () => {
+      void flushAnalyticsBatch();
+    };
+    document.addEventListener('visibilitychange', handleResumeCheck);
+    window.addEventListener('focus', handleResumeCheck);
+    window.addEventListener('pageshow', handleResumeCheck);
+    window.addEventListener('pagehide', handlePageHideFlush);
+
+    return () => {
+      active = false;
+      window.clearInterval(heartbeatId);
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+      window.removeEventListener('focus', handleResumeCheck);
+      window.removeEventListener('pageshow', handleResumeCheck);
+      window.removeEventListener('pagehide', handlePageHideFlush);
+      void flushAnalyticsBatch();
+    };
+  }, [deviceId]);
+
+  // Lectura ligera una sola vez al iniciar (sin listeners onSnapshot activos fuera del Panel Admin)
+  useEffect(() => {
+    let active = true;
+    void fetchReferencePricesOnce().then((doc) => {
+      if (!active || !doc) return;
+      setReferencePrices(doc);
+      saveReferencePricesCache(doc);
+    });
+    void fetchAdminMessagesOnce().then((items) => {
+      if (!active) return;
+      setAdminMessages(items);
+      saveAdminMessagesCache(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser]);
+
+  // Listeners en tiempo real (onSnapshot) EXCLUSIVAMENTE dentro del Panel de Administrador
+  useEffect(() => {
+    if (displayedView !== 'admin') return;
+    let active = true;
+    const unsubCloud = subscribeCloudDevices(
       (snap) => {
         if (active) applyCloudSnapshot(snap);
       },
@@ -1322,50 +1410,6 @@ export default function App() {
         if (active) setCloudConnected(connected);
       }
     );
-
-    const heartbeatId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void verifyAndSyncClientStatus();
-      void syncDeviceToCloud({
-        deviceId,
-        cliente: hoja.proyecto.trim() || taller.nombre || '',
-        tallerNombre: taller.nombre || '',
-        tallerWhatsapp: taller.tel || '',
-        ubicacion: taller.ubicacion || '',
-        deviceLabel: label,
-        eventType: 'heartbeat',
-        minutesDelta: 1,
-        trialActive: Boolean(licenciaRef.current?.active && licenciaRef.current.planCode === 'G'),
-        trialExpiresAt:
-          licenciaRef.current?.active && licenciaRef.current.planCode === 'G'
-            ? licenciaRef.current.expiresAt
-            : null,
-        licencia: licenciaRef.current,
-      }).then((snap) => {
-        if (active) applyCloudSnapshot(snap);
-      });
-    }, 60_000);
-
-    const handleResumeCheck = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void verifyAndSyncClientStatus();
-    };
-    document.addEventListener('visibilitychange', handleResumeCheck);
-    window.addEventListener('focus', handleResumeCheck);
-    window.addEventListener('pageshow', handleResumeCheck);
-
-    return () => {
-      active = false;
-      unsub();
-      window.clearInterval(heartbeatId);
-      document.removeEventListener('visibilitychange', handleResumeCheck);
-      window.removeEventListener('focus', handleResumeCheck);
-      window.removeEventListener('pageshow', handleResumeCheck);
-    };
-  }, [deviceId]);
-
-  useEffect(() => {
-    let active = true;
     const unsubPrices = subscribeReferencePrices((doc) => {
       if (!active || !doc) return;
       setReferencePrices(doc);
@@ -1378,10 +1422,11 @@ export default function App() {
     });
     return () => {
       active = false;
+      unsubCloud();
       unsubPrices();
       unsubMsgs();
     };
-  }, []);
+  }, [displayedView]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -2786,7 +2831,7 @@ export default function App() {
         [id]: compressed,
         [`${params.linea}__${id}`]: compressed,
       }));
-      showToast('Foto real del perfil guardada (máx. 600 px JPEG)', true);
+      showToast('Foto real del perfil guardada (máx. 600 px WebP)', true);
     } catch {
       showToast('Error al comprimir o guardar la imagen');
     }
@@ -6317,14 +6362,27 @@ export default function App() {
         onSkip={handleCompleteOnboardingTour}
       />
 
-      <LevantamientoRapido
-        proActive={proActive}
-        isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
-        onSetHojaProyecto={handleSetHojaProyectoFromLev}
-        onBatchSendToHoja={handleBatchSendToHojaFromLev}
-        onOpenModulacion={() => navigateTo('modulacion', { modStep: 1 })}
-        onShowToast={showToast}
-      />
+      {levModuleLoaded && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[9970] bg-slate-950/75 flex items-center justify-center p-4">
+              <div className="rounded-2xl bg-[#0b1526] border border-sky-400/40 text-white px-5 py-4 text-[13px] font-extrabold shadow-2xl">
+                Cargando Levantamiento Rápido y Escáner...
+              </div>
+            </div>
+          }
+        >
+          <LevantamientoRapido
+            autoOpen={true}
+            proActive={proActive}
+            isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
+            onSetHojaProyecto={handleSetHojaProyectoFromLev}
+            onBatchSendToHoja={handleBatchSendToHojaFromLev}
+            onOpenModulacion={() => navigateTo('modulacion', { modStep: 1 })}
+            onShowToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {levBatchConfirmOpen && pendingLevBatch && (
         <div

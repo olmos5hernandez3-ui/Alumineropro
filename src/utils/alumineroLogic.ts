@@ -161,7 +161,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.23';
+export const APP_VERSION = '1.0.24';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -7938,7 +7938,7 @@ function resolveOfficialHerrajeMapping(
         defaultColor: 'Negro',
       };
     }
-    if (n.includes('baño') || n.includes('bano') || n.includes('templado') || linea === 'cancel_bano') {
+    if (n.includes('baño') || n.includes('bano') || n.includes('templado') || linea === 'cancel-bano') {
       return {
         claveOficial: 'HL-VIN-UH10',
         marcaRef: 'Herralum',
@@ -7981,7 +7981,13 @@ function resolveOfficialHerrajeMapping(
         defaultColor: 'Aluminio / Fundida',
       };
     }
-    if (linea === 'puerta_pesada' || n.includes('puerta') || n.includes('inyectada')) {
+    if (
+      linea === 'puerta-abatible' ||
+      linea === 'puerta-2' ||
+      linea === 'puerta-europea' ||
+      n.includes('puerta') ||
+      n.includes('inyectada')
+    ) {
       return {
         claveOficial: 'HL-ESC-PP',
         marcaRef: 'Herralum',
@@ -8001,7 +8007,7 @@ function resolveOfficialHerrajeMapping(
         defaultColor: colorNombre,
       };
     }
-    if (linea === 'cancel_bano' || n.includes('baño') || n.includes('bano')) {
+    if (linea === 'cancel-bano' || n.includes('baño') || n.includes('bano')) {
       return {
         claveOficial: 'HL-ESC-CB',
         marcaRef: 'Herralum',
@@ -8033,7 +8039,7 @@ function resolveOfficialHerrajeMapping(
         defaultColor: 'Acero / Nylon',
       };
     }
-    if (linea === 'cancel_bano' || n.includes('baño') || n.includes('bano')) {
+    if (linea === 'cancel-bano' || n.includes('baño') || n.includes('bano')) {
       return {
         claveOficial: 'HL-CAR-CB',
         marcaRef: 'Herralum',
@@ -8109,7 +8115,7 @@ function resolveOfficialHerrajeMapping(
   // Jaladeras / seguros / cierres
   if (n.includes('jaladera') || n.includes('seguro') || n.includes('cierre') || n.includes('uñero') || n.includes('unero') || n.includes('manija')) {
     const colorLower = colorNombre.toLowerCase();
-    if (n.includes('toallero') || linea === 'cancel_bano') {
+    if (n.includes('toallero') || linea === 'cancel-bano') {
       return {
         claveOficial: 'HL-JAL-CB45',
         marcaRef: 'Herralum',
@@ -8307,11 +8313,13 @@ export function buildKitCompletoMostrador(
       const escMap = resolveOfficialHerrajeMapping('Escuadra armado', partida.linea, colorNombre);
       const escQty = (4 + (partida.apertura !== 'fija' ? hojasCount * 4 : 0)) * qtyPartida;
       const escNombre =
-        partida.linea === 'europea'
+        partida.linea === 'europea' || partida.linea.startsWith('euroalum-')
           ? 'Escuadra alineación 45° fundida (Línea Europea)'
-          : partida.linea === 'puerta_pesada'
+          : partida.linea === 'puerta-abatible' ||
+              partida.linea === 'puerta-2' ||
+              partida.linea === 'puerta-europea'
             ? 'Escuadra en L reforzada para puerta batiente'
-            : partida.linea === 'cancel_bano'
+            : partida.linea === 'cancel-bano'
               ? 'Escuadra esquinera marco Cancel de Baño'
               : `Escuadra armado interior 90° (${LINEAS_CONFIG[partida.linea]?.nombre ?? partida.linea})`;
       addAcc({
@@ -8333,7 +8341,7 @@ export function buildKitCompletoMostrador(
         categoria: 'Felpa',
         claveOficial: felpaMap.claveOficial,
         nombreTecnico:
-          partida.linea === 'europea'
+          partida.linea === 'europea' || partida.linea.startsWith('euroalum-')
             ? 'Felpa guardapolvo alta (7 × 9 mm)'
             : 'Felpa guardapolvo estándar (7 × 6 mm)',
         cantidadRequerida: felpaMetros,
@@ -8344,13 +8352,17 @@ export function buildKitCompletoMostrador(
       });
     }
 
-    if (!hasVinil && partida.vidrio !== 'ninguno') {
+    const esLineaMosquitero =
+      partida.linea === 'mosq-corredizo' ||
+      partida.linea === 'mosq-fijo' ||
+      partida.linea === 'mosq-abatible';
+    if (!hasVinil && !esLineaMosquitero && Boolean(partida.vidrio)) {
       const vinilMap = resolveOfficialHerrajeMapping('Vinil acristalar', partida.linea, colorNombre);
       const vinilMetros = Math.ceil(perimetroM * 2.1);
       const vinilNombre =
-        partida.linea === 'europea'
+        partida.linea === 'europea' || partida.linea.startsWith('euroalum-')
           ? 'Vinil / Empaque EPDM perimetral (Línea Europea)'
-          : partida.linea === 'cancel_bano'
+          : partida.linea === 'cancel-bano'
             ? 'Vinil U / H cristal templado 6–10 mm'
             : partida.linea === '2'
               ? 'Vinil pata / cuña #10 (vidrio 4–5 mm)'

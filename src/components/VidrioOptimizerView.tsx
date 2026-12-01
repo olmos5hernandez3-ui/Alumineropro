@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   getRellenoLabel,
   PANEL_RELLENO_CATALOGO,
@@ -259,31 +259,34 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
     onShowToast(`${imported.length} medida(s) importadas desde Hoja de Cotización`, true);
   };
 
-  const handleAgregarPieza = (e: React.FormEvent) => {
-    e.preventDefault();
-    const w = Number(newAncho);
-    const h = Number(newAlto);
-    const cant = Math.max(1, Math.round(Number(newCantidad) || 1));
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 5 || h < 5) {
-      onShowToast('Ingresa ancho y alto válidos en cm (mínimo 5 cm)');
-      return;
-    }
-    const tipoClean = newTipo.trim() || 'Vidrio claro 6 mm';
-    setPiezas((prev) => [
-      ...prev,
-      {
-        id: `v-man-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        etiqueta: newEtiqueta.trim() || `Corte ${prev.length + 1}`,
-        tipoNombre: tipoClean,
-        anchoCm: Math.round(w * 10) / 10,
-        altoCm: Math.round(h * 10) / 10,
-        cantidad: cant,
-        permitirRotacion: !esMaterialDireccional(tipoClean),
-      },
-    ]);
-    setNewEtiqueta('');
-    onShowToast('Pieza añadida al optimizador 2D', true);
-  };
+  const handleAgregarPieza = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const w = Number(newAncho);
+      const h = Number(newAlto);
+      const cant = Math.max(1, Math.round(Number(newCantidad) || 1));
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w < 5 || h < 5) {
+        onShowToast('Ingresa ancho y alto válidos en cm (mínimo 5 cm)');
+        return;
+      }
+      const tipoClean = newTipo.trim() || 'Vidrio claro 6 mm';
+      setPiezas((prev) => [
+        ...prev,
+        {
+          id: `v-man-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          etiqueta: newEtiqueta.trim() || `Corte ${prev.length + 1}`,
+          tipoNombre: tipoClean,
+          anchoCm: Math.round(w * 10) / 10,
+          altoCm: Math.round(h * 10) / 10,
+          cantidad: cant,
+          permitirRotacion: !esMaterialDireccional(tipoClean),
+        },
+      ]);
+      setNewEtiqueta('');
+      onShowToast('Pieza añadida al optimizador 2D', true);
+    },
+    [newAncho, newAlto, newCantidad, newTipo, newEtiqueta, onShowToast]
+  );
 
   const resultado = useMemo(
     () =>
@@ -302,8 +305,14 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
     [piezas, hojasVidrio, grosorCorteMm, permitirRotacion, filtrarTipo, respaldoW, respaldoH]
   );
 
-  const totalPiezasCount = piezas.reduce((acc, p) => acc + Math.max(1, p.cantidad), 0);
-  const totalHojasStock = hojasVidrio.reduce((acc, h) => acc + Math.max(0, h.cantidad), 0);
+  const totalPiezasCount = useMemo(
+    () => piezas.reduce((acc, p) => acc + Math.max(1, p.cantidad), 0),
+    [piezas]
+  );
+  const totalHojasStock = useMemo(
+    () => hojasVidrio.reduce((acc, h) => acc + Math.max(0, h.cantidad), 0),
+    [hojasVidrio]
+  );
 
   return (
     <section id="view-vidrio" className="screen-animate">

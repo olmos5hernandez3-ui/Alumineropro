@@ -32,7 +32,6 @@ import {
   SKETCH_SCANNER_OFFLINE_MESSAGE,
   stripBase64DataUrlPrefix,
 } from '../utils/levantamientoLogic';
-import { analyzeSketchWithGemini } from '../utils/geminiClient';
 import {
   calcularDespiece,
   COLORES_CONFIG,
@@ -145,6 +144,7 @@ function safeSave(key: string, value: unknown): boolean {
 type LevScreen = 'main' | 'dest' | 'hist' | 'foto';
 
 interface Props {
+  autoOpen?: boolean;
   proActive?: boolean;
   isAdmin?: boolean;
   onSetHojaProyecto: (cliente: string, telefono?: string, direccion?: string) => void;
@@ -154,6 +154,7 @@ interface Props {
 }
 
 export const LevantamientoRapido: React.FC<Props> = ({
+  autoOpen = false,
   proActive = false,
   isAdmin = false,
   onSetHojaProyecto,
@@ -385,14 +386,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
     };
   }, []);
 
+  const autoOpenedRef = useRef(false);
   useEffect(() => {
     window.__alumLev = { open: openModal };
+    if (autoOpen && !autoOpenedRef.current) {
+      autoOpenedRef.current = true;
+      openModal();
+    }
     return () => {
       if (window.__alumLev?.open === openModal) {
         delete window.__alumLev;
       }
     };
-  }, [openModal]);
+  }, [openModal, autoOpen]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -743,6 +749,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       const { cleanBase64, thumbDataUrl } = await compressImageForSketchScan(file);
       setSketchPreviewUrl(thumbDataUrl);
 
+      const { analyzeSketchWithGemini } = await import('../utils/geminiClient');
       const rawGeminiResult = await analyzeSketchWithGemini(cleanBase64);
       const normalized = normalizeScannedSketchResult(rawGeminiResult);
       setSketchResult(normalized);

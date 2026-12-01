@@ -1,27 +1,27 @@
 {
-  "version": "2026.2",
-  "actualizado": "2026-11",
+  "version": "2026.3",
+  "actualizado": "2026-12",
   "nota": "Catálogos oficiales de referencia técnica de aluminio arquitectónico, residencial e industrial en México.",
   "marcas": [
     {
       "id": "indalum-euroalum",
       "marca": "Indalum",
-      "linea": "Línea Euroalum",
+      "linea": "Línea Euroalum (Segmento Arquitectónico)",
       "resumen": "Sistemas arquitectónicos europeos de alta hermeticidad, corredizos, abatibles y fijos de Indalum.",
       "enlacesOficiales": [
         {
-          "titulo": "Catálogo Línea Euroalum (PDF Oficial)",
-          "url": "https://www.indalum.com.mx/euroalum",
+          "titulo": "Catálogo Línea Euroalum (PDF)",
+          "url": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf",
           "tipo": "catalogo-pdf"
         },
         {
-          "titulo": "Folleto Euroalum (Resumen Comercial)",
-          "url": "https://www.indalum.com.mx/catalogos",
+          "titulo": "Folleto Euroalum (PDF)",
+          "url": "https://indalum.com.mx/descargas/Indalum-Folleto-Euroalum.pdf",
           "tipo": "folleto"
         },
         {
-          "titulo": "Catálogo de Herrajes y Accesorios Euroalum",
-          "url": "https://www.indalum.com.mx/herrajes-euroalum",
+          "titulo": "Herrajes y Accesorios Euroalum (PDF)",
+          "url": "https://indalum.com.mx/descargas/Indalum-Catalogo-Herrajes-y-Accesorios-Euroalum.pdf",
           "tipo": "herrajes"
         }
       ],
@@ -32,7 +32,7 @@
           "tipo": "Corrediza 45°",
           "descripcion": "Sistema corredizo perimetral con riel 1695, hoja 1699 y traslape 1619. Ideal para vivienda residencial media.",
           "cristal": "6 mm a 18 mm (monolítico o duovent)",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-2800",
@@ -40,7 +40,7 @@
           "tipo": "Corrediza 90°",
           "descripcion": "Ventana corrediza de corte recto con rieles 12150/12151, jamba 12152 y cerco 12154 de armado rápido.",
           "cristal": "6 mm a 12 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-3500",
@@ -48,7 +48,7 @@
           "tipo": "Corrediza 45° / 90°",
           "descripcion": "Serie intermedia de gran estabilidad para ventanales corredizos con rodamientos de alta carga y doble felpa.",
           "cristal": "6 mm a 20 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-3800",
@@ -56,7 +56,7 @@
           "tipo": "Corrediza 90° Reforzada",
           "descripcion": "Sistema monumental corredizo con riel 12263, jamba 12208 y goterón 12301 para grandes claros.",
           "cristal": "6 mm a 24 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-3900",
@@ -64,7 +64,7 @@
           "tipo": "Corrediza Elevable / Monumental",
           "descripcion": "Línea de alta inercia para puertas patio corredizas de gran altura y peso con sellado hermético perimetral.",
           "cristal": "10 mm a 28 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-4000",
@@ -72,7 +72,7 @@
           "tipo": "Abatible / Proyectable / Oscilobatiente",
           "descripcion": "Sistema de cámara europea para puertas y ventanas abatibles, proyectables y oscilobatientes con herraje multipunto.",
           "cristal": "6 mm a 28 mm (doble acristalamiento)",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "euroalum-4500",
@@ -80,7 +80,7 @@
           "tipo": "Abatible de Gran Formato",
           "descripcion": "Serie abatible reforzada para puertas de acceso y ventanales de alto desempeño acústico y térmico.",
           "cristal": "8 mm a 32 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         },
         {
           "id": "fijos-euroalum-4000-4500",
@@ -88,7 +88,7 @@
           "tipo": "Fijos y Paños Arquitectónicos",
           "descripcion": "Marcos fijos compatibles con junquillos, adaptadores y acoplamientos para series Euroalum 4000 y 4500.",
           "cristal": "6 mm a 32 mm",
-          "enlaceFicha": "https://www.indalum.com.mx/euroalum"
+          "enlaceFicha": "https://indalum.com.mx/descargas/Indalum-Catalogo-Linea-Euroalum.pdf"
         }
       ]
     },
@@ -96,219 +96,286 @@
       "id": "extmet-linea-espanola",
       "marca": "Extrusiones Metálicas (EXTMET)",
       "linea": "Línea Española",
-      "resumen": "Catálogo completo de series corredizas, abatibles, RPT, plegables, elevables, fachadas, louvers y acabados LE V2026.",
+      "resumen": "Catálogo oficial con PDFs directos: Series Nuevas/Recientes (8500, 4000, 7000, Lambrín, Zoclo, Acabados V2026), Series Arquitectónicas, RPT, Fachadas y Sistemas Especiales.",
       "enlacesOficiales": [
         {
-          "titulo": "Catálogos y Fichas Técnicas Línea Española EXTMET",
-          "url": "https://www.extrusiones.com/linea-espanola/",
-          "tipo": "catalogo-pdf"
-        },
-        {
-          "titulo": "Catálogo de Acabados LE V2026",
-          "url": "https://www.extrusiones.com/acabados/",
+          "titulo": "Catálogo de Acabados LE V2026 (PDF)",
+          "url": "https://lineaespanola.com/wp-content/uploads/2026/08/01-Catalogo-Acabados-LE-V2026-CM.pdf",
           "tipo": "acabados"
         },
         {
-          "titulo": "Catálogo de Herrajes Línea Española",
-          "url": "https://www.extrusiones.com/herrajes/",
+          "titulo": "Herrajes Línea Española (PDF)",
+          "url": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo-de-herrajes-090725-web.pdf",
           "tipo": "herrajes"
+        },
+        {
+          "titulo": "Series de Fachadas EXTMET (PDF)",
+          "url": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo_Fachadas_Extrusiones_Metalicas-V02.pdf",
+          "tipo": "catalogo-pdf"
         }
       ],
       "series": [
         {
           "id": "extmet-corrediza-8500",
           "nombre": "Serie Corrediza 8500",
-          "tipo": "Corrediza",
-          "descripcion": "Sistema corredizo perimetral versátil para ventana residencial y balcón con opción de doble y triple riel.",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
+          "descripcion": "Sistema corredizo perimetral versátil para ventana residencial y balcón con catálogo comercial y técnico oficial.",
           "cristal": "6 mm a 18 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-8500-Catalogo-Comercial-0725-web.pdf",
+          "enlacesPdf": [
+            {
+              "label": "Comercial PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-8500-Catalogo-Comercial-0725-web.pdf"
+            },
+            {
+              "label": "Técnico PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2025/07/Serie-8500-Catalogo-Tecnico-0725-web.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-abatible-4000",
           "nombre": "Serie Abatible 4000",
-          "tipo": "Abatible",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
           "descripcion": "Carpintería abatible con canal europeo para puertas y ventanas practicables, proyectables y oscilobatientes.",
           "cristal": "6 mm a 24 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-4000-Catalogo-Comercial-0725-web.pdf",
+          "enlacesPdf": [
+            {
+              "label": "Comercial PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-4000-Catalogo-Comercial-0725-web.pdf"
+            },
+            {
+              "label": "Técnico PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2025/07/Serie-4000-Catalogo-Tecnico-0725-web.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-corrediza-7000",
           "nombre": "Serie Corrediza 7000",
-          "tipo": "Corrediza",
-          "descripcion": "Línea corrediza tradicional de perfil estilizado y armado limpio para proyectos residenciales y hoteleros.",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
+          "descripcion": "Línea corrediza tradicional de perfil estilizado y armado limpio Rev.01 2026 para proyectos residenciales y hoteleros.",
           "cristal": "6 mm a 16 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2026/08/01-Catalogo-Comercial-Serie-Corrediza-7000-Rev.01_2026.08-Web.pdf",
+          "enlacesPdf": [
+            {
+              "label": "Comercial PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2026/08/01-Catalogo-Comercial-Serie-Corrediza-7000-Rev.01_2026.08-Web.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-lambrin-aluminio",
           "nombre": "Lambrín de Aluminio",
-          "tipo": "Revestimiento Arquitectónico",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
           "descripcion": "Sistema modular de lambrín decorativo machihembrado en aluminio para muros, plafones y fachadas con acabado madera o anodizado.",
           "cristal": "No aplica (revestimiento)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2026/04/Ficha-Lambirn-Extrusiones-Metalicas.pdf",
+          "enlacesPdf": [
+            {
+              "label": "Ficha Técnica PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2026/04/Ficha-Lambirn-Extrusiones-Metalicas.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-zoclo-aluminio",
           "nombre": "Zoclo de Aluminio",
-          "tipo": "Remate Arquitectónico",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
           "descripcion": "Zoclos perimetrales arquitectónicos de aluminio con fijación oculta o clipable para acabados interiores limpios.",
           "cristal": "No aplica (zoclo)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2026/06/Ficha-tecnica-comercial-Zoclo-de-Alumino-CM.pdf",
+          "enlacesPdf": [
+            {
+              "label": "Ficha Técnica PDF",
+              "url": "https://lineaespanola.com/wp-content/uploads/2026/06/Ficha-tecnica-comercial-Zoclo-de-Alumino-CM.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-acabados-le-v2026",
           "nombre": "Catálogo de Acabados LE V2026",
-          "tipo": "Carta de Acabados",
+          "tipo": "Serie Nueva / Reciente",
+          "categoriaGrupo": "Series Nuevas / Recientes",
           "descripcion": "Muestrario oficial 2026 de anodizados, pinturas electrostáticas texturizadas y sublimados efecto madera Línea Española.",
           "cristal": "Aplica a toda la línea",
-          "enlaceFicha": "https://www.extrusiones.com/acabados/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2026/08/01-Catalogo-Acabados-LE-V2026-CM.pdf",
+          "enlacesPdf": [
+            {
+              "label": "PDF Oficial",
+              "url": "https://lineaespanola.com/wp-content/uploads/2026/08/01-Catalogo-Acabados-LE-V2026-CM.pdf"
+            }
+          ]
         },
         {
           "id": "extmet-abatible-1400",
           "nombre": "Serie Abatible 1400",
           "tipo": "Abatible / Proyectable",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Serie abatible económica y proyectable de 40 mm ideal para vivienda, baños y módulos comerciales.",
           "cristal": "6 mm a 18 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-1400-2023.pdf"
         },
         {
           "id": "extmet-abatible-6000",
           "nombre": "Serie Abatible 6000",
           "tipo": "Abatible Reforzada",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema abatible y oscilobatiente de mayor profundidad para puertas principales y ventanales con doble empaque EPDM.",
           "cristal": "6 mm a 30 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-6000-2023.pdf"
         },
         {
           "id": "extmet-corrediza-3500",
           "nombre": "Serie Corrediza 3500",
           "tipo": "Corrediza",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Serie corrediza ligera de líneas rectas y corte 45°/90° con excelente relación rigidez-peso.",
           "cristal": "6 mm a 18 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-3500-2023.pdf"
         },
         {
           "id": "extmet-corrediza-3600",
           "nombre": "Serie Corrediza 3600",
           "tipo": "Corrediza",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Evolución reforzada de corrediza perimetral con rieles de acero inoxidable y capacidad de acristalamiento doble.",
           "cristal": "6 mm a 22 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-3600-2023.pdf"
         },
         {
           "id": "extmet-corrediza-4600",
           "nombre": "Serie Corrediza 4600",
           "tipo": "Corrediza Pesada",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Ventanal corredizo robusto de alta inercia para vanos de piso a techo con opción de cierre multipunto.",
           "cristal": "6 mm a 26 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-Corrediza-4600-RPT-070224_01.pdf"
         },
         {
           "id": "extmet-corrediza-10000",
           "nombre": "Serie Corrediza 10000",
           "tipo": "Corrediza Monumental",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema corredizo monumental de gran claro para residencias de lujo y terrazas panorámicas.",
           "cristal": "10 mm a 32 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-10000-2023.pdf"
         },
         {
           "id": "extmet-plegable-6400",
           "nombre": "Serie Plegable 6400",
           "tipo": "Plegable / Tipo Libro",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema plegable tipo acordeón de apertura total con carros rodantes de acero inoxidable y guía inferior.",
           "cristal": "6 mm a 28 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-6400-2023.pdf"
         },
         {
           "id": "extmet-elevable-10500",
           "nombre": "Serie Elevable 10500",
           "tipo": "Corrediza Elevable",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema corredizo elevable de máxima hermeticidad diseñado para hojas de hasta 300–400 kg.",
           "cristal": "12 mm a 36 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2024/12/Catalogo-serie-10500-2023.pdf"
         },
         {
           "id": "extmet-abatible-6500-rpt",
           "nombre": "Serie Abatible 6500 RPT",
-          "tipo": "Abatible con Ruptura de Puente Térmico",
+          "tipo": "Abatible RPT",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Carpintería abatible con poliamida de ruptura de puente térmico para máximo aislamiento térmico y acústico.",
           "cristal": "18 mm a 42 mm (duovent / triple)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-Abatible-6500-RPT-111223_01.pdf"
         },
         {
           "id": "extmet-abatible-2500-rpt",
           "nombre": "Serie Abatible 2500 RPT",
-          "tipo": "Abatible con Ruptura de Puente Térmico",
+          "tipo": "Abatible RPT",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Serie abatible RPT de perfil esbelto para proyectos eficientes en energía y confort acústico.",
           "cristal": "16 mm a 34 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo-2500-RPT-2022-temp.pdf"
         },
         {
           "id": "extmet-corrediza-4600-rpt",
           "nombre": "Serie Corrediza 4600 RPT",
-          "tipo": "Corrediza con Ruptura de Puente Térmico",
+          "tipo": "Corrediza RPT",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Versión térmica con poliamida de la Serie Corrediza 4600 para climas extremos y certificación energética.",
           "cristal": "18 mm a 30 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Serie-Corrediza-4600-RPT-070224_01.pdf"
         },
         {
           "id": "extmet-corrediza-2400-rpt",
           "nombre": "Serie Corrediza 2400 RPT",
-          "tipo": "Corrediza con Ruptura de Puente Térmico",
+          "tipo": "Corrediza RPT",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Corrediza térmica compacta con poliamida y doble barrera de felpa para edificios residenciales.",
           "cristal": "16 mm a 26 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo-2400-RPT-2022.pdf"
         },
         {
           "id": "extmet-series-fachadas",
           "nombre": "Series de Fachadas",
-          "tipo": "Muro Cortina / Stick / Integral",
+          "tipo": "Muro Cortina / Integral",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistemas de fachada integral, muro cortina stick con tapa y silicón estructural para edificios corporativos.",
           "cristal": "6 mm a 36 mm (templado / laminado / duovent)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo_Fachadas_Extrusiones_Metalicas-V02.pdf"
         },
         {
           "id": "extmet-herrajes-le",
           "nombre": "Herrajes Línea Española",
           "tipo": "Herrajes y Accesorios",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Cierres multipunto, cremones, bisagras de cámara europea, escuadras de alineación y carretillas tándem certificadas.",
           "cristal": "Compatible con todas las series LE",
-          "enlaceFicha": "https://www.extrusiones.com/herrajes/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Catalogo-de-herrajes-090725-web.pdf"
         },
         {
           "id": "extmet-antihuracan",
           "nombre": "Sistema Antihuracán",
-          "tipo": "Alta Presión de Viento / Impacto",
-          "descripcion": "Perfiles de alta inercia y anclaje reforzado certificados para zonas costeras y huracanes con cristal laminado.",
+          "tipo": "Alta Presión / Impacto",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
+          "descripcion": "Perfiles de alta inercia y cortina antihuracán certificados para zonas costeras con cristal laminado.",
           "cristal": "Laminado de seguridad 10 mm a 24 mm",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Cortina-Antihuracan-2023-A.pdf"
         },
         {
           "id": "extmet-louver-griglia",
           "nombre": "Louver Clipable Griglia",
           "tipo": "Celosía / Control Solar",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema arquitectónico de louver clipable Griglia de fijación oculta para fachadas ventiladas y pérgolas.",
           "cristal": "No aplica (perfil de aluminio)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/Ficha-tecnica-griglia-correccion-compressed.pdf"
         },
         {
           "id": "extmet-lama-movil",
           "nombre": "Lama Móvil",
           "tipo": "Celosía Orientable",
+          "categoriaGrupo": "Series Arquitectónicas, RPT y Sistemas Especiales",
           "descripcion": "Sistema de lamas móviles orientables manuales o motorizadas para regulación de luz solar y privacidad.",
           "cristal": "No aplica (lamas extruidas)",
-          "enlaceFicha": "https://www.extrusiones.com/linea-espanola/"
+          "enlaceFicha": "https://lineaespanola.com/wp-content/uploads/2025/01/00-Ficha-Tecnica-Lama-Movil-p_web.pdf"
         }
       ]
     },
     {
       "id": "extmet-industrial-eme-v02",
-      "marca": "EXTMET Industrial",
+      "marca": "Extrusiones Metálicas Europea (EXTMET Industrial)",
       "linea": "Catálogo EME V02 (Perfiles Industriales y Estructurales)",
-      "resumen": "Perfiles industriales extruidos aleación 6063 / 6061 en tramos estándar de 6.10 m para manufactura, herrería en aluminio y estructura.",
+      "resumen": "Perfiles estructurales e industriales extruidos aleación 6063 / 6061 en tramos estándar de 6.10 m: ángulos, soleras, tubulares, canales U, tees, hexágonos y varillas.",
       "enlacesOficiales": [
         {
-          "titulo": "Catálogo Industrial EXTMET EME V02 (PDF)",
+          "titulo": "Catálogo Industrial EXTMET EME V02",
           "url": "https://www.extrusiones.com/perfiles-industriales/",
           "tipo": "catalogo-pdf"
         }
@@ -340,17 +407,17 @@
         },
         {
           "id": "eme-tubo-cuadrado",
-          "nombre": "Tubo Cuadrado (Esquinas Cuadradas y Redondas)",
+          "nombre": "Tubo Cuadrado (Esquinas Cuadradas y Esquinas Redondas)",
           "tipo": "Perfil Industrial EME V02",
-          "descripcion": "Tubulares cuadrados arquitectónicos e industriales en versión de esquina viva (cuadrada) y esquina redondeada.",
+          "descripcion": "Tubulares cuadrados arquitectónicos e industriales en versión de esquinas cuadradas (vivas) y esquinas redondas.",
           "cristal": "Tramo 6.10 m · 3/4\" a 4\"",
           "enlaceFicha": "https://www.extrusiones.com/perfiles-industriales/"
         },
         {
           "id": "eme-tubo-rectangular",
-          "nombre": "Tubo Rectangular (Esquinas Cuadradas y Redondas)",
+          "nombre": "Tubo Rectangular (Esquinas Cuadradas y Esquinas Redondas)",
           "tipo": "Perfil Industrial EME V02",
-          "descripcion": "Tubulares rectangulares estructurales y para cancelería/pérgolas con aristas cuadradas o redondas.",
+          "descripcion": "Tubulares rectangulares estructurales y para cancelería/pérgolas con esquinas cuadradas o esquinas redondas.",
           "cristal": "Tramo 6.10 m · 1\"x2\" hasta 2\"x6\"",
           "enlaceFicha": "https://www.extrusiones.com/perfiles-industriales/"
         },
@@ -364,7 +431,7 @@
         },
         {
           "id": "eme-canales-u",
-          "nombre": "Canales (Perfiles U)",
+          "nombre": "Canales (Perfiles \"U\")",
           "tipo": "Perfil Industrial EME V02",
           "descripcion": "Canales en U lisos y estructurales para guías, empotramientos de cristal templado y marcos auxiliares.",
           "cristal": "Tramo 6.10 m · Diversos calibres",

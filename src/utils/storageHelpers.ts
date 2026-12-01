@@ -1011,6 +1011,22 @@ export function saveCloudAccountSession(session: CloudAccountSession | null): vo
   }
 }
 
+export function resolveCompressedImageDataUrl(
+  canvas: { toDataURL: (type?: string, quality?: number) => string },
+  quality = 0.8,
+  keepAlpha = false
+): string {
+  try {
+    const webp = canvas.toDataURL('image/webp', quality);
+    if (typeof webp === 'string' && webp.startsWith('data:image/webp')) {
+      return webp;
+    }
+  } catch {
+    // fallback if WebP encoding is unsupported in this browser
+  }
+  return keepAlpha ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality);
+}
+
 export function compressImageToDataUrl(
   file: File,
   maxDim = 600,
@@ -1036,13 +1052,14 @@ export function compressImageToDataUrl(
           reject(new Error('No se pudo inicializar el compresor de imagen.'));
           return;
         }
-        const keepPng = preservePngAlpha && file.type === 'image/png';
-        if (!keepPng) {
+        const keepAlpha =
+          preservePngAlpha && (file.type === 'image/png' || file.type === 'image/webp');
+        if (!keepAlpha) {
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, w, h);
         }
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(keepPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality));
+        resolve(resolveCompressedImageDataUrl(canvas, quality, keepAlpha));
       };
       img.src = String(reader.result || '');
     };

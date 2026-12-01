@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AjusteDescuentosConfig,
   COLORES_CONFIG,
@@ -623,17 +623,19 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       : selectedSerie.mappedLineaVentana;
 
   const allLevPiezas = useMemo(() => (activoLev ? activoLev.piezas : []), [activoLev]);
-  const allLevSelected =
-    allLevPiezas.length > 0 && allLevPiezas.every((p) => selectedLevIds.includes(p.id));
+  const allLevSelected = useMemo(
+    () => allLevPiezas.length > 0 && allLevPiezas.every((p) => selectedLevIds.includes(p.id)),
+    [allLevPiezas, selectedLevIds]
+  );
 
-  const toggleSelectAllLev = () => {
+  const toggleSelectAllLev = useCallback(() => {
     if (allLevSelected) setSelectedLevIds([]);
     else setSelectedLevIds(allLevPiezas.map((p) => p.id));
-  };
+  }, [allLevSelected, allLevPiezas]);
 
-  const toggleSelectOneLev = (id: string) => {
+  const toggleSelectOneLev = useCallback((id: string) => {
     setSelectedLevIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
+  }, []);
 
   const directGlassFromSelected = useMemo<CorteVidrio[]>(() => {
     if (!activoLev || selectedLevIds.length === 0) return [];
