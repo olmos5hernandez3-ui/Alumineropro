@@ -27,6 +27,7 @@ import {
   round2,
   sanitizeInventoryMinThreshold,
   saveInventoryMinThreshold,
+  STANDARD_GLASS_SHEET_PRESETS,
   TRAMO_COMPROMETIDO_M,
   TRAMO_STD_M,
 } from '../utils/alumineroLogic';
@@ -88,7 +89,11 @@ interface Props {
 const INV_LINEAS: LineaId[] = [
   '3',
   '2',
+  '1400',
   'europea',
+  'euroalum-2500',
+  'euroalum-2800',
+  'euroalum-3800',
   'cancel-bano',
   'puerta-abatible',
   'puerta-2',
@@ -169,13 +174,7 @@ const HOJA_CATEGORIAS_META: Array<{
   },
 ];
 
-const VIDRIO_MEDIDAS_PRESETS = [
-  { label: '244 × 122 cm', w: 244, h: 122 },
-  { label: '260 × 180 cm', w: 260, h: 180 },
-  { label: '330 × 214 cm', w: 330, h: 214 },
-  { label: '183 × 122 cm (Acrílico)', w: 183, h: 122 },
-  { label: '214 × 165 cm', w: 214, h: 165 },
-];
+const VIDRIO_MEDIDAS_PRESETS = STANDARD_GLASS_SHEET_PRESETS;
 
 export const InventarioView: React.FC<Props> = ({
   inventario,
@@ -224,6 +223,14 @@ export const InventarioView: React.FC<Props> = ({
   const [expandedExistenciaId, setExpandedExistenciaId] = useState<string | null>(null);
   const [existenciasFiltroTipo, setExistenciasFiltroTipo] = useState<'todos' | 'perfil' | 'herraje' | 'vidrio'>('todos');
   const [existenciasQuery, setExistenciasQuery] = useState('');
+  const [quickPerfilQuery, setQuickPerfilQuery] = useState('');
+  const [quickPerfilId, setQuickPerfilId] = useState<PerfilCatalogoId | null>(null);
+  const [quickLinea, setQuickLinea] = useState<LineaId>('3');
+  const [quickColor, setQuickColor] = useState<ColorId>('natural');
+  const [quickTramos, setQuickTramos] = useState('1');
+  const [quickSobranteM, setQuickSobranteM] = useState('');
+  const [quickSobranteQty, setQuickSobranteQty] = useState('1');
+  const [quickMinStock, setQuickMinStock] = useState('0');
   const [onlyFrecuentesExistencias, setOnlyFrecuentesExistencias] = useState(false);
   const [onlyFrecuentesPerfiles, setOnlyFrecuentesPerfiles] = useState(false);
   const [onlyFrecuentesHerrajes, setOnlyFrecuentesHerrajes] = useState(false);
@@ -340,13 +347,121 @@ export const InventarioView: React.FC<Props> = ({
         if (!isMonitored) return false;
       }
       if (!q) return true;
+      const perfilCatalogItem =
+        item.tipo === 'perfil' && item.perfilId
+          ? CATALOGO_PERFILES.find((p) => p.id === item.perfilId)
+          : undefined;
+      const lineaLabel =
+        item.tipo === 'perfil' && item.linea
+          ? (LINEAS_CONFIG[item.linea]?.nombre || item.linea).toLowerCase()
+          : '';
+      const colorLabel =
+        item.tipo === 'perfil' && item.color
+          ? (COLORES_CONFIG[item.color]?.corto || item.color).toLowerCase()
+          : '';
       return (
         item.titulo.toLowerCase().includes(q) ||
         item.subtitulo.toLowerCase().includes(q) ||
-        (item.marca || '').toLowerCase().includes(q)
+        (item.marca || '').toLowerCase().includes(q) ||
+        (item.perfilId || '').toLowerCase().includes(q) ||
+        (perfilCatalogItem?.codigoRef || '').toLowerCase().includes(q) ||
+        lineaLabel.includes(q) ||
+        colorLabel.includes(q)
       );
     });
   }, [compactExistencias, existenciasFiltroTipo, existenciasQuery, onlyFrecuentesExistencias, alertasMap]);
+
+  const quickPerfilMatches = useMemo(() => {
+    const q = quickPerfilQuery.trim().toLowerCase();
+    if (!q) return [];
+    return CATALOGO_PERFILES.filter((p) => {
+      const hay = [
+        p.nombre,
+        p.id,
+        p.codigoRef,
+        p.familia,
+        p.sistemaCatalogo || '',
+        p.marcaCatalogo || '',
+        p.uso,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    }).slice(0, 8);
+  }, [quickPerfilQuery]);
+
+  const selectedQuickPerfil = useMemo(
+    () => (quickPerfilId ? CATALOGO_PERFILES.find((p) => p.id === quickPerfilId) || null : null),
+    [quickPerfilId]
+  );
+
+  const syncQuickDraftForCombo = (
+    pid: PerfilCatalogoId,
+    lid: LineaId,
+    cid: ColorId,
+    marcaVal: string
+  ) => {
+    const key = makeInventarioKey(lid, pid, cid, marcaVal);
+    const currentStock = Number(inventario[key] || 0);
+    const currentMin = sanitizeInventoryMinThreshold(alertasMap[key]?.minStock);
+    setQuickTramos(currentStock > 0 ? String(currentStock) : '1');
+    setQuickMinStock(String(currentMin));
+  };
+
+  const handleSelectQuickPerfil = (perfil: (typeof CATALOGO_PERFILES)[number]) => {
+    let inferredLinea: LineaId = quickLinea;
+    if (perfil.familia === 'serie1400') inferredLinea = '1400';
+    else if (perfil.familia === 'nacional2') inferredLinea = '2';
+    else if (perfil.familia === 'espanola') inferredLinea = 'europea';
+    else if (perfil.familia === 'cancel') inferredLinea = 'cancel-bano';
+    else if (perfil.familia === 'mosquitero') inferredLinea = 'mosq-fijo';
+    else if (perfil.familia === 'batiente') inferredLinea = 'puerta-abatible';
+    else if (perfil.familia === 'corrediza3' || perfil.familia === 'fijo3') inferredLinea = '3';
+    setQuickPerfilId(perfil.id);
+    setQuickLinea(inferredLinea);
+    setQuickPerfilQuery(`${perfil.nombre} (${perfil.codigoRef})`);
+    syncQuickDraftForCombo(perfil.id, inferredLinea, quickColor, activeMarcaFinal);
+  };
+
+  const handleSaveQuickPerfilCapture = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedQuickPerfil) {
+      onShowToast('Primero busca y selecciona un perfil del catálogo');
+      return;
+    }
+    const tramosVal = Math.max(0, round2(Number(quickTramos) || 0));
+    const minVal = sanitizeInventoryMinThreshold(Number(quickMinStock) || 0);
+    const key = makeInventarioKey(quickLinea, selectedQuickPerfil.id, quickColor, activeMarcaFinal);
+    onSetInventario(key, tramosVal);
+    handleUpdateItemAlert(key, {
+      frecuente: minVal > 0 || Boolean(alertasMap[key]?.frecuente),
+      minStock: minVal,
+    });
+
+    const sobLargo = Number(quickSobranteM);
+    const sobQty = Math.max(1, Math.round(Number(quickSobranteQty) || 1));
+    let addedSobrante = false;
+    if (Number.isFinite(sobLargo) && sobLargo >= 0.1 && sobLargo < TRAMO_STD_M) {
+      onAddSobrante({
+        linea: quickLinea,
+        perfilId: selectedQuickPerfil.id,
+        color: quickColor,
+        largoM: round2(sobLargo),
+        cantidad: sobQty,
+        nota: 'Capturado desde Existencias',
+      });
+      addedSobrante = true;
+    }
+
+    const colorNombre = (COLORES_CONFIG[quickColor] || COLORES_CONFIG.natural).corto;
+    const lineaNombre = (LINEAS_CONFIG[quickLinea] || LINEAS_CONFIG['3']).nombre;
+    onShowToast(
+      `Guardado: ${selectedQuickPerfil.nombre} (${lineaNombre} · ${colorNombre}) · ${tramosVal} tr.${addedSobrante ? ` + sobrante ${round2(sobLargo)} m` : ''}${minVal > 0 ? ` · Mín. sugerido: ${minVal}` : ''}`,
+      true
+    );
+    setQuickSobranteM('');
+    setQuickSobranteQty('1');
+  };
 
   const handleQuickDeductExistencia = (item: (typeof compactExistencias)[number], amount = 1) => {
     if (item.tipo === 'perfil' && item.inventarioKey) {
@@ -822,6 +937,235 @@ export const InventarioView: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Buscador rápido de perfiles y captura simultánea de Existencia + Stock Mínimo Sugerido */}
+          <form
+            id="inv-existencias-quick-capture"
+            onSubmit={handleSaveQuickPerfilCapture}
+            className="mb-3.5 p-3 sm:p-3.5 rounded-2xl border border-blue-200 bg-blue-50/70 flex flex-col gap-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-[13.5px] font-extrabold text-[#0B2545]">
+                  🔎 Buscador rápido de perfiles (Existencia + Stock Mínimo Sugerido)
+                </h3>
+                <p className="m-0 text-[11.5px] text-slate-600">
+                  Busca por nombre, código o línea y captura en un solo paso tramos 6.10 m, sobrantes y tu cantidad sugerida en stock.
+                </p>
+              </div>
+              {selectedQuickPerfil && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickPerfilId(null);
+                    setQuickPerfilQuery('');
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-[11px] font-bold cursor-pointer"
+                >
+                  Cambiar perfil
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <input
+                id="inp-existencias-perfil-search"
+                type="search"
+                value={quickPerfilQuery}
+                onChange={(e) => {
+                  setQuickPerfilQuery(e.target.value);
+                  if (quickPerfilId) setQuickPerfilId(null);
+                }}
+                placeholder="Buscar perfil por nombre, clave o línea (ej. Cabezal, 73971, Serie 1400, Riel, Zoclo...)"
+                className="w-full min-h-[40px] rounded-xl border border-blue-300 bg-white px-3 text-[12.5px] font-semibold text-slate-900"
+              />
+
+              {quickPerfilQuery.trim().length > 0 && !selectedQuickPerfil && (
+                <div
+                  id="inv-existencias-quick-results"
+                  className="mt-1.5 rounded-xl border border-slate-300 bg-white shadow-lg overflow-hidden divide-y divide-slate-100 max-h-[240px] overflow-y-auto"
+                >
+                  {quickPerfilMatches.length === 0 ? (
+                    <div className="px-3 py-2.5 text-[12px] text-slate-500 font-semibold">
+                      Sin coincidencias en catálogo para &ldquo;{quickPerfilQuery}&rdquo;. Prueba con otro nombre o código.
+                    </div>
+                  ) : (
+                    quickPerfilMatches.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        data-quick-perfil-id={p.id}
+                        onClick={() => handleSelectQuickPerfil(p)}
+                        className="w-full px-3 py-2 text-left hover:bg-blue-50 flex flex-wrap items-center justify-between gap-2 cursor-pointer bg-white border-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="block text-[12.5px] font-extrabold text-slate-900 truncate">
+                            {p.nombre}
+                          </span>
+                          <span className="block text-[11px] text-slate-600 truncate">
+                            {p.codigoRef} {p.sistemaCatalogo ? `· ${p.sistemaCatalogo}` : ''}
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10.5px] font-extrabold shrink-0">
+                          Capturar →
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {selectedQuickPerfil && (
+              <div
+                id="inv-existencias-quick-form-fields"
+                className="p-3 rounded-xl bg-white border border-blue-200 flex flex-col gap-2.5"
+              >
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <span className="px-2 py-0.5 rounded bg-[#0B2545] text-white text-[10.5px] font-extrabold">
+                    Perfil elegido
+                  </span>
+                  <strong className="text-slate-900">{selectedQuickPerfil.nombre}</strong>
+                  <span className="text-slate-500 text-[11px]">({selectedQuickPerfil.codigoRef})</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-end">
+                  <div>
+                    <label
+                      htmlFor="sel-existencias-quick-linea"
+                      className="block text-[11px] font-bold text-slate-600 mb-1"
+                    >
+                      Línea y Serie
+                    </label>
+                    <select
+                      id="sel-existencias-quick-linea"
+                      value={quickLinea}
+                      onChange={(e) => {
+                        const nextL = e.target.value as LineaId;
+                        setQuickLinea(nextL);
+                        syncQuickDraftForCombo(selectedQuickPerfil.id, nextL, quickColor, activeMarcaFinal);
+                      }}
+                      className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2 text-[12px] font-bold text-slate-900"
+                    >
+                      {INV_LINEAS.map((lid) => (
+                        <option key={lid} value={lid}>
+                          {LINEAS_CONFIG[lid].nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="sel-existencias-quick-color"
+                      className="block text-[11px] font-bold text-slate-600 mb-1"
+                    >
+                      Color / Acabado
+                    </label>
+                    <select
+                      id="sel-existencias-quick-color"
+                      value={quickColor}
+                      onChange={(e) => {
+                        const nextC = e.target.value as ColorId;
+                        setQuickColor(nextC);
+                        syncQuickDraftForCombo(selectedQuickPerfil.id, quickLinea, nextC, activeMarcaFinal);
+                      }}
+                      className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2 text-[12px] font-bold text-slate-900"
+                    >
+                      {Object.values(COLORES_CONFIG).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.corto}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="inp-existencias-quick-tramos"
+                      className="block text-[11px] font-bold text-slate-600 mb-1"
+                    >
+                      Existencia (tramos 6.10 m)
+                    </label>
+                    <input
+                      id="inp-existencias-quick-tramos"
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={quickTramos}
+                      onChange={(e) => setQuickTramos(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 mono text-[13px] font-extrabold text-slate-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="inp-existencias-quick-sobrante-m"
+                      className="block text-[11px] font-bold text-slate-600 mb-1"
+                    >
+                      Sobrante opcional (m)
+                    </label>
+                    <div className="flex gap-1">
+                      <input
+                        id="inp-existencias-quick-sobrante-m"
+                        type="number"
+                        min={0}
+                        max={6.05}
+                        step={0.05}
+                        placeholder="Ej. 2.40"
+                        value={quickSobranteM}
+                        onChange={(e) => setQuickSobranteM(e.target.value)}
+                        className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2 mono text-[12.5px] font-bold text-slate-900"
+                      />
+                      <input
+                        id="inp-existencias-quick-sobrante-qty"
+                        type="number"
+                        min={1}
+                        step={1}
+                        aria-label="Cantidad de piezas sobrantes"
+                        title="Piezas sobrantes"
+                        value={quickSobranteQty}
+                        onChange={(e) => setQuickSobranteQty(e.target.value)}
+                        className="w-12 min-h-[38px] rounded-xl border border-slate-300 bg-white px-1 text-center mono text-[12px] font-bold text-slate-900 shrink-0"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="inp-existencias-quick-min-stock"
+                      className="block text-[11px] font-bold text-amber-800 mb-1"
+                    >
+                      Cantidad sugerida en stock (Mínimo)
+                    </label>
+                    <input
+                      id="inp-existencias-quick-min-stock"
+                      type="number"
+                      min={0}
+                      max={999}
+                      step={1}
+                      value={quickMinStock}
+                      onChange={(e) => setQuickMinStock(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-amber-400 bg-amber-50/50 px-2.5 mono text-[13px] font-extrabold text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-600 font-semibold">
+                    Marca activa: <strong>{activeMarcaFinal}</strong> · Se guarda la existencia y el mínimo sugerido al mismo tiempo.
+                  </span>
+                  <button
+                    type="submit"
+                    id="btn-existencias-quick-save"
+                    className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-xs"
+                  >
+                    ✓ Guardar existencia y mínimo
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -1217,13 +1561,13 @@ export const InventarioView: React.FC<Props> = ({
                                 {alertCfg?.frecuente ? '★ Frecuente' : '☆ Marcar frecuente'}
                               </button>
                               <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
-                                <span>Mín. alerta:</span>
+                                <span>Cantidad sugerida en stock (Mínimo):</span>
                                 <input
                                   type="number"
                                   min={0}
                                   max={999}
                                   step={1}
-                                  aria-label={`Stock mínimo de alerta para ${item.titulo}`}
+                                  aria-label={`Cantidad sugerida en stock (Mínimo) para ${item.titulo}`}
                                   value={alertCfg?.minStock ?? 0}
                                   onChange={(e) =>
                                     handleUpdateItemAlert(alertKey, {
@@ -1424,12 +1768,14 @@ export const InventarioView: React.FC<Props> = ({
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5" data-testid="inv-vidrio-sheet-presets">
                   {VIDRIO_MEDIDAS_PRESETS.map((m) => {
                     const labelPreset =
                       vidUnit === 'm'
-                        ? `${(m.w / 100).toFixed(2)} × ${(m.h / 100).toFixed(2)} m${m.label.includes('Acrílico') ? ' (Acrílico)' : ''}`
-                        : m.label;
+                        ? m.labelM
+                        : m.standard260
+                          ? `${m.labelM} (${m.w}×${m.h} cm)`
+                          : m.label;
                     const wCurCm =
                       vidUnit === 'm' ? Math.round((Number(vidAnchoCm) || 0) * 100) : Math.round(Number(vidAnchoCm) || 0);
                     const hCurCm =
@@ -1437,8 +1783,9 @@ export const InventarioView: React.FC<Props> = ({
                     const isPresetActive = wCurCm === m.w && hCurCm === m.h;
                     return (
                       <button
-                        key={m.label}
+                        key={m.id}
                         type="button"
+                        data-glass-preset={m.id}
                         onClick={() => {
                           setVidAnchoCm(vidUnit === 'm' ? (m.w / 100).toFixed(2) : String(m.w));
                           setVidAltoCm(vidUnit === 'm' ? (m.h / 100).toFixed(2) : String(m.h));
@@ -1446,7 +1793,9 @@ export const InventarioView: React.FC<Props> = ({
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-bold mono border cursor-pointer ${
                           isPresetActive
                             ? 'bg-cyan-600 text-white border-cyan-700'
-                            : 'bg-white text-slate-700 border-slate-300'
+                            : m.standard260
+                              ? 'bg-cyan-50 text-cyan-950 border-cyan-300 hover:bg-cyan-100'
+                              : 'bg-white text-slate-700 border-slate-300'
                         }`}
                       >
                         {labelPreset}
@@ -1909,6 +2258,24 @@ export const InventarioView: React.FC<Props> = ({
                     />
                   )}
                 </div>
+              </div>
+
+              <div className="mb-3">
+                <label htmlFor="sel-inv-linea-serie" className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Línea y Serie
+                </label>
+                <select
+                  id="sel-inv-linea-serie"
+                  value={invLinea}
+                  onChange={(e) => handleSelectLinea(e.target.value as LineaId)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 text-[12.5px] font-bold bg-white text-slate-900"
+                >
+                  {INV_LINEAS.map((lid) => (
+                    <option key={lid} value={lid}>
+                      {LINEAS_CONFIG[lid].nombre}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div id="inv-lineas-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">

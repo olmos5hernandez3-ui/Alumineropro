@@ -1,5 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Copy, KeyRound, Plus, Store, ToggleLeft, ToggleRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Copy, KeyRound, MapPin, Plus, Store, ToggleLeft, ToggleRight } from 'lucide-react';
+import {
+  ESTADOS_MEXICO,
+  formatEstadoMunicipio,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
+  TODO_MEXICO_FILTER,
+} from '../utils/alumineroLogic';
 import {
   generateProveedorCode,
   normalizeProveedorCode,
@@ -18,10 +25,20 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
   const [nombreComercial, setNombreComercial] = useState('');
   const [contacto, setContacto] = useState('');
   const [telefono, setTelefono] = useState('');
+  const [estado, setEstado] = useState('');
   const [ciudad, setCiudad] = useState('');
   const [marcas, setMarcas] = useState<string[]>(['Herralum', 'Alumer']);
   const [codigoUnico, setCodigoUnico] = useState<string>(() => generateProveedorCode('ALU'));
+  const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
   const [saving, setSaving] = useState(false);
+
+  const filteredProveedores = useMemo(() => {
+    if (estadoFilter === TODO_MEXICO_FILTER) return proveedores;
+    return proveedores.filter((p) => {
+      const st = normalizeEstadoMexico(p.estado) || inferEstadoFromUbicacion(p.ciudad);
+      return st === estadoFilter;
+    });
+  }, [proveedores, estadoFilter]);
 
   useEffect(() => {
     const unsub = subscribeProveedores((list) => {
@@ -52,13 +69,17 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
     setSaving(true);
     try {
       const now = Date.now();
+      const cleanEstado = normalizeEstadoMexico(estado);
+      const cleanMuni = ciudad.trim();
       const res = await saveProveedorRecord({
         id: `prov-${now}-${Math.random().toString(36).slice(2, 6)}`,
         codigoUnico: code,
         nombreComercial: nombre,
         contacto: contacto.trim(),
         telefono: telefono.trim(),
-        ciudad: ciudad.trim(),
+        estado: cleanEstado,
+        municipio: cleanMuni,
+        ciudad: formatEstadoMunicipio(cleanEstado, cleanMuni) || cleanMuni,
         marcas: marcas.length > 0 ? marcas : ['Alumer'],
         activo: true,
         clabeSpei: '',
@@ -73,6 +94,7 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
       setNombreComercial('');
       setContacto('');
       setTelefono('');
+      setEstado('');
       setCiudad('');
       setCodigoUnico(generateProveedorCode('ALU'));
       onShowToast(
@@ -171,15 +193,41 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
             />
           </div>
 
-          <div className="sm:col-span-2">
-            <label className="block text-[11.5px] font-bold text-slate-300 mb-1">
-              Ciudad / Zona de cobertura
+          <div>
+            <label
+              htmlFor="admin-prov-estado"
+              className="block text-[11.5px] font-bold text-slate-300 mb-1"
+            >
+              Estado (República Mexicana)
+            </label>
+            <select
+              id="admin-prov-estado"
+              value={estado}
+              onChange={(e) => setEstado(e.target.value)}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-700 bg-slate-950 text-white text-[13px] font-semibold"
+            >
+              <option value="">Cobertura nacional / Sin estado</option>
+              {ESTADOS_MEXICO.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-prov-ciudad"
+              className="block text-[11.5px] font-bold text-slate-300 mb-1"
+            >
+              Municipio / Ciudad
             </label>
             <input
+              id="admin-prov-ciudad"
               type="text"
               value={ciudad}
               onChange={(e) => setCiudad(e.target.value)}
-              placeholder="Ej. CDMX / Guadalajara / Monterrey / Envíos Nacionales"
+              placeholder="Ej. Guadalajara, Cuernavaca, Monterrey..."
               className="w-full min-h-[40px] px-3 rounded-xl border border-slate-700 bg-slate-950 text-white text-[13px]"
             />
           </div>
@@ -246,22 +294,46 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
 
       {/* Directorio de proveedores registrados */}
       <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 sm:p-6 shadow-md flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="m-0 text-[16px] font-extrabold text-white">
-            Proveedores Registrados ({proveedores.length})
+            Proveedores Registrados ({filteredProveedores.length}
+            {estadoFilter !== TODO_MEXICO_FILTER ? ` de ${proveedores.length}` : ''})
           </h3>
           <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold">
-            {proveedores.filter((p) => p.activo).length} activos
+            {filteredProveedores.filter((p) => p.activo).length} activos
           </span>
         </div>
 
-        {proveedores.length === 0 ? (
+        <div className="flex items-center gap-2">
+          <MapPin className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+          <select
+            id="admin-prov-filter-estado"
+            aria-label="Filtrar proveedores por Estado de México"
+            value={estadoFilter}
+            onChange={(e) => setEstadoFilter(e.target.value)}
+            className="flex-1 min-h-[38px] px-3 rounded-xl border border-slate-700 bg-slate-950 text-white text-[12.5px] font-bold"
+          >
+            <option value={TODO_MEXICO_FILTER}>Todos los Estados (Todo México)</option>
+            {ESTADOS_MEXICO.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {filteredProveedores.length === 0 ? (
           <div className="p-6 rounded-xl border border-dashed border-slate-700 text-center text-[12.5px] text-slate-400">
-            Aún no hay proveedores dados de alta. Crea el primero usando el formulario de la izquierda.
+            {proveedores.length === 0
+              ? 'Aún no hay proveedores dados de alta. Crea el primero usando el formulario de la izquierda.'
+              : `No hay proveedores registrados en ${estadoFilter}.`}
           </div>
         ) : (
           <div className="flex flex-col gap-2.5 max-h-[520px] overflow-y-auto pr-1">
-            {proveedores.map((prov) => (
+            {filteredProveedores.map((prov) => {
+              const provEstado =
+                normalizeEstadoMexico(prov.estado) || inferEstadoFromUbicacion(prov.ciudad);
+              return (
               <div
                 key={prov.id}
                 className="p-3.5 rounded-xl border border-slate-700 bg-slate-950/70 flex flex-col gap-2"
@@ -279,6 +351,11 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
                       >
                         {prov.activo ? 'Activo' : 'Inactivo'}
                       </span>
+                      {provEstado && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-500/20 text-sky-200 border border-sky-400/40">
+                          {provEstado}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11.5px] text-slate-400 mt-0.5">
                       {[prov.ciudad, prov.contacto, prov.telefono].filter(Boolean).join(' · ') ||
@@ -330,7 +407,8 @@ export const AdminProveedoresTab: React.FC<Props> = ({ onShowToast }) => {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

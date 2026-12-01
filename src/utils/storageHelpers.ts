@@ -22,6 +22,11 @@ import {
 } from './alumineroLogic';
 import type { CotizacionReminder } from './pushReminders';
 import { DEFAULT_CATALOG_VIGENCIA_LABEL } from './officialCatalog2026';
+import {
+  formatEstadoMunicipio,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
+} from './mexicoStates';
 
 export { DEFAULT_CATALOG_VIGENCIA_LABEL };
 
@@ -156,6 +161,8 @@ export interface TallerConfig {
   responsable?: string;
   correo?: string;
   tel: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   clienteDefault: string;
   logoDataUrl: string;
@@ -449,6 +456,8 @@ export const DEFAULT_TALLER: TallerConfig = {
   nombre: '',
   responsable: '',
   tel: '',
+  estado: '',
+  municipio: '',
   ubicacion: '',
   clienteDefault: '',
   logoDataUrl: '',
@@ -475,9 +484,18 @@ export function loadTaller(): TallerConfig {
   const resolvedAlertas = sanitizeInventarioAlertasMap(
     saved.inventarioAlertas ?? loadInventarioAlertas()
   );
+  const resolvedEstado =
+    normalizeEstadoMexico(saved.estado) || inferEstadoFromUbicacion(saved.ubicacion);
+  const resolvedMunicipio = String(saved.municipio || '').trim();
+  const resolvedUbicacion =
+    String(saved.ubicacion || '').trim() ||
+    formatEstadoMunicipio(resolvedEstado, resolvedMunicipio);
   return {
     ...DEFAULT_TALLER,
     ...saved,
+    estado: resolvedEstado,
+    municipio: resolvedMunicipio,
+    ubicacion: resolvedUbicacion,
     toleranciasPorLinea:
       saved.toleranciasPorLinea && typeof saved.toleranciasPorLinea === 'object'
         ? saved.toleranciasPorLinea
@@ -496,11 +514,18 @@ export function saveTaller(t: TallerConfig): void {
     t.stockMinimoPerfiles ?? DEFAULT_INVENTARIO_MIN_THRESHOLD
   );
   const cleanAlertas = saveInventarioAlertas(t.inventarioAlertas ?? {});
+  const cleanEstado = normalizeEstadoMexico(t.estado) || inferEstadoFromUbicacion(t.ubicacion);
+  const cleanMunicipio = String(t.municipio || '').trim().slice(0, 100);
+  const cleanUbicacion =
+    String(t.ubicacion || '').trim() || formatEstadoMunicipio(cleanEstado, cleanMunicipio);
   saveInventoryMinThreshold(cleanStockMin);
   localStorage.setItem(
     KEYS.TALLER,
     JSON.stringify({
       ...t,
+      estado: cleanEstado,
+      municipio: cleanMunicipio,
+      ubicacion: cleanUbicacion,
       stockMinimoPerfiles: cleanStockMin,
       inventarioAlertas: cleanAlertas,
     })

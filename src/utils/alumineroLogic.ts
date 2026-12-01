@@ -3,6 +3,7 @@ export type CategoriaTrabajo = 'ventanas' | 'puertas';
 export type LineaId =
   | '3'
   | '2'
+  | '1400'
   | 'europea'
   | 'euroalum-2500'
   | 'euroalum-2800'
@@ -17,11 +18,26 @@ export type LineaId =
 
 export type ColorId = 'natural' | 'blanco' | 'negro' | 'madera';
 export type VidrioId = 'claro4' | 'claro6' | 'filtrasol6' | 'tintex6';
+export {
+  ESTADOS_MEXICO,
+  TODO_MEXICO_FILTER,
+  isValidEstadoMexico,
+  normalizeEstadoMexico,
+  inferEstadoFromUbicacion,
+  formatEstadoMunicipio,
+  countWorkshopsByEstado,
+  type EstadoMexico,
+  type EstadoFilterValue,
+  type EstadoWorkshopCount,
+} from './mexicoStates';
+
 export type AperturaVentanaId =
   | 'corrediza'
   | 'fija'
+  | 'proteccion'
   | 'guillotina'
   | 'abatible'
+  | 'proyeccion'
   | 'banderola'
   | 'oscilobatiente'
   | 'plegable';
@@ -161,11 +177,32 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.24';
+export const APP_VERSION = '1.0.26';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
 export const TRAMO_STD_M = 6.1;
+
+export interface StandardGlassSheetPreset {
+  id: string;
+  label: string;
+  labelM: string;
+  w: number;
+  h: number;
+  standard260?: boolean;
+}
+
+export const STANDARD_GLASS_SHEET_PRESETS: readonly StandardGlassSheetPreset[] = [
+  { id: '260x100', label: '260 × 100 cm', labelM: '2.60 × 1.00 m', w: 260, h: 100, standard260: true },
+  { id: '260x120', label: '260 × 120 cm', labelM: '2.60 × 1.20 m', w: 260, h: 120, standard260: true },
+  { id: '260x140', label: '260 × 140 cm', labelM: '2.60 × 1.40 m', w: 260, h: 140, standard260: true },
+  { id: '260x180', label: '260 × 180 cm', labelM: '2.60 × 1.80 m', w: 260, h: 180, standard260: true },
+  { id: '260x230', label: '260 × 230 cm', labelM: '2.60 × 2.30 m', w: 260, h: 230, standard260: true },
+  { id: '244x122', label: '244 × 122 cm', labelM: '2.44 × 1.22 m', w: 244, h: 122 },
+  { id: '330x214', label: '330 × 214 cm', labelM: '3.30 × 2.14 m', w: 330, h: 214 },
+  { id: '183x122', label: '183 × 122 cm (Acrílico)', labelM: '1.83 × 1.22 m (Acrílico)', w: 183, h: 122 },
+  { id: '214x165', label: '214 × 165 cm', labelM: '2.14 × 1.65 m', w: 214, h: 165 },
+];
 
 export const PRE_CUT_WARNING_TEXT =
   '⚠️ Aviso: Las fórmulas son referenciales y varían según el extrusor. Verifica siempre todas las medidas antes de realizar cualquier corte.';
@@ -364,6 +401,15 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
     tarifaBaseDefault: 2250,
     toleranciasDefault: { marcoH: 5.1, hojaV: 4.0, hojaH: 16, vidAncho: 5.0, vidAlto: 15.5 },
   },
+  '1400': {
+    id: '1400',
+    categoria: 'ventanas',
+    nombre: 'Línea 1400 (Serie 1400)',
+    desc: 'Serie 1400 Panorama / Cuprum · Marco 73971 · Hoja 73981',
+    pro: false,
+    tarifaBaseDefault: 3150,
+    toleranciasDefault: { marcoH: 4.0, hojaV: 4.2, hojaH: 10.0, vidAncho: 6.5, vidAlto: 14.0 },
+  },
   europea: {
     id: 'europea',
     categoria: 'ventanas',
@@ -470,8 +516,14 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
 };
 
 export function normalizeLineaId(linea?: string | null): LineaId {
-  if (linea && Object.prototype.hasOwnProperty.call(LINEAS_CONFIG, linea)) {
-    return linea as LineaId;
+  if (!linea) return '3';
+  const trimmed = linea.trim();
+  if (Object.prototype.hasOwnProperty.call(LINEAS_CONFIG, trimmed)) {
+    return trimmed as LineaId;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'serie1400' || lower === 'serie-1400' || lower === 'linea-1400' || lower === 'linea 1400') {
+    return '1400';
   }
   return '3';
 }
@@ -3219,13 +3271,17 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     } else if (
       apertura === 'abatible' ||
       apertura === 'banderola' ||
+      apertura === 'proyeccion' ||
       apertura === 'oscilobatiente'
     ) {
-      // 3, 4, 5: Abatible vertical, Banderola, Oscilobatiente
-      const numHojas = apertura === 'banderola' ? 1 : Math.max(1, Math.min(2, hojas >= 2 ? 2 : 1));
+      // 3, 4, 5: Abatible vertical, Banderola, Proyección exterior, Oscilobatiente
+      const numHojas =
+        apertura === 'banderola' || apertura === 'proyeccion'
+          ? Math.max(1, Math.min(2, hojas >= 2 && apertura === 'proyeccion' ? 2 : 1))
+          : Math.max(1, Math.min(2, hojas >= 2 ? 2 : 1));
       const hojaV = round1(Math.max(15, H - tolerancias.hojaV));
       const hojaH = round1(Math.max(15, (A - tolerancias.hojaH) / numHojas));
-      const usa45 = es45 || apertura === 'oscilobatiente';
+      const usa45 = es45 || apertura === 'oscilobatiente' || apertura === 'proyeccion';
 
       perfiles.push(
         {
@@ -3307,6 +3363,21 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             unidad: 'pza',
           }
         );
+      } else if (apertura === 'proyeccion') {
+        herrajes.push(
+          {
+            nombre: 'Brazos de proyección acero inox (tijera)',
+            detalle: `1 par por hoja proyectante exterior (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            cantidad: numHojas * qty,
+            unidad: 'par',
+          },
+          {
+            nombre: 'Cremona / manija de proyección',
+            detalle: 'Cierre hermético inferior con jaladera exterior hacia arriba',
+            cantidad: numHojas * qty,
+            unidad: 'pzas',
+          }
+        );
       } else if (apertura === 'oscilobatiente') {
         herrajes.push(
           {
@@ -3345,6 +3416,89 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         cantidad: round2(((A + H) * 2 * 2) / 100 * qty),
         unidad: 'm',
       });
+    } else if (apertura === 'proteccion') {
+      // Ventana de Protección: marco perimetral + barrotes tubulares/cuadrados de protección
+      const numBarrotes = Math.max(2, Math.floor((A - 12) / 12.5));
+      const barroteVert = round1(Math.max(15, H - 5.0));
+      const llevaTravesano = H >= 120;
+      const travesanoHoriz = round1(Math.max(15, A - 5.0));
+
+      perfiles.push(
+        {
+          perfilId: 'alumer_9135',
+          nombre: `Marco Perimetral Protección Horiz. (${linea === '1400' ? 'Serie 1400' : linea === '2' ? '2"' : '3"'})`,
+          funcion: 'Cabezal y base del bastidor de protección',
+          pzas: 2 * qty,
+          angulo: es45 ? '45°' : '90°',
+          medidaCm: marcoHoriz,
+        },
+        {
+          perfilId: 'alumer_9135',
+          nombre: `Marco Perimetral Protección Vert. (${linea === '1400' ? 'Serie 1400' : linea === '2' ? '2"' : '3"'})`,
+          funcion: 'Jambas laterales de sujeción de barrotes',
+          pzas: 2 * qty,
+          angulo: es45 ? '45°' : '90°',
+          medidaCm: marcoVert,
+        },
+        {
+          perfilId: 'alumer_6413',
+          nombre: 'Barrote Tubular Cuadrado de Protección (1"×1" / 1½")',
+          funcion: `${numBarrotes} barrotes verticales de seguridad (paso ~12.5 cm)`,
+          pzas: numBarrotes * qty,
+          angulo: '90°',
+          medidaCm: barroteVert,
+        }
+      );
+
+      if (llevaTravesano) {
+        perfiles.push({
+          perfilId: 'alumer_6413',
+          nombre: 'Travesaño Horizontal Refuerzo Protección',
+          funcion: 'Refuerzo central horizontal para alturas >= 120 cm',
+          pzas: 1 * qty,
+          angulo: '90°',
+          medidaCm: travesanoHoriz,
+        });
+      }
+
+      const vidW = round1(Math.max(10, A - 5.5));
+      const vidH = round1(Math.max(10, H - 5.5));
+      vidrios.push({
+        tipo: 'vidrio',
+        nombre: `Cristal Fijo con Protección (${vidLabel})`,
+        pzas: 1 * qty,
+        anchoCm: vidW,
+        altoCm: vidH,
+        areaM2: round2(((vidW * vidH) / 10000) * qty),
+        espesorLabel: vidLabel,
+      });
+
+      herrajes.push(
+        {
+          nombre: 'Escuadras / soportes de fijación para barrotes',
+          detalle: '2 soportes ocultos o pasantes por cada barrote tubular',
+          cantidad: numBarrotes * 2 * qty,
+          unidad: 'pzas',
+        },
+        {
+          nombre: 'Remaches pop / pijas autotaladrantes #10',
+          detalle: 'Fijación estructural de barrotes y marco perimetral',
+          cantidad: (numBarrotes * 4 + 12) * qty,
+          unidad: 'pzas',
+        },
+        {
+          nombre: 'Taquetes expansivos y tornillos de anclaje a muro',
+          detalle: 'Anclaje perimetral reforzado contra apalancamiento',
+          cantidad: 8 * qty,
+          unidad: 'pzas',
+        },
+        {
+          nombre: 'Vinil / sellador perimetral',
+          detalle: 'Asiento de cristal y sellado exterior',
+          cantidad: round2((((A + H) * 2) / 100) * qty),
+          unidad: 'm',
+        }
+      );
     } else if (apertura === 'plegable') {
       // 6. Plegable / tipo libro (hojas articuladas)
       const numHojas = Math.max(2, Math.min(4, hojas || 3));
@@ -4350,13 +4504,17 @@ export function parseNotaACotizacion(nota: {
 
   let apertura: AperturaVentanaId = nota.aperturaHint || 'corrediza';
   if (!nota.aperturaHint) {
-    if (linea === 'mosq-fijo' || full.includes('fijo') || full.includes('fija')) {
+    if (full.includes('proteccion') || full.includes('protección') || full.includes('barrote') || full.includes('reja')) {
+      apertura = 'proteccion';
+    } else if (linea === 'mosq-fijo' || full.includes('fijo') || full.includes('fija')) {
       apertura = 'fija';
     } else if (full.includes('guillotina')) {
       apertura = 'guillotina';
     } else if (full.includes('oscilobatiente') || full.includes('oscilo')) {
       apertura = 'oscilobatiente';
-    } else if (full.includes('banderola') || full.includes('proyeccion') || full.includes('proyección')) {
+    } else if (full.includes('proyeccion') || full.includes('proyección') || full.includes('proyectante')) {
+      apertura = 'proyeccion';
+    } else if (full.includes('banderola')) {
       apertura = 'banderola';
     } else if (full.includes('plegable') || full.includes('libro')) {
       apertura = 'plegable';
@@ -4456,6 +4614,7 @@ export type HomeMenuCardId =
   | 'puertas'
   | 'catalogo'
   | 'inventario'
+  | 'bolsa'
   | 'notas'
   | 'modulacion'
   | 'taller'
@@ -4476,6 +4635,7 @@ export const ALL_HOME_MENU_CARD_IDS: readonly HomeMenuCardId[] = [
   'puertas',
   'catalogo',
   'inventario',
+  'bolsa',
   'notas',
   'modulacion',
   'taller',
@@ -4487,7 +4647,7 @@ export const ALL_HOME_MENU_CARD_IDS: readonly HomeMenuCardId[] = [
 
 export const DEFAULT_HOME_MENU_LAYOUT: HomeMenuLayout = {
   principal: ['levantamiento', 'hoja', 'ventanas', 'puertas', 'catalogo', 'inventario'],
-  herramientas: ['notas', 'modulacion', 'taller', 'galeria', 'vidrio', 'cotizaciones', 'videos'],
+  herramientas: ['bolsa', 'notas', 'modulacion', 'taller', 'galeria', 'vidrio', 'cotizaciones', 'videos'],
 };
 
 const VALID_HOME_MENU_CARD_SET = new Set<string>(ALL_HOME_MENU_CARD_IDS);
@@ -4671,6 +4831,8 @@ export interface CloudDeviceRecord {
   nombreTaller?: string;
   tallerResponsable?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   plan?: 'gratis' | 'pro';
   ultimaConexion?: number;

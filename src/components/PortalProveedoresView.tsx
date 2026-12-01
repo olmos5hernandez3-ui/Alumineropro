@@ -33,6 +33,12 @@ import {
   type ProveedorPrecioItem,
   type ProveedorRegistro,
 } from '../utils/proveedoresService';
+import {
+  ESTADOS_MEXICO,
+  formatEstadoMunicipio,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
+} from '../utils/alumineroLogic';
 import { formatMXN } from '../utils/storageHelpers';
 
 interface Props {
@@ -68,12 +74,14 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
   const [customUnidad, setCustomUnidad] = useState('tramo 6.10 m');
   const [savingCatalog, setSavingCatalog] = useState(false);
 
-  // Datos de cobro
+  // Datos de cobro y ubicación
   const [clabeSpei, setClabeSpei] = useState('');
   const [banco, setBanco] = useState('');
   const [titularCuenta, setTitularCuenta] = useState('');
   const [enlacePago, setEnlacePago] = useState('');
   const [notasCobro, setNotasCobro] = useState('');
+  const [estadoProv, setEstadoProv] = useState('');
+  const [municipioProv, setMunicipioProv] = useState('');
   const [savingCobro, setSavingCobro] = useState(false);
 
   // Auto-revalidar código guardado si existe
@@ -92,6 +100,10 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
           setTitularCuenta(found.titularCuenta || '');
           setEnlacePago(found.enlacePago || '');
           setNotasCobro(found.notasCobro || '');
+          setEstadoProv(
+            normalizeEstadoMexico(found.estado) || inferEstadoFromUbicacion(found.ciudad)
+          );
+          setMunicipioProv(found.municipio || found.ciudad || '');
         }
       })
       .finally(() => {
@@ -155,6 +167,10 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
       setTitularCuenta(found.titularCuenta || '');
       setEnlacePago(found.enlacePago || '');
       setNotasCobro(found.notasCobro || '');
+      setEstadoProv(
+        normalizeEstadoMexico(found.estado) || inferEstadoFromUbicacion(found.ciudad)
+      );
+      setMunicipioProv(found.municipio || found.ciudad || '');
       onShowToast(`Bienvenido al Portal de Proveedores · ${found.nombreComercial}`, true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Error al validar código de proveedor.');
@@ -268,8 +284,13 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
     }
     setSavingCobro(true);
     try {
+      const cleanEstado = normalizeEstadoMexico(estadoProv);
+      const cleanMuni = municipioProv.trim();
       const res = await saveProveedorRecord({
         ...provider,
+        estado: cleanEstado,
+        municipio: cleanMuni,
+        ciudad: formatEstadoMunicipio(cleanEstado, cleanMuni) || cleanMuni || provider.ciudad,
         clabeSpei: cleanClabe,
         banco: banco.trim(),
         titularCuenta: titularCuenta.trim(),
@@ -1029,6 +1050,43 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
                     value={enlacePago}
                     onChange={(e) => setEnlacePago(e.target.value)}
                     placeholder="https://mpago.la/... o https://clip.mx/..."
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-[13px]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="sel-provider-estado"
+                    className="block text-[12px] font-extrabold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    Estado (República Mexicana)
+                  </label>
+                  <select
+                    id="sel-provider-estado"
+                    value={estadoProv}
+                    onChange={(e) => setEstadoProv(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-[13px] font-bold"
+                  >
+                    <option value="">Cobertura nacional / Sin estado</option>
+                    {ESTADOS_MEXICO.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="input-provider-municipio"
+                    className="block text-[12px] font-extrabold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    Municipio / Ciudad
+                  </label>
+                  <input
+                    id="input-provider-municipio"
+                    type="text"
+                    value={municipioProv}
+                    onChange={(e) => setMunicipioProv(e.target.value)}
+                    placeholder="Ej. Guadalajara, Cuernavaca..."
                     className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-[13px]"
                   />
                 </div>

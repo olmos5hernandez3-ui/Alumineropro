@@ -22,6 +22,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  MapPin,
   MessageSquare,
   PieChart as PieChartIcon,
   Plus,
@@ -351,6 +352,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [cleanupTestDevicesBusy, setCleanupTestDevicesBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<PlanFilterId>('todos');
+  const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
@@ -1004,6 +1006,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               linkedEmail: linkedEmail || undefined,
             };
 
+        const resolvedEstado =
+          normalizeEstadoMexico(dev?.estado) ||
+          inferEstadoFromUbicacion(dev?.ubicacion) ||
+          (isSelf
+            ? normalizeEstadoMexico(backupData.taller?.estado) ||
+              inferEstadoFromUbicacion(backupData.taller?.ubicacion)
+            : '');
+        const resolvedMunicipio =
+          String(dev?.municipio || (isSelf ? backupData.taller?.municipio : '') || '').trim();
+
         return {
           deviceId: normId,
           isSelf,
@@ -1012,6 +1024,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           nombreSolo,
           telefonoDisplay,
           linkedEmail,
+          estado: resolvedEstado,
+          municipio: resolvedMunicipio,
+          ubicacion: dev?.ubicacion || (isSelf ? backupData.taller?.ubicacion || '' : ''),
           deviceLabel: dev?.deviceLabel || 'Dispositivo Web',
           tier,
           hasActivePro,
@@ -1252,6 +1267,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [savedQuotesForCharts, backupData.historial, backupData.inventario]
   );
 
+  // Contador de talleres activos por Estado (32 Estados de México)
+  const workshopsByEstado = useMemo(
+    () =>
+      countWorkshopsByEstado(
+        auditUsers.map((u) => ({
+          estado: u.estado,
+          ubicacion: u.ubicacion,
+        }))
+      ),
+    [auditUsers]
+  );
+
   // Filtered audit users
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1262,16 +1289,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       if (planFilter === '90d' && u.tier !== '90d') return false;
       if (planFilter === '365d' && u.tier !== '365d') return false;
       if (planFilter === 'bloqueados' && u.tier !== 'bloqueado') return false;
+      if (estadoFilter === 'SIN_ESTADO' && Boolean(u.estado)) return false;
+      if (
+        estadoFilter !== TODO_MEXICO_FILTER &&
+        estadoFilter !== 'SIN_ESTADO' &&
+        u.estado !== estadoFilter
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         u.deviceId.toLowerCase().includes(q) ||
         u.clienteDisplay.toLowerCase().includes(q) ||
         u.clienteRaw.toLowerCase().includes(q) ||
         u.linkedEmail.toLowerCase().includes(q) ||
-        u.planLabel.toLowerCase().includes(q)
+        u.planLabel.toLowerCase().includes(q) ||
+        u.estado.toLowerCase().includes(q) ||
+        u.municipio.toLowerCase().includes(q)
       );
     });
-  }, [auditUsers, searchQuery, planFilter]);
+  }, [auditUsers, searchQuery, planFilter, estadoFilter]);
 
   const handleCopyId = async (id: string) => {
     try {
@@ -2671,7 +2708,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
 
             {/* Filtros por tipo de plan */}
-            <div className="flex flex-wrap gap-1.5 mb-4 pb-3 border-b border-slate-800">
+            <div className="flex flex-wrap gap-1.5 mb-3 pb-3 border-b border-slate-800">
               {(
                 [
                   { id: 'todos', label: `Todos (${kpis.totalUsers})` },
@@ -2700,6 +2737,82 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Contador y filtro de Talleres por Estado (32 Estados de México) */}
+            <div
+              id="admin-talleres-por-estado"
+              className="mb-4 p-3 rounded-xl border border-slate-700/80 bg-slate-950/70 flex flex-col gap-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-extrabold text-sky-200">
+                  <MapPin className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+                  <span>Talleres por Estado ({workshopsByEstado.byEstado.length} estados con actividad)</span>
+                </div>
+                <select
+                  id="sel-admin-estado-filter"
+                  aria-label="Filtrar talleres por Estado de México"
+                  value={estadoFilter}
+                  onChange={(e) => setEstadoFilter(e.target.value)}
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-white text-[12px] font-bold"
+                >
+                  <option value={TODO_MEXICO_FILTER}>
+                    Todo México ({workshopsByEstado.total})
+                  </option>
+                  {ESTADOS_MEXICO.map((st) => {
+                    const c = workshopsByEstado.countsMap[st] || 0;
+                    return (
+                      <option key={st} value={st}>
+                        {st} ({c})
+                      </option>
+                    );
+                  })}
+                  {workshopsByEstado.sinEstado > 0 && (
+                    <option value="SIN_ESTADO">
+                      Sin estado especificado ({workshopsByEstado.sinEstado})
+                    </option>
+                  )}
+                </select>
+              </div>
+
+              {workshopsByEstado.byEstado.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEstadoFilter(TODO_MEXICO_FILTER)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                      estadoFilter === TODO_MEXICO_FILTER
+                        ? 'border-sky-400 bg-sky-500/25 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Todo México · {workshopsByEstado.total}
+                  </button>
+                  {workshopsByEstado.byEstado.map((item) => {
+                    const active = estadoFilter === item.estado;
+                    return (
+                      <button
+                        key={item.estado}
+                        type="button"
+                        onClick={() =>
+                          setEstadoFilter(active ? TODO_MEXICO_FILTER : item.estado)
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                          active
+                            ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        {item.estado} · <span className="mono text-sky-300">{item.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="m-0 text-[11.5px] text-slate-400">
+                  Cuando los talleres seleccionen su Estado de México en el registro o en Mi Taller, aquí verás el conteo activo por entidad.
+                </p>
+              )}
             </div>
 
             {/* Lista compacta desplegable (acordeón) por usuario */}

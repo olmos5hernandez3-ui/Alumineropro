@@ -4,6 +4,7 @@ import {
   PANEL_RELLENO_CATALOGO,
   PartidaObra,
   round2,
+  STANDARD_GLASS_SHEET_PRESETS,
 } from '../utils/alumineroLogic';
 import {
   esMaterialDireccional,
@@ -82,13 +83,7 @@ const TIPOS_VIDRIO_OPTS: string[] = Array.from(
   )
 );
 
-const HOJAS_RESPALDO_PRESETS = [
-  { label: '244 × 122 cm', w: 244, h: 122 },
-  { label: '260 × 180 cm', w: 260, h: 180 },
-  { label: '330 × 214 cm', w: 330, h: 214 },
-  { label: '183 × 122 cm (Acrílico)', w: 183, h: 122 },
-  { label: '214 × 165 cm', w: 214, h: 165 },
-];
+const HOJAS_RESPALDO_PRESETS = STANDARD_GLASS_SHEET_PRESETS;
 
 const PIECE_COLORS = [
   { fill: '#DBEAFE', stroke: '#1D4ED8', text: '#1E3A8A' },
@@ -741,22 +736,26 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
                 <div className="text-[11px] font-bold text-slate-600 mb-1.5">
                   Medida de hoja estándar (si falta stock en inventario)
                 </div>
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                <div className="flex flex-wrap gap-1.5 mb-2" data-testid="vidrio-opt-sheet-presets">
                   {HOJAS_RESPALDO_PRESETS.map((hp) => (
                     <button
-                      key={hp.label}
+                      key={hp.id}
                       type="button"
+                      data-glass-preset={hp.id}
                       onClick={() => {
                         setRespaldoW(hp.w);
                         setRespaldoH(hp.h);
                       }}
+                      title={`${hp.labelM} (${hp.label})`}
                       className={`px-2 py-1 rounded-lg text-[11px] font-bold mono border cursor-pointer ${
                         respaldoW === hp.w && respaldoH === hp.h
                           ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                          : 'bg-white text-slate-700 border-slate-300'
+                          : hp.standard260
+                            ? 'bg-cyan-50 text-cyan-950 border-cyan-300 hover:bg-cyan-100'
+                            : 'bg-white text-slate-700 border-slate-300'
                       }`}
                     >
-                      {hp.label}
+                      {hp.standard260 ? `${hp.labelM} (${hp.w}×${hp.h})` : hp.label}
                     </button>
                   ))}
                 </div>

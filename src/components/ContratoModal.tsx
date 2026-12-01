@@ -15,7 +15,9 @@ import {
   peekNextContratoFolio,
   TallerConfig,
 } from '../utils/storageHelpers';
+import { resolvePdfHeaderConfig } from '../utils/pdfHeaderUtils';
 import { PartidaMiniSvg } from './PartidaMiniSvg';
+import { PdfHeaderCustomizerModal } from './PdfHeaderCustomizer';
 import { SignaturePadModal } from './SignaturePadModal';
 
 interface ContratoModalProps {
@@ -26,6 +28,7 @@ interface ContratoModalProps {
   onUpdateCliente: (patch: Partial<ContratoClienteInfo>) => void;
   onUpdateProyecto: (proyecto: string) => void;
   onToggleIva: (incluirIva: boolean) => void;
+  onUpdateTaller?: (patch: Partial<TallerConfig>) => void;
   onClose: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -33,9 +36,11 @@ interface ContratoModalProps {
 const APERTURA_DESC: Record<string, string> = {
   corrediza: 'Corrediza',
   fija: 'Fija',
+  proteccion: 'Ventana de Protección',
   guillotina: 'Guillotina',
   abatible: 'Abatible',
-  banderola: 'Proyección / Banderola',
+  proyeccion: 'Proyección',
+  banderola: 'Banderola',
   oscilobatiente: 'Oscilobatiente',
   plegable: 'Plegable',
 };
@@ -62,6 +67,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   onUpdateCliente,
   onUpdateProyecto,
   onToggleIva,
+  onUpdateTaller,
   onClose,
   onShowToast,
 }) => {
@@ -70,6 +76,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   const [cleanPreview, setCleanPreview] = useState(false);
   const [folioActivo, setFolioActivo] = useState<string>(() => peekNextContratoFolio());
   const [editarClausulas, setEditarClausulas] = useState(false);
+  const [pdfHeaderOpen, setPdfHeaderOpen] = useState(false);
   const [signatureTarget, setSignatureTarget] = useState<'provider' | 'client' | null>(null);
   const [providerSignatureUrl, setProviderSignatureUrl] = useState<string>('');
   const [clientSignatureUrl, setClientSignatureUrl] = useState<string>('');
@@ -78,6 +85,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   const [renderingPdfPages, setRenderingPdfPages] = useState<boolean>(false);
   const [pdfRenderError, setPdfRenderError] = useState<string | null>(null);
   const [gateAlertMsg, setGateAlertMsg] = useState<string | null>(null);
+  const contratoHeaderCfg = resolvePdfHeaderConfig(taller);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const setupCardRef = useRef<HTMLDivElement | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +98,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       setPreviewTab('documento');
       setCleanPreview(false);
       setEditarClausulas(false);
+      setPdfHeaderOpen(false);
       setSignatureTarget(null);
       setProviderSignatureUrl('');
       setClientSignatureUrl('');
@@ -102,7 +111,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     }
   }, [open]);
 
-  // Invalidar el contrato generado si cambian datos, partidas o firmas
+  // Invalidar el contrato generado si cambian datos, partidas, firmas o encabezado PDF
   useEffect(() => {
     setGeneratedContract(null);
   }, [
@@ -123,6 +132,12 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     hoja.incluirIva,
     hoja.descuentoPct,
     hoja.partidas.length,
+    taller.nombre,
+    taller.tel,
+    taller.ubicacion,
+    taller.responsable,
+    taller.logoDataUrl,
+    taller.pdfHeader,
   ]);
 
   // Registrar capa de historial local para que Atrás regrese 1 paso (Vista previa -> Configuración -> Hoja)
@@ -518,6 +533,28 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
             </button>
           </div>
 
+          {onUpdateTaller && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="min-w-0 flex-1">
+                <span className="block text-[11.5px] font-extrabold text-slate-800 truncate">
+                  Encabezado PDF: {taller.nombre || 'Taller de Aluminio y Vidrio'}
+                </span>
+                <span className="block text-[10.5px] text-slate-500">
+                  Sincronizado automáticamente con tus cotizaciones PDF
+                </span>
+              </div>
+              <button
+                type="button"
+                id="btn-contrato-setup-personalizar-encabezado"
+                onClick={() => setPdfHeaderOpen(true)}
+                style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', borderColor: '#93c5fd' }}
+                className="min-h-[34px] px-2.5 rounded-xl border text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                🎨 Personalizar Encabezado PDF
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleConfirmSetupAndGenerate} className="flex flex-col gap-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
@@ -831,6 +868,17 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                     {cleanPreview ? '✏️ Editar vista' : '👁 Vista limpia'}
                   </button>
                 )}
+                {onUpdateTaller && (
+                  <button
+                    type="button"
+                    id="btn-contrato-personalizar-encabezado"
+                    onClick={() => setPdfHeaderOpen(true)}
+                    style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', borderColor: '#93c5fd' }}
+                    className="min-h-[36px] px-2.5 sm:px-3 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11.5px] sm:text-[12px] font-extrabold cursor-pointer"
+                  >
+                    🎨 Encabezado PDF
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -1064,7 +1112,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
             {/* Encabezado Ejecutivo del Taller + Folio Único */}
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-4 border-b-2 border-[#0B2545] w-full">
               <div className="flex items-start gap-3 w-full sm:flex-1 sm:min-w-[240px]">
-                {taller.logoDataUrl ? (
+                {contratoHeaderCfg.mostrarLogo && taller.logoDataUrl ? (
                   <img
                     src={taller.logoDataUrl}
                     alt="Logo del taller"
@@ -1092,20 +1140,40 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   >
                     {taller.nombre || 'Taller de Aluminio y Vidrio'}
                   </h1>
-                  <div
-                    id="contrato-header-taller-tel"
-                    style={{ color: '#1e293b' }}
-                    className="text-[12.5px] text-slate-800 font-bold mt-0.5"
-                  >
-                    Tel: <span className="mono">{taller.tel || 'Sin especificar'}</span>
-                  </div>
-                  {taller.ubicacion && (
+                  {contratoHeaderCfg.eslogan && (
                     <div
-                      style={{ color: '#334155' }}
-                      className="text-[11.5px] text-slate-700 font-semibold"
+                      style={{ color: '#1d4ed8' }}
+                      className="text-[11.5px] font-bold mt-0.5"
                     >
-                      Ubicación: {taller.ubicacion}
+                      {contratoHeaderCfg.eslogan}
                     </div>
+                  )}
+                  {contratoHeaderCfg.mostrarContacto && (
+                    <>
+                      <div
+                        id="contrato-header-taller-tel"
+                        style={{ color: '#1e293b' }}
+                        className="text-[12.5px] text-slate-800 font-bold mt-0.5"
+                      >
+                        Tel: <span className="mono">{taller.tel || 'Sin especificar'}</span>
+                      </div>
+                      {taller.ubicacion && (
+                        <div
+                          style={{ color: '#334155' }}
+                          className="text-[11.5px] text-slate-700 font-semibold"
+                        >
+                          Ubicación: {taller.ubicacion}
+                        </div>
+                      )}
+                      {contratoHeaderCfg.email && (
+                        <div
+                          style={{ color: '#334155' }}
+                          className="text-[11px] text-slate-600 font-semibold"
+                        >
+                          {contratoHeaderCfg.email}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1447,6 +1515,18 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         onClose={() => setSignatureTarget(null)}
         onShowToast={onShowToast}
       />
+      {onUpdateTaller && (
+        <PdfHeaderCustomizerModal
+          open={pdfHeaderOpen}
+          taller={taller}
+          proyectoNombre={hoja.proyecto}
+          defaultPreviewKind="contrato"
+          onUpdateTaller={onUpdateTaller}
+          onClose={() => setPdfHeaderOpen(false)}
+          onExportPdf={phase === 'preview' ? () => void handleSaveGeneratedPdf() : undefined}
+          onShowToast={onShowToast}
+        />
+      )}
     </div>
   );
 

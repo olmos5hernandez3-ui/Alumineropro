@@ -198,6 +198,12 @@ function buildSafeDeviceRecord(
   const resolvedUbicacion = String(input.ubicacion ?? existing?.ubicacion ?? '')
     .trim()
     .slice(0, 200);
+  const resolvedEstado = String(input.estado ?? existing?.estado ?? '')
+    .trim()
+    .slice(0, 60);
+  const resolvedMunicipio = String(input.municipio ?? existing?.municipio ?? '')
+    .trim()
+    .slice(0, 100);
   const derivedPlan: 'gratis' | 'pro' = derivedStatus === 'pro' ? 'pro' : 'gratis';
 
   const base: CloudDeviceRecord = {
@@ -264,6 +270,8 @@ function buildSafeDeviceRecord(
             .slice(0, 40),
         }
       : {}),
+    ...(resolvedEstado ? { estado: resolvedEstado } : {}),
+    ...(resolvedMunicipio ? { municipio: resolvedMunicipio } : {}),
     ...(resolvedUbicacion ? { ubicacion: resolvedUbicacion } : {}),
     ...(input.termsAcceptedAt !== undefined || existing?.termsAcceptedAt !== undefined
       ? {
@@ -651,6 +659,8 @@ export interface PendingCloudDeviceSyncPayload {
   tallerNombre?: string;
   tallerResponsable?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   termsAcceptedAt?: number | null;
   queuedAt: number;
@@ -698,6 +708,8 @@ export function buildLeanFreeDeviceUpdatePayload(params: {
   tallerNombre?: string;
   tallerResponsable?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   deviceLabel?: string;
   termsAcceptedAt?: number | null;
@@ -728,6 +740,12 @@ export function buildLeanFreeDeviceUpdatePayload(params: {
   if (params.tallerWhatsapp && params.tallerWhatsapp.trim()) {
     updateObj.tallerWhatsapp = params.tallerWhatsapp.trim().slice(0, 40);
   }
+  if (params.estado && params.estado.trim()) {
+    updateObj.estado = params.estado.trim().slice(0, 60);
+  }
+  if (params.municipio && params.municipio.trim()) {
+    updateObj.municipio = params.municipio.trim().slice(0, 100);
+  }
   if (params.ubicacion && params.ubicacion.trim()) {
     updateObj.ubicacion = params.ubicacion.trim().slice(0, 200);
   }
@@ -749,6 +767,8 @@ export async function syncDeviceToCloud(params: {
   tallerNombre?: string;
   tallerResponsable?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   termsAcceptedAt?: number | null;
 }): Promise<CloudSyncSnapshot | null> {
@@ -771,6 +791,8 @@ export async function syncDeviceToCloud(params: {
       tallerNombre: params.tallerNombre,
       tallerResponsable: params.tallerResponsable,
       tallerWhatsapp: params.tallerWhatsapp,
+      estado: params.estado,
+      municipio: params.municipio,
       ubicacion: params.ubicacion,
       termsAcceptedAt: params.termsAcceptedAt,
     });
@@ -811,6 +833,8 @@ export async function syncDeviceToCloud(params: {
         nombreTaller: tallerClean || undefined,
         tallerResponsable: params.tallerResponsable,
         tallerWhatsapp: params.tallerWhatsapp,
+        estado: params.estado,
+        municipio: params.municipio,
         ubicacion: params.ubicacion,
         termsAcceptedAt: params.termsAcceptedAt,
         deviceLabel: params.deviceLabel || 'Navegador Web',
@@ -846,6 +870,8 @@ export async function syncDeviceToCloud(params: {
       tallerNombre: params.tallerNombre,
       tallerResponsable: params.tallerResponsable,
       tallerWhatsapp: params.tallerWhatsapp,
+      estado: params.estado,
+      municipio: params.municipio,
       ubicacion: params.ubicacion,
       deviceLabel: params.deviceLabel,
       termsAcceptedAt: params.termsAcceptedAt,
@@ -897,6 +923,8 @@ export async function syncDeviceToCloud(params: {
           tallerNombre: params.tallerNombre,
           tallerResponsable: params.tallerResponsable,
           tallerWhatsapp: params.tallerWhatsapp,
+          estado: params.estado,
+          municipio: params.municipio,
           ubicacion: params.ubicacion,
           termsAcceptedAt: params.termsAcceptedAt,
         });
@@ -1129,6 +1157,14 @@ export async function syncDeviceToCloud(params: {
           typeof params.tallerWhatsapp === 'string' && params.tallerWhatsapp.trim()
             ? params.tallerWhatsapp.trim().slice(0, 40)
             : existing?.tallerWhatsapp,
+        estado:
+          typeof params.estado === 'string' && params.estado.trim()
+            ? params.estado.trim().slice(0, 60)
+            : existing?.estado,
+        municipio:
+          typeof params.municipio === 'string' && params.municipio.trim()
+            ? params.municipio.trim().slice(0, 100)
+            : existing?.municipio,
         ubicacion:
           typeof params.ubicacion === 'string' && params.ubicacion.trim()
             ? params.ubicacion.trim().slice(0, 200)
@@ -1159,6 +1195,8 @@ export async function syncDeviceToCloud(params: {
               : {}),
             ...(nextRecord.tallerResponsable ? { tallerResponsable: nextRecord.tallerResponsable } : {}),
             ...(nextRecord.tallerWhatsapp ? { tallerWhatsapp: nextRecord.tallerWhatsapp } : {}),
+            ...(nextRecord.estado ? { estado: nextRecord.estado } : {}),
+            ...(nextRecord.municipio ? { municipio: nextRecord.municipio } : {}),
             ...(nextRecord.ubicacion ? { ubicacion: nextRecord.ubicacion } : {}),
             ...(typeof nextRecord.termsAcceptedAt === 'number'
               ? { termsAcceptedAt: nextRecord.termsAcceptedAt }
@@ -1185,6 +1223,8 @@ export async function syncDeviceToCloud(params: {
               tallerNombre: params.tallerNombre,
               tallerResponsable: params.tallerResponsable,
               tallerWhatsapp: params.tallerWhatsapp,
+              estado: params.estado,
+              municipio: params.municipio,
               ubicacion: params.ubicacion,
               termsAcceptedAt: params.termsAcceptedAt,
             });
@@ -1201,6 +1241,8 @@ export async function syncDeviceToCloud(params: {
           tallerNombre: params.tallerNombre,
           tallerResponsable: params.tallerResponsable,
           tallerWhatsapp: params.tallerWhatsapp,
+          estado: params.estado,
+          municipio: params.municipio,
           ubicacion: params.ubicacion,
           termsAcceptedAt: params.termsAcceptedAt,
         });
@@ -1227,6 +1269,8 @@ export async function syncDeviceToCloud(params: {
         tallerNombre: params.tallerNombre,
         tallerResponsable: params.tallerResponsable,
         tallerWhatsapp: params.tallerWhatsapp,
+        estado: params.estado,
+        municipio: params.municipio,
         ubicacion: params.ubicacion,
         termsAcceptedAt: params.termsAcceptedAt,
       });
@@ -1255,6 +1299,8 @@ export async function flushPendingCloudDeviceSync(
       tallerNombre: pending.tallerNombre,
       tallerResponsable: pending.tallerResponsable,
       tallerWhatsapp: pending.tallerWhatsapp,
+      estado: pending.estado,
+      municipio: pending.municipio,
       ubicacion: pending.ubicacion,
       termsAcceptedAt: pending.termsAcceptedAt,
       licencia: licencia ?? null,
@@ -2974,6 +3020,8 @@ export async function syncTallerProfileToCloud(params: {
   nombre: string;
   responsable: string;
   tel: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   termsAcceptedAt?: number | null;
   preferredTheme?: ResolvedAppTheme;
@@ -2985,6 +3033,8 @@ export async function syncTallerProfileToCloud(params: {
   const nombre = String(params.nombre || '').trim().slice(0, 120);
   const responsable = String(params.responsable || '').trim().slice(0, 120);
   const tel = String(params.tel || '').trim().slice(0, 40);
+  const estado = String(params.estado || '').trim().slice(0, 60);
+  const municipio = String(params.municipio || '').trim().slice(0, 100);
   const ubicacion = String(params.ubicacion || '').trim().slice(0, 200);
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
@@ -2996,6 +3046,8 @@ export async function syncTallerProfileToCloud(params: {
       tallerNombre: nombre,
       tallerResponsable: responsable,
       tallerWhatsapp: tel,
+      estado,
+      municipio,
       ubicacion,
       termsAcceptedAt: params.termsAcceptedAt ?? now,
       eventType: 'heartbeat',
@@ -3019,6 +3071,8 @@ export async function syncTallerProfileToCloud(params: {
         nombreTaller: nombre,
         tallerResponsable: responsable,
         tallerWhatsapp: tel,
+        ...(estado ? { estado } : {}),
+        ...(municipio ? { municipio } : {}),
         ...(ubicacion ? { ubicacion } : {}),
         ...(params.termsAcceptedAt !== undefined ? { termsAcceptedAt: params.termsAcceptedAt } : {}),
         ...(params.preferredTheme ? { preferredTheme: params.preferredTheme } : {}),
@@ -3513,6 +3567,8 @@ export interface BatchedDeviceAnalyticsItem {
   cliente?: string;
   tallerNombre?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   deviceLabel?: string;
   minutesDelta: number;
@@ -3534,6 +3590,8 @@ export function enqueueDeviceAnalyticsHeartbeat(params: {
   cliente?: string;
   tallerNombre?: string;
   tallerWhatsapp?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   deviceLabel?: string;
   minutesDelta?: number;
@@ -3551,6 +3609,8 @@ export function enqueueDeviceAnalyticsHeartbeat(params: {
     cliente: params.cliente ?? existing?.cliente,
     tallerNombre: params.tallerNombre ?? existing?.tallerNombre,
     tallerWhatsapp: params.tallerWhatsapp ?? existing?.tallerWhatsapp,
+    estado: params.estado ?? existing?.estado,
+    municipio: params.municipio ?? existing?.municipio,
     ubicacion: params.ubicacion ?? existing?.ubicacion,
     deviceLabel: params.deviceLabel ?? existing?.deviceLabel,
     minutesDelta: (existing?.minutesDelta || 0) + Math.max(1, Math.round(params.minutesDelta || 1)),
@@ -3603,6 +3663,8 @@ export async function flushAnalyticsBatch(): Promise<number> {
         cliente: item.cliente,
         tallerNombre: item.tallerNombre,
         tallerWhatsapp: item.tallerWhatsapp,
+        estado: item.estado,
+        municipio: item.municipio,
         ubicacion: item.ubicacion,
         deviceLabel: item.deviceLabel,
         lastSeenAt: item.lastSeenAt,
@@ -3648,6 +3710,8 @@ export interface CloudUsuarioRecord {
   correo: string;
   tallerNombre?: string;
   telefono?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   dispositivo: string;
   navegador?: string;
@@ -3791,6 +3855,8 @@ export interface SyncUsuarioToCloudParams {
   correo?: string;
   tallerNombre?: string;
   telefono?: string;
+  estado?: string;
+  municipio?: string;
   ubicacion?: string;
   deviceId?: string;
   authProvider: 'google' | 'manual';
@@ -3925,6 +3991,8 @@ export async function syncUsuarioToCloud(
       ? { tallerNombre: params.tallerNombre.trim().slice(0, 140) }
       : {}),
     ...(params.telefono?.trim() ? { telefono: params.telefono.trim().slice(0, 40) } : {}),
+    ...(params.estado?.trim() ? { estado: params.estado.trim().slice(0, 60) } : {}),
+    ...(params.municipio?.trim() ? { municipio: params.municipio.trim().slice(0, 100) } : {}),
     ...(params.ubicacion?.trim() ? { ubicacion: params.ubicacion.trim().slice(0, 200) } : {}),
     dispositivo: deviceInfo.dispositivo,
     navegador: deviceInfo.navegador,
@@ -3977,6 +4045,8 @@ export async function flushPendingCloudUsuarioSync(): Promise<boolean> {
     correo: pending.correo,
     tallerNombre: pending.tallerNombre,
     telefono: pending.telefono,
+    estado: pending.estado,
+    municipio: pending.municipio,
     ubicacion: pending.ubicacion,
     deviceId: pending.deviceId,
     authProvider: pending.authProvider,
@@ -4020,6 +4090,8 @@ export async function fetchLiveCloudUsuariosFromServer(): Promise<LiveCloudUsuar
         correo: String(data.correo || ''),
         tallerNombre: typeof data.tallerNombre === 'string' ? data.tallerNombre : undefined,
         telefono: typeof data.telefono === 'string' ? data.telefono : undefined,
+        estado: typeof data.estado === 'string' ? data.estado : undefined,
+        municipio: typeof data.municipio === 'string' ? data.municipio : undefined,
         ubicacion: typeof data.ubicacion === 'string' ? data.ubicacion : undefined,
         dispositivo: String(data.dispositivo || 'Navegador Web'),
         navegador: typeof data.navegador === 'string' ? data.navegador : undefined,

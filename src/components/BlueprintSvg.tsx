@@ -679,8 +679,8 @@ export const BlueprintSvg: React.FC<Props> = ({ params, despiece, simProgress })
         </g>
       )}
 
-      {/* ==================== BANDEROLA (PROYECCIÓN INCLINADA) ==================== */}
-      {!esPuerta && !esMosq && !esCancel && params.apertura === 'banderola' && (
+      {/* ==================== BANDEROLA / PROYECCIÓN (APERTURA EXTERIOR HACIA ARRIBA) ==================== */}
+      {!esPuerta && !esMosq && !esCancel && (params.apertura === 'banderola' || params.apertura === 'proyeccion') && (
         <g>
           <rect x={frameX} y={frameY} width={frameW} height={frameH} fill="#FFFFFF" />
           <g transform={`translate(0, ${innerY}) scale(1, ${1 - t * 0.28}) translate(0, ${-innerY})`}>
@@ -699,18 +699,79 @@ export const BlueprintSvg: React.FC<Props> = ({ params, despiece, simProgress })
             <rect x={innerX} y={innerY} width={8} height={innerH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
             <rect x={innerX + innerW - 8} y={innerY} width={8} height={innerH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
 
-            {/* Líneas V de proyección */}
+            {/* Líneas V de proyección exterior */}
             <polyline
               points={`${innerX + 10},${innerY + 10} ${frameX + frameW / 2},${innerY + innerH - 10} ${innerX + innerW - 10},${innerY + 10}`}
               fill="none"
-              stroke="#1D4ED8"
-              strokeWidth="1.7"
+              stroke={params.apertura === 'proyeccion' ? '#0284C7' : '#1D4ED8'}
+              strokeWidth="1.9"
               strokeDasharray="5 4"
             />
-            {/* Manija inferior */}
+            {params.apertura === 'proyeccion' && (
+              <>
+                <line x1={innerX + 8} y1={innerY + innerH * 0.35} x2={innerX + 20} y2={innerY + innerH * 0.52} stroke="#0F172A" strokeWidth="2" />
+                <line x1={innerX + innerW - 8} y1={innerY + innerH * 0.35} x2={innerX + innerW - 20} y2={innerY + innerH * 0.52} stroke="#0F172A" strokeWidth="2" />
+              </>
+            )}
+            {/* Manija / cremona inferior */}
             <rect x={frameX + frameW / 2 - 14} y={innerY + innerH - 16} width={28} height={7} rx={2} fill="#0F172A" />
           </g>
 
+          <rect x={frameX} y={frameY} width={12} height={frameH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
+          <rect x={frameX + frameW - 12} y={frameY} width={12} height={frameH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
+          <rect x={frameX + 12} y={frameY} width={frameW - 24} height={12} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
+          <rect x={frameX + 12} y={frameY + frameH - 12} width={frameW - 24} height={12} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
+        </g>
+      )}
+
+      {/* ==================== VENTANA DE PROTECCIÓN (BARROTES TUBULARES) ==================== */}
+      {!esPuerta && !esMosq && !esCancel && params.apertura === 'proteccion' && (
+        <g data-testid="blueprint-proteccion">
+          <rect x={frameX} y={frameY} width={frameW} height={frameH} fill="#FFFFFF" />
+          <rect
+            x={innerX}
+            y={innerY}
+            width={innerW}
+            height={innerH}
+            fill={panelFill}
+            fillOpacity="0.45"
+            stroke={colorCfg.frameStroke}
+            strokeWidth="1.5"
+          />
+          {(() => {
+            const barCount = Math.max(3, Math.min(10, Math.floor((params.anchoCm - 12) / 15) + 1));
+            const step = innerW / (barCount + 1);
+            return (
+              <>
+                {Array.from({ length: barCount }).map((_, idx) => {
+                  const bx = innerX + step * (idx + 1) - 3;
+                  return (
+                    <rect
+                      key={idx}
+                      x={bx}
+                      y={innerY}
+                      width={6}
+                      height={innerH}
+                      fill={colorCfg.frameFill}
+                      stroke={colorCfg.frameStroke}
+                      strokeWidth="1.2"
+                    />
+                  );
+                })}
+                {params.altoCm >= 120 && (
+                  <rect
+                    x={innerX}
+                    y={innerY + innerH / 2 - 4}
+                    width={innerW}
+                    height={8}
+                    fill={colorCfg.frameFill}
+                    stroke={colorCfg.frameStroke}
+                    strokeWidth="1.2"
+                  />
+                )}
+              </>
+            );
+          })()}
           <rect x={frameX} y={frameY} width={12} height={frameH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
           <rect x={frameX + frameW - 12} y={frameY} width={12} height={frameH} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />
           <rect x={frameX + 12} y={frameY} width={frameW - 24} height={12} fill={colorCfg.frameFill} stroke={colorCfg.frameStroke} />

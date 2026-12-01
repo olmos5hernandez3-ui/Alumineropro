@@ -112,6 +112,8 @@ const AREAS_SUGERIDAS = [
 
 const APERTURAS_LIST: { id: AperturaVentanaId; label: string; pro: boolean }[] = [
   { id: 'corrediza', label: 'Corrediza', pro: false },
+  { id: 'proteccion', label: 'Ventana de Protección', pro: false },
+  { id: 'proyeccion', label: 'Proyección', pro: false },
   { id: 'fija', label: 'Fija (Fijo 3")', pro: true },
   { id: 'guillotina', label: 'Guillotina', pro: true },
   { id: 'abatible', label: 'Abatible vertical', pro: true },
@@ -307,6 +309,7 @@ export const TrabajoView: React.FC<Props> = ({
     const order: LineaId[] = [
       '3',
       '2',
+      '1400',
       'europea',
       'euroalum-2500',
       'euroalum-2800',
@@ -493,11 +496,30 @@ export const TrabajoView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Insignia de Vigencia Oficial de Catálogos en el selector de líneas/marcas */}
+      {/* Insignia de Vigencia Oficial de Catálogos + selector desplegable de Línea y Serie */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-slate-300">
-          Selector de Marca / Línea y Serie
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            htmlFor="sel-trabajo-linea-serie"
+            className="text-[11.5px] font-extrabold uppercase tracking-wider text-slate-300"
+          >
+            Selector de Marca / Línea y Serie
+          </label>
+          <select
+            id="sel-trabajo-linea-serie"
+            value={params.linea}
+            onChange={(e) => onSelectLinea(e.target.value as LineaId)}
+            aria-label="Seleccionar Línea y Serie"
+            className="min-h-[34px] rounded-xl border border-emerald-400/55 bg-[#0D213F] px-2.5 py-1 text-[12px] font-extrabold text-white cursor-pointer"
+          >
+            {lineasDeCategoria.map((l) => (
+              <option key={l.id} value={l.id} className="bg-[#0B1E3B] text-white">
+                {l.nombre}
+                {l.pro && !proActive ? ' (PRO)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
         <div
           id="trabajo-catalog-vigencia-badge"
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-400/50 bg-emerald-500/15 text-emerald-100 text-[11.5px] font-extrabold shadow-sm"
@@ -689,6 +711,7 @@ export const TrabajoView: React.FC<Props> = ({
                           <button
                             key={ap.id}
                             type="button"
+                            data-apertura-id={ap.id}
                             onClick={() => {
                               if (locked) {
                                 onOpenPro();
@@ -711,7 +734,9 @@ export const TrabajoView: React.FC<Props> = ({
                   </div>
                   {params.apertura !== 'fija' &&
                     params.apertura !== 'guillotina' &&
-                    params.apertura !== 'banderola' && (
+                    params.apertura !== 'banderola' &&
+                    params.apertura !== 'proyeccion' &&
+                    params.apertura !== 'proteccion' && (
                       <div className="mb-2.5 flex flex-col gap-1.5">
                         <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
                           {[2, 3, 4].map((h) => (

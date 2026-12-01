@@ -78,6 +78,7 @@ interface Props {
   onRestablecerTarifas: () => void;
   onOpenPro: () => void;
   onEntrarInventario: () => void;
+  onEntrarBolsa?: () => void;
   onOpenFormulaModal: () => void;
   onEditarFormula?: (formula: FormulaPersonalizada) => void;
   onEliminarFormula: (id: string) => void;
@@ -134,6 +135,7 @@ export const TallerView: React.FC<Props> = ({
   onRestablecerTarifas,
   onOpenPro,
   onEntrarInventario,
+  onEntrarBolsa,
   onOpenFormulaModal,
   onEditarFormula,
   onEliminarFormula,
@@ -176,6 +178,7 @@ export const TallerView: React.FC<Props> = ({
   const [formulasOpen, setFormulasOpen] = useState(false);
   const [historialOpen, setHistorialOpen] = useState(false);
   const [publicidadOpen, setPublicidadOpen] = useState(false);
+  const [bolsaOpen, setBolsaOpen] = useState(false);
   const [respaldoOpen, setRespaldoOpen] = useState(false);
   const [tolLineaSelected, setTolLineaSelected] = useState<LineaId>('3');
   const [herrajeCatSearch, setHerrajeCatSearch] = useState<string>('');
@@ -2024,6 +2027,37 @@ export const TallerView: React.FC<Props> = ({
       >
         <PublicidadTallerCard taller={taller} onShowToast={onShowToast} />
       </CollapsibleAccordion>
+
+      {/* 6.7 Acceso rápido a Bolsa de Materiales entre Colegas */}
+      {onEntrarBolsa && (
+        <CollapsibleAccordion
+          id="acc-taller-bolsa-materiales"
+          title="🤝 Bolsa de Materiales (Compra / Venta entre Colegas)"
+          summary={
+            taller.estado
+              ? `Publica sobrantes o busca perfiles, herrajes y vidrio en ${taller.estado} y Todo México`
+              : 'Publica sobrantes o busca perfiles, herrajes y vidrio con talleres de tu Estado'
+          }
+          open={bolsaOpen}
+          onToggle={() => setBolsaOpen((v) => !v)}
+          tone={accordionTone}
+          className="mt-4 shadow-xl"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className={`m-0 text-[12.5px] leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+              Vende tramos sobrantes, lotes de herrajes o vidrio que tengas en bodega y encuentra material urgente con colegas alumineros de tu estado sin comisiones.
+            </p>
+            <button
+              type="button"
+              id="btn-taller-abrir-bolsa"
+              onClick={onEntrarBolsa}
+              className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[13px] whitespace-nowrap cursor-pointer shrink-0"
+            >
+              Abrir Bolsa de Materiales →
+            </button>
+          </div>
+        </CollapsibleAccordion>
+      )}
 
       {/* 7. Respaldo y Restauración (JSON) */}
       {backupData && onImportBackup && (

@@ -13,10 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ESTADOS_MEXICO,
+  formatEstadoMunicipio,
   GOOGLE_CLOUD_PERSUASIVE_TIP,
   GOOGLE_CONNECT_BENEFIT_SUBTITLE,
   GOOGLE_CONNECT_CTA_LABEL,
+  inferEstadoFromUbicacion,
   LEGAL_DISCLAIMER_TEXT,
+  normalizeEstadoMexico,
   PRE_CUT_WARNING_TEXT,
 } from '../utils/alumineroLogic';
 import type { TallerConfig } from '../utils/storageHelpers';
@@ -35,6 +39,8 @@ export interface UnifiedWorkshopGateModalProps {
     nombre: string;
     correo: string;
     tel: string;
+    estado: string;
+    municipio: string;
     ubicacion: string;
     termsAcceptedAt: number;
   }) => void;
@@ -60,7 +66,10 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
   );
   const [correo, setCorreo] = useState(taller.correo || '');
   const [tel, setTel] = useState(taller.tel || '');
-  const [ubicacion, setUbicacion] = useState(taller.ubicacion || '');
+  const [estado, setEstado] = useState(
+    normalizeEstadoMexico(taller.estado) || inferEstadoFromUbicacion(taller.ubicacion)
+  );
+  const [municipio, setMunicipio] = useState(taller.municipio || '');
   const [accepted, setAccepted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -75,7 +84,9 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
   const cleanNombre = nombre.trim();
   const cleanCorreo = correo.trim().toLowerCase();
   const cleanTel = tel.trim();
-  const cleanUbicacion = ubicacion.trim();
+  const cleanEstado = normalizeEstadoMexico(estado);
+  const cleanMunicipio = municipio.trim();
+  const cleanUbicacion = formatEstadoMunicipio(cleanEstado, cleanMunicipio);
   const isEmailValid = EMAIL_RE.test(cleanCorreo);
   const canSubmitManual = accepted && cleanNombre.length >= 2 && isEmailValid;
   const canUseGoogle = accepted && !googleAuthLoading;
@@ -101,6 +112,8 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
       nombre: cleanNombre,
       correo: cleanCorreo,
       tel: cleanTel,
+      estado: cleanEstado,
+      municipio: cleanMunicipio,
       ubicacion: cleanUbicacion,
       termsAcceptedAt: Date.now(),
     });
@@ -356,18 +369,41 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
 
             <div>
               <label
-                htmlFor="inp-unified-taller-ciudad"
+                htmlFor="sel-unified-taller-estado"
                 className="flex items-center gap-1.5 text-[12px] font-extrabold text-slate-200 mb-1"
               >
                 <MapPin className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                <span>Ciudad / Estado (opcional)</span>
+                <span>Estado (República Mexicana)</span>
+              </label>
+              <select
+                id="sel-unified-taller-estado"
+                value={estado}
+                onChange={(e) => setEstado(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-600 bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none"
+              >
+                <option value="">Selecciona tu estado...</option>
+                {ESTADOS_MEXICO.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="inp-unified-taller-ciudad"
+                className="flex items-center gap-1.5 text-[12px] font-extrabold text-slate-200 mb-1"
+              >
+                <MapPin className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                <span>Municipio / Ciudad (opcional)</span>
               </label>
               <input
                 id="inp-unified-taller-ciudad"
                 type="text"
-                value={ubicacion}
-                onChange={(e) => setUbicacion(e.target.value)}
-                placeholder="Ej. Guadalajara, Jalisco"
+                value={municipio}
+                onChange={(e) => setMunicipio(e.target.value)}
+                placeholder="Ej. Guadalajara, Cuernavaca, Monterrey..."
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-600 bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none"
               />
             </div>

@@ -18,7 +18,10 @@ import {
 } from '../firebase';
 import {
   CATALOGO_PERFILES,
+  formatEstadoMunicipio,
   HERRAJES_INVENTARIO_CATALOGO,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
   type KitCompletoMostrador,
 } from './alumineroLogic';
 
@@ -58,6 +61,8 @@ export interface ProveedorRegistro {
   nombreComercial: string;
   contacto: string;
   telefono: string;
+  estado?: string;
+  municipio?: string;
   ciudad: string;
   marcas: string[];
   activo: boolean;
@@ -460,6 +465,11 @@ export async function saveProveedorRecord(
 ): Promise<{ ok: boolean; cloudSynced: boolean; proveedor: ProveedorRegistro; warning?: string }> {
   const now = Date.now();
   const currentUid = auth.currentUser?.uid || '';
+  const resolvedEstado =
+    normalizeEstadoMexico(proveedor.estado) || inferEstadoFromUbicacion(proveedor.ciudad);
+  const resolvedMunicipio = String(proveedor.municipio || '').trim().slice(0, 100);
+  const resolvedCiudad =
+    proveedor.ciudad.trim() || formatEstadoMunicipio(resolvedEstado, resolvedMunicipio);
   const normalized: ProveedorRegistro = {
     ...proveedor,
     id: proveedor.id || `prov-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -468,7 +478,9 @@ export async function saveProveedorRecord(
     nombreComercial: proveedor.nombreComercial.trim(),
     contacto: proveedor.contacto.trim(),
     telefono: proveedor.telefono.trim(),
-    ciudad: proveedor.ciudad.trim(),
+    estado: resolvedEstado,
+    municipio: resolvedMunicipio,
+    ciudad: resolvedCiudad,
     clabeSpei: proveedor.clabeSpei.replace(/\s+/g, '').slice(0, 18),
     banco: proveedor.banco.trim(),
     titularCuenta: proveedor.titularCuenta.trim(),

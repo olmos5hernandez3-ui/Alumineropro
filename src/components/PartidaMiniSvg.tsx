@@ -182,7 +182,7 @@ export const PartidaMiniSvg: React.FC<PartidaMiniSvgProps> = ({
             fill="#0F172A"
           />
         </g>
-      ) : partida.apertura === 'banderola' ? (
+      ) : partida.apertura === 'banderola' || partida.apertura === 'proyeccion' ? (
         <polyline
           points={`${innerX},${innerY} ${innerX + innerW / 2},${innerY + innerH} ${innerX + innerW},${innerY}`}
           fill="none"
@@ -190,6 +190,20 @@ export const PartidaMiniSvg: React.FC<PartidaMiniSvgProps> = ({
           strokeWidth="1.2"
           strokeDasharray="3 2.5"
         />
+      ) : partida.apertura === 'proteccion' ? (
+        <g>
+          {[0.2, 0.4, 0.6, 0.8].map((ratio) => (
+            <line
+              key={ratio}
+              x1={innerX + innerW * ratio}
+              y1={innerY}
+              x2={innerX + innerW * ratio}
+              y2={innerY + innerH}
+              stroke={frameStroke}
+              strokeWidth="1.4"
+            />
+          ))}
+        </g>
       ) : partida.apertura === 'guillotina' ? (
         <g>
           <line

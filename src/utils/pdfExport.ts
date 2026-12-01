@@ -38,8 +38,10 @@ import {
 const APERTURA_LABELS: Record<string, string> = {
   corrediza: 'Corrediza',
   fija: 'Fija (Fijo 3")',
+  proteccion: 'Ventana de Protección',
   guillotina: 'Guillotina',
   abatible: 'Abatible vertical',
+  proyeccion: 'Proyección',
   banderola: 'Banderola',
   oscilobatiente: 'Oscilobatiente',
   plegable: 'Plegable (libro)',
@@ -509,9 +511,14 @@ function drawPartidaCroquisPdf(
       doc.line(bx, by + bh, bx + bw / 2, by);
       doc.line(bx + bw / 2, by, bx + bw, by + bh);
     }
-  } else if (item.apertura === 'banderola') {
+  } else if (item.apertura === 'banderola' || item.apertura === 'proyeccion') {
     doc.line(bx, by, bx + bw / 2, by + bh);
     doc.line(bx + bw / 2, by + bh, bx + bw, by);
+  } else if (item.apertura === 'proteccion') {
+    for (let i = 1; i <= 4; i += 1) {
+      const lx = bx + (bw / 5) * i;
+      doc.line(lx, by, lx, by + bh);
+    }
   } else if (item.apertura === 'guillotina') {
     doc.line(bx, by + bh / 2, bx + bw, by + bh / 2);
     doc.setFont('helvetica', 'bold');

@@ -3588,11 +3588,11 @@ test('98. SKIN_VARIANTS_BY_SKIN define acabados descansados para Ejecutiva (4) e
 test('99. Versión centralizada APP_VERSION=1.0.20 sincronizada con public/sw.js sin skipWaiting automático en install', async () => {
   const { readFileSync } = await import('node:fs');
   const { APP_VERSION, APP_VERSION_LABEL } = await import('./alumineroLogic.ts');
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
 
   const swSource = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSource, /const APP_VERSION\s*=\s*['"]1\.0\.24['"]/);
+  assert.match(swSource, /const APP_VERSION\s*=\s*['"]1\.0\.25['"]/);
   assert.match(swSource, /const CACHE_NAME\s*=\s*`aluminero-pro-v\$\{APP_VERSION\}`/);
 
   // Verificar que el bloque install NO llama self.skipWaiting() automáticamente
@@ -3830,7 +3830,7 @@ test('104. public/sw.js usa CACHE_NAME unificado aluminero-pro-v1.0.20, limpia c
   const { readFileSync } = await import('node:fs');
   const swSrc = readFileSync('public/sw.js', 'utf8');
 
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.match(swSrc, /const CACHE_NAME = `aluminero-pro-v\$\{APP_VERSION\}`;/);
   assert.doesNotMatch(swSrc, /CACHE_VERSION/, 'No deben quedar referencias sueltas a CACHE_VERSION');
   assert.match(swSrc, /keys\.filter\(\(key\) => key !== CACHE_NAME\)\.map\(\(key\) => caches\.delete\(key\)\)/);
@@ -4103,7 +4103,7 @@ test('108. Top 3 materiales frecuentes en inicio, texto/subtítulo de Google y p
 
   // 5. Verificar que Admin Login y SW v1.0.20 permanecen completamente intactos
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   assert.match(swSrc, /aluminero-pro-v\$\{APP_VERSION\}/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
@@ -4226,7 +4226,7 @@ test('109. Prompt 1: Escáner IA de croquis (1024px JPEG 0.8 + mm JSON), Tramos 
 
   // 6. Reglas de oro intactas: SW v1.0.20 y Admin Login sin tocar
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -4448,7 +4448,7 @@ test('111. Botón de tema en TopBar, Acordeones desplegables y Dibujo digitaliza
 
   // 6. Reglas de oro: SW sincronizado en 1.0.20 y Admin Login intacto
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -4622,11 +4622,11 @@ test('113. Prompt 2: Ajuste de precios de un golpe (%) con filtro por acabado, c
   }
 
   // 5. Verificación UI y versión v1.0.20 + TopBar toggle + Admin Login intacto
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
 
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
 
   const tallerSrc = readFileSync('src/components/TallerView.tsx', 'utf8');
   assert.match(tallerSrc, /⚡ Ajuste de precios de un golpe \(%\)/);
@@ -4742,9 +4742,9 @@ test('114. Rediseño visual descansado de carátulas + 3 acabados de aluminio + 
   assert.match(catSrc, /filterOfficialCatalogAdvanced/);
 
   // 5. Versión v1.0.20 y Admin Login completamente intacto
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -4867,8 +4867,8 @@ test('115. Personajes 3D PNG transparentes (/avatars/*.png), Alumi-Bot 3D SVG pa
   assert.match(charSrc, /w-\[92px\] h-\[92px\]/);
 
   // 5. SW v1.0.20 y Admin Login intacto
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -4983,9 +4983,9 @@ test('117. Alumi-Bot 3D SVG oficial (92px, casco LED, visor parpadeante 3.5s, me
   assert.match(floatSrc, /laserFlash=\{/);
 
   // Reglas de oro intactas: SW v1.0.20 y Admin Login sin tocar
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -5104,9 +5104,9 @@ test('118. Tour guiado paso a paso para usuarios nuevos (Levantamiento Rápido +
   // 4. Montaje de OnboardingTour en App.tsx y reglas de oro intactas (SW v1.0.20 + Admin Login)
   const appSrc = readFileSync('src/App.tsx', 'utf8');
   assert.match(appSrc, /<OnboardingTour/);
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -5217,9 +5217,9 @@ test('119. Robot 3 vistas integradas, Chat Guía offline, selector rápido 7 per
   assert.match(modalSrc, /data-perfil-modal-placeholder/);
 
   // 7. Reglas de oro intactas: SW v1.0.20 y Admin Login sin tocar
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -5359,9 +5359,9 @@ test('120. Validación naranja con LINEAS_CONFIG[linea].toleranciasDefault en Le
   assert.match(floatSrc, /!suppressAutoBubble && \(gestureBanner \|\| \(tipsEnabled && activeTip\)\)/);
 
   // 6. Reglas de oro intactas: SW v1.0.20 + Admin Login sin tocar
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -5609,10 +5609,10 @@ test('121. Lista de compras simplificada WhatsApp, mensaje Google Nube, 6 person
   assert.match(invSrc, /id="acc-inv-obras-aprobadas"/);
 
   // 6. Reglas de oro intactas: SW v1.0.20 + Admin Login sin tocar + precios $369 intactos
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24'/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25'/);
   assert.match(swSrc, /\/avatars\/oso\.png/);
   assert.match(swSrc, /\/avatars\/lobo\.png/);
   const monthlyPlan = PLANS.find((p) => p.code === 'M');
@@ -5673,9 +5673,9 @@ test('122. TallerView.tsx limpio con 7 CollapsibleAccordion, hooks en nivel supe
   assert.match(tallerSrc.trimEnd(), /<\/CollapsibleAccordion>\s*\)\s*\}\s*<\/section>\s*\);\s*\};$/);
 
   // 5. Versión SW 1.0.20 sincronizada y Admin Login intacto
-  assert.equal(APP_VERSION, '1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
 });
 
 test('123. Badge verde/rojo con umbral en Inventario, acordeón cerrado + 3 robots + animaciones + AudioContext auto-resume, Semáforo sin huecos (<18/18-29/>=30), Limpiar equipos de prueba y SW v1.0.20', async () => {
@@ -5846,10 +5846,10 @@ test('123. Badge verde/rojo con umbral en Inventario, acordeón cerrado + 3 robo
   assert.match(cloudSyncSrc, /export (async function|const) cleanupTestDevicesCloud/);
 
   // 5. Versión PWA v1.0.20 y reglas de oro intactas (Admin Login + tarifas base sin alterar)
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -6044,10 +6044,10 @@ test('124. Ventana corrediza 2 hojas O-X vs X-X (despiece exacto sin fijo, etiqu
   assert.match(invViewSrc, /stockMinimoPerfiles/);
 
   // 6. Caché PWA v1.0.20 sincronizada y Admin Login / tarifas base intactas
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });
@@ -6319,10 +6319,10 @@ test('125. Tolerancias predeterminadas por línea en TallerConfig, color visible
   assert.match(trabajoSrc, /id="sel-cotizador-herraje-extra"/);
 
   // 6. SW v1.0.20 + Admin Login y tarifas base predeterminadas intactas
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -6429,10 +6429,10 @@ test('126. Contador superior derecho en tarjetas #view-menu .menu-grid-card, Rob
   assert.match(hojaSrc, /id="acc-hoja-seguimiento-recordatorios"/);
 
   // 5. SW v1.0.20 + Reglas de oro intactas
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -6677,9 +6677,9 @@ test('127. Robot Clásico SVG restaurado, rig multicapa natural con clip-path y 
   assert.ok(swSrc.includes("'/catalogos/catalogos-oficiales.json'"), 'sw.js debe precachear catalogos-oficiales.json');
 
   // 7. Versión SW v1.0.20 y reglas de oro intactas
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -6832,10 +6832,10 @@ test('128. Encabezado ancho completo en Catálogo Oficial, stock mínimo opciona
   assert.equal(modXX.perfiles.find((c) => c.id === 'cerco_movil')?.cantidad, 2);
 
   // 5. SW v1.0.21 + Admin Login y tarifas base intactos
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -6889,10 +6889,10 @@ test('129. Indicador dinámico de partidas + animación fade-in y espaciado móv
   assert.match(stickySection, /id="btn-contrato-pdf"/);
 
   // 3. SW v1.0.22 + Admin Login y tarifas base predeterminadas intactos
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -7134,10 +7134,10 @@ test('130. Focus Mode .menu-grid-card (padding compacto, badge negativo, flex-co
   assert.match(rulesSrc, /match \/pedidos_proveedores\/\{pedidoId\}/);
 
   // 5. SW v1.0.23 + Admin Login (?Admin=OlmosHer1983, 5 clics) y tarifas base predeterminadas intactos
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
@@ -7292,13 +7292,124 @@ test('131. Optimización de rendimiento PWA (lazy loading, memoización, Firesto
   assert.equal(s4000?.enlacesPdf?.length, 2, 'Serie Abatible 4000 debe incluir PDF Comercial y PDF Técnico');
 
   // 5. SW v1.0.24 synced + tarifas base & Admin Login intact
-  assert.equal(APP_VERSION, '1.0.24');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.24');
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.24';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
   assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
   assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
+  const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
+  assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
+});
+
+test('132. Indicador online/offline en TopBar, medidas estándar vidrio 2.60 m, Línea 1400, buscador Existencias y modal Encabezado PDF sincronizado (v1.0.25)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    APP_VERSION,
+    APP_VERSION_LABEL,
+    LINEAS_CONFIG,
+    STANDARD_GLASS_SHEET_PRESETS,
+    calcularDespiece,
+    normalizeLineaId,
+  } = await import('./alumineroLogic');
+
+  // 1. Indicador de estado de conexión persistente en TopBar (online / offline / syncing)
+  const topBarSrc = readFileSync('src/components/TopBarAndDrawer.tsx', 'utf8');
+  assert.match(topBarSrc, /id="topbar-connection-status"/);
+  assert.match(topBarSrc, /data-connection-status="online"/);
+  assert.match(topBarSrc, /data-connection-status="offline"/);
+  assert.match(topBarSrc, /En línea/);
+  const pwaHookSrc = readFileSync('src/utils/usePWAInstall.ts', 'utf8');
+  assert.match(pwaHookSrc, /window\.addEventListener\('online'/);
+  assert.match(pwaHookSrc, /window\.addEventListener\('offline'/);
+
+  // 2. Medidas estándar de hojas de vidrio de 2.60 m en Optimizador e Inventario
+  const expected260: Array<[number, number]> = [
+    [260, 100],
+    [260, 120],
+    [260, 140],
+    [260, 180],
+    [260, 230],
+  ];
+  for (const [w, h] of expected260) {
+    assert.ok(
+      STANDARD_GLASS_SHEET_PRESETS.some((p) => p.w === w && p.h === h),
+      `STANDARD_GLASS_SHEET_PRESETS debe incluir ${w}x${h} cm`
+    );
+  }
+  const vidrioOptSrc = readFileSync('src/components/VidrioOptimizerView.tsx', 'utf8');
+  const invSrc = readFileSync('src/components/InventarioView.tsx', 'utf8');
+  assert.match(vidrioOptSrc, /STANDARD_GLASS_SHEET_PRESETS/);
+  assert.match(invSrc, /STANDARD_GLASS_SHEET_PRESETS/);
+
+  // 3. Línea 1400 (Serie 1400) disponible en Cotizador, Inventario y Fórmulas sin alterar tarifas base
+  assert.ok(LINEAS_CONFIG['1400'], 'LINEAS_CONFIG debe incluir la clave 1400');
+  assert.match(LINEAS_CONFIG['1400'].nombre, /Línea 1400 \(Serie 1400\)/);
+  assert.equal(normalizeLineaId('1400'), '1400');
+  assert.equal(normalizeLineaId('serie-1400'), '1400');
+  const desp1400 = calcularDespiece({
+    linea: '1400',
+    anchoCm: 150,
+    altoCm: 120,
+    cantidad: 1,
+    color: 'natural',
+    vidrio: 'claro6',
+    hojas: 2,
+    apertura: 'corrediza',
+    sentidoPuerta: 'izq',
+    puertaIntermedio: false,
+    puertaEconomica: false,
+    invertido: false,
+    tolerancias: LINEAS_CONFIG['1400'].toleranciasDefault,
+  });
+  assert.ok(desp1400.perfiles.length > 0, 'calcularDespiece debe calcular perfiles para Línea 1400');
+  const trabajoSrc = readFileSync('src/components/TrabajoView.tsx', 'utf8');
+  assert.match(trabajoSrc, /'1400'/);
+  assert.match(trabajoSrc, /id="sel-trabajo-linea-serie"/);
+  assert.match(invSrc, /'1400'/);
+  assert.match(invSrc, /id="sel-inv-linea-serie"/);
+  // Tarifas base existentes intactas
+  assert.equal(LINEAS_CONFIG['3'].tarifaBaseDefault, 2850);
+  assert.equal(LINEAS_CONFIG['2'].tarifaBaseDefault, 2250);
+  assert.equal(LINEAS_CONFIG.europea.tarifaBaseDefault, 4100);
+
+  // 4. Buscador rápido de perfiles y captura simultánea de Existencia + Stock Mínimo Sugerido
+  assert.match(invSrc, /id="inv-existencias-quick-capture"/);
+  assert.match(invSrc, /id="inp-existencias-perfil-search"/);
+  assert.match(invSrc, /id="inp-existencias-quick-tramos"/);
+  assert.match(invSrc, /id="inp-existencias-quick-sobrante-m"/);
+  assert.match(invSrc, /id="inp-existencias-quick-min-stock"/);
+  assert.match(invSrc, /Cantidad sugerida en stock \(Mínimo\)/);
+
+  // 5. Modal Personalizar Encabezado PDF (Logo y Contacto) con layout fijo + scroll interno + sincronización Cotización/Contrato
+  const pdfHeaderModalSrc = readFileSync('src/components/PdfHeaderCustomizer.tsx', 'utf8');
+  assert.match(
+    pdfHeaderModalSrc,
+    /fixed inset-0 z-\[10050\] flex items-center justify-center p-4 bg-black\/75 backdrop-blur-sm/
+  );
+  assert.match(
+    pdfHeaderModalSrc,
+    /w-full max-w-md max-h-\[88vh\] flex flex-col rounded-2xl overflow-hidden/
+  );
+  assert.match(pdfHeaderModalSrc, /flex-1 overflow-y-auto p-4 space-y-4/);
+  assert.match(pdfHeaderModalSrc, /shrink-0 p-4 border-t/);
+  assert.match(pdfHeaderModalSrc, /Personalizar Encabezado PDF \(Logo y Contacto\)/);
+  assert.match(pdfHeaderModalSrc, /createPortal\(/);
+
+  const hojaSrc = readFileSync('src/components/HojaCotizacionView.tsx', 'utf8');
+  const contratoSrc = readFileSync('src/components/ContratoModal.tsx', 'utf8');
+  assert.match(hojaSrc, /<LazyContratoModal[\s\S]*onUpdateTaller=\{onUpdateTaller\}/);
+  assert.match(contratoSrc, /PdfHeaderCustomizerModal/);
+  assert.match(contratoSrc, /id="btn-contrato-personalizar-encabezado"/);
+  assert.match(contratoSrc, /id="btn-contrato-setup-personalizar-encabezado"/);
+  assert.match(contratoSrc, /taller\.pdfHeader/);
+
+  // 6. Versión PWA v1.0.25 sincronizada y Admin Login intacto
+  assert.equal(APP_VERSION, '1.0.25');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.25');
+  const swSrc = readFileSync('public/sw.js', 'utf8');
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.25';/);
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
   assert.match(adminGateSrc, /verifyAdminAccessCredential|Panel de Administrador/);
 });

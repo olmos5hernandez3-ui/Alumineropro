@@ -11,7 +11,13 @@ import {
   Truck,
   Upload,
 } from 'lucide-react';
-import type { KitCompletoMostrador } from '../utils/alumineroLogic';
+import {
+  ESTADOS_MEXICO,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
+  TODO_MEXICO_FILTER,
+  type KitCompletoMostrador,
+} from '../utils/alumineroLogic';
 import {
   buildMissingOrderItemsFromKit,
   createPedidoProveedor,
@@ -45,6 +51,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
   onShowToast,
 }) => {
   const [proveedores, setProveedores] = useState<ProveedorRegistro[]>([]);
+  const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
   const [selectedProveedorId, setSelectedProveedorId] = useState<string>('');
   const [pedidos, setPedidos] = useState<PedidoProveedor[]>([]);
   const [sending, setSending] = useState(false);
@@ -73,10 +80,28 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
     };
   }, [isVitalicio, deviceId]);
 
+  const filteredProveedores = useMemo(() => {
+    if (estadoFilter === TODO_MEXICO_FILTER) return proveedores;
+    return proveedores.filter((p) => {
+      const st = normalizeEstadoMexico(p.estado) || inferEstadoFromUbicacion(p.ciudad);
+      return st === estadoFilter;
+    });
+  }, [proveedores, estadoFilter]);
+
+  useEffect(() => {
+    if (filteredProveedores.length === 0) {
+      setSelectedProveedorId('');
+      return;
+    }
+    setSelectedProveedorId((prev) =>
+      filteredProveedores.some((p) => p.id === prev) ? prev : filteredProveedores[0].id
+    );
+  }, [filteredProveedores]);
+
   const missingItems = useMemo(() => buildMissingOrderItemsFromKit(kit), [kit]);
   const selectedProveedor = useMemo(
-    () => proveedores.find((p) => p.id === selectedProveedorId) || null,
-    [proveedores, selectedProveedorId]
+    () => filteredProveedores.find((p) => p.id === selectedProveedorId) || null,
+    [filteredProveedores, selectedProveedorId]
   );
 
   const handleSendOrder = async () => {
@@ -252,13 +277,34 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                  <div>
+                    <label
+                      htmlFor="select-proveedor-estado-filter"
+                      className="block text-[11.5px] font-extrabold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      Filtrar por Estado
+                    </label>
+                    <select
+                      id="select-proveedor-estado-filter"
+                      value={estadoFilter}
+                      onChange={(e) => setEstadoFilter(e.target.value)}
+                      className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-[12.5px]"
+                    >
+                      <option value={TODO_MEXICO_FILTER}>Todo México</option>
+                      {ESTADOS_MEXICO.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="sm:col-span-2">
                     <label
                       htmlFor="select-proveedor-pedido"
                       className="block text-[11.5px] font-extrabold text-slate-700 dark:text-slate-200 mb-1"
                     >
-                      Elige Proveedor Registrado ({proveedores.length} disponible{proveedores.length === 1 ? '' : 's'})
+                      Elige Proveedor Registrado ({filteredProveedores.length} disponible{filteredProveedores.length === 1 ? '' : 's'})
                     </label>
                     <select
                       id="select-proveedor-pedido"
@@ -266,13 +312,17 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
                       onChange={(e) => setSelectedProveedorId(e.target.value)}
                       className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-bold text-[13px]"
                     >
-                      {proveedores.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nombreComercial}
-                          {p.ciudad ? ` (${p.ciudad})` : ''}
-                          {p.marcas?.length ? ` · ${p.marcas.slice(0, 3).join(', ')}` : ''}
-                        </option>
-                      ))}
+                      {filteredProveedores.length === 0 ? (
+                        <option value="">Sin proveedores en {estadoFilter}</option>
+                      ) : (
+                        filteredProveedores.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.nombreComercial}
+                            {p.estado ? ` · ${p.estado}` : p.ciudad ? ` (${p.ciudad})` : ''}
+                            {p.marcas?.length ? ` · ${p.marcas.slice(0, 3).join(', ')}` : ''}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <button

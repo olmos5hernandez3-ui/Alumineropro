@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignCenter,
   AlignLeft,
@@ -26,7 +27,13 @@ import {
   PdfDocumentKind,
   resolvePdfHeaderConfig,
 } from '../utils/pdfHeaderUtils';
-import { formatMxPhoneDashed } from '../utils/alumineroLogic';
+import {
+  ESTADOS_MEXICO,
+  formatEstadoMunicipio,
+  formatMxPhoneDashed,
+  inferEstadoFromUbicacion,
+  normalizeEstadoMexico,
+} from '../utils/alumineroLogic';
 import {
   compressImageToDataUrl,
   PdfHeaderColorId,
@@ -123,7 +130,9 @@ export const PdfHeaderPreview: React.FC<PdfHeaderPreviewProps> = ({
                 className="m-0 mt-0.5 text-[10.5px] font-bold max-w-full truncate"
                 style={{ color: spec.theme.accentHex }}
               >
-                {[spec.documentLabel, spec.eslogan].filter(Boolean).join(' · ')}
+                {[kind === 'contrato' ? spec.workshopName : spec.documentLabel, spec.eslogan]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             ) : (
               spec.eslogan && (
@@ -174,7 +183,9 @@ export const PdfHeaderPreview: React.FC<PdfHeaderPreviewProps> = ({
                   className="m-0 mt-0.5 text-[10.5px] font-bold truncate"
                   style={{ color: spec.theme.accentHex }}
                 >
-                  {[spec.documentLabel, spec.eslogan].filter(Boolean).join(' · ')}
+                  {[kind === 'contrato' ? spec.workshopName : spec.documentLabel, spec.eslogan]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
               ) : (
                 spec.eslogan && (
@@ -225,6 +236,7 @@ interface CustomizerProps {
   taller: TallerConfig;
   proyectoNombre?: string;
   compact?: boolean;
+  defaultPreviewKind?: PdfDocumentKind;
   onUpdateTaller: (patch: Partial<TallerConfig>) => void;
   onShowToast?: (msg: string, topSuccess?: boolean) => void;
 }
@@ -233,11 +245,15 @@ export const PdfHeaderCustomizer: React.FC<CustomizerProps> = ({
   taller,
   proyectoNombre,
   compact = false,
+  defaultPreviewKind = 'cotizacion',
   onUpdateTaller,
   onShowToast,
 }) => {
   const logoInputRef = useRef<HTMLInputElement>(null);
-  const [previewKind, setPreviewKind] = useState<PdfDocumentKind>('cotizacion');
+  const [previewKind, setPreviewKind] = useState<PdfDocumentKind>(defaultPreviewKind);
+  useEffect(() => {
+    setPreviewKind(defaultPreviewKind);
+  }, [defaultPreviewKind]);
   const headerCfg = resolvePdfHeaderConfig(taller);
 
   const updatePdfHeader = (subPatch: Partial<PdfHeaderConfig>) => {
@@ -645,12 +661,74 @@ export const PdfHeaderCustomizer: React.FC<CustomizerProps> = ({
           />
         </div>
 
+        <div>
+          <label
+            htmlFor={compact ? 'sel-pdf-taller-estado' : 'sel-taller-estado'}
+            className="block text-[12px] font-bold text-slate-500 mb-1"
+          >
+            Estado (República Mexicana)
+          </label>
+          <select
+            id={compact ? 'sel-pdf-taller-estado' : 'sel-taller-estado'}
+            value={normalizeEstadoMexico(taller.estado) || inferEstadoFromUbicacion(taller.ubicacion)}
+            onChange={(e) => {
+              const nextEstado = normalizeEstadoMexico(e.target.value);
+              const nextMuni = (taller.municipio || '').trim();
+              const prevAuto = formatEstadoMunicipio(taller.estado, taller.municipio);
+              const shouldSyncUbicacion =
+                !(taller.ubicacion || '').trim() || (taller.ubicacion || '').trim() === prevAuto;
+              onUpdateTaller({
+                estado: nextEstado,
+                ...(shouldSyncUbicacion
+                  ? { ubicacion: formatEstadoMunicipio(nextEstado, nextMuni) }
+                  : {}),
+              });
+            }}
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 px-3 text-[13px] font-semibold bg-white text-slate-900"
+          >
+            <option value="">Selecciona tu estado...</option>
+            {ESTADOS_MEXICO.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor={compact ? 'inp-pdf-taller-municipio' : 'inp-taller-municipio'}
+            className="block text-[12px] font-bold text-slate-500 mb-1"
+          >
+            Municipio / Ciudad
+          </label>
+          <input
+            id={compact ? 'inp-pdf-taller-municipio' : 'inp-taller-municipio'}
+            type="text"
+            value={taller.municipio || ''}
+            onChange={(e) => {
+              const nextMuni = e.target.value;
+              const prevAuto = formatEstadoMunicipio(taller.estado, taller.municipio);
+              const shouldSyncUbicacion =
+                !(taller.ubicacion || '').trim() || (taller.ubicacion || '').trim() === prevAuto;
+              onUpdateTaller({
+                municipio: nextMuni,
+                ...(shouldSyncUbicacion
+                  ? { ubicacion: formatEstadoMunicipio(taller.estado, nextMuni) }
+                  : {}),
+              });
+            }}
+            placeholder="Ej. Cuernavaca, Guadalajara, Monterrey..."
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 px-3 text-[13px] font-medium"
+          />
+        </div>
+
         <div className="sm:col-span-2">
           <label
             htmlFor={compact ? 'inp-pdf-ubicacion' : 'inp-taller-ubicacion'}
             className="block text-[12px] font-bold text-slate-500 mb-1"
           >
-            Ubicación / Dirección del Taller
+            Ubicación / Dirección del Taller (para encabezados PDF)
           </label>
           <input
             id={compact ? 'inp-pdf-ubicacion' : 'inp-taller-ubicacion'}
@@ -704,6 +782,7 @@ interface ModalProps {
   open: boolean;
   taller: TallerConfig;
   proyectoNombre?: string;
+  defaultPreviewKind?: PdfDocumentKind;
   onUpdateTaller: (patch: Partial<TallerConfig>) => void;
   onClose: () => void;
   onExportPdf?: () => void;
@@ -714,6 +793,7 @@ export const PdfHeaderCustomizerModal: React.FC<ModalProps> = ({
   open,
   taller,
   proyectoNombre,
+  defaultPreviewKind = 'cotizacion',
   onUpdateTaller,
   onClose,
   onExportPdf,
@@ -721,59 +801,87 @@ export const PdfHeaderCustomizerModal: React.FC<ModalProps> = ({
 }) => {
   if (!open) return null;
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+      id="modal-pdf-header-customizer"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-pdf-header-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col bg-white text-[#1E293B] border border-slate-300 rounded-2xl shadow-2xl overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-          <div>
-            <h2 id="modal-pdf-header-title" className="m-0 text-[16px] sm:text-[17px] font-extrabold">
-              Personalizar Encabezado del PDF
+      <div
+        data-testid="pdf-header-modal-card"
+        data-preserve-light="true"
+        style={{ backgroundColor: '#ffffff', color: '#1e293b', colorScheme: 'light' }}
+        className="w-full max-w-md max-h-[88vh] flex flex-col rounded-2xl overflow-hidden bg-white text-[#1E293B] border border-slate-300 shadow-2xl"
+      >
+        {/* Cabecera fija */}
+        <div
+          data-testid="pdf-header-modal-header"
+          className="shrink-0 px-4 py-3.5 border-b border-slate-200 bg-white flex items-center justify-between gap-3"
+        >
+          <div className="min-w-0">
+            <h2
+              id="modal-pdf-header-title"
+              className="m-0 text-[15px] sm:text-[16px] font-extrabold text-slate-900 leading-snug"
+            >
+              Personalizar Encabezado PDF (Logo y Contacto)
             </h2>
-            <p className="m-0 text-[12px] text-slate-500">
-              Agrega el logotipo de tu taller, color corporativo y datos de contacto
+            <p className="m-0 mt-0.5 text-[11.5px] text-slate-500">
+              Se aplica automáticamente a Cotización y Contrato PDF
             </p>
           </div>
           <button
             type="button"
+            id="btn-close-pdf-header-modal"
             onClick={onClose}
             aria-label="Cerrar personalización del encabezado PDF"
-            className="w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 flex items-center justify-center cursor-pointer text-slate-600"
+            className="w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 flex items-center justify-center cursor-pointer text-slate-600 shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+        {/* Cuerpo desplazable */}
+        <div
+          data-testid="pdf-header-modal-body"
+          className="flex-1 overflow-y-auto p-4 space-y-4"
+        >
           <PdfHeaderCustomizer
             taller={taller}
             proyectoNombre={proyectoNombre}
             compact
+            defaultPreviewKind={defaultPreviewKind}
             onUpdateTaller={onUpdateTaller}
             onShowToast={onShowToast}
           />
         </div>
 
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
+        {/* Pie fijo con botones */}
+        <div
+          data-testid="pdf-header-modal-footer"
+          className="shrink-0 p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap gap-2 justify-end"
+        >
           <button
             type="button"
+            id="btn-pdf-header-guardar-cerrar"
             onClick={onClose}
-            className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-[13px] font-bold text-slate-700 cursor-pointer"
+            className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-[12.5px] font-bold text-slate-800 cursor-pointer"
           >
             Guardar y Cerrar
           </button>
           {onExportPdf && (
             <button
               type="button"
+              id="btn-pdf-header-guardar-descargar"
               onClick={() => {
                 onExportPdf();
                 onClose();
               }}
-              className="min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-bold cursor-pointer"
+              className="min-h-[40px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-bold cursor-pointer shadow-xs"
             >
               Guardar y Descargar PDF
             </button>
@@ -782,4 +890,6 @@ export const PdfHeaderCustomizerModal: React.FC<ModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

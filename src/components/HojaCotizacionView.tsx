@@ -1577,6 +1577,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
               onUpdateCliente={onUpdateContratoCliente}
               onUpdateProyecto={(proyecto) => onUpdateHoja({ proyecto })}
               onToggleIva={(incluirIva) => onUpdateHoja({ incluirIva })}
+              onUpdateTaller={onUpdateTaller}
               onClose={() => {
                 setContratoOpen(false);
                 onRequestBack?.();

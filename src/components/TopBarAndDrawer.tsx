@@ -22,6 +22,7 @@ import {
   Sun,
   Volume2,
   VolumeX,
+  Wifi,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -222,6 +223,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               id="topbar-offline-badge"
+              data-connection-status="offline"
               role="status"
               aria-live="polite"
               onClick={onClickOfflineStatus}
@@ -250,6 +252,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               id="topbar-pending-sync-badge"
+              data-connection-status="syncing"
               role="status"
               aria-live="polite"
               onClick={onClickOfflineStatus}
@@ -281,7 +284,30 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {pendingSyncCount}
               </span>
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              id="topbar-connection-status"
+              data-connection-status="online"
+              role="status"
+              aria-live="polite"
+              onClick={onClickOfflineStatus}
+              title="Conectado a internet · Respaldo y sincronización activos"
+              aria-label="Conectado a internet (En línea)"
+              className={`inline-flex items-center gap-1 min-h-[32px] sm:min-h-[36px] px-1.5 sm:px-2.5 py-1 rounded-full border text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-colors ${
+                isDark
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : 'border-emerald-400/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              <span
+                className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0"
+                aria-hidden="true"
+              />
+              <Wifi className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">En línea</span>
+            </button>
+          )}
 
           {currentView !== 'menu' && (
             <button
