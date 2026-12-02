@@ -6,10 +6,12 @@ import {
   CorteVidrio,
   LineaId,
   OptimizadorConfig,
+  PanelRellenoSelection,
   PartidaObra,
   PRE_CUT_WARNING_TEXT,
   resolveOptimizadorConfig,
   round2,
+  VidrioId,
 } from '../utils/alumineroLogic';
 import {
   aggregateModulacionJobs,
@@ -34,10 +36,12 @@ import {
   LEV_KEYS,
   LevantamientoDraft,
   LevantamientoPieza,
+  mergePiezaSpecsAndNotes,
   normalizeLevantamientoDraft,
   resolveColorAluminioFromLevantamiento,
   resolveLineaFromLevantamiento,
   resolveMosquiteroFromLevantamiento,
+  resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
@@ -278,6 +282,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [step, paso5Tab]);
 
+  const transferredMetaRef = useRef<{
+    area?: string;
+    notas?: string;
+    vidrio?: VidrioId;
+    relleno?: PanelRellenoSelection;
+  }>({});
+
   useEffect(() => {
     const applyPending = () => {
       const p = window.__alumModPending;
@@ -290,6 +301,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       if (p.modelo) setModeloId(p.modelo);
       if (p.serieMod) setSerieId(p.serieMod);
       if (typeof p.conMosquitero === 'boolean') setConMosquitero(p.conMosquitero);
+      if (p.color) {
+        setColorSeleccionado(p.color);
+      } else if (p.colorAluminio) {
+        setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
+      }
       if (p.colorVidrio) {
         const vLow = p.colorVidrio.trim().toLowerCase();
         setVidrioSeleccionado(
@@ -300,6 +316,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               : `${p.colorVidrio} 6 mm`
         );
       }
+      transferredMetaRef.current = {
+        area: p.area || undefined,
+        notas: p.notas || undefined,
+        vidrio: p.vidrio,
+        relleno: p.relleno,
+      };
       if (onNavigateModState) {
         onNavigateModState({ step: 5, mosquiteroModalOpen: false, paso5Tab: 'cortes' });
       } else {
@@ -381,6 +403,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     setConMosquitero(resolveMosquiteroFromLevantamiento(p.mosquitero));
     setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
     const vRaw = String(p.colorVidrio || 'Vidrio claro').trim();
+    const resolvedVid = resolveVidrioFromLevantamiento(p.colorVidrio);
     setVidrioSeleccionado(
       vRaw.toLowerCase() === 'claro' || vRaw.toLowerCase() === 'vidrio claro'
         ? 'Vidrio claro 6 mm'
@@ -388,6 +411,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
           ? 'Sin vidrio'
           : `${vRaw} 6 mm`
     );
+    transferredMetaRef.current = {
+      area: p.area?.trim() || undefined,
+      notas: mergePiezaSpecsAndNotes(p) || undefined,
+      vidrio: resolvedVid.vidrio,
+      relleno: resolvedVid.relleno,
+    };
     setCortadosMap({});
     if (onNavigateModState) {
       onNavigateModState({ step: 5, mosquiteroModalOpen: false, paso5Tab: 'cortes' });
@@ -811,7 +840,21 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   };
 
   const handleSendToHoja = () => {
-    if (onSendToHoja(buildPartidaFromModulacion(calculoCortes, tarifasBase), proActive) === false) {
+    const meta = transferredMetaRef.current;
+    const resolvedVidrio =
+      meta.vidrio || resolveVidrioFromLevantamiento(vidrioSeleccionado).vidrio;
+    if (
+      onSendToHoja(
+        buildPartidaFromModulacion(calculoCortes, tarifasBase, {
+          color: colorSeleccionado,
+          vidrio: resolvedVidrio,
+          relleno: meta.relleno,
+          area: meta.area,
+          notas: meta.notas,
+        }),
+        proActive
+      ) === false
+    ) {
       return;
     }
     onShowToast(

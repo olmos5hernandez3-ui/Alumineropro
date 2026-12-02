@@ -33,7 +33,6 @@ import {
   loadSelectedAvatarFast as loadSelectedAvatar,
   loadSelectedRobotVariantFast as loadSelectedRobotVariant,
   ROBOT_VARIANT_EVENT_NAME,
-  ROBOT_VARIANT_SHORT_LABELS,
   RobotClassicImmediate,
   saveSelectedAvatarFast as saveSelectedAvatar,
   saveSelectedRobotVariantFast as saveSelectedRobotVariant,
@@ -1335,11 +1334,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
             <CollapsibleAccordion
               id="acc-assistant-character-picker"
               title="Cambiar asistente (1 toque)"
-              summary={
-                avatarId === 'robot'
-                  ? `Seleccionado: ${ROBOT_VARIANT_SHORT_LABELS[robotVariant] || 'Alumi-Bot Clásico'}`
-                  : `Seleccionado: ${avatarMeta.label}`
-              }
+              summary={`Seleccionado: ${avatarMeta.label}`}
               open={avatarPickerOpen}
               onToggle={() => {
                 unlockAssistantAudio();

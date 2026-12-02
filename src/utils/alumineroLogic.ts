@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.27';
+export const APP_VERSION = '1.0.30';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -2032,8 +2032,12 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     cancelEstilo = 'semilujo',
     cantidad,
     ajusteDescuentos,
-    tolerancias,
+    tolerancias: rawTolerancias,
   } = params;
+  const tolerancias =
+    rawTolerancias ||
+    LINEAS_CONFIG[linea]?.toleranciasDefault ||
+    LINEAS_CONFIG['3'].toleranciasDefault;
 
   const resolvedConfigHojas: ConfiguracionHojasCorrediza = resolveConfiguracionHojasCorrediza({
     apertura,
@@ -3275,56 +3279,128 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       apertura === 'oscilobatiente'
     ) {
       // 3, 4, 5: Abatible vertical, Banderola, Proyección exterior, Oscilobatiente
-      const numHojas =
-        apertura === 'banderola' || apertura === 'proyeccion'
+      const esSerie1400ProyAbat =
+        linea === '1400' && (apertura === 'proyeccion' || apertura === 'abatible');
+      const numHojas = esSerie1400ProyAbat
+        ? Math.max(1, Math.min(4, Number.isFinite(hojas) && hojas >= 2 ? Math.floor(hojas) : 1))
+        : apertura === 'banderola' || apertura === 'proyeccion'
           ? Math.max(1, Math.min(2, hojas >= 2 && apertura === 'proyeccion' ? 2 : 1))
           : Math.max(1, Math.min(2, hojas >= 2 ? 2 : 1));
       const hojaV = round1(Math.max(15, H - tolerancias.hojaV));
       const hojaH = round1(Math.max(15, (A - tolerancias.hojaH) / numHojas));
       const usa45 = es45 || apertura === 'oscilobatiente' || apertura === 'proyeccion';
 
-      perfiles.push(
-        {
-          perfilId: 'alumer_5844',
-          nombre: 'Marco Batiente Horiz. (5844)',
-          funcion: 'Cabezal y base con tope de cierre',
-          pzas: 2 * qty,
-          angulo: usa45 ? '45°' : '90°',
-          medidaCm: marcoHoriz,
-        },
-        {
-          perfilId: 'alumer_5844',
-          nombre: 'Marco Batiente Vert. (5844)',
-          funcion: 'Jambas laterales de marco',
-          pzas: 2 * qty,
-          angulo: usa45 ? '45°' : '90°',
-          medidaCm: marcoVert,
-        },
-        {
-          perfilId: 'alumer_9204',
-          nombre: 'Cerco Hoja Vert. (9204)',
-          funcion: `Largueros verticales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
-          pzas: 2 * numHojas * qty,
-          angulo: usa45 ? '45°' : '90°',
-          medidaCm: hojaV,
-        },
-        {
-          perfilId: 'alumer_9207',
-          nombre: 'Cabezal / Zoclo Hoja Horiz. (9207)',
-          funcion: `Horizontales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
-          pzas: 2 * numHojas * qty,
-          angulo: usa45 ? '45°' : '90°',
-          medidaCm: hojaH,
-        },
-        {
-          perfilId: 'alumer_6370',
-          nombre: 'Junquillo PP (6370)',
-          funcion: 'Sujeción interior de cristal',
-          pzas: 4 * numHojas * qty,
-          angulo: '45°',
-          medidaCm: round1(Math.max(10, (hojaH + hojaV) / 2 - 4)),
-        }
-      );
+      if (esSerie1400ProyAbat) {
+        // Despiece exacto Línea 1400 (Serie 1400) Proyección / Abatible:
+        // - Respeta el número real de hojas (1 hoja en tipología O; solo multiplica si hojas >= 2).
+        // - Cabezal PP (9207): exactamente 1 pieza superior por hoja (nunca 4 piezas duplicadas para 1 hoja).
+        // - Zoclo / Base inferior (9187): exactamente 1 pieza inferior por hoja.
+        // - Junquillo PP (6370): exactamente 4 piezas reales por hoja (2 horizontales + 2 verticales con descuentos reales).
+        const junqH = round1(Math.max(10, hojaH - 8.0));
+        const junqV = round1(Math.max(10, hojaV - 9.0));
+
+        perfiles.push(
+          {
+            perfilId: 'alumer_5844',
+            nombre: 'Contramarco Serie 1400 Horiz. (5844)',
+            funcion: 'Cabezal y base de contramarco (2 horizontales)',
+            pzas: 2 * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: marcoHoriz,
+          },
+          {
+            perfilId: 'alumer_5844',
+            nombre: 'Contramarco Serie 1400 Vert. (5844)',
+            funcion: 'Jambas laterales de contramarco (2 verticales)',
+            pzas: 2 * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: marcoVert,
+          },
+          {
+            perfilId: 'alumer_9204',
+            nombre: 'Cerco Hoja Vert. Serie 1400 (9204)',
+            funcion: `Largueros verticales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 2 * numHojas * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: hojaV,
+          },
+          {
+            perfilId: 'alumer_9207',
+            nombre: 'Cabezal PP Superior Hoja (9207)',
+            funcion: `Cabezal superior de hoja (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 1 * numHojas * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: hojaH,
+          },
+          {
+            perfilId: 'alumer_9187',
+            nombre: 'Zoclo / Base Inferior Hoja (9187)',
+            funcion: `Horizontal inferior de hoja (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 1 * numHojas * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: hojaH,
+          },
+          {
+            perfilId: 'alumer_6370',
+            nombre: 'Junquillo PP Horizontal (6370)',
+            funcion: `Junquillos horizontales de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''} · hojaH - 8.0 cm)`,
+            pzas: 2 * numHojas * qty,
+            angulo: '45°',
+            medidaCm: junqH,
+          },
+          {
+            perfilId: 'alumer_6370',
+            nombre: 'Junquillo PP Vertical (6370)',
+            funcion: `Junquillos verticales de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''} · hojaV - 9.0 cm)`,
+            pzas: 2 * numHojas * qty,
+            angulo: '45°',
+            medidaCm: junqV,
+          }
+        );
+      } else {
+        perfiles.push(
+          {
+            perfilId: 'alumer_5844',
+            nombre: 'Marco Batiente Horiz. (5844)',
+            funcion: 'Cabezal y base con tope de cierre',
+            pzas: 2 * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: marcoHoriz,
+          },
+          {
+            perfilId: 'alumer_5844',
+            nombre: 'Marco Batiente Vert. (5844)',
+            funcion: 'Jambas laterales de marco',
+            pzas: 2 * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: marcoVert,
+          },
+          {
+            perfilId: 'alumer_9204',
+            nombre: 'Cerco Hoja Vert. (9204)',
+            funcion: `Largueros verticales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 2 * numHojas * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: hojaV,
+          },
+          {
+            perfilId: 'alumer_9207',
+            nombre: 'Cabezal / Zoclo Hoja Horiz. (9207)',
+            funcion: `Horizontales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 2 * numHojas * qty,
+            angulo: usa45 ? '45°' : '90°',
+            medidaCm: hojaH,
+          },
+          {
+            perfilId: 'alumer_6370',
+            nombre: 'Junquillo PP (6370)',
+            funcion: 'Sujeción interior de cristal',
+            pzas: 4 * numHojas * qty,
+            angulo: '45°',
+            medidaCm: round1(Math.max(10, (hojaH + hojaV) / 2 - 4)),
+          }
+        );
+      }
 
       const vidW = round1(Math.max(10, hojaH - tolerancias.vidAncho));
       const vidH = round1(Math.max(10, hojaV - 9));
@@ -3930,6 +4006,44 @@ export interface CotizacionCalculada {
   margenPct: number;
 }
 
+export function resolvePerfilTramoPriceFromInventory(args: {
+  perfilId?: PerfilCatalogoId | string;
+  linea: LineaId;
+  color: ColorId;
+  inventarioPreciosUnitarios?: Record<string, number>;
+  fallbackTramoNeto: number;
+}): { price: number; fromInventory: boolean } {
+  const { perfilId, linea, color, inventarioPreciosUnitarios, fallbackTramoNeto } = args;
+  if (!perfilId || !inventarioPreciosUnitarios) {
+    return { price: fallbackTramoNeto, fromInventory: false };
+  }
+  const cleanPerfil = String(perfilId).trim();
+  if (!cleanPerfil) {
+    return { price: fallbackTramoNeto, fromInventory: false };
+  }
+  const baseKey = `${linea}__${cleanPerfil}__${color}`;
+  const exactCandidates = [`perfil:${baseKey}`, baseKey];
+  for (const cand of exactCandidates) {
+    const val = inventarioPreciosUnitarios[cand];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return { price: round2(val), fromInventory: true };
+    }
+  }
+  const prefixedWithBrand = `perfil:${baseKey}__`;
+  const bareWithBrand = `${baseKey}__`;
+  for (const [k, v] of Object.entries(inventarioPreciosUnitarios)) {
+    if (
+      (k.startsWith(prefixedWithBrand) || k.startsWith(bareWithBrand)) &&
+      typeof v === 'number' &&
+      Number.isFinite(v) &&
+      v > 0
+    ) {
+      return { price: round2(v), fromInventory: true };
+    }
+  }
+  return { price: fallbackTramoNeto, fromInventory: false };
+}
+
 export function calcularCotizacion(args: {
   linea: LineaId;
   anchoCm: number;
@@ -3948,6 +4062,7 @@ export function calcularCotizacion(args: {
   precioListaTramo: number;
   despiece: DespieceCalculado;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
+  inventarioPreciosUnitarios?: Record<string, number>;
 }): CotizacionCalculada {
   const {
     linea,
@@ -3966,6 +4081,7 @@ export function calcularCotizacion(args: {
     descDistribuidorPct,
     precioListaTramo,
     despiece,
+    inventarioPreciosUnitarios,
   } = args;
 
   const qty = Math.max(1, Math.round(cantidad || 1));
@@ -4013,7 +4129,36 @@ export function calcularCotizacion(args: {
     Math.max(100, precioListaTramo) *
     descFactor *
     (color === 'madera' ? 1.25 : color === 'negro' ? 1.08 : 1);
-  const costoAluminio = (despiece.totalAluminioM / TRAMO_STD_M) * tramoNeto * 1.08;
+
+  const hasInventoryUnitPrices =
+    Boolean(inventarioPreciosUnitarios) &&
+    Object.keys(inventarioPreciosUnitarios || {}).length > 0 &&
+    Array.isArray(despiece.perfiles) &&
+    despiece.perfiles.length > 0;
+
+  let costoAluminio = (despiece.totalAluminioM / TRAMO_STD_M) * tramoNeto * 1.08;
+  if (hasInventoryUnitPrices) {
+    let anyMatched = false;
+    let perPerfilCost = 0;
+    let perPerfilMeters = 0;
+    for (const p of despiece.perfiles) {
+      const lenM = (Math.max(0, Number(p.medidaCm) || 0) * Math.max(0, Number(p.pzas) || 0)) / 100;
+      perPerfilMeters += lenM;
+      const resolvedPrice = resolvePerfilTramoPriceFromInventory({
+        perfilId: p.perfilId,
+        linea,
+        color,
+        inventarioPreciosUnitarios,
+        fallbackTramoNeto: tramoNeto,
+      });
+      if (resolvedPrice.fromInventory) anyMatched = true;
+      perPerfilCost += (lenM / TRAMO_STD_M) * resolvedPrice.price * 1.08;
+    }
+    if (anyMatched && perPerfilMeters > 0) {
+      const remainingM = Math.max(0, despiece.totalAluminioM - perPerfilMeters);
+      costoAluminio = perPerfilCost + (remainingM / TRAMO_STD_M) * tramoNeto * 1.08;
+    }
+  }
   const costoVidrioOMalla = esMosq
     ? despiece.telaMosquiteraM2 * 95
     : despiece.vidrios.reduce(
@@ -4351,6 +4496,7 @@ export interface PartidaObra {
   cobrarMinM2: boolean;
   extraPct: number;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
+  notas?: string;
   totalLinea: number;
   despiece: DespieceCalculado;
 }

@@ -1418,9 +1418,10 @@ export const InventarioView: React.FC<Props> = ({
                   >
                     <div
                       data-existencia-row={item.id}
-                      className="px-3 py-2.5 flex flex-col gap-2"
+                      className="px-3 py-2.5 flex flex-col gap-1.5 min-w-0"
                     >
-                      <div className="flex items-start gap-2 min-w-0">
+                      {/* Nivel superior: Checkbox + Nombre completo + Insignia de Color completa sin recortar */}
+                      <div className="flex items-start gap-2 min-w-0 w-full">
                         <label className="inline-flex items-center cursor-pointer shrink-0 pt-0.5">
                           <input
                             type="checkbox"
@@ -1436,43 +1437,12 @@ export const InventarioView: React.FC<Props> = ({
                             setExpandedExistenciaId((prev) => (prev === item.id ? null : item.id))
                           }
                           aria-expanded={isExpanded}
-                          className="flex flex-col gap-1.5 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
+                          className="flex items-start justify-between gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
                         >
-                          <div className="flex items-start justify-between gap-2 w-full min-w-0">
-                            <span className="text-[13px] font-extrabold text-[#1E293B] leading-snug break-words min-w-0 flex-1">
-                              {item.titulo}
-                            </span>
-                            <span className="text-[11px] text-slate-400 shrink-0 pt-0.5">
-                              {isExpanded ? '▲' : '▼'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 w-full min-w-0">
-                            <span
-                              className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase shrink-0 whitespace-nowrap ${badgeStyle}`}
-                            >
-                              {badgeText}
-                            </span>
-                            {alertCfg?.frecuente && (
-                              <span
-                                title="Pieza frecuente / más usada en taller"
-                                className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
-                              >
-                                ★ Frecuente
-                              </span>
-                            )}
-                            {item.marca && (
-                              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold shrink-0 whitespace-nowrap">
-                                {item.marca}
-                              </span>
-                            )}
-                            {item.tipo === 'perfil' && item.linea && (
-                              <span
-                                data-linea-badge={item.linea}
-                                className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
-                              >
-                                {(LINEAS_CONFIG[item.linea] || LINEAS_CONFIG['3']).nombre}
-                              </span>
-                            )}
+                          <span className="text-[13px] font-extrabold text-[#1E293B] leading-snug break-words min-w-0 flex-1">
+                            {item.titulo}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0 pt-0.5">
                             {item.tipo === 'perfil' && item.color && (() => {
                               const cCfg = COLORES_CONFIG[item.color] || COLORES_CONFIG.natural;
                               return (
@@ -1489,27 +1459,69 @@ export const InventarioView: React.FC<Props> = ({
                                 </span>
                               );
                             })()}
-                          </div>
+                            <span className="text-[11px] text-slate-400 shrink-0">
+                              {isExpanded ? '▲' : '▼'}
+                            </span>
+                          </span>
                         </button>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6">
-                        <span
-                          className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-900 text-[11.5px] font-extrabold tabular-nums whitespace-nowrap"
-                          title={`Precio unitario actual por ${priceInfo.unitLabel}`}
-                        >
-                          ${priceInfo.price.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/{priceInfo.unitLabel}
-                          {isSelected && previewPct > 0 && (
+                      {/* Nivel inferior: Píldora de Línea + Precio por tramo + Existencia y −1 sin encimarse a 360px */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          {item.tipo === 'perfil' && item.linea ? (
                             <span
-                              className={`ml-1 font-extrabold ${
-                                bulkPriceMode === 'incremento' ? 'text-emerald-700' : 'text-rose-700'
-                              }`}
+                              data-linea-badge={item.linea}
+                              className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10.5px] font-extrabold shrink-0 whitespace-nowrap"
                             >
-                              → ${previewNextPrice.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                              {(LINEAS_CONFIG[item.linea] || LINEAS_CONFIG['3']).nombre}
+                            </span>
+                          ) : (
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase shrink-0 whitespace-nowrap ${badgeStyle}`}
+                            >
+                              {badgeText}
                             </span>
                           )}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                          {item.tipo === 'perfil' && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase shrink-0 whitespace-nowrap ${badgeStyle}`}
+                            >
+                              {badgeText}
+                            </span>
+                          )}
+                          {item.marca && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold shrink-0 whitespace-nowrap">
+                              {item.marca}
+                            </span>
+                          )}
+                          {alertCfg?.frecuente && (
+                            <span
+                              title="Pieza frecuente / más usada en taller"
+                              className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                            >
+                              ★ Frecuente
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto min-w-0">
+                          <span
+                            data-existencia-price={item.id}
+                            className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-900 text-[11.5px] font-extrabold tabular-nums whitespace-nowrap shrink-0"
+                            title={`Precio unitario actual por ${priceInfo.unitLabel}`}
+                          >
+                            ${priceInfo.price.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/{priceInfo.unitLabel}
+                            {isSelected && previewPct > 0 && (
+                              <span
+                                className={`ml-1 font-extrabold ${
+                                  bulkPriceMode === 'incremento' ? 'text-emerald-700' : 'text-rose-700'
+                                }`}
+                              >
+                                → ${previewNextPrice.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                              </span>
+                            )}
+                          </span>
                           {itemStockBadge ? (
                             <span
                               data-stock-badge={itemStockBadge.level}
@@ -1518,7 +1530,7 @@ export const InventarioView: React.FC<Props> = ({
                                   ? `Stock bajo: ${item.cantidad} < mínimo (${effectiveMin})`
                                   : `Stock óptimo: ${item.cantidad} ≥ mínimo (${effectiveMin})`
                               }
-                              className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums whitespace-nowrap ${
+                              className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
                                 itemStockBadge.isLow
                                   ? 'bg-red-500/15 border-red-400/70 text-red-700'
                                   : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-800'
@@ -1538,7 +1550,7 @@ export const InventarioView: React.FC<Props> = ({
                               </span>
                             </span>
                           ) : (
-                            <span className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 text-[12px] font-extrabold tabular-nums whitespace-nowrap">
+                            <span className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 text-[12px] font-extrabold tabular-nums whitespace-nowrap shrink-0">
                               {item.cantidad} {item.unidad}
                             </span>
                           )}

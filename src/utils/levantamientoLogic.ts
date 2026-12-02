@@ -2,6 +2,7 @@ import {
   AperturaVentanaId,
   CategoriaTrabajo,
   ColorId,
+  ConfiguracionHojasCorrediza,
   getDefaultRellenoFromVidrio,
   LINEAS_CONFIG,
   LineaId,
@@ -29,6 +30,7 @@ export const LEV_TIPOS = [
 export const LEV_LINEA_PERFIL_OPTS = [
   { id: 'linea-3', label: 'Línea 3"' },
   { id: 'linea-2', label: 'Línea 2"' },
+  { id: 'serie-1400', label: 'Española S-1400' },
   { id: 'europea', label: 'Línea Europea' },
   { id: 'batiente-alumer', label: 'Batiente Alumer' },
   { id: 'cancel-mosq', label: 'Cancel / Mosq.' },
@@ -90,6 +92,7 @@ export const LEV_MAPA: Record<string, LevantamientoMapaItem> = {
   },
   'Ventana Abatible / Proyección': {
     linea: 'europea',
+    apertura: 'proyeccion',
     modelo: 'win-proyeccion',
     cat: 'ventanas',
   },
@@ -146,6 +149,9 @@ export interface AlumBridgePayload {
   color?: ColorId;
   vidrio?: VidrioId;
   relleno?: PanelRellenoSelection;
+  hojas?: number;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
+  tipoOriginal?: string;
   conMosquitero?: boolean;
   lineaPerfil?: string;
   colorAluminio?: string;
@@ -196,6 +202,18 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
         : 'linea-3';
 
   const lpLower = lp.toLowerCase();
+  const notasLower = String(pieza.notas || '').toLowerCase();
+  const tipoLower = String(pieza.tipo || '').toLowerCase();
+
+  if (pieza.tipo === 'Ventana Abatible / Proyección') {
+    const wantsAbatible =
+      (notasLower.includes('abatible') || tipoLower === 'ventana abatible') &&
+      !notasLower.includes('proyecc') &&
+      !notasLower.includes('proyec');
+    apertura = wantsAbatible ? 'abatible' : 'proyeccion';
+    modelo = wantsAbatible ? 'win-abatible' : 'win-proyeccion';
+    cat = 'ventanas';
+  }
 
   if (pieza.tipo === 'Mosquitero abatible') {
     linea = 'mosq-abatible';
@@ -212,6 +230,7 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   } else if (
     lp === 'Línea 2"' ||
     lpLower.includes('nacional 2"') ||
+    lpLower.includes('americana 2') ||
     lpLower.includes('1 ⅜') ||
     lpLower.includes('1 ½') ||
     lpLower.includes('1 3/8') ||
@@ -220,13 +239,20 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
     linea = isPuerta ? 'puerta-2' : '2';
     serieMod = 'linea-2';
   } else if (
+    lp === 'Española S-1400' ||
+    lpLower.includes('1400') ||
+    lpLower.includes('s-1400') ||
+    lpLower.includes('serie 1400')
+  ) {
+    linea = isPuerta ? 'puerta-europea' : '1400';
+    serieMod = 'serie-1400';
+  } else if (
     lp === 'Línea Europea' ||
     lpLower.includes('europea') ||
     lpLower.includes('eurovent') ||
     lpLower.includes('euroalum') ||
     lpLower.includes('muro cortina') ||
     lpLower.includes('española') ||
-    lpLower.includes('1400') ||
     lpLower.includes('3500') ||
     lpLower.includes('4000') ||
     lpLower.includes('4600') ||
@@ -258,6 +284,62 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   }
 
   return { linea, apertura, modelo, cat, serieMod };
+}
+
+export function resolveHojasFromLevantamiento(
+  pieza: Pick<LevantamientoPieza, 'tipo' | 'hojas'>,
+  apertura?: AperturaVentanaId
+): { hojas: number; configuracionHojas?: ConfiguracionHojasCorrediza } {
+  if (
+    apertura === 'proyeccion' ||
+    apertura === 'abatible' ||
+    apertura === 'fija' ||
+    apertura === 'banderola' ||
+    apertura === 'oscilobatiente' ||
+    pieza.tipo === 'Ventana Abatible / Proyección' ||
+    pieza.tipo === 'Ventana Fija' ||
+    pieza.tipo === 'Mosquitero abatible' ||
+    pieza.tipo === 'Puerta'
+  ) {
+    return { hojas: 1, configuracionHojas: undefined };
+  }
+
+  const raw = String(pieza.hojas || '')
+    .trim()
+    .toUpperCase();
+  if (!raw) {
+    return apertura === 'corrediza'
+      ? { hojas: 2, configuracionHojas: 'fijo-corredizo' }
+      : { hojas: 1, configuracionHojas: undefined };
+  }
+
+  const letters = raw.replace(/[^OX]/g, '');
+  if (letters.length === 1) {
+    return { hojas: 1, configuracionHojas: undefined };
+  }
+  if (letters.length === 2) {
+    return {
+      hojas: 2,
+      configuracionHojas:
+        letters === 'XX' ? 'dos-corredizas' : 'fijo-corredizo',
+    };
+  }
+  if (letters.length >= 3) {
+    return {
+      hojas: Math.min(4, letters.length),
+      configuracionHojas: undefined,
+    };
+  }
+  const num = Number.parseInt(raw, 10);
+  if (Number.isFinite(num) && num >= 1 && num <= 4) {
+    return {
+      hojas: num,
+      configuracionHojas: num === 2 && apertura === 'corrediza' ? 'fijo-corredizo' : undefined,
+    };
+  }
+  return apertura === 'corrediza'
+    ? { hojas: 2, configuracionHojas: 'fijo-corredizo' }
+    : { hojas: 1, configuracionHojas: undefined };
 }
 
 export function resolveColorAluminioFromLevantamiento(colorAluminio?: string): ColorId {
@@ -555,6 +637,7 @@ export function buildBridgePayloadFromPieza(
   const { vidrio, relleno } = resolveVidrioFromLevantamiento(pieza.colorVidrio);
   const conMosquitero = resolveMosquiteroFromLevantamiento(pieza.mosquitero);
   const mergedNotas = mergePiezaSpecsAndNotes(pieza);
+  const hojasInfo = resolveHojasFromLevantamiento(pieza, resolved.apertura);
 
   return {
     unsupportedInModulacion: false,
@@ -568,6 +651,9 @@ export function buildBridgePayloadFromPieza(
       color,
       vidrio,
       relleno,
+      hojas: hojasInfo.hojas,
+      configuracionHojas: hojasInfo.configuracionHojas,
+      tipoOriginal: pieza.tipo,
       conMosquitero,
       lineaPerfil: pieza.lineaPerfil,
       colorAluminio: pieza.colorAluminio,

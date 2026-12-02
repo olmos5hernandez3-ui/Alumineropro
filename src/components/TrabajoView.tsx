@@ -29,8 +29,10 @@ import {
   LevantamientoPieza,
   normalizeLevantamientoDraft,
   resolveColorAluminioFromLevantamiento,
+  resolveHojasFromLevantamiento,
   resolveLineaFromLevantamiento,
   resolveMosquiteroFromLevantamiento,
+  resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import {
   aggregateModulacionJobs,
@@ -274,6 +276,8 @@ export const TrabajoView: React.FC<Props> = ({
   const loadLevJobIntoTrabajo = useCallback(
     (p: LevantamientoPieza) => {
       const m = resolveLineaFromLevantamiento(p);
+      const { vidrio, relleno } = resolveVidrioFromLevantamiento(p.colorVidrio);
+      const hojasInfo = resolveHojasFromLevantamiento(p, m.apertura);
       setActiveLevJobId(p.id);
       onSelectLinea(m.linea);
       onChangeParams({
@@ -281,7 +285,11 @@ export const TrabajoView: React.FC<Props> = ({
         altoCm: Math.max(20, Number(p.altoCm) || 120),
         cantidad: Math.max(1, Number(p.cant) || 1),
         color: resolveColorAluminioFromLevantamiento(p.colorAluminio),
-        apertura: m.apertura,
+        vidrio,
+        relleno,
+        hojas: hojasInfo.hojas,
+        configuracionHojas: hojasInfo.configuracionHojas,
+        ...(m.apertura ? { apertura: m.apertura } : {}),
       });
       if (p.area) onChangeAreaText(p.area);
       onChangeEtiquetaPieza(p.area ? `${p.tipo} · ${p.area}` : p.tipo);
@@ -717,7 +725,21 @@ export const TrabajoView: React.FC<Props> = ({
                                 onOpenPro();
                                 return;
                               }
-                              onChangeParams({ apertura: ap.id });
+                              const esHojaUnicaDefault =
+                                ap.id === 'proyeccion' ||
+                                ap.id === 'abatible' ||
+                                ap.id === 'banderola' ||
+                                ap.id === 'oscilobatiente' ||
+                                ap.id === 'fija' ||
+                                ap.id === 'proteccion';
+                              onChangeParams({
+                                apertura: ap.id,
+                                ...(esHojaUnicaDefault
+                                  ? { hojas: 1, dobleCorrediza: false, configuracionHojas: undefined }
+                                  : params.hojas < 2
+                                    ? { hojas: 2 }
+                                    : {}),
+                              });
                             }}
                             className={`flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border text-left text-[12px] font-bold cursor-pointer ${
                               active
@@ -732,10 +754,44 @@ export const TrabajoView: React.FC<Props> = ({
                       })}
                     </div>
                   </div>
+                  {(params.apertura === 'proyeccion' ||
+                    params.apertura === 'abatible' ||
+                    params.apertura === 'oscilobatiente') && (
+                    <div className="mb-2.5 flex flex-col gap-1.5">
+                      <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+                        {[
+                          { h: 1, label: '1 Hoja (O)' },
+                          { h: 2, label: '2 Hojas' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.h}
+                            type="button"
+                            data-hojas-proy={opt.h}
+                            onClick={() =>
+                              onChangeParams({
+                                hojas: opt.h,
+                                dobleCorrediza: false,
+                                configuracionHojas: undefined,
+                              })
+                            }
+                            className={`min-h-[36px] rounded-lg text-[12px] font-bold cursor-pointer ${
+                              (params.hojas >= 2 ? 2 : 1) === opt.h
+                                ? 'bg-white text-blue-600 shadow-sm'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {params.apertura !== 'fija' &&
                     params.apertura !== 'guillotina' &&
                     params.apertura !== 'banderola' &&
                     params.apertura !== 'proyeccion' &&
+                    params.apertura !== 'abatible' &&
+                    params.apertura !== 'oscilobatiente' &&
                     params.apertura !== 'proteccion' && (
                       <div className="mb-2.5 flex flex-col gap-1.5">
                         <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">

@@ -183,13 +183,25 @@ export const PartidaMiniSvg: React.FC<PartidaMiniSvgProps> = ({
           />
         </g>
       ) : partida.apertura === 'banderola' || partida.apertura === 'proyeccion' ? (
-        <polyline
-          points={`${innerX},${innerY} ${innerX + innerW / 2},${innerY + innerH} ${innerX + innerW},${innerY}`}
-          fill="none"
-          stroke="#1D4ED8"
-          strokeWidth="1.2"
-          strokeDasharray="3 2.5"
-        />
+        <g data-croquis-apertura={partida.apertura}>
+          <polyline
+            points={`${innerX},${innerY} ${innerX + innerW / 2},${innerY + innerH} ${innerX + innerW},${innerY}`}
+            fill="none"
+            stroke="#1D4ED8"
+            strokeWidth="1.35"
+            strokeDasharray="3 2.5"
+          />
+          <text
+            x={innerX + innerW / 2}
+            y={innerY + innerH * 0.44}
+            textAnchor="middle"
+            fill="#1E40AF"
+            fontSize="7"
+            fontWeight="700"
+          >
+            O
+          </text>
+        </g>
       ) : partida.apertura === 'proteccion' ? (
         <g>
           {[0.2, 0.4, 0.6, 0.8].map((ratio) => (

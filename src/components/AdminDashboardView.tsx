@@ -137,7 +137,11 @@ import {
   TutorialVideoItem,
   validateWhatsappNumber,
 } from '../utils/storageHelpers';
-import { computeActiveDevicesMetrics } from '../utils/marginTrafficLight';
+import {
+  computeActiveDevicesMetrics,
+  computeAdminAudience7dAndTopSections,
+  loadLocalSectionAnalytics,
+} from '../utils/marginTrafficLight';
 import {
   cleanupTestDevicesCloud,
   CloudSessionFeedItem,
@@ -361,6 +365,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
+  const [accEnLineaAhoraOpen, setAccEnLineaAhoraOpen] = useState(true);
+  const [accAudiencia7dOpen, setAccAudiencia7dOpen] = useState(false);
   const [accCloudUsuariosOpen, setAccCloudUsuariosOpen] = useState(false);
   const [accAuditoriaUsuariosOpen, setAccAuditoriaUsuariosOpen] = useState(false);
   const [accHerramientasRespaldoOpen, setAccHerramientasRespaldoOpen] = useState(false);
@@ -387,6 +393,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     message: string;
     syncedAt: number;
   } | null>(null);
+  const [devicesPermissionNotice, setDevicesPermissionNotice] = useState<string | null>(null);
   const lastSyncedAdminUidRef = useRef<string | null>(null);
   const onRefreshCloudRef = useRef(onRefreshCloud);
   onRefreshCloudRef.current = onRefreshCloud;
@@ -428,6 +435,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         throw devicesRes.err || new Error(usuariosRes.errorMessage || 'Error al consultar Firebase');
       }
 
+      setDevicesPermissionNotice(null);
       const syncedNow = Date.now();
       let resolvedCount = 0;
 
@@ -474,17 +482,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         // Ignorar error secundario si la lectura principal de servidor ya tuvo éxito
       }
     } catch (err) {
+      if (isFirestorePermissionDeniedError(err)) {
+        const inlineMsg = isFirebaseAdminUser(auth.currentUser)
+          ? 'Consulta en la nube sin permisos (permission-denied) para usuarios/dispositivos. Reconecta tu cuenta Google de Administrador si deseas recargar los registros.'
+          : 'Conecta tu cuenta Google de Administrador para consultar la lista en la nube de usuarios y dispositivos.';
+        setDevicesPermissionNotice(inlineMsg);
+        return;
+      }
       const errCode =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code || '')
           : '';
       const rawMsg = err instanceof Error ? err.message : String(err || 'Error desconocido');
       let friendlyMsg = `Error al sincronizar nube${errCode ? ` (${errCode})` : ''}: ${rawMsg}`;
-      if (isFirestorePermissionDeniedError(err)) {
-        friendlyMsg = isFirebaseAdminUser(auth.currentUser)
-          ? 'Permisos insuficientes en Firebase (permission-denied) al consultar usuarios/devices. Verifica las reglas o vuelve a conectar tu cuenta Google.'
-          : 'Permisos insuficientes en Firebase: conecta tu cuenta Google de Administrador (botón "Conectar Google") para leer los usuarios registrados y el historial de sesiones en la nube.';
-      } else if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
         friendlyMsg = 'Sin conexión con Firebase. Verifica tu internet e intenta presionar "Actualizar Nube" nuevamente.';
       }
       if (!options?.silent) {
@@ -625,6 +636,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               deviceId: devId,
             };
           });
+          setDevicesPermissionNotice(null);
           const syncedNow = Date.now();
           setServerDevicesCount(devicesSnapshot.size);
           setServerDevicesList(loadedDevices);
@@ -637,11 +649,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             syncedAt: syncedNow,
           });
         } catch (devicesErr) {
-          if (!isFirebaseAdminUser(signedUser)) {
-            onShowToast(
-              'Sesión iniciada, pero solo el correo de Administrador tiene acceso completo a Firestore.'
+          if (isFirestorePermissionDeniedError(devicesErr)) {
+            setDevicesPermissionNotice(
+              isFirebaseAdminUser(signedUser)
+                ? 'Consulta en la nube sin permisos (permission-denied) para usuarios/dispositivos. Verifica tus permisos de Firestore.'
+                : 'Solo el correo de Administrador tiene acceso a los registros en la nube de usuarios y dispositivos.'
             );
-          } else {
+          } else if (isFirebaseAdminUser(signedUser)) {
             const errMsg =
               devicesErr instanceof Error ? devicesErr.message : String(devicesErr || '');
             setServerSyncFeedback({
@@ -827,6 +841,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const activeDevicesMetrics = useMemo(
     () => computeActiveDevicesMetrics(activeCloudDevices, nowTick),
     [activeCloudDevices, nowTick]
+  );
+
+  const audience7dMetrics = useMemo(
+    () => computeAdminAudience7dAndTopSections(activeCloudDevices, loadLocalSectionAnalytics(), nowTick),
+    [activeCloudDevices, nowTick, activeTab]
   );
 
   // Merge filtered cloud devices + adminKeys history into a single auditable user directory (starts at 0 cleanly)
@@ -2267,86 +2286,229 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* ==================== PÁGINA 1: RESUMEN KPI Y AUDITORÍA DETALLADA DE USUARIOS ==================== */}
       {activeTab === 'dashboard' && (
         <div className="flex flex-col gap-6">
-          {/* 1. Tarjeta 1 (ANCHO COMPLETO): Activos ahora + Mini-gráfica de 24 horas */}
-          <div
-            id="kpi-card-activos-ahora"
-            className="rounded-2xl border-2 border-emerald-500/70 bg-slate-900/95 p-4 sm:p-5 shadow-md"
+          {/* 1. Acordeón de Analítica en Tiempo Real: EN LÍNEA AHORA */}
+          <CollapsibleAccordion
+            id="acc-admin-en-linea-ahora"
+            title="🟢 EN LÍNEA AHORA"
+            summary={`${activeDevicesMetrics.enLineaAhora} en línea · ${activeDevicesMetrics.totalConectados} conectados · 15 min: ${activeDevicesMetrics.activos15m} · Hoy 24h: ${activeDevicesMetrics.activos24h}`}
+            open={accEnLineaAhoraOpen}
+            onToggle={() => setAccEnLineaAhoraOpen((v) => !v)}
+            tone="dark"
+            className="border-emerald-500/60"
           >
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-                  </span>
-                  <span className="text-[12px] font-extrabold uppercase tracking-wider text-emerald-300">
-                    Activos ahora
-                  </span>
+            <div
+              id="kpi-card-activos-ahora"
+              className="rounded-xl border border-emerald-500/45 bg-slate-950/70 p-3.5 sm:p-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
+                    </span>
+                    <span className="text-[12px] font-extrabold uppercase tracking-wider text-emerald-300">
+                      EN LÍNEA AHORA
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10.5px] font-extrabold mono">
+                      Total conectados: {activeDevicesMetrics.totalConectados}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2.5">
+                    <span
+                      id="kpi-val-en-linea-ahora"
+                      className="mono text-[34px] font-black text-white leading-none"
+                    >
+                      {activeDevicesMetrics.enLineaAhora}
+                    </span>
+                    <span className="text-[12px] text-emerald-200/90 font-semibold">
+                      equipos en línea (últimos 5 min)
+                    </span>
+                  </div>
                 </div>
-                <div
-                  id="kpi-val-activos-ahora"
-                  className="mt-2 mono text-[36px] font-black text-white leading-none"
-                >
-                  {activeDevicesMetrics.activos15m}
-                </div>
-                <p className="m-0 mt-1.5 text-[12px] text-emerald-200/90 font-semibold">
-                  Equipos conectados en los últimos 15 min
-                </p>
-              </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-3 w-full sm:w-auto">
-                <div className="rounded-xl bg-slate-950/90 border border-slate-700/80 px-3 py-2 text-center">
-                  <div className="text-[10.5px] font-bold text-slate-400">Hoy (24 h)</div>
-                  <div className="mono text-[18px] font-extrabold text-emerald-300 mt-0.5">
-                    {activeDevicesMetrics.activos24h}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-950/90 border border-slate-700/80 px-3 py-2 text-center">
-                  <div className="text-[10.5px] font-bold text-slate-400">7 días</div>
-                  <div className="mono text-[18px] font-extrabold text-sky-300 mt-0.5">
-                    {activeDevicesMetrics.activos7d}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-950/90 border border-slate-700/80 px-3 py-2 text-center">
-                  <div className="text-[10.5px] font-bold text-slate-400">30 días</div>
-                  <div className="mono text-[18px] font-extrabold text-amber-300 mt-0.5">
-                    {activeDevicesMetrics.activos30d}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Mini-gráfica de 24 barras (1 por hora, derecha = hora actual, altura mín 6%) */}
-            <div className="mt-4 pt-3 border-t border-slate-800">
-              <div
-                id="kpi-activos-hourly-chart"
-                className="h-14 flex items-end gap-[3px]"
-                aria-label="Última conexión por hora en las últimas 24 horas"
-              >
-                {activeDevicesMetrics.hourly24.map((bucket) => (
-                  <div
-                    key={bucket.hourIndex}
-                    title={`${bucket.hourLabel}: ${bucket.count} equipo(s)`}
-                    className="flex-1 h-full flex items-end"
-                  >
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 w-full sm:w-auto">
+                  <div className="rounded-xl bg-slate-900/90 border border-emerald-500/40 px-3 py-2 text-center">
+                    <div className="text-[10.5px] font-bold text-slate-400">15 min</div>
                     <div
-                      style={{ height: `${bucket.heightPct}%` }}
-                      className={`w-full rounded-t-[3px] transition-all ${
-                        bucket.count > 0
-                          ? bucket.hourIndex === 23
-                            ? 'bg-emerald-400'
-                            : 'bg-emerald-500/80'
-                          : 'bg-slate-700/70'
-                      }`}
-                    />
+                      id="kpi-val-activos-ahora"
+                      className="mono text-[18px] font-extrabold text-emerald-300 mt-0.5"
+                    >
+                      {activeDevicesMetrics.activos15m}
+                    </div>
                   </div>
-                ))}
+                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
+                    <div className="text-[10.5px] font-bold text-slate-400">Hoy (24 h)</div>
+                    <div className="mono text-[18px] font-extrabold text-teal-300 mt-0.5">
+                      {activeDevicesMetrics.activos24h}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
+                    <div className="text-[10.5px] font-bold text-slate-400">7 días</div>
+                    <div className="mono text-[18px] font-extrabold text-sky-300 mt-0.5">
+                      {activeDevicesMetrics.activos7d}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
+                    <div className="text-[10.5px] font-bold text-slate-400">30 días</div>
+                    <div className="mono text-[18px] font-extrabold text-amber-300 mt-0.5">
+                      {activeDevicesMetrics.activos30d}
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="mt-1.5 text-[10.5px] font-semibold text-slate-400 text-right">
-                Última conexión por hora · últimas 24 h (izq. más antiguo)
+
+              {/* Mini-gráfica de 24 barras (1 por hora, derecha = hora actual, altura mín 6%) */}
+              <div className="mt-4 pt-3 border-t border-slate-800">
+                <div
+                  id="kpi-activos-hourly-chart"
+                  className="h-14 flex items-end gap-[3px]"
+                  aria-label="Última conexión por hora en las últimas 24 horas"
+                >
+                  {activeDevicesMetrics.hourly24.map((bucket) => (
+                    <div
+                      key={bucket.hourIndex}
+                      title={`${bucket.hourLabel}: ${bucket.count} equipo(s)`}
+                      className="flex-1 h-full flex items-end"
+                    >
+                      <div
+                        style={{ height: `${bucket.heightPct}%` }}
+                        className={`w-full rounded-t-[3px] transition-all ${
+                          bucket.count > 0
+                            ? bucket.hourIndex === 23
+                              ? 'bg-emerald-400'
+                              : 'bg-emerald-500/80'
+                            : 'bg-slate-700/70'
+                        }`}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1.5 text-[10.5px] font-semibold text-slate-400 text-right">
+                  Última conexión por hora · últimas 24 h (izq. más antiguo)
+                </div>
               </div>
             </div>
-          </div>
+          </CollapsibleAccordion>
+
+          {/* 1.5 Acordeón de Analítica: AUDIENCIA POR HORA · 7 DÍAS / APARTADOS MÁS VISITADOS */}
+          <CollapsibleAccordion
+            id="acc-admin-audiencia-apartados"
+            title="📊 AUDIENCIA POR HORA · 7 DÍAS / APARTADOS MÁS VISITADOS"
+            summary={`Hora pico: ${audience7dMetrics.peakHourLabel} · ${audience7dMetrics.totalHits7d} registro(s) 7d · ${audience7dMetrics.topSections.length} apartado(s)`}
+            open={accAudiencia7dOpen}
+            onToggle={() => setAccAudiencia7dOpen((v) => !v)}
+            tone="dark"
+            className="border-sky-500/45"
+          >
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Audiencia por hora · últimos 7 días */}
+              <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-sky-300">
+                      AUDIENCIA POR HORA · 7 DÍAS
+                    </h3>
+                    <p className="m-0 mt-0.5 text-[11px] text-slate-400">
+                      Actividad acumulada por franja horaria (00:00 – 23:00)
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10.5px] font-extrabold mono shrink-0">
+                    Pico: {audience7dMetrics.peakHourLabel} ({audience7dMetrics.peakHourCount})
+                  </span>
+                </div>
+
+                <div
+                  id="admin-audiencia-7d-chart"
+                  className="h-24 flex items-end gap-[3px]"
+                  aria-label="Audiencia por hora en los últimos 7 días"
+                >
+                  {audience7dMetrics.hourly7d.map((bucket) => {
+                    const isPeak =
+                      audience7dMetrics.peakHourCount > 0 &&
+                      bucket.count === audience7dMetrics.peakHourCount;
+                    return (
+                      <div
+                        key={bucket.hourIndex}
+                        title={`${bucket.hourLabel}: ${bucket.count} actividad(es) en 7 días`}
+                        className="flex-1 h-full flex items-end"
+                      >
+                        <div
+                          style={{ height: `${bucket.heightPct}%` }}
+                          className={`w-full rounded-t-[3px] transition-all ${
+                            isPeak
+                              ? 'bg-amber-400'
+                              : bucket.count > 0
+                                ? 'bg-sky-500/85'
+                                : 'bg-slate-700/60'
+                          }`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[10px] font-bold text-slate-400 mono">
+                  <span>00h</span>
+                  <span>06h</span>
+                  <span>12h</span>
+                  <span>18h</span>
+                  <span>23h</span>
+                </div>
+              </div>
+
+              {/* Apartados más visitados */}
+              <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-amber-300">
+                      APARTADOS MÁS VISITADOS
+                    </h3>
+                    <p className="m-0 mt-0.5 text-[11px] text-slate-400">
+                      Ranking de módulos con mayor uso registrado
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10.5px] font-extrabold mono shrink-0">
+                    {audience7dMetrics.totalSectionVisits} visita(s)
+                  </span>
+                </div>
+
+                {audience7dMetrics.topSections.length === 0 ? (
+                  <p className="m-0 py-6 text-center text-[11.5px] text-slate-400 border border-dashed border-slate-700 rounded-xl">
+                    Aún no hay visitas a apartados registradas. Se acumularán automáticamente conforme los talleres naveguen en la app.
+                  </p>
+                ) : (
+                  <div id="admin-apartados-visitados-list" className="flex flex-col gap-2">
+                    {audience7dMetrics.topSections.map((sec, idx) => (
+                      <div key={sec.id} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="font-bold text-slate-200 truncate">
+                            <span className="mono text-slate-400 mr-1.5">#{idx + 1}</span>
+                            {sec.label}
+                          </span>
+                          <span className="mono font-extrabold text-sky-300 shrink-0">
+                            {sec.visits}{' '}
+                            <span className="text-slate-400 font-semibold">({sec.pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            style={{ width: `${Math.max(4, sec.pct)}%` }}
+                            className={`h-full rounded-full ${
+                              idx === 0
+                                ? 'bg-amber-400'
+                                : idx === 1
+                                  ? 'bg-sky-400'
+                                  : 'bg-emerald-500/80'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </CollapsibleAccordion>
 
           {/* 2. Tarjetas KPI principales */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
@@ -2498,6 +2660,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             className="border-sky-500/40"
           >
             <div className="space-y-3.5">
+              {devicesPermissionNotice && (
+                <div
+                  id="admin-devices-permission-notice"
+                  role="status"
+                  className="rounded-xl border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11.5px] font-semibold text-amber-100 flex items-center justify-between gap-2"
+                >
+                  <span className="leading-snug">{devicesPermissionNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDevicesPermissionNotice(null)}
+                    className="px-2 py-0.5 rounded-lg bg-amber-900/50 hover:bg-amber-800/60 text-amber-100 text-[10.5px] font-bold cursor-pointer shrink-0"
+                  >
+                    Ocultar
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
@@ -2680,6 +2858,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             onToggle={() => setAccAuditoriaUsuariosOpen((v) => !v)}
             tone="dark"
           >
+            {devicesPermissionNotice && (
+              <div
+                id="admin-auditoria-permission-notice"
+                role="status"
+                className="mb-3 rounded-xl border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11.5px] font-semibold text-amber-100 leading-snug"
+              >
+                {devicesPermissionNotice}
+              </div>
+            )}
             <div className="flex flex-col md:flex-row md:items-center md:justify-end gap-3 mb-4">
               {/* Buscador rápido + Limpiar equipos de prueba */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">

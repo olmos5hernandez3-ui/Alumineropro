@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.27';
+const APP_VERSION = '1.0.30';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -10,6 +10,7 @@ const APP_SHELL_ASSETS = [
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
   '/catalogos/catalogos-oficiales.json',
+  '/avatars/robot.png',
   '/avatars/castor.png',
   '/avatars/buho.png',
   '/avatars/gatito.png',

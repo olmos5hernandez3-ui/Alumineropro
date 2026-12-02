@@ -82,6 +82,7 @@ import {
   uploadCloudAccountBackup,
   verifyDeviceStatusInCloud,
 } from './utils/cloudSync';
+import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
   AdminKeyRecord,
@@ -352,6 +353,7 @@ import {
   overwriteHojaProyectoInStorage,
   resolveColorAluminioFromLevantamiento,
   resolveLineaFromLevantamiento,
+  resolveHojasFromLevantamiento,
   resolveMosquiteroFromLevantamiento,
   resolveVidrioFromLevantamiento,
 } from './utils/levantamientoLogic';
@@ -536,6 +538,9 @@ export default function App() {
   });
 
   const [currentView, setCurrentView] = useState<ScreenId>('menu');
+  useEffect(() => {
+    recordLocalSectionVisit(currentView);
+  }, [currentView]);
   const [workTab, setWorkTab] = useState<'descuentos' | 'cotizacion'>('descuentos');
   const [invTab, setInvTab] = useState<'existencias' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
   const [catalogoTab, setCatalogoTab] = useState<'perfiles' | 'herrajes'>('perfiles');
@@ -1756,6 +1761,7 @@ export default function App() {
         precioListaTramo: taller.precioListaTramo,
         despiece,
         herrajesAdicionales: params.herrajesAdicionales,
+        inventarioPreciosUnitarios: taller.inventarioPreciosUnitarios,
       }),
     [
       params,
@@ -1767,6 +1773,7 @@ export default function App() {
       taller.descDistribuidorPct,
       taller.precioListaTramo,
       taller.rellenoPreciosM2,
+      taller.inventarioPreciosUnitarios,
       despiece,
     ]
   );
@@ -3526,6 +3533,7 @@ export default function App() {
 
         const color = resolveColorAluminioFromLevantamiento(p.colorAluminio);
         const { vidrio, relleno } = resolveVidrioFromLevantamiento(p.colorVidrio);
+        const hojasInfo = resolveHojasFromLevantamiento(p, apertura);
         const pieceNotas = mergePiezaSpecsAndNotes(p);
         const pieceParams: TrabajoParams = {
           linea: resolved.linea,
@@ -3534,7 +3542,8 @@ export default function App() {
           color,
           vidrio,
           relleno,
-          hojas: 2,
+          hojas: hojasInfo.hojas,
+          configuracionHojas: hojasInfo.configuracionHojas,
           apertura,
           sentidoPuerta: 'izq',
           puertaIntermedio: true,
@@ -3566,6 +3575,7 @@ export default function App() {
           descDistribuidorPct: taller.descDistribuidorPct,
           precioListaTramo: taller.precioListaTramo,
           despiece: pieceDespiece,
+          inventarioPreciosUnitarios: taller.inventarioPreciosUnitarios,
         });
 
         partidas.push({
@@ -3573,13 +3583,14 @@ export default function App() {
           categoria: lineaCfg.categoria,
           linea: resolved.linea,
           area: p.area.trim() || 'General',
-          etiqueta: '',
+          etiqueta: p.tipo || '',
           anchoCm: p.anchoCm,
           altoCm: p.altoCm,
           color,
           vidrio,
           relleno,
-          hojas: 2,
+          hojas: hojasInfo.hojas,
+          configuracionHojas: hojasInfo.configuracionHojas,
           apertura,
           sentidoPuerta: 'izq',
           puertaIntermedio: true,
@@ -3624,9 +3635,11 @@ export default function App() {
       showToast,
       taller.ajusteDescuentos,
       taller.descDistribuidorPct,
+      taller.inventarioPreciosUnitarios,
       taller.precioListaTramo,
       taller.rellenoPreciosM2,
       taller.tarifasBase,
+      taller.toleranciasPorLinea,
     ]
   );
 
@@ -3676,6 +3689,8 @@ export default function App() {
         altoCm: p.alto,
         cantidad: p.cant,
         ...(p.apertura ? { apertura: p.apertura } : {}),
+        ...(typeof p.hojas === 'number' && p.hojas >= 1 ? { hojas: p.hojas } : {}),
+        configuracionHojas: p.configuracionHojas,
         ...(p.color ? { color: p.color } : {}),
         ...(p.vidrio ? { vidrio: p.vidrio } : {}),
         ...(p.relleno ? { relleno: p.relleno } : {}),

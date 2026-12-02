@@ -33,8 +33,10 @@ interface PdfPreviewModalProps {
 const APERTURA_LABELS: Record<string, string> = {
   corrediza: 'Corrediza',
   fija: 'Fija',
+  proteccion: 'Ventana de Protección',
   guillotina: 'Guillotina',
-  abatible: 'Abatible',
+  abatible: 'Abatible (O)',
+  proyeccion: 'Proyección (O)',
   banderola: 'Proyección / Banderola',
   oscilobatiente: 'Oscilobatiente',
   plegable: 'Plegable',

@@ -26,6 +26,7 @@ import {
   normalizeScannedSketchResult,
   overwriteHojaProyectoInStorage,
   resolveColorAluminioFromLevantamiento,
+  resolveHojasFromLevantamiento,
   resolveLineaFromLevantamiento,
   resolveVidrioFromLevantamiento,
   resumenLevantamiento,
@@ -1563,12 +1564,24 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 onChange={(e) => {
                   const nextTipo = e.target.value;
                   const isMosqAbatible = nextTipo === 'Mosquitero abatible';
+                  const isSingleLeafTipo =
+                    nextTipo === 'Ventana Abatible / Proyección' ||
+                    nextTipo === 'Ventana Fija' ||
+                    nextTipo === 'Mosquitero abatible' ||
+                    nextTipo === 'Puerta';
                   setForm((prev) => ({
                     ...prev,
                     tipo: nextTipo,
                     lineaPerfil: prev.editId
                       ? prev.lineaPerfil
                       : getDefaultLineaPerfilForTipo(nextTipo),
+                    hojas: prev.editId
+                      ? prev.hojas
+                      : isSingleLeafTipo
+                        ? 'O'
+                        : prev.hojas === 'O' || !prev.hojas
+                          ? 'O-X'
+                          : prev.hojas,
                     colorVidrio: isMosqAbatible
                       ? 'Sin vidrio'
                       : prev.colorVidrio === 'Sin vidrio'
@@ -2094,18 +2107,18 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 const colorId = resolveColorAluminioFromLevantamiento(pz.colorAluminio);
                 const vidrioInfo = resolveVidrioFromLevantamiento(pz.colorVidrio);
                 const finish = COLORES_CONFIG[colorId]?.corto || pz.colorAluminio || 'Natural';
-                const hojasCount = pz.hojas
-                  ? Math.max(1, Math.min(4, pz.hojas.replace(/[^XO]/gi, '').length || 2))
-                  : resolved.apertura === 'fija'
-                    ? 1
-                    : 2;
+                const hojasInfo = resolveHojasFromLevantamiento(
+                  pz,
+                  resolved.apertura || 'corrediza'
+                );
                 const desp = calcularDespiece({
                   linea: resolved.linea,
                   anchoCm: pz.anchoCm,
                   altoCm: pz.altoCm,
                   color: colorId,
                   vidrio: vidrioInfo.vidrio,
-                  hojas: hojasCount,
+                  hojas: hojasInfo.hojas,
+                  configuracionHojas: hojasInfo.configuracionHojas,
                   apertura: resolved.apertura || 'corrediza',
                   sentidoPuerta: 'izq',
                   puertaIntermedio: false,

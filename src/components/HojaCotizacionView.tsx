@@ -66,8 +66,10 @@ const LazyContratoModal = lazy(() =>
 const APERTURA_PREVIEW_LABELS: Record<string, string> = {
   corrediza: 'Corrediza',
   fija: 'Fija',
+  proteccion: 'Ventana de Protección',
   guillotina: 'Guillotina',
-  abatible: 'Abatible',
+  abatible: 'Abatible (O)',
+  proyeccion: 'Proyección (O)',
   banderola: 'Banderola',
   oscilobatiente: 'Oscilobatiente',
   plegable: 'Plegable',
@@ -735,6 +737,11 @@ export const HojaCotizacionView: React.FC<Props> = ({
                                 : getRellenoLabel(p.relleno, p.vidrio)}{' '}
                               · ×{p.cantidad} pza(s)
                             </span>
+                            {p.notas && (
+                              <span className="block text-[11px] font-semibold text-slate-600 mt-0.5 leading-snug">
+                                {p.notas}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center justify-end gap-2 shrink-0">

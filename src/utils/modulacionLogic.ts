@@ -15,6 +15,7 @@ import {
   normalizeColorId,
   normalizeLineaId,
   OptimizadorConfig,
+  PanelRellenoSelection,
   parseInventarioKey,
   PartidaObra,
   PerfilCatalogoId,
@@ -23,6 +24,7 @@ import {
   round1,
   round2,
   TRAMO_STD_CM,
+  VidrioId,
 } from './alumineroLogic';
 import { SobranteItem } from './storageHelpers';
 
@@ -43,6 +45,7 @@ export type ModulacionSerieId =
   | 'c-light'
   | 'linea-2'
   | 'linea-3'
+  | 'serie-1400'
   | 'serie-70'
   | 'serie-80'
   | 'serie-100';
@@ -251,6 +254,24 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
       traslapeAlto: 4.5,
       hojaFijaAncho: 4.2,
       hojaFijaAlto: 4.2,
+    },
+  },
+  {
+    id: 'serie-1400',
+    nombre: 'Española S-1400 (Serie 1400)',
+    espesorLabel: '45 mm · Española 45°',
+    descripcion: 'Serie 1400 Panorama / Cuprum para proyección, abatible, fija y corrediza',
+    mappedLineaVentana: '1400',
+    mappedLineaPuerta: 'puerta-europea',
+    descuentos: {
+      contramarco: 0,
+      jamba: 0,
+      riel: 0,
+      zocloTotalAncho: 10.0,
+      cercoAlto: 4.2,
+      traslapeAlto: 4.2,
+      hojaFijaAncho: 4.0,
+      hojaFijaAlto: 4.0,
     },
   },
   {
@@ -1354,7 +1375,14 @@ export function optimizarPartidasTramos1D(
 
 export function buildPartidaFromModulacion(
   calc: ModulacionCalculoResult,
-  tarifasBase: Partial<Record<LineaId, number>> = {}
+  tarifasBase: Partial<Record<LineaId, number>> = {},
+  options?: {
+    color?: ColorId;
+    vidrio?: VidrioId;
+    relleno?: PanelRellenoSelection;
+    area?: string;
+    notas?: string;
+  }
 ): PartidaObra {
   const lineaId =
     calc.modelo.categoria === 'puertas'
@@ -1367,7 +1395,7 @@ export function buildPartidaFromModulacion(
 
   const aperturaMap: Record<ModulacionModeloId, AperturaVentanaId> = {
     'win-corrediza': 'corrediza',
-    'win-proyeccion': 'banderola',
+    'win-proyeccion': 'proyeccion',
     'win-abatible': 'abatible',
     'win-fija': 'fija',
     'win-sifon': 'banderola',
@@ -1389,12 +1417,13 @@ export function buildPartidaFromModulacion(
     id: `p-mod-${Date.now()}`,
     categoria: calc.modelo.categoria,
     linea: lineaId,
-    area: 'Modulación y Cortes',
+    area: options?.area?.trim() || 'Modulación y Cortes',
     etiqueta: `${calc.modelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'} ${calc.modelo.nombre} · ${calc.serie.nombre} · ${calc.sublinea.nombre}${calc.conMosquitero ? ' (Con mosquitero)' : ''}`,
     anchoCm: calc.anchoCm,
     altoCm: calc.altoCm,
-    color: 'natural',
-    vidrio: 'claro6',
+    color: options?.color || 'natural',
+    vidrio: options?.vidrio || 'claro6',
+    ...(options?.relleno ? { relleno: options.relleno } : {}),
     hojas: calc.modelo.esCorrediza ? 2 : 1,
     apertura: aperturaMap[calc.modelo.id],
     sentidoPuerta: 'izq',
@@ -1407,6 +1436,7 @@ export function buildPartidaFromModulacion(
     cobrarMinM2: false,
     extraPct: 0,
     totalLinea,
+    ...(options?.notas ? { notas: options.notas } : {}),
     despiece: {
       perfiles: perfilesDespiece,
       vidrios: calc.vidrios,
