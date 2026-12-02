@@ -264,7 +264,13 @@ import { MainMenuView } from './components/MainMenuView';
 import { TrabajoView } from './components/TrabajoView';
 import { AdminGateModal } from './components/AdminGateModal';
 import { InteractiveTutorialModal } from './components/InteractiveTutorialModal';
+import { OnboardingQuizModal } from './components/OnboardingQuizModal';
 import { UnifiedWorkshopGateModal } from './components/UnifiedWorkshopGateModal';
+import {
+  loadOnboardingQuizDone,
+  saveOnboardingQuizDone,
+  shouldShowOnboardingQuiz,
+} from './utils/onboardingQuizLogic';
 import {
   AdminModal,
   CloudBackupModal,
@@ -895,6 +901,48 @@ export default function App() {
     }
   }, [homeMenuTier]);
 
+  // Cuestionario rápido de bienvenida (3 pasos, solo la primera vez para usuarios nuevos)
+  const [onboardingQuizDone, setOnboardingQuizDone] = useState<boolean>(() =>
+    loadOnboardingQuizDone()
+  );
+
+  const onboardingQuizOpen = useMemo(
+    () =>
+      shouldShowOnboardingQuiz({
+        quizDone: onboardingQuizDone,
+        proActive,
+        isVitalicio: isVitalicioLicense(licencia),
+        hasRegisteredAccount: Boolean(registeredUserProfile),
+        hasFirebaseUser: Boolean(firebaseUser),
+        isAdminFlow: Boolean(licencia?.adminAssigned || adminShortcutOnBoot),
+        hasBlockingOverlay:
+          accessBlocked ||
+          isReferralWelcomeShowing ||
+          globalModals.length > 0 ||
+          annualCelebrationOpen ||
+          referralGiftModalOpen,
+        search: typeof window !== 'undefined' ? window.location.search : '',
+      }),
+    [
+      onboardingQuizDone,
+      proActive,
+      licencia,
+      registeredUserProfile,
+      firebaseUser,
+      adminShortcutOnBoot,
+      accessBlocked,
+      isReferralWelcomeShowing,
+      globalModals.length,
+      annualCelebrationOpen,
+      referralGiftModalOpen,
+    ]
+  );
+
+  const handleSkipOnboardingQuiz = useCallback(() => {
+    saveOnboardingQuizDone(true);
+    setOnboardingQuizDone(true);
+  }, []);
+
   // Tour guiado paso a paso (solo primera vez que un usuario nuevo entra al menú principal)
   const [onboardingTourCompleted, setOnboardingTourCompleted] = useState<boolean>(() =>
     loadOnboardingTourCompleted()
@@ -913,6 +961,7 @@ export default function App() {
       currentView: displayedView,
       splashVisible: false,
       hasBlockingModal:
+        onboardingQuizOpen ||
         accessBlocked ||
         isReferralWelcomeShowing ||
         globalModals.length > 0 ||
@@ -929,6 +978,7 @@ export default function App() {
     }, 650);
     return () => window.clearTimeout(timer);
   }, [
+    onboardingQuizOpen,
     onboardingTourCompleted,
     displayedView,
     accessBlocked,
@@ -4768,6 +4818,7 @@ export default function App() {
               tarifasBase={taller.tarifasBase}
               proActive={proActive}
               sobrantes={sobrantes}
+              partidas={hoja.partidas}
               ajusteDescuentos={taller.ajusteDescuentos}
               optimizadorConfig={taller.optimizador}
               catalogVigenciaLabel={catalogVigenciaLabel}
@@ -5891,6 +5942,16 @@ export default function App() {
         onShowToast={showToast}
       />
 
+      <OnboardingQuizModal
+        open={onboardingQuizOpen}
+        onSkip={handleSkipOnboardingQuiz}
+        onActivateFreeProTrial={() => {
+          saveOnboardingQuizDone(true);
+          setOnboardingQuizDone(true);
+          handleActivateWelcome3DaysTrial();
+        }}
+      />
+
       <SugerenciasModal
         open={sugerenciasOpen}
         whatsappNumber={sugerenciasWhatsapp}
@@ -6346,13 +6407,14 @@ export default function App() {
           !pwa.isInstalled &&
           !installFabDismissed &&
           !accessBlocked &&
-          !isReferralWelcomeShowing
+          !isReferralWelcomeShowing &&
+          !onboardingQuizOpen
         }
         onInstall={() => void handleInstallApp(false)}
         onDismiss={() => setInstallFabDismissed(true)}
       />
 
-      {!(currentView === 'menu' && homeReorderMode) && !isReferralWelcomeShowing && (
+      {!(currentView === 'menu' && homeReorderMode) && !onboardingQuizOpen && !isReferralWelcomeShowing && (
         <FloatingAssistant
           whatsappNumber={sugerenciasWhatsapp}
           deviceId={deviceId}

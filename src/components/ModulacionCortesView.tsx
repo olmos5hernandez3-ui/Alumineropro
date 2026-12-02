@@ -47,11 +47,14 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
+import { SobrantesSugerenciasSection } from './SobrantesSugerenciasSection';
+import { analyzeSobrantesForCurrentQuote } from '../utils/sobrantesMatcher';
 
 interface ModulacionCortesViewProps {
   tarifasBase: Partial<Record<LineaId, number>>;
   proActive: boolean;
   sobrantes: SobranteItem[];
+  partidas?: PartidaObra[];
   onAddSobrante: (item: Omit<SobranteItem, 'id' | 'fecha'>) => void;
   onSendToHoja: (partida: PartidaObra, goToHoja: boolean) => boolean | void;
   onSendVidriosToOptimizer?: (vidrios: CorteVidrio[]) => void;
@@ -184,6 +187,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   tarifasBase,
   proActive,
   sobrantes,
+  partidas = [],
   onSendToHoja,
   onSendVidriosToOptimizer,
   step: controlledStep,
@@ -767,6 +771,31 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       discoKerfMm,
       umbralSobranteCm,
       resolvedOptCfg,
+    ]
+  );
+
+  const sobrantesQuoteAnalysis = useMemo(
+    () =>
+      analyzeSobrantesForCurrentQuote({
+        sobrantes,
+        partidas,
+        activePerfiles: effectivePerfiles,
+        activeLinea: lineaCompatible,
+        activeColor: colorSeleccionado,
+        activeLabel: `${calculoCortes.modelo.nombre} ${calculoCortes.serie.nombre} (${calculoCortes.anchoCm}×${calculoCortes.altoCm} cm)`,
+        kerfCm: Math.max(0, round2(discoKerfMm / 10)),
+      }),
+    [
+      sobrantes,
+      partidas,
+      effectivePerfiles,
+      lineaCompatible,
+      colorSeleccionado,
+      calculoCortes.modelo.nombre,
+      calculoCortes.serie.nombre,
+      calculoCortes.anchoCm,
+      calculoCortes.altoCm,
+      discoKerfMm,
     ]
   );
 
@@ -1621,6 +1650,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               Optimización de Tramos (6.10 m)
             </button>
           </div>
+
+          <SobrantesSugerenciasSection analysis={sobrantesQuoteAnalysis} />
 
           {paso5Tab === 'cortes' && (
             <div className="flex flex-col gap-3.5">
