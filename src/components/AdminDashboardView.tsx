@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -101,6 +102,7 @@ import {
   generatePermanentTestKey,
   generateRandomMxPhonePlaceholder,
   identifyTestDevicesToClean,
+  purgeLocalTestDeviceRecords,
   inferEstadoFromUbicacion,
   isColleaguePromoPlan,
   isFreeTestProRecord,
@@ -359,6 +361,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [confirmResetCounters, setConfirmResetCounters] = useState(false);
   const [confirmCleanupTestDevicesOpen, setConfirmCleanupTestDevicesOpen] = useState(false);
   const [cleanupTestDevicesBusy, setCleanupTestDevicesBusy] = useState(false);
+  useEffect(() => {
+    if (!confirmCleanupTestDevicesOpen) return;
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      // ignore
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !cleanupTestDevicesBusy) {
+        setConfirmCleanupTestDevicesOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmCleanupTestDevicesOpen, cleanupTestDevicesBusy]);
   const [searchQuery, setSearchQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<PlanFilterId>('todos');
   const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
@@ -2874,7 +2891,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   type="button"
                   id="btn-admin-cleanup-test-devices"
                   disabled={cleanupTestDevicesBusy}
-                  onClick={() => setConfirmCleanupTestDevicesOpen(true)}
+                  onClick={() => {
+                    try {
+                      window.scrollTo(0, 0);
+                    } catch {
+                      // ignore
+                    }
+                    setConfirmCleanupTestDevicesOpen(true);
+                  }}
                   className="min-h-[42px] px-3.5 py-2 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[12px] inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
                 >
                   <Eraser className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -5574,7 +5598,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         </div>
       )}
-      {/* Diálogo in-app de confirmación: Limpiar equipos de prueba */}
+      {/* Diálogo in-app de confirmación: Limpiar equipos de prueba (portaleado a document.body por encima de acordiones y robot flotante) */}
       {confirmCleanupTestDevicesOpen && (() => {
         const plan = identifyTestDevicesToClean({
           devices: serverDevicesList !== null ? serverDevicesList : cloudDevices,
@@ -5583,10 +5607,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           currentUserUid: firebaseUser?.uid || null,
         });
         const totalTargets = plan.removableDeviceIds.length + plan.removableAdminKeyIds.length;
-        return (
+        const modalNode = (
           <div
             id="modal-confirm-cleanup-test-devices"
-            className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 overflow-y-auto"
             role="dialog"
             aria-modal="true"
             aria-label="Confirmar limpieza de equipos de prueba"
@@ -5596,14 +5620,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               }
             }}
           >
-            <div className="w-full max-w-md rounded-2xl border border-amber-500/50 bg-slate-900 p-5 text-white shadow-2xl">
+            <div className="my-auto w-full max-w-md rounded-2xl border border-amber-500/60 bg-slate-900 p-5 text-white shadow-2xl">
               <div className="flex items-start gap-3">
                 <Eraser className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <div>
-                  <h3 className="m-0 text-[16px] font-extrabold">
+                <div className="min-w-0 flex-1">
+                  <h3 className="m-0 text-[16px] font-extrabold text-white">
                     ¿Limpiar equipos de prueba y duplicados?
                   </h3>
-                  <p className="m-0 mt-1.5 text-[12.5px] text-slate-300 leading-relaxed">
+                  <p className="m-0 mt-1.5 text-[12.5px] text-slate-200 leading-relaxed">
                     {totalTargets > 0 ? (
                       <>
                         Se detectaron{' '}
@@ -5613,27 +5637,28 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {plan.removableAdminKeyIds.length > 0
                           ? ` y ${plan.removableAdminKeyIds.length} registro(s) de claves de prueba`
                           : ''}
-                        . Se eliminarán únicamente los registros antiguos o de prueba, conservando
-                        intacto tu equipo actual (<span className="mono text-sky-300">{deviceId}</span>)
-                        y los clientes PRO pagados activos.
+                        . Se eliminarán únicamente los registros de prueba o temporales en Firestore y
+                        en caché local, conservando intactos tu cuenta de Administrador (
+                        <span className="mono text-sky-300">{deviceId}</span>), tu licencia Vitalicia
+                        y los usuarios reales registrados.
                       </>
                     ) : (
                       <>
                         No se encontraron registros antiguos ni duplicados de prueba para eliminar. Tu
-                        equipo actual (<span className="mono text-sky-300">{deviceId}</span>) es el
-                        único activo limpio.
+                        cuenta actual (<span className="mono text-sky-300">{deviceId}</span>), tu
+                        licencia Vitalicia y los usuarios reales registrados están limpios e intactos.
                       </>
                     )}
                   </p>
                 </div>
               </div>
-              <div className="mt-4 flex justify-end gap-2">
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
                   id="btn-cancel-cleanup-test-devices"
                   disabled={cleanupTestDevicesBusy}
                   onClick={() => setConfirmCleanupTestDevicesOpen(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-200 font-bold text-[12.5px] cursor-pointer disabled:opacity-50"
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-[12.5px] cursor-pointer disabled:opacity-50"
                 >
                   Cancelar
                 </button>
@@ -5652,13 +5677,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       });
                       const removeDevSet = new Set(plan.removableDeviceIds);
                       const removeKeySet = new Set(plan.removableAdminKeyIds);
-                      // Limpiar registros locales de adminKeys coincidentes
+                      // Limpiar registros temporales locales (localStorage) de los equipos de prueba
+                      purgeLocalTestDeviceRecords({
+                        deviceIds: plan.removableDeviceIds,
+                        keepDeviceId: deviceId,
+                      });
+                      // Limpiar registros locales de adminKeys de prueba coincidentes
                       for (const rec of adminKeys) {
                         if (removeKeySet.has(rec.id)) {
                           onDeleteAdminKey(rec);
                         }
                       }
-                      // Actualizar estado local en vivo
+                      // Actualizar estado local en vivo conservando Administrador y usuarios reales
                       setServerDevicesList((prev) =>
                         prev
                           ? prev.filter(
@@ -5675,14 +5705,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             )
                           : prev
                       );
+                      const totalEliminados = res.cloudSynced
+                        ? Math.max(totalTargets, res.deletedDevices + res.deletedKeys)
+                        : totalTargets;
                       setConfirmCleanupTestDevicesOpen(false);
                       onShowToast(
                         res.cloudSynced
-                          ? `Limpieza completada: ${plan.removableDeviceIds.length} equipo(s) de prueba eliminados. Se conservó ${deviceId}.`
-                          : `Limpieza local aplicada (${plan.removableDeviceIds.length} equipo(s)). Conecta Google Admin para sincronizar la eliminación en Firebase.`,
+                          ? `Limpieza completada: ${totalEliminados} registros de prueba eliminados`
+                          : `Limpieza completada: ${totalEliminados} registros de prueba eliminados (modo local; conecta Google Admin para sincronizar en Firebase)`,
                         true
                       );
-                      await onRefreshCloud();
+                      try {
+                        await onRefreshCloud();
+                      } catch {
+                        // no sobrescribir el mensaje de limpieza completada
+                      }
                     } catch (err) {
                       const msg = err instanceof Error ? err.message : 'Error al limpiar equipos de prueba';
                       onShowToast(msg);
@@ -5690,7 +5727,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       setCleanupTestDevicesBusy(false);
                     }
                   }}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[12.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[12.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   {cleanupTestDevicesBusy ? 'Eliminando...' : 'Confirmar limpieza'}
                 </button>
@@ -5698,6 +5735,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
       })()}
     </section>
   );

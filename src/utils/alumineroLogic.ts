@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.30';
+export const APP_VERSION = '1.0.31';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -8073,13 +8073,19 @@ export function identifyTestDevicesToClean(
     const looksLikeTestName = TEST_NAME_REGEX.test(textBlob);
 
     const normPlanCode = String(rec.planCode || '').trim().toUpperCase();
+    const isVitalicioPlan =
+      !isTestRecord &&
+      (normPlanCode === 'V' ||
+        /vitalici/i.test(String(rec.planLabel || '')) ||
+        isVitalicioLicense(rec, nowMs));
     const isPaidPlanCode = ['M', 'T', 'S', 'A', 'V'].includes(normPlanCode);
     const isActivePaidPro =
-      Boolean(rec.proActive) &&
-      !isTestRecord &&
-      !looksLikeTestName &&
-      (!rec.expiresAt || rec.expiresAt > nowMs) &&
-      (isPaidPlanCode || Boolean(String(rec.lastKey || '').trim()) || Boolean(rec.adminAssigned));
+      isVitalicioPlan ||
+      (Boolean(rec.proActive) &&
+        !isTestRecord &&
+        !looksLikeTestName &&
+        (!rec.expiresAt || rec.expiresAt > nowMs) &&
+        (isPaidPlanCode || Boolean(String(rec.lastKey || '').trim()) || Boolean(rec.adminAssigned)));
 
     const email = String(rec.linkedEmail || '').trim().toLowerCase();
     const ownerUid = String(rec.ownerUid || '').trim();
@@ -8115,6 +8121,9 @@ export function identifyTestDevicesToClean(
   for (const k of input.adminKeys || []) {
     const kDev = normalizeDeviceIdInput(k.deviceId || '');
     if (kDev && kDev === currentNorm) continue;
+    if (/vitalici/i.test(String(k.planLabel || '')) || /^AP-V-/i.test(String(k.key || '').trim())) {
+      continue;
+    }
     const keyIsTest = isFreeTestProRecord({
       tipo: k.tipo,
       planLabel: k.planLabel,
@@ -8131,6 +8140,56 @@ export function identifyTestDevicesToClean(
     keptDeviceIds: Array.from(keptSet),
     removableAdminKeyIds: Array.from(new Set(removableAdminKeyIds)),
   };
+}
+
+/**
+ * Elimina únicamente claves locales temporales/de sesión correspondientes a equipos de prueba,
+ * conservando intacto el equipo actual, la cuenta del Administrador, su licencia Vitalicia y
+ * cualquier dato de usuarios reales.
+ */
+export function purgeLocalTestDeviceRecords(params: {
+  deviceIds: string[];
+  keepDeviceId: string;
+  storage?: Pick<Storage, 'removeItem'> | null;
+}): number {
+  const store =
+    params.storage !== undefined
+      ? params.storage
+      : typeof window !== 'undefined'
+        ? window.localStorage
+        : null;
+  if (!store) return 0;
+
+  const keepNorm = normalizeDeviceIdInput(params.keepDeviceId || '');
+  const uniqueIds = Array.from(
+    new Set(
+      (params.deviceIds || [])
+        .map((id) => normalizeDeviceIdInput(id || ''))
+        .filter((id) => Boolean(id) && id !== keepNorm)
+    )
+  );
+
+  let removedEntries = 0;
+  for (const devId of uniqueIds) {
+    const prefixes = [
+      `aluminero_first_seen_v1_${devId}`,
+      `aluminero_sessions_v1_${devId}`,
+      `aluminero_device_created_cloud_v1_${devId}`,
+      `aluminero_usuario_sessions_v1_${devId}`,
+      `aluminero_usuario_first_reg_v1_${devId}`,
+      `aluminero_usuario_sessions_count_v1_${devId}`,
+      `aluminero_usuario_created_cloud_v1_${devId}`,
+    ];
+    for (const key of prefixes) {
+      try {
+        store.removeItem(key);
+        removedEntries += 1;
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+  return removedEntries;
 }
 
 // =========================================================================
