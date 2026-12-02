@@ -1,9 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  Edit3,
+  History,
   MapPin,
   MessageCircle,
   Package,
@@ -13,6 +17,8 @@ import {
   ShoppingBag,
   Sparkles,
   Tag,
+  Trash2,
+  TrendingDown,
   X,
 } from 'lucide-react';
 import {
@@ -29,6 +35,7 @@ import {
   fetchMarketplacePosts,
   filterMarketplacePosts,
   getMarketplaceDaysRemaining,
+  getMyClosedMarketplacePosts,
   isMarketplacePostActive,
   isMarketplacePostAuthor,
   loadMarketplaceLocal,
@@ -36,7 +43,9 @@ import {
   MARKETPLACE_CATEGORY_LABELS,
   MARKETPLACE_TTL_DAYS,
   markMarketplacePostClosed,
+  updateMarketplacePostOffer,
   type MarketplaceCategory,
+  type MarketplaceClosedStatus,
   type MarketplacePost,
   type MarketplacePostType,
 } from '../utils/marketplaceService';
@@ -50,14 +59,56 @@ interface BolsaMaterialesViewProps {
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
-const formatMxn = (val: number | null): string => {
-  if (val === null || !Number.isFinite(val)) return 'A convenir';
+const formatMxn = (val: number | null | undefined): string => {
+  if (val === null || val === undefined || !Number.isFinite(val)) return 'A convenir';
   if (val <= 0) return 'A convenir';
   return new Intl.NumberFormat('es-MX', {
     style: 'currency',
     currency: 'MXN',
     maximumFractionDigits: 0,
   }).format(val);
+};
+
+const formatShortDate = (ts?: number | null): string => {
+  if (!ts || !Number.isFinite(ts)) return '';
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+};
+
+const getClosedStatusMeta = (
+  status: MarketplacePost['estatus']
+): { label: string; badgeClass: string } => {
+  if (status === 'vendido') {
+    return {
+      label: 'Vendido',
+      badgeClass:
+        'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35',
+    };
+  }
+  if (status === 'comprado') {
+    return {
+      label: 'Comprado / Conseguido',
+      badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/35',
+    };
+  }
+  if (status === 'retirado') {
+    return {
+      label: 'Retirado',
+      badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35',
+    };
+  }
+  return {
+    label: 'Cerrado',
+    badgeClass:
+      'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700',
+  };
 };
 
 export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
@@ -84,11 +135,28 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
   const [categoriaFilter, setCategoriaFilter] = useState<MarketplaceCategory | 'todas'>('todas');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Formulario rápido de publicación
+  // Formulario rápido de publicación + refs para auto-scroll y foco inmediato
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
   const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
+  const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Edición rápida / baja de precio en tarjetas propias
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [savingEditId, setSavingEditId] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editTitulo, setEditTitulo] = useState('');
+  const [editCantidad, setEditCantidad] = useState('');
+  const [editPrecio, setEditPrecio] = useState('');
+  const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [editDescripcion, setEditDescripcion] = useState('');
+
+  // Historial privado plegable de publicaciones cerradas (plegado por defecto)
+  const [closedHistoryOpen, setClosedHistoryOpen] = useState(false);
 
   const [draftTipo, setDraftTipo] = useState<MarketplacePostType>('venta');
   const [draftCategoria, setDraftCategoria] = useState<MarketplaceCategory>('perfiles');
@@ -105,6 +173,16 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
   const [draftWhatsapp, setDraftWhatsapp] = useState<string>(taller.tel || '');
   const [draftDescripcion, setDraftDescripcion] = useState('');
 
+  const scrollAndFocusForm = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        titleInputRef.current?.focus({ preventScroll: true });
+      }, 60);
+    });
+  }, []);
+
   const handleRefresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -120,21 +198,38 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
     void handleRefresh();
   }, [handleRefresh]);
 
-  const openPublishFormFor = (tipo: MarketplacePostType, presetEstado?: EstadoFilterValue) => {
+  const openPublishFormFor = useCallback(
+    (tipo: MarketplacePostType, presetEstado?: EstadoFilterValue) => {
+      setDraftTipo(tipo);
+      if (presetEstado && presetEstado !== TODO_MEXICO_FILTER) {
+        setDraftEstado(presetEstado);
+      } else if (!draftEstado && defaultUserEstado !== TODO_MEXICO_FILTER) {
+        setDraftEstado(defaultUserEstado);
+      }
+      if (!draftMunicipio && taller.municipio) {
+        setDraftMunicipio(taller.municipio);
+      }
+      if (!draftWhatsapp && taller.tel) {
+        setDraftWhatsapp(taller.tel);
+      }
+      setFormError(null);
+      setFormOpen(true);
+      scrollAndFocusForm();
+    },
+    [
+      defaultUserEstado,
+      draftEstado,
+      draftMunicipio,
+      draftWhatsapp,
+      scrollAndFocusForm,
+      taller.municipio,
+      taller.tel,
+    ]
+  );
+
+  const handleSelectDraftTipoInsideForm = (tipo: MarketplacePostType) => {
     setDraftTipo(tipo);
-    if (presetEstado && presetEstado !== TODO_MEXICO_FILTER) {
-      setDraftEstado(presetEstado);
-    } else if (!draftEstado && defaultUserEstado !== TODO_MEXICO_FILTER) {
-      setDraftEstado(defaultUserEstado);
-    }
-    if (!draftMunicipio && taller.municipio) {
-      setDraftMunicipio(taller.municipio);
-    }
-    if (!draftWhatsapp && taller.tel) {
-      setDraftWhatsapp(taller.tel);
-    }
-    setFormError(null);
-    setFormOpen(true);
+    scrollAndFocusForm();
   };
 
   const resetDraftFields = () => {
@@ -202,20 +297,81 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
     }
   };
 
-  const handleMarkClosed = async (postId: string) => {
-    setClosingId(postId);
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, estatus: 'cerrado' as const, updatedAt: Date.now() } : p))
-    );
+  const startEditingPost = (post: MarketplacePost) => {
+    setConfirmRetireId(null);
+    setEditError(null);
+    setEditingPostId(post.id);
+    setEditTitulo(post.titulo);
+    setEditCantidad(post.cantidad);
+    setEditPrecio(post.precioMxn !== null && post.precioMxn !== undefined ? String(post.precioMxn) : '');
+    setEditWhatsapp(post.whatsapp);
+    setEditDescripcion(post.descripcion || '');
+  };
+
+  const cancelEditingPost = () => {
+    setEditingPostId(null);
+    setEditError(null);
+  };
+
+  const handleSaveEditPost = async (post: MarketplacePost) => {
+    setEditError(null);
+    const parsedPrecio =
+      editPrecio.trim() === '' ? (post.tipo === 'venta' ? 0 : null) : Number(editPrecio);
+    if (editPrecio.trim() !== '' && (!Number.isFinite(parsedPrecio) || (parsedPrecio ?? 0) < 0)) {
+      setEditError('Ingresa un precio válido en pesos MXN.');
+      return;
+    }
+
+    setSavingEditId(post.id);
     try {
-      const res = await markMarketplacePostClosed(postId);
+      const res = await updateMarketplacePostOffer(post.id, {
+        titulo: editTitulo,
+        cantidad: editCantidad,
+        precioMxn: parsedPrecio,
+        whatsapp: editWhatsapp,
+        descripcion: editDescripcion,
+      });
+      if (!res.ok || !res.post) {
+        setEditError(res.error || 'No se pudieron guardar los cambios.');
+        return;
+      }
       setPosts(loadMarketplaceLocal());
+      setEditingPostId(null);
       onShowToast(
-        res.cloudSynced
-          ? 'Publicación marcada como vendida / cerrada.'
-          : res.warning || 'Publicación cerrada localmente.',
+        res.post.precioRebajado
+          ? 'Precio rebajado actualizado y visible en tu publicación.'
+          : res.cloudSynced
+            ? 'Oferta actualizada en la Bolsa de Materiales.'
+            : res.warning || 'Oferta actualizada localmente.',
         true
       );
+    } finally {
+      setSavingEditId(null);
+    }
+  };
+
+  const handleMarkClosed = async (postId: string, nextStatus: MarketplaceClosedStatus) => {
+    setClosingId(postId);
+    setConfirmRetireId(null);
+    if (editingPostId === postId) {
+      setEditingPostId(null);
+    }
+    const now = Date.now();
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, estatus: nextStatus, closedAt: now, updatedAt: now } : p
+      )
+    );
+    try {
+      const res = await markMarketplacePostClosed(postId, nextStatus);
+      setPosts(loadMarketplaceLocal());
+      const toastMsg =
+        nextStatus === 'retirado'
+          ? 'Publicación retirada del tablero público y movida a tu historial privado.'
+          : nextStatus === 'comprado'
+            ? 'Marcada como Comprado / Conseguido y movida a tu historial privado.'
+            : 'Marcada como Vendido y movida a tu historial privado.';
+      onShowToast(res.cloudSynced ? toastMsg : res.warning || toastMsg, true);
     } finally {
       setClosingId(null);
     }
@@ -250,6 +406,11 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
         search: searchTerm,
       }),
     [posts, estadoFilter, activeTab, categoriaFilter, searchTerm]
+  );
+
+  const myClosedPosts = useMemo(
+    () => getMyClosedMarketplacePosts(posts, userUid || '', deviceId),
+    [posts, userUid, deviceId]
   );
 
   return (
@@ -324,6 +485,38 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
           Compra, vende o intercambia perfiles de aluminio, tramos sobrantes, vidrio y herrajes con talleres cercanos en tu Estado o en todo México. El trato es directo por WhatsApp.
         </p>
 
+        {/* Accesos directos de publicación con auto-selección, ring-2 y desplazamiento suave */}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            id="btn-bolsa-quick-venta"
+            aria-pressed={formOpen && draftTipo === 'venta'}
+            onClick={() => openPublishFormFor('venta', estadoFilter)}
+            className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-[12.5px] font-extrabold cursor-pointer transition-all ${
+              formOpen && draftTipo === 'venta'
+                ? 'bg-emerald-600 border-emerald-500 text-white ring-2 ring-emerald-400 ring-offset-2 dark:ring-offset-slate-900 shadow-sm'
+                : 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-700/80 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+            }`}
+          >
+            <Tag className="w-4 h-4 shrink-0" aria-hidden="true" />
+            Ofrezco / En Venta
+          </button>
+          <button
+            type="button"
+            id="btn-bolsa-quick-compra"
+            aria-pressed={formOpen && draftTipo === 'compra'}
+            onClick={() => openPublishFormFor('compra', estadoFilter)}
+            className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-[12.5px] font-extrabold cursor-pointer transition-all ${
+              formOpen && draftTipo === 'compra'
+                ? 'bg-sky-600 border-sky-500 text-white ring-2 ring-sky-400 ring-offset-2 dark:ring-offset-slate-900 shadow-sm'
+                : 'bg-sky-50 dark:bg-sky-950/35 border-sky-300 dark:border-sky-700/80 text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/50'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
+            Busco / Propuesta de Compra
+          </button>
+        </div>
+
         {syncWarning && (
           <div className="mt-3 px-3 py-2 rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-[11.5px] font-semibold">
             {syncWarning}
@@ -334,28 +527,34 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
       {/* Formulario rápido de publicación */}
       {formOpen && (
         <form
+          ref={formRef}
           id="bolsa-publish-form"
           onSubmit={handleSubmitPost}
-          className="rounded-2xl border-2 border-emerald-500/45 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-md space-y-4"
+          className={`rounded-2xl border-2 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-md space-y-4 scroll-mt-4 ${
+            draftTipo === 'venta' ? 'border-emerald-500/60' : 'border-sky-500/60'
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-[16px] font-black text-slate-900 dark:text-white">
-                Nueva Publicación en la Bolsa de Materiales
+                {draftTipo === 'venta'
+                  ? 'Publicar Material en Venta / Sobrantes'
+                  : 'Publicar Solicitud / Propuesta de Compra'}
               </h2>
               <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
                 Visible durante {MARKETPLACE_TTL_DAYS} días y filtrable por Estado y categoría.
               </p>
             </div>
-            <div className="inline-flex rounded-xl p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <div className="inline-flex flex-wrap gap-1.5 rounded-xl p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 id="btn-bolsa-tipo-venta"
-                onClick={() => setDraftTipo('venta')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                aria-pressed={draftTipo === 'venta'}
+                onClick={() => handleSelectDraftTipoInsideForm('venta')}
+                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-all ${
                   draftTipo === 'venta'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
+                    ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-400 ring-offset-1 dark:ring-offset-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
                 }`}
               >
                 Ofrezco / En Venta
@@ -363,11 +562,12 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
               <button
                 type="button"
                 id="btn-bolsa-tipo-compra"
-                onClick={() => setDraftTipo('compra')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                aria-pressed={draftTipo === 'compra'}
+                onClick={() => handleSelectDraftTipoInsideForm('compra')}
+                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-all ${
                   draftTipo === 'compra'
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
+                    ? 'bg-sky-600 text-white shadow-xs ring-2 ring-sky-400 ring-offset-1 dark:ring-offset-slate-800'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
                 }`}
               >
                 Busco / Propuesta de Compra
@@ -384,6 +584,7 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
                 Título de la publicación *
               </label>
               <input
+                ref={titleInputRef}
                 id="inp-bolsa-titulo"
                 type="text"
                 required
@@ -789,7 +990,7 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
         </div>
       )}
 
-      {/* Listado de tarjetas */}
+      {/* Listado de tarjetas activas */}
       {filterResult.items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 p-8 text-center space-y-3">
           <Package className="w-10 h-10 mx-auto text-slate-400" aria-hidden="true" />
@@ -815,6 +1016,14 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
             const isAuthor = isMarketplacePostAuthor(post, userUid || '', deviceId);
             const whatsappUrl = buildMarketplaceWhatsAppUrl(post, taller.nombre);
             const locLabel = formatEstadoMunicipio(post.estado, post.municipio);
+            const isEditing = editingPostId === post.id;
+            const isConfirmingRetire = confirmRetireId === post.id;
+            const closeActionStatus: MarketplaceClosedStatus =
+              post.tipo === 'compra' ? 'comprado' : 'vendido';
+            const closeActionLabel =
+              post.tipo === 'compra'
+                ? 'Marcar como Comprado / Conseguido'
+                : 'Marcar como Vendido';
 
             return (
               <article
@@ -837,6 +1046,15 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
                       <span className="px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                         {MARKETPLACE_CATEGORY_LABELS[post.categoria] || post.categoria}
                       </span>
+                      {post.precioRebajado && (
+                        <span
+                          data-badge="precio-rebajado"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-black bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/40"
+                        >
+                          <TrendingDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          Precio rebajado
+                        </span>
+                      )}
                     </div>
                     <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
                       <Clock className="w-3 h-3" aria-hidden="true" />
@@ -904,6 +1122,136 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
                       {post.descripcion}
                     </p>
                   )}
+
+                  {/* Panel rápido de edición / baja de precio (solo autor) */}
+                  {isAuthor && isEditing && (
+                    <div
+                      id={`bolsa-edit-panel-${post.id}`}
+                      className="rounded-xl border border-amber-400/60 bg-amber-50/70 dark:bg-amber-950/25 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-black text-amber-950 dark:text-amber-200">
+                          Bajar precio / Editar oferta
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelEditingPost}
+                          className="text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:text-slate-300 cursor-pointer"
+                        >
+                          Cerrar
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label
+                            htmlFor={`inp-edit-precio-${post.id}`}
+                            className="block text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-0.5"
+                          >
+                            Nuevo precio MXN
+                          </label>
+                          <input
+                            id={`inp-edit-precio-${post.id}`}
+                            type="number"
+                            min={0}
+                            step="1"
+                            value={editPrecio}
+                            onChange={(e) => setEditPrecio(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-[12.5px] font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`inp-edit-cantidad-${post.id}`}
+                            className="block text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-0.5"
+                          >
+                            Cantidad
+                          </label>
+                          <input
+                            id={`inp-edit-cantidad-${post.id}`}
+                            type="text"
+                            maxLength={60}
+                            value={editCantidad}
+                            onChange={(e) => setEditCantidad(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-[12.5px] font-semibold"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor={`inp-edit-titulo-${post.id}`}
+                            className="block text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-0.5"
+                          >
+                            Título
+                          </label>
+                          <input
+                            id={`inp-edit-titulo-${post.id}`}
+                            type="text"
+                            maxLength={120}
+                            value={editTitulo}
+                            onChange={(e) => setEditTitulo(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-[12.5px] font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`inp-edit-wa-${post.id}`}
+                            className="block text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-0.5"
+                          >
+                            WhatsApp
+                          </label>
+                          <input
+                            id={`inp-edit-wa-${post.id}`}
+                            type="tel"
+                            maxLength={32}
+                            value={editWhatsapp}
+                            onChange={(e) => setEditWhatsapp(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-[12.5px] font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`inp-edit-notas-${post.id}`}
+                            className="block text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300 mb-0.5"
+                          >
+                            Notas
+                          </label>
+                          <input
+                            id={`inp-edit-notas-${post.id}`}
+                            type="text"
+                            maxLength={500}
+                            value={editDescripcion}
+                            onChange={(e) => setEditDescripcion(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white text-[12.5px] font-medium"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10.5px] font-semibold text-amber-900 dark:text-amber-300">
+                        Si bajas el precio respecto al publicado, tu tarjeta mostrará automáticamente la insignia “Precio rebajado”.
+                      </p>
+                      {editError && (
+                        <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                          {editError}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={cancelEditingPost}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          id={`btn-bolsa-guardar-edit-${post.id}`}
+                          disabled={savingEditId === post.id}
+                          onClick={() => void handleSaveEditPost(post)}
+                          className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11.5px] font-black cursor-pointer disabled:opacity-60"
+                        >
+                          {savingEditId === post.id ? 'Guardando...' : 'Guardar cambios'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
@@ -911,9 +1259,18 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
                     <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                       {post.tipo === 'venta' ? 'Precio publicado' : 'Presupuesto estimado'}
                     </span>
-                    <span className="text-[16px] font-black text-slate-900 dark:text-white">
-                      {formatMxn(post.precioMxn)}
-                    </span>
+                    <div className="flex items-baseline gap-2 flex-wrap justify-end">
+                      {post.precioRebajado &&
+                        typeof post.precioAnteriorMxn === 'number' &&
+                        post.precioAnteriorMxn > 0 && (
+                          <span className="text-[12px] font-bold text-slate-400 line-through">
+                            {formatMxn(post.precioAnteriorMxn)}
+                          </span>
+                        )}
+                      <span className="text-[16px] font-black text-slate-900 dark:text-white">
+                        {formatMxn(post.precioMxn)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -926,25 +1283,165 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
                       <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                       Contactar / Hacer Propuesta por WhatsApp
                     </a>
-
-                    {isAuthor && (
-                      <button
-                        type="button"
-                        id={`btn-bolsa-cerrar-${post.id}`}
-                        disabled={closingId === post.id}
-                        onClick={() => void handleMarkClosed(post.id)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:border-rose-400 text-slate-800 dark:text-slate-100 text-[11.5px] font-extrabold cursor-pointer disabled:opacity-60"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                        {closingId === post.id ? 'Cerrando...' : 'Marcar como Vendido / Cerrado'}
-                      </button>
-                    )}
                   </div>
+
+                  {isAuthor && (
+                    <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          id={`btn-bolsa-cerrar-${post.id}`}
+                          disabled={closingId === post.id}
+                          onClick={() => void handleMarkClosed(post.id, closeActionStatus)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/35 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-[11.5px] font-extrabold cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          {closingId === post.id ? 'Actualizando...' : closeActionLabel}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          id={`btn-bolsa-editar-${post.id}`}
+                          onClick={() =>
+                            isEditing ? cancelEditingPost() : startEditingPost(post)
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-amber-400/60 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-900/45 text-amber-900 dark:text-amber-200 text-[11.5px] font-extrabold cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Bajar precio / Editar oferta
+                        </button>
+
+                        {!isConfirmingRetire ? (
+                          <button
+                            type="button"
+                            id={`btn-bolsa-retirar-${post.id}`}
+                            disabled={closingId === post.id}
+                            onClick={() => {
+                              setEditingPostId(null);
+                              setConfirmRetireId(post.id);
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-rose-300 dark:border-rose-700/70 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/45 text-rose-700 dark:text-rose-200 text-[11.5px] font-extrabold cursor-pointer disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            Quitar / Retirar oferta
+                          </button>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5 w-full rounded-xl border border-rose-400/70 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-2">
+                            <span className="text-[11px] font-extrabold text-rose-800 dark:text-rose-200 flex-1">
+                              ¿Retirar esta publicación del tablero público?
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRetireId(null)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              id={`btn-bolsa-confirmar-retiro-${post.id}`}
+                              disabled={closingId === post.id}
+                              onClick={() => void handleMarkClosed(post.id, 'retirado')}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-60"
+                            >
+                              Confirmar retiro
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </article>
             );
           })}
         </div>
+      )}
+
+      {/* Historial privado plegable (solo publicaciones cerradas del propio usuario) */}
+      {myClosedPosts.length > 0 && (
+        <section
+          id="acc-bolsa-mis-cerradas"
+          data-accordion-open={closedHistoryOpen ? 'true' : 'false'}
+          className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/95 shadow-xs overflow-hidden"
+        >
+          <button
+            type="button"
+            id="acc-bolsa-mis-cerradas-trigger"
+            aria-expanded={closedHistoryOpen}
+            aria-controls="acc-bolsa-mis-cerradas-content"
+            onClick={() => setClosedHistoryOpen((prev) => !prev)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left bg-transparent border-0 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <History className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <span className="block text-[13.5px] font-black text-slate-900 dark:text-white">
+                  Mis publicaciones cerradas ({myClosedPosts.length})
+                </span>
+                <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Historial privado — ya no aparecen en el tablero público
+                </span>
+              </div>
+            </div>
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+              {closedHistoryOpen ? (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              )}
+            </span>
+          </button>
+
+          {closedHistoryOpen && (
+            <div
+              id="acc-bolsa-mis-cerradas-content"
+              className="px-4 pb-4 pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5"
+            >
+              {myClosedPosts.map((post) => {
+                const statusMeta = getClosedStatusMeta(post.estatus);
+                const locLabel = formatEstadoMunicipio(post.estado, post.municipio);
+                const dateLabel = formatShortDate(post.closedAt || post.updatedAt || post.createdAt);
+                return (
+                  <div
+                    key={post.id}
+                    data-closed-post-id={post.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold ${statusMeta.badgeClass}`}>
+                          {statusMeta.label}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          {post.tipo === 'venta' ? 'En Venta' : 'Busco / Compra'}
+                        </span>
+                        {dateLabel && (
+                          <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                            · {dateLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[13px] font-extrabold text-slate-800 dark:text-slate-100 break-words">
+                        {post.titulo}
+                      </p>
+                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        {locLabel} · {post.cantidad}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-left sm:text-right">
+                      <span className="text-[14px] font-black text-slate-700 dark:text-slate-200">
+                        {formatMxn(post.precioMxn)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
     </section>
   );

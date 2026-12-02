@@ -694,6 +694,8 @@
         "colorAcabado": { "type": "string", "maxLength": 40 },
         "cantidad": { "type": "string", "minLength": 1, "maxLength": 60 },
         "precioMxn": { "type": "number" },
+        "precioAnteriorMxn": { "type": "number" },
+        "precioRebajado": { "type": "boolean" },
         "descripcion": { "type": "string", "maxLength": 500 },
         "estado": { "type": "string", "minLength": 4, "maxLength": 60 },
         "municipio": { "type": "string", "minLength": 2, "maxLength": 100 },
@@ -702,10 +704,11 @@
         "autorTaller": { "type": "string", "minLength": 1, "maxLength": 120 },
         "autorUid": { "type": "string", "maxLength": 128 },
         "autorDeviceId": { "type": "string", "minLength": 3, "maxLength": 64 },
-        "estatus": { "type": "string", "enum": ["activo", "cerrado"] },
+        "estatus": { "type": "string", "enum": ["activo", "vendido", "comprado", "retirado", "cerrado"] },
         "createdAt": { "type": "number" },
         "expiresAt": { "type": "number" },
-        "updatedAt": { "type": "number" }
+        "updatedAt": { "type": "number" },
+        "closedAt": { "type": "number" }
       },
       "required": [
         "id",

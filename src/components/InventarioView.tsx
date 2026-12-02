@@ -233,6 +233,7 @@ export const InventarioView: React.FC<Props> = ({
   const [quickMinStock, setQuickMinStock] = useState('0');
   const [onlyFrecuentesExistencias, setOnlyFrecuentesExistencias] = useState(false);
   const [onlyFrecuentesPerfiles, setOnlyFrecuentesPerfiles] = useState(false);
+  const [catalogoPerfilesQuery, setCatalogoPerfilesQuery] = useState('');
   const [onlyFrecuentesHerrajes, setOnlyFrecuentesHerrajes] = useState(false);
   const [selectedExistenciasIds, setSelectedExistenciasIds] = useState<string[]>([]);
   const [bulkPriceMode, setBulkPriceMode] = useState<'incremento' | 'descuento'>('incremento');
@@ -1415,74 +1416,86 @@ export const InventarioView: React.FC<Props> = ({
                       isSelected ? 'bg-blue-50/70' : 'bg-white hover:bg-slate-50/70'
                     }`}
                   >
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
-                      <label className="inline-flex items-center cursor-pointer shrink-0 pr-1">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectExistencia(item.id)}
-                          aria-label={`Seleccionar ${item.titulo} para ajuste de precio`}
-                          className="w-4 h-4 accent-blue-600 cursor-pointer"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedExistenciaId((prev) => (prev === item.id ? null : item.id))
-                        }
-                        aria-expanded={isExpanded}
-                        className="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
-                      >
-                        <span
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase shrink-0 ${badgeStyle}`}
+                    <div
+                      data-existencia-row={item.id}
+                      className="px-3 py-2.5 flex flex-col gap-2"
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <label className="inline-flex items-center cursor-pointer shrink-0 pt-0.5">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectExistencia(item.id)}
+                            aria-label={`Seleccionar ${item.titulo} para ajuste de precio`}
+                            className="w-4 h-4 accent-blue-600 cursor-pointer"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedExistenciaId((prev) => (prev === item.id ? null : item.id))
+                          }
+                          aria-expanded={isExpanded}
+                          className="flex flex-col gap-1.5 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
                         >
-                          {badgeText}
-                        </span>
-                        {alertCfg?.frecuente && (
-                          <span
-                            title="Pieza frecuente / más usada en taller"
-                            className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold shrink-0"
-                          >
-                            ★ Frecuente
-                          </span>
-                        )}
-                        {item.marca && (
-                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold shrink-0">
-                            {item.marca}
-                          </span>
-                        )}
-                        <span className="text-[13px] font-extrabold text-[#1E293B] truncate">
-                          {item.titulo}
-                        </span>
-                        {item.tipo === 'perfil' && item.linea && (
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-bold shrink-0">
-                            {(LINEAS_CONFIG[item.linea] || LINEAS_CONFIG['3']).nombre}
-                          </span>
-                        )}
-                        {item.tipo === 'perfil' && item.color && (() => {
-                          const cCfg = COLORES_CONFIG[item.color] || COLORES_CONFIG.natural;
-                          return (
-                            <span
-                              data-color-badge={item.color}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-slate-800 text-[10.5px] font-extrabold shrink-0"
-                            >
-                              <span
-                                className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
-                                style={{ background: cCfg.swatch }}
-                                aria-hidden="true"
-                              />
-                              {cCfg.corto}
+                          <div className="flex items-start justify-between gap-2 w-full min-w-0">
+                            <span className="text-[13px] font-extrabold text-[#1E293B] leading-snug break-words min-w-0 flex-1">
+                              {item.titulo}
                             </span>
-                          );
-                        })()}
-                        <span className="text-[11px] text-slate-400 shrink-0">
-                          {isExpanded ? '▲' : '▼'}
-                        </span>
-                      </button>
+                            <span className="text-[11px] text-slate-400 shrink-0 pt-0.5">
+                              {isExpanded ? '▲' : '▼'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 w-full min-w-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold uppercase shrink-0 whitespace-nowrap ${badgeStyle}`}
+                            >
+                              {badgeText}
+                            </span>
+                            {alertCfg?.frecuente && (
+                              <span
+                                title="Pieza frecuente / más usada en taller"
+                                className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                              >
+                                ★ Frecuente
+                              </span>
+                            )}
+                            {item.marca && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-extrabold shrink-0 whitespace-nowrap">
+                                {item.marca}
+                              </span>
+                            )}
+                            {item.tipo === 'perfil' && item.linea && (
+                              <span
+                                data-linea-badge={item.linea}
+                                className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                              >
+                                {(LINEAS_CONFIG[item.linea] || LINEAS_CONFIG['3']).nombre}
+                              </span>
+                            )}
+                            {item.tipo === 'perfil' && item.color && (() => {
+                              const cCfg = COLORES_CONFIG[item.color] || COLORES_CONFIG.natural;
+                              return (
+                                <span
+                                  data-color-badge={item.color}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-300 bg-slate-50 text-slate-800 text-[10.5px] font-extrabold shrink-0 whitespace-nowrap"
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
+                                    style={{ background: cCfg.swatch }}
+                                    aria-hidden="true"
+                                  />
+                                  {cCfg.corto}
+                                </span>
+                              );
+                            })()}
+                          </div>
+                        </button>
+                      </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pl-6">
                         <span
-                          className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-900 text-[11.5px] font-extrabold tabular-nums"
+                          className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-900 text-[11.5px] font-extrabold tabular-nums whitespace-nowrap"
                           title={`Precio unitario actual por ${priceInfo.unitLabel}`}
                         >
                           ${priceInfo.price.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/{priceInfo.unitLabel}
@@ -1496,46 +1509,48 @@ export const InventarioView: React.FC<Props> = ({
                             </span>
                           )}
                         </span>
-                        {itemStockBadge ? (
-                          <span
-                            data-stock-badge={itemStockBadge.level}
-                            title={
-                              itemStockBadge.isLow
-                                ? `Stock bajo: ${item.cantidad} < mínimo (${effectiveMin})`
-                                : `Stock óptimo: ${item.cantidad} ≥ mínimo (${effectiveMin})`
-                            }
-                            className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums ${
-                              itemStockBadge.isLow
-                                ? 'bg-red-500/15 border-red-400/70 text-red-700'
-                                : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-800'
-                            }`}
-                          >
+                        <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                          {itemStockBadge ? (
                             <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                itemStockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
+                              data-stock-badge={itemStockBadge.level}
+                              title={
+                                itemStockBadge.isLow
+                                  ? `Stock bajo: ${item.cantidad} < mínimo (${effectiveMin})`
+                                  : `Stock óptimo: ${item.cantidad} ≥ mínimo (${effectiveMin})`
+                              }
+                              className={`mono inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-extrabold tabular-nums whitespace-nowrap ${
+                                itemStockBadge.isLow
+                                  ? 'bg-red-500/15 border-red-400/70 text-red-700'
+                                  : 'bg-emerald-500/15 border-emerald-400/70 text-emerald-800'
                               }`}
-                              aria-hidden="true"
-                            />
-                            <span>
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  itemStockBadge.isLow ? 'bg-red-500' : 'bg-emerald-500'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {item.cantidad} {item.unidad}
+                              </span>
+                              <span className="text-[10px] font-extrabold">
+                                · {itemStockBadge.isLow ? 'Bajo' : 'OK'}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 text-[12px] font-extrabold tabular-nums whitespace-nowrap">
                               {item.cantidad} {item.unidad}
                             </span>
-                            <span className="text-[10px] font-extrabold">
-                              · {itemStockBadge.isLow ? 'Bajo' : 'OK'}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="mono px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 text-[12px] font-extrabold tabular-nums">
-                            {item.cantidad} {item.unidad}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleQuickDeductExistencia(item, 1)}
-                          title={`Descontar 1 ${item.unidad} de ${item.titulo}`}
-                          className="min-h-[30px] px-2 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11.5px] font-extrabold cursor-pointer"
-                        >
-                          −1
-                        </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleQuickDeductExistencia(item, 1)}
+                            title={`Descontar 1 ${item.unidad} de ${item.titulo}`}
+                            className="min-h-[30px] px-2.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11.5px] font-extrabold cursor-pointer shrink-0"
+                          >
+                            −1
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -2722,14 +2737,76 @@ export const InventarioView: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Buscador en tiempo real dentro del Catálogo de Perfiles */}
+            <div className="mb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label
+                  htmlFor="inp-inv-catalogo-perfiles-search"
+                  className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600"
+                >
+                  Buscar perfil por nombre, serie o código de catálogo
+                </label>
+                {catalogoPerfilesQuery.trim() && (
+                  <button
+                    type="button"
+                    id="btn-clear-inv-catalogo-perfiles"
+                    onClick={() => setCatalogoPerfilesQuery('')}
+                    className="text-[11px] font-extrabold text-blue-700 hover:underline cursor-pointer bg-transparent border-0 p-0"
+                  >
+                    Limpiar búsqueda
+                  </button>
+                )}
+              </div>
+              <input
+                id="inp-inv-catalogo-perfiles-search"
+                type="text"
+                inputMode="search"
+                value={catalogoPerfilesQuery}
+                onChange={(e) => setCatalogoPerfilesQuery(e.target.value)}
+                placeholder="Ej. Riel, Jamba, Cerco, 3011, 2001, Serie 1400, Cuprum..."
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-[13px] font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
             <div className="flex flex-col max-h-[680px] overflow-y-auto pr-1">
-              {CATALOGO_PERFILES.filter((perfil) => {
-                if (!onlyFrecuentesPerfiles) return true;
-                const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
-                const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);
-                const cfg = alertasMap[brandedKey] || alertasMap[legacyKey];
-                return Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0;
-              }).map((perfil) => {
+              {(() => {
+                const normSearch = catalogoPerfilesQuery
+                  .trim()
+                  .toLowerCase()
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '');
+                const filteredCatalogoPerfiles = CATALOGO_PERFILES.filter((perfil) => {
+                  if (onlyFrecuentesPerfiles) {
+                    const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
+                    const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);
+                    const cfg = alertasMap[brandedKey] || alertasMap[legacyKey];
+                    if (!(Boolean(cfg?.frecuente) || sanitizeInventoryMinThreshold(cfg?.minStock) > 0)) {
+                      return false;
+                    }
+                  }
+                  if (!normSearch) return true;
+                  const hay = [
+                    perfil.nombre,
+                    perfil.codigoRef,
+                    perfil.sistemaCatalogo || '',
+                    perfil.marcaCatalogo || '',
+                    perfil.familia,
+                    perfil.uso,
+                  ]
+                    .join(' ')
+                    .toLowerCase()
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '');
+                  return hay.includes(normSearch);
+                });
+                if (filteredCatalogoPerfiles.length === 0) {
+                  return (
+                    <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-[12.5px] font-bold text-slate-600">
+                      No se encontraron perfiles con “{catalogoPerfilesQuery}”. Intenta con otro nombre, serie o clave.
+                    </div>
+                  );
+                }
+                return filteredCatalogoPerfiles.map((perfil) => {
                 const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
                 const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);
                 const useLegacy =
@@ -2972,7 +3049,8 @@ export const InventarioView: React.FC<Props> = ({
                     </div>
                   </div>
                 );
-              })}
+                });
+              })()}
             </div>
           </div>
         </div>

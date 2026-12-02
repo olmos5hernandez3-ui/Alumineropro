@@ -33,7 +33,8 @@ const MARKETPLACE_UPDATED_EVENT = 'aluminero:marketplace-updated';
 
 export type MarketplacePostType = 'venta' | 'compra';
 export type MarketplaceCategory = 'perfiles' | 'herrajes' | 'vidrio' | 'sobrantes';
-export type MarketplaceStatus = 'activo' | 'cerrado';
+export type MarketplaceStatus = 'activo' | 'vendido' | 'comprado' | 'retirado' | 'cerrado';
+export type MarketplaceClosedStatus = Exclude<MarketplaceStatus, 'activo'>;
 
 export interface MarketplaceCategoryMeta {
   id: MarketplaceCategory;
@@ -65,6 +66,8 @@ export interface MarketplacePost {
   colorAcabado: string;
   cantidad: string;
   precioMxn: number | null;
+  precioAnteriorMxn?: number | null;
+  precioRebajado?: boolean;
   descripcion: string;
   estado: EstadoMexico;
   municipio: string;
@@ -77,6 +80,18 @@ export interface MarketplacePost {
   createdAt: number;
   expiresAt: number;
   updatedAt: number;
+  closedAt?: number | null;
+}
+
+export interface MarketplaceOfferEditInput {
+  titulo?: string;
+  marcaLinea?: string;
+  claveMedida?: string;
+  colorAcabado?: string;
+  cantidad?: string;
+  precioMxn?: number | null;
+  descripcion?: string;
+  whatsapp?: string;
 }
 
 export interface MarketplaceDraftInput {
@@ -292,6 +307,72 @@ export function isMarketplacePostAuthor(
   return false;
 }
 
+export function computeMarketplacePriceUpdate(
+  currentPost: Pick<MarketplacePost, 'precioMxn' | 'precioAnteriorMxn' | 'precioRebajado'>,
+  nextPrecioMxn: number | null
+): {
+  precioMxn: number | null;
+  precioAnteriorMxn: number | null;
+  precioRebajado: boolean;
+} {
+  if (nextPrecioMxn === null || !Number.isFinite(nextPrecioMxn) || nextPrecioMxn < 0) {
+    return {
+      precioMxn: null,
+      precioAnteriorMxn: null,
+      precioRebajado: false,
+    };
+  }
+  const rounded = Math.round(nextPrecioMxn * 100) / 100;
+  const currentPrice =
+    typeof currentPost.precioMxn === 'number' && Number.isFinite(currentPost.precioMxn)
+      ? currentPost.precioMxn
+      : null;
+  const storedOriginal =
+    typeof currentPost.precioAnteriorMxn === 'number' &&
+    Number.isFinite(currentPost.precioAnteriorMxn) &&
+    currentPost.precioAnteriorMxn > 0
+      ? currentPost.precioAnteriorMxn
+      : null;
+
+  const referenceOriginal =
+    storedOriginal && currentPrice
+      ? Math.max(storedOriginal, currentPrice)
+      : storedOriginal || currentPrice;
+
+  if (referenceOriginal !== null && referenceOriginal > 0 && rounded > 0 && rounded < referenceOriginal) {
+    return {
+      precioMxn: rounded,
+      precioAnteriorMxn: referenceOriginal,
+      precioRebajado: true,
+    };
+  }
+
+  return {
+    precioMxn: rounded,
+    precioAnteriorMxn: null,
+    precioRebajado: false,
+  };
+}
+
+export function getMyClosedMarketplacePosts(
+  posts: MarketplacePost[],
+  currentUid: string,
+  currentDeviceId: string
+): MarketplacePost[] {
+  return posts
+    .filter(
+      (p) =>
+        p &&
+        p.estatus !== 'activo' &&
+        isMarketplacePostAuthor(p, currentUid, currentDeviceId)
+    )
+    .sort(
+      (a, b) =>
+        (b.closedAt || b.updatedAt || b.createdAt || 0) -
+        (a.closedAt || a.updatedAt || a.createdAt || 0)
+    );
+}
+
 // =========================================================================
 // CACHE LOCAL + SINCRONIZACIÓN FIRESTORE (ON-DEMAND, SIN LISTENERS PERMANENTES)
 // =========================================================================
@@ -457,19 +538,116 @@ export async function createMarketplacePost(
   }
 }
 
+export async function updateMarketplacePostOffer(
+  postId: string,
+  patch: MarketplaceOfferEditInput
+): Promise<{
+  ok: boolean;
+  cloudSynced: boolean;
+  post?: MarketplacePost;
+  error?: string;
+  warning?: string;
+}> {
+  const local = loadMarketplaceLocal();
+  const existing = local.find((p) => p.id === postId);
+  if (!existing) {
+    return { ok: false, cloudSynced: false, error: 'Publicación no encontrada.' };
+  }
+
+  const nextTitulo =
+    patch.titulo !== undefined ? String(patch.titulo).trim().slice(0, 120) : existing.titulo;
+  if (nextTitulo.length < 3) {
+    return { ok: false, cloudSynced: false, error: 'El título debe tener al menos 3 caracteres.' };
+  }
+
+  const nextCantidad =
+    patch.cantidad !== undefined ? String(patch.cantidad).trim().slice(0, 60) : existing.cantidad;
+  if (!nextCantidad) {
+    return { ok: false, cloudSynced: false, error: 'Indica la cantidad disponible o solicitada.' };
+  }
+
+  const nextWhatsapp =
+    patch.whatsapp !== undefined ? String(patch.whatsapp).trim().slice(0, 32) : existing.whatsapp;
+  const digits = nextWhatsapp.replace(/\D+/g, '');
+  if (digits.length < 10) {
+    return { ok: false, cloudSynced: false, error: 'Ingresa un WhatsApp válido de al menos 10 dígitos.' };
+  }
+
+  const nextMarcaLinea =
+    patch.marcaLinea !== undefined
+      ? String(patch.marcaLinea).trim().slice(0, 80)
+      : existing.marcaLinea;
+  const nextClaveMedida =
+    patch.claveMedida !== undefined
+      ? String(patch.claveMedida).trim().slice(0, 80)
+      : existing.claveMedida;
+  const nextColorAcabado =
+    patch.colorAcabado !== undefined
+      ? String(patch.colorAcabado).trim().slice(0, 40)
+      : existing.colorAcabado;
+  const nextDescripcion =
+    patch.descripcion !== undefined
+      ? String(patch.descripcion).trim().slice(0, 500)
+      : existing.descripcion;
+
+  const priceInput = patch.precioMxn !== undefined ? patch.precioMxn : existing.precioMxn;
+  const priceMeta = computeMarketplacePriceUpdate(existing, priceInput);
+  const now = Date.now();
+
+  const updatedFields = {
+    titulo: nextTitulo,
+    marcaLinea: nextMarcaLinea,
+    claveMedida: nextClaveMedida,
+    colorAcabado: nextColorAcabado,
+    cantidad: nextCantidad,
+    precioMxn: priceMeta.precioMxn,
+    precioAnteriorMxn: priceMeta.precioAnteriorMxn,
+    precioRebajado: priceMeta.precioRebajado,
+    descripcion: nextDescripcion,
+    whatsapp: nextWhatsapp,
+    updatedAt: now,
+  };
+
+  const updatedPost: MarketplacePost = {
+    ...existing,
+    ...updatedFields,
+  };
+
+  saveMarketplaceLocal(local.map((p) => (p.id === postId ? updatedPost : p)));
+
+  try {
+    await updateDoc(doc(db, MARKETPLACE_COLLECTION, postId), updatedFields);
+    return { ok: true, cloudSynced: true, post: updatedPost };
+  } catch (error) {
+    if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
+      return {
+        ok: true,
+        cloudSynced: false,
+        post: updatedPost,
+        warning: 'Oferta actualizada localmente.',
+      };
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `${MARKETPLACE_COLLECTION}/${postId}`);
+  }
+}
+
 export async function markMarketplacePostClosed(
-  postId: string
+  postId: string,
+  nextStatus: MarketplaceClosedStatus = 'cerrado'
 ): Promise<{ ok: boolean; cloudSynced: boolean; warning?: string }> {
   const now = Date.now();
   const local = loadMarketplaceLocal();
   const next = local.map((p) =>
-    p.id === postId ? { ...p, estatus: 'cerrado' as const, updatedAt: now } : p
+    p.id === postId
+      ? { ...p, estatus: nextStatus, closedAt: now, updatedAt: now }
+      : p
   );
   saveMarketplaceLocal(next);
 
   try {
     await updateDoc(doc(db, MARKETPLACE_COLLECTION, postId), {
-      estatus: 'cerrado',
+      estatus: nextStatus,
+      closedAt: now,
       updatedAt: now,
     });
     return { ok: true, cloudSynced: true };
@@ -478,7 +656,12 @@ export async function markMarketplacePostClosed(
       return {
         ok: true,
         cloudSynced: false,
-        warning: 'Marcada como vendida/cerrada localmente.',
+        warning:
+          nextStatus === 'retirado'
+            ? 'Publicación retirada localmente.'
+            : nextStatus === 'comprado'
+              ? 'Marcada como comprada / conseguida localmente.'
+              : 'Marcada como vendida localmente.',
       };
     }
     handleFirestoreError(error, OperationType.UPDATE, `${MARKETPLACE_COLLECTION}/${postId}`);

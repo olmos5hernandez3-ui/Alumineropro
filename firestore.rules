@@ -833,9 +833,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'tipo', 'categoria', 'titulo', 'marcaLinea', 'claveMedida', 'colorAcabado',
-          'cantidad', 'precioMxn', 'descripcion', 'estado', 'municipio', 'whatsapp',
+          'cantidad', 'precioMxn', 'precioAnteriorMxn', 'precioRebajado', 'descripcion',
+          'estado', 'municipio', 'whatsapp',
           'autorNombre', 'autorTaller', 'autorUid', 'autorDeviceId',
-          'estatus', 'createdAt', 'expiresAt', 'updatedAt'
+          'estatus', 'createdAt', 'expiresAt', 'updatedAt', 'closedAt'
         ])
         && isValidReqString(data, 'id', 3, 128)
         && data.id == postId
@@ -847,6 +848,8 @@ service cloud.firestore {
         && isValidOptString(data, 'colorAcabado', 40)
         && isValidReqString(data, 'cantidad', 1, 60)
         && (!('precioMxn' in data) || data.precioMxn == null || (data.precioMxn is number && data.precioMxn >= 0 && data.precioMxn <= 50000000))
+        && (!('precioAnteriorMxn' in data) || data.precioAnteriorMxn == null || (data.precioAnteriorMxn is number && data.precioAnteriorMxn >= 0 && data.precioAnteriorMxn <= 50000000))
+        && isValidNullableBool(data, 'precioRebajado')
         && isValidOptString(data, 'descripcion', 500)
         && isValidReqString(data, 'estado', 4, 60)
         && isValidReqString(data, 'municipio', 2, 100)
@@ -855,12 +858,13 @@ service cloud.firestore {
         && isValidReqString(data, 'autorTaller', 1, 120)
         && isValidOptString(data, 'autorUid', 128)
         && isValidReqString(data, 'autorDeviceId', 3, 64)
-        && data.estatus in ['activo', 'cerrado']
+        && data.estatus in ['activo', 'vendido', 'comprado', 'retirado', 'cerrado']
         && isValidTimestampMs(data.createdAt)
         && data.expiresAt is int
         && data.expiresAt >= data.createdAt
         && data.expiresAt <= data.createdAt + 2678400000
-        && isValidTimestampMs(data.updatedAt);
+        && isValidTimestampMs(data.updatedAt)
+        && isValidOptionalTimestampMs(data, 'closedAt');
     }
 
     match /marketplace_materiales/{postId} {
@@ -886,9 +890,21 @@ service cloud.firestore {
           isAdmin()
           || (
             existing().estatus == 'activo'
+            && incoming().estatus == 'activo'
             && existing().autorUid == request.auth.uid
-            && incoming().estatus == 'cerrado'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estatus', 'updatedAt'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'titulo', 'marcaLinea', 'claveMedida', 'colorAcabado', 'cantidad',
+              'precioMxn', 'precioAnteriorMxn', 'precioRebajado', 'descripcion',
+              'whatsapp', 'updatedAt'
+            ])
+          )
+          || (
+            existing().estatus == 'activo'
+            && existing().autorUid == request.auth.uid
+            && incoming().estatus in ['vendido', 'comprado', 'retirado', 'cerrado']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estatus', 'closedAt', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(postId) && isAdmin();

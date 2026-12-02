@@ -615,7 +615,6 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   }, [officialJsonBrands, officialJsonBrandFilter, officialJsonQuery]);
 
   const [busqueda, setBusqueda] = useState('');
-  const debouncedBusqueda = useDebouncedValue(busqueda, 220);
   const [marcaFilter, setMarcaFilter] = useState<string>('Todos');
   const [familiaFilter, setFamiliaFilter] = useState<PerfilFamilia | 'all'>('all');
   const [mxCatFilter, setMxCatFilter] = useState<MexicoAluminumCategoryId | 'all'>('all');
@@ -640,17 +639,32 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     [officialBrand]
   );
 
-  const officialFiltered = useMemo(
-    () =>
-      filterOfficialCatalogAdvanced({
-        brandId: officialBrand,
-        query: debouncedOfficialQuery,
+  const officialFilteredResult = useMemo(() => {
+    const trimmed = officialQuery.trim();
+    const direct = filterOfficialCatalogAdvanced({
+      brandId: officialBrand,
+      query: trimmed,
+      tipo: officialTipo,
+      linea: officialLinea,
+      materialSeries: officialMaterialSeries,
+    });
+    if (trimmed && direct.length === 0 && officialBrand !== 'all') {
+      const acrossAll = filterOfficialCatalogAdvanced({
+        brandId: 'all',
+        query: trimmed,
         tipo: officialTipo,
-        linea: officialLinea,
+        linea: 'all',
         materialSeries: officialMaterialSeries,
-      }),
-    [officialBrand, debouncedOfficialQuery, officialTipo, officialLinea, officialMaterialSeries]
-  );
+      });
+      if (acrossAll.length > 0) {
+        return { items: acrossAll, expandedAllBrands: true };
+      }
+    }
+    return { items: direct, expandedAllBrands: false };
+  }, [officialBrand, officialQuery, officialTipo, officialLinea, officialMaterialSeries]);
+
+  const officialFiltered = officialFilteredResult.items;
+  const officialSearchExpandedAllBrands = officialFilteredResult.expandedAllBrands;
 
   const officialHerrajesAndCanceles = useMemo(
     () =>
@@ -671,7 +685,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           itemMarca.includes(selMarca) ||
           p.codigoRef.toLowerCase().includes(selMarca) ||
           (p.sistemaCatalogo || '').toLowerCase().includes(selMarca);
-        const q = debouncedBusqueda.trim().toLowerCase();
+        const q = busqueda.trim().toLowerCase();
         const matchText =
           !q ||
           p.nombre.toLowerCase().includes(q) ||
@@ -681,7 +695,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           (p.sistemaCatalogo || '').toLowerCase().includes(q);
         return matchFam && matchMarca && matchText;
       }),
-    [familiaFilter, marcaFilter, debouncedBusqueda]
+    [familiaFilter, marcaFilter, busqueda]
   );
 
   const herrajesCategorias = useMemo(
@@ -1084,6 +1098,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
+                )}
+                {officialSearchExpandedAllBrands && (
+                  <p className="mt-1 text-[11px] font-bold text-blue-700">
+                    Mostrando coincidencias en todas las marcas para “{officialQuery.trim()}”.
+                  </p>
                 )}
                 {isOfficialSearching && (
                   <span className="sr-only" role="status">
