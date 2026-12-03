@@ -124,6 +124,8 @@ export interface LevantamientoPieza {
   colorVidrio?: string;
   mosquitero?: string;
   hojas?: string;
+  fijoSuperior?: SketchFijoSuperior;
+  hojasDetalle?: SketchHojaDetalle[];
   notas: string;
   foto: string;
 }
@@ -510,6 +512,8 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
       const colorVidrio = typeof p.colorVidrio === 'string' ? p.colorVidrio.trim() : '';
       const mosquitero = typeof p.mosquitero === 'string' ? p.mosquitero.trim() : '';
       const hojas = typeof p.hojas === 'string' ? p.hojas.trim().toUpperCase() : '';
+      const fijoSuperior = normalizeSketchFijoSuperior(p.fijoSuperior, 'cm', true);
+      const hojasDetalle = normalizeSketchHojasDetalle(p.hojasDetalle, 'cm', true);
       return {
         id: typeof p.id === 'string' && p.id ? p.id : `p-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
         tipo: typeof p.tipo === 'string' && p.tipo ? p.tipo : 'Ventana Corrediza',
@@ -522,6 +526,8 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
         ...(colorVidrio ? { colorVidrio } : {}),
         ...(mosquitero ? { mosquitero } : {}),
         ...(hojas ? { hojas } : {}),
+        ...(fijoSuperior.activo ? { fijoSuperior } : {}),
+        ...(hojasDetalle.length > 0 ? { hojasDetalle } : {}),
         notas: typeof p.notas === 'string' ? p.notas : '',
         foto: typeof p.foto === 'string' ? p.foto : '',
       };
@@ -729,9 +735,22 @@ export function buildBridgePayloadFromPieza(
 export const SKETCH_SCANNER_OFFLINE_MESSAGE =
   'Sin conexión a internet: el escáner de croquis con foto requiere internet para analizar tu dibujo, pero puedes seguir capturando tus medidas manualmente sin conexión.';
 
+export interface SketchFijoSuperior {
+  activo: boolean;
+  alto: number;
+  divisiones: number;
+}
+
+export interface SketchHojaDetalle {
+  tipo: LeafDispositionToken;
+  ancho: number;
+}
+
 export interface RawSketchScanPayload {
   tipo?: unknown;
   hojas?: unknown;
+  hojasDetalle?: unknown;
+  fijoSuperior?: unknown;
   configuracionHojas?: unknown;
   cantidadHojas?: unknown;
   disposicionHojas?: unknown;
@@ -755,6 +774,8 @@ export interface NormalizedSketchScanResult {
   disposicionHojas: string;
   hojasCorredizas: number;
   hojasFijas: number;
+  fijoSuperior: SketchFijoSuperior;
+  hojasDetalle: SketchHojaDetalle[];
   anchoMm: number | null;
   altoMm: number | null;
   anchoCm: number | null;
@@ -774,12 +795,26 @@ export function stripBase64DataUrlPrefix(input: string): string {
 
 export type LeafDispositionToken = 'X' | 'O' | 'P' | 'AI' | 'AD';
 
+export function getLeafTokenLabel(token: LeafDispositionToken | string): string {
+  const norm = String(token || '')
+    .trim()
+    .toUpperCase();
+  if (norm === 'O') return 'Fijo';
+  if (norm === 'X') return 'Corrediza';
+  if (norm === 'P') return 'Proyección';
+  if (norm === 'AI') return 'Abatible Izq.';
+  if (norm === 'AD') return 'Abatible Der.';
+  return 'Fijo';
+}
+
 export function parseLeafTokens(raw: unknown): LeafDispositionToken[] {
   const upper = String(raw || '')
     .trim()
     .toUpperCase()
     .replace(/0/g, 'O');
   if (!upper) return [];
+  // Separar primero por guiones/espacios si existen para nunca partir tokens compuestos (AI, AD),
+  // y hacer match global priorizando AI/AD antes de X/O/P para cadenas compactas ('OX', 'O-AI-AD').
   const matches = upper.match(/AI|AD|[XOP]/g);
   if (!matches) return [];
   return matches.slice(0, 8) as LeafDispositionToken[];
@@ -798,6 +833,61 @@ export function formatHojasDashed(disposition: string): string {
   const tokens = parseLeafTokens(disposition);
   if (tokens.length === 0) return '';
   return tokens.join('-');
+}
+
+export function normalizeSketchFijoSuperior(
+  raw: unknown,
+  unit: 'cm' | 'mm' | 'm' = 'cm',
+  alreadyInCm = false,
+  altoTotalCm?: number | null
+): SketchFijoSuperior {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { activo: false, alto: 0, divisiones: 0 };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawAlto = obj.altoMm !== undefined ? obj.altoMm : obj.altoCm !== undefined ? obj.altoCm : obj.alto;
+  const altoUnit: 'cm' | 'mm' | 'm' = obj.altoMm !== undefined ? 'mm' : unit;
+  const altoAlreadyCm = obj.altoCm !== undefined ? true : alreadyInCm && obj.altoMm === undefined;
+  let alto = convertSketchDimensionToCm(rawAlto, altoUnit, altoAlreadyCm) || 0;
+  // Si altoTotalCm está definido y alto vino en mm por error (ej. alto=500 cuando altoTotalCm=335), convertir a cm
+  if (altoTotalCm && altoTotalCm > 0 && alto >= altoTotalCm && alto / 10 < altoTotalCm) {
+    alto = Math.round((alto / 10) * 10) / 10;
+  }
+  const activoFlag = obj.activo === true || (obj.activo !== false && alto > 0);
+  if (!activoFlag || alto <= 0 || (altoTotalCm && altoTotalCm > 0 && alto >= altoTotalCm)) {
+    return { activo: false, alto: 0, divisiones: 0 };
+  }
+  const rawDiv = Number(obj.divisiones);
+  const divisiones = Number.isFinite(rawDiv) && rawDiv >= 1 ? Math.min(6, Math.round(rawDiv)) : 1;
+  return {
+    activo: true,
+    alto,
+    divisiones,
+  };
+}
+
+export function normalizeSketchHojasDetalle(
+  raw: unknown,
+  unit: 'cm' | 'mm' | 'm' = 'cm',
+  alreadyInCm = false
+): SketchHojaDetalle[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const list: SketchHojaDetalle[] = [];
+  for (const item of raw.slice(0, 8)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const tipoTokens = parseLeafTokens(obj.tipo ?? obj.codigo ?? obj.hoja);
+    const tipo: LeafDispositionToken = tipoTokens[0] || 'O';
+    const rawAncho =
+      obj.anchoMm !== undefined ? obj.anchoMm : obj.anchoCm !== undefined ? obj.anchoCm : obj.ancho;
+    const anchoUnit: 'cm' | 'mm' | 'm' = obj.anchoMm !== undefined ? 'mm' : unit;
+    const anchoAlreadyCm = obj.anchoCm !== undefined ? true : alreadyInCm && obj.anchoMm === undefined;
+    const ancho = convertSketchDimensionToCm(rawAncho, anchoUnit, anchoAlreadyCm) || 0;
+    if (ancho > 0 || tipoTokens.length > 0) {
+      list.push({ tipo, ancho });
+    }
+  }
+  return list;
 }
 
 export function normalizeSketchUnit(raw: unknown): 'cm' | 'mm' | 'm' {
@@ -893,14 +983,36 @@ export function mapSketchTypeToLevantamientoTipo(
 export function normalizeScannedSketchResult(
   raw: RawSketchScanPayload
 ): NormalizedSketchScanResult {
-  // Soportar configuracionHojas ("O-X", "O-P", "AI-AD"), disposicionHojas ("OX") y hojas ("P" o número)
+  const hasExplicitMm = raw.anchoMm !== undefined || raw.altoMm !== undefined;
+  const hasExplicitCm = raw.anchoCm !== undefined || raw.altoCm !== undefined;
+  const unidadDetectada = normalizeSketchUnit(
+    raw.unidadDetectada ?? (hasExplicitMm ? 'mm' : undefined)
+  );
+  const effectiveUnit: 'cm' | 'mm' | 'm' = hasExplicitMm ? 'mm' : unidadDetectada;
+  const effectiveAlreadyCm = hasExplicitCm && !hasExplicitMm;
+
+  // Soportar hojasDetalle / hojas como arreglo [{ tipo: "AI", ancho: 146 }, { tipo: "AD", ancho: 90 }]
+  const hojasDetalleSource = Array.isArray(raw.hojasDetalle)
+    ? raw.hojasDetalle
+    : Array.isArray(raw.hojas)
+      ? raw.hojas
+      : [];
+  const hojasDetalle = normalizeSketchHojasDetalle(
+    hojasDetalleSource,
+    effectiveUnit,
+    effectiveAlreadyCm
+  );
+
+  // Soportar configuracionHojas ("O-X", "O-P", "AI-AD"), disposicionHojas ("OX"), hojas array o string
+  const hojasFromDetalle =
+    hojasDetalle.length > 0 ? normalizeLeafDisposition(hojasDetalle.map((h) => h.tipo).join('-')) : '';
   const hojasFromConfig = normalizeLeafDisposition(raw.configuracionHojas);
   const hojasFromString =
     typeof raw.hojas === 'string' && /(AI|AD|[xXoOpP0])/i.test(raw.hojas)
       ? normalizeLeafDisposition(raw.hojas)
       : '';
   const disposicionHojas =
-    hojasFromConfig || normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
+    hojasFromDetalle || hojasFromConfig || normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
   const leafTokens = parseLeafTokens(disposicionHojas);
   const hojasDistribucion = formatHojasDashed(disposicionHojas);
   const hojasCorredizas = leafTokens.filter((t) => t === 'X').length;
@@ -926,24 +1038,29 @@ export function normalizeScannedSketchResult(
     Math.min(8, leafTokens.length > 0 ? leafTokens.length : rawHojasNum || 2)
   );
 
-  const hasExplicitMm = raw.anchoMm !== undefined || raw.altoMm !== undefined;
-  const hasExplicitCm = raw.anchoCm !== undefined || raw.altoCm !== undefined;
-  const unidadDetectada = normalizeSketchUnit(
-    raw.unidadDetectada ?? (hasExplicitMm ? 'mm' : undefined)
-  );
-
   const anchoSource = hasExplicitMm ? raw.anchoMm : hasExplicitCm ? raw.anchoCm : raw.ancho;
   const altoSource = hasExplicitMm ? raw.altoMm : hasExplicitCm ? raw.altoCm : raw.alto;
 
-  const anchoCm = convertSketchDimensionToCm(
-    anchoSource,
-    hasExplicitMm ? 'mm' : unidadDetectada,
-    hasExplicitCm && !hasExplicitMm
-  );
-  const altoCm = convertSketchDimensionToCm(
-    altoSource,
-    hasExplicitMm ? 'mm' : unidadDetectada,
-    hasExplicitCm && !hasExplicitMm
+  let anchoCm = convertSketchDimensionToCm(anchoSource, effectiveUnit, effectiveAlreadyCm);
+  const altoCm = convertSketchDimensionToCm(altoSource, effectiveUnit, effectiveAlreadyCm);
+
+  // Si no se leyó ancho total pero sí los anchos parciales de todas las hojas, sumarlos
+  if (
+    anchoCm === null &&
+    hojasDetalle.length > 0 &&
+    hojasDetalle.every((h) => h.ancho > 0)
+  ) {
+    const sumAnchos = hojasDetalle.reduce((acc, h) => acc + h.ancho, 0);
+    if (sumAnchos >= 5 && sumAnchos <= 1000) {
+      anchoCm = Math.round(sumAnchos * 10) / 10;
+    }
+  }
+
+  const fijoSuperior = normalizeSketchFijoSuperior(
+    raw.fijoSuperior,
+    effectiveUnit,
+    effectiveAlreadyCm,
+    altoCm
   );
 
   const anchoMm = anchoCm !== null ? Math.round(anchoCm * 10) : null;
@@ -966,6 +1083,13 @@ export function normalizeScannedSketchResult(
         : 'baja';
 
   const layoutParts: string[] = [];
+  if (fijoSuperior.activo) {
+    layoutParts.push(
+      `Fijo superior ${formatMedida(fijoSuperior.alto)} cm${
+        fijoSuperior.divisiones > 1 ? ` (${fijoSuperior.divisiones} div.)` : ''
+      }`
+    );
+  }
   if (disposicionHojas) {
     const dashed = hojasDistribucion;
     const detail: string[] = [];
@@ -981,8 +1105,14 @@ export function normalizeScannedSketchResult(
     if (hojasAbatibles > 0) {
       detail.push(`${hojasAbatibles} abatible${hojasAbatibles === 1 ? '' : 's'} (AI/AD)`);
     }
+    const widthsSummary =
+      hojasDetalle.length > 0 && hojasDetalle.every((h) => h.ancho > 0)
+        ? ` [${hojasDetalle.map((h) => `${h.tipo}:${formatMedida(h.ancho)}cm`).join(' + ')}]`
+        : '';
     layoutParts.push(
-      `Disposición ${dashed} (${hojas} hoja${hojas === 1 ? '' : 's'}${detail.length ? `: ${detail.join(', ')}` : ''})`
+      `Disposición ${dashed} (${hojas} hoja${hojas === 1 ? '' : 's'}${
+        detail.length ? `: ${detail.join(', ')}` : ''
+      })${widthsSummary}`
     );
   } else {
     layoutParts.push(`${hojas} hoja${hojas === 1 ? '' : 's'}`);
@@ -1000,7 +1130,8 @@ export function normalizeScannedSketchResult(
     anchoCm && altoCm
       ? `${formatMedida(anchoCm)} × ${formatMedida(altoCm)} cm (${anchoMm} × ${altoMm} mm)`
       : 'Medidas por confirmar';
-  const resumenCorto = `${tipo} · ${dimsSummary}${hojasDistribucion ? ` · ${hojasDistribucion}` : ''}`;
+  const fijoTag = fijoSuperior.activo ? ` · Fijo sup. ${formatMedida(fijoSuperior.alto)} cm` : '';
+  const resumenCorto = `${tipo} · ${dimsSummary}${hojasDistribucion ? ` · ${hojasDistribucion}` : ''}${fijoTag}`;
 
   return {
     tipo,
@@ -1009,6 +1140,8 @@ export function normalizeScannedSketchResult(
     disposicionHojas,
     hojasCorredizas,
     hojasFijas,
+    fijoSuperior,
+    hojasDetalle,
     anchoMm,
     altoMm,
     anchoCm,

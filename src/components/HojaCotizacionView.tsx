@@ -33,6 +33,7 @@ import {
   formatMXN,
   getPerfilFotoUrl,
   HojaState,
+  issueNextCotizacionFolio,
   loadClientes,
   ObraAprobadaApartado,
   PartidaObraExtended,
@@ -43,6 +44,14 @@ import {
   TallerConfig,
   upsertCliente,
 } from '../utils/storageHelpers';
+import {
+  buildInteractiveQuoteShareUrl,
+  buildPresupuestoInteractivoFromHoja,
+  PresupuestoInteractivoDoc,
+  saveLocalPresupuestoInteractivo,
+} from '../utils/presupuestoInteractivo';
+import { publishPresupuestoInteractivoCloud } from '../utils/cloudSync';
+import { PresupuestoInteractivoView } from './PresupuestoInteractivoView';
 import { enqueueOfflineCotizacion } from '../utils/offlineSyncQueue';
 import {
   CotizacionReminder,
@@ -168,6 +177,9 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [contratoOpen, setContratoOpen] = useState(false);
   const [pdfHeaderModalOpen, setPdfHeaderModalOpen] = useState(false);
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+  const [interactiveQuoteDoc, setInteractiveQuoteDoc] = useState<PresupuestoInteractivoDoc | null>(null);
+  const [interactiveShareUrl, setInteractiveShareUrl] = useState<string>('');
+  const [interactivePublishedCloud, setInteractivePublishedCloud] = useState<boolean>(false);
   const [shoppingListOpen, setShoppingListOpen] = useState(false);
   const [shoppingOnlyMissing, setShoppingOnlyMissing] = useState(true);
   const [shoppingIncludeVidrios, setShoppingIncludeVidrios] = useState(true);
@@ -212,6 +224,64 @@ export const HojaCotizacionView: React.FC<Props> = ({
       setClientesGuardados(updatedClients);
     }
     setPdfPreviewOpen(true);
+  };
+
+  const handleOpenInteractiveQuote = () => {
+    if (hoja.partidas.length === 0) {
+      onShowToast('Agrega al menos una partida para enviar la Cotización Interactiva');
+      return;
+    }
+    if ((hoja.proyecto || '').trim()) {
+      const updatedClients = upsertCliente({
+        nombre: hoja.proyecto,
+        telefono: hoja.clienteTel || contratoCliente.telefono,
+        direccion: hoja.clienteDir || contratoCliente.direccion,
+      });
+      setClientesGuardados(updatedClients);
+    }
+    const issuedFolio = issueNextCotizacionFolio();
+    setCurrentFolio(peekNextCotizacionFolio());
+    const doc = buildPresupuestoInteractivoFromHoja({
+      hoja,
+      taller,
+      contratoCliente,
+      folio: issuedFolio,
+      deviceId,
+    });
+    saveLocalPresupuestoInteractivo(doc);
+    recordCotizacionGuardada({
+      folio: doc.folio,
+      fecha: doc.fechaLabel,
+      cliente: doc.clienteNombre,
+      telefono: doc.clienteTel,
+      direccion: doc.clienteDir,
+      total: doc.total,
+      piezasCount: hoja.partidas.length,
+      presupuestoInteractivoId: doc.id,
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+    }
+    setInteractivePublishedCloud(false);
+    setInteractiveShareUrl(
+      buildInteractiveQuoteShareUrl({
+        doc,
+        publishedInCloud: false,
+      })
+    );
+    setInteractiveQuoteDoc(doc);
+    setPdfPreviewOpen(false);
+    void publishPresupuestoInteractivoCloud(doc).then((published) => {
+      if (published) {
+        setInteractivePublishedCloud(true);
+        setInteractiveShareUrl(
+          buildInteractiveQuoteShareUrl({
+            doc,
+            publishedInCloud: true,
+          })
+        );
+      }
+    });
   };
 
   const comprometidosMap = useMemo(() => {
@@ -974,14 +1044,24 @@ export const HojaCotizacionView: React.FC<Props> = ({
                   Personalizar Encabezado PDF (Logo y Contacto)
                 </button>
               )}
-              <button
-                type="button"
-                id="btn-generar-pdf-cliente"
-                onClick={handleOpenPdfPreview}
-                className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:via-orange-400 hover:to-amber-400 text-slate-950 border border-amber-300 font-black text-[14px] cursor-pointer shadow-lg"
-              >
-                📄 PDF Cotización (Para Cliente)
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  id="btn-generar-pdf-cliente"
+                  onClick={handleOpenPdfPreview}
+                  className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:via-orange-400 hover:to-amber-400 text-slate-950 border border-amber-300 font-black text-[13.5px] cursor-pointer shadow-lg"
+                >
+                  📄 Descargar PDF (Para Cliente)
+                </button>
+                <button
+                  type="button"
+                  id="btn-hoja-cotizacion-interactiva"
+                  onClick={handleOpenInteractiveQuote}
+                  className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white border border-emerald-400/50 font-black text-[13px] leading-snug cursor-pointer shadow-lg"
+                >
+                  ✅ Enviar Cotización Interactiva (Aprobar en 1 toque)
+                </button>
+              </div>
               <button
                 type="button"
                 id="btn-generar-pdf-orden-taller"
@@ -1603,6 +1683,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
             taller={taller}
             contratoCliente={contratoCliente}
             onClose={() => setPdfPreviewOpen(false)}
+            onOpenInteractiveQuote={handleOpenInteractiveQuote}
             onFinalPdfDownloaded={(res) => {
               const materialesResumen = consolidado.map((row) => ({
                 id: `${row.perfilId}__${row.linea}`,
@@ -1645,6 +1726,20 @@ export const HojaCotizacionView: React.FC<Props> = ({
             onShowToast={onShowToast}
           />
         </Suspense>
+      )}
+
+      {interactiveQuoteDoc && (
+        <PresupuestoInteractivoView
+          doc={interactiveQuoteDoc}
+          mode="modal"
+          shareUrl={interactiveShareUrl}
+          publishedInCloud={interactivePublishedCloud}
+          onClose={() => setInteractiveQuoteDoc(null)}
+          onApproved={(updated) => {
+            setInteractiveQuoteDoc(updated);
+          }}
+          onShowToast={onShowToast}
+        />
       )}
 
       {shoppingListOpen &&

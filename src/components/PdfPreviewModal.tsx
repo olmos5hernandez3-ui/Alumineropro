@@ -26,6 +26,7 @@ interface PdfPreviewModalProps {
   taller: TallerConfig;
   contratoCliente: ContratoClienteInfo;
   onClose: () => void;
+  onOpenInteractiveQuote?: () => void;
   onFinalPdfDownloaded?: (res: CotizacionPdfBlobResult) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -48,6 +49,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   taller,
   contratoCliente,
   onClose,
+  onOpenInteractiveQuote,
   onFinalPdfDownloaded,
   onShowToast,
 }) => {
@@ -715,10 +717,20 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             type="button"
             id="btn-pdf-viewer-save"
             onClick={() => void handleSaveToDevice()}
-            className="flex-1 min-w-[160px] max-w-[260px] min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[13.5px] cursor-pointer shadow-lg"
+            className="flex-1 min-w-[150px] max-w-[230px] min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[13.5px] cursor-pointer shadow-lg"
           >
             💾 Descargar PDF
           </button>
+          {onOpenInteractiveQuote && (
+            <button
+              type="button"
+              id="btn-pdf-viewer-interactive"
+              onClick={onOpenInteractiveQuote}
+              className="flex-1 min-w-[210px] max-w-[300px] min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[12.5px] leading-tight cursor-pointer shadow-lg"
+            >
+              ✅ Enviar Cotización Interactiva (Aprobar en 1 toque)
+            </button>
+          )}
         </div>
       </div>
 

@@ -263,7 +263,9 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                     <span
                       className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${ESTADO_BADGE_CLASSES[c.estado]}`}
                     >
-                      {ESTADO_LABELS[c.estado]}
+                      {c.aprobadaPorCliente && c.estado === 'aprobada'
+                        ? '✅ Aprobada por el cliente'
+                        : ESTADO_LABELS[c.estado]}
                     </span>
                     {isCotizacionPendingSync(pendingQueue, c) && (
                       <span

@@ -428,20 +428,25 @@ async function startServer(): Promise<void> {
       const systemInstruction =
         'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
         'Reglas estrictas de taller: "X" o flecha horizontal (↔, →, ←) indica hoja CORREDIZA ("X"); "O", círculo o "F" indica hoja FIJA ("O"); "P" o triángulo apuntando arriba indica hoja de PROYECCIÓN ("P"); "AI" indica ABATIBLE IZQUIERDA y "AD" indica ABATIBLE DERECHA. ' +
+        'Nunca separes los códigos "AI" ni "AD" en letras individuales. ' +
         'Lee las cotas de ANCHO total (horizontal) y ALTO total (vertical) escritas en el croquis. ' +
-        'Devuelve SIEMPRE ancho y alto en MILÍMETROS enteros (convierte automáticamente si el dibujo está en cm o metros: ej. 1.50 m -> 1500, 150 cm -> 1500, 1500 mm -> 1500). ' +
-        'Devuelve hojas como distribución separada por guiones usando X, O, P, AI, AD (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O"). ' +
+        'Si el dibujo tiene 2 niveles verticales con un montante / fijo horizontal superior (por ejemplo un fijo arriba de 50 cm / 500 mm y hojas debajo de 285 cm / 2850 mm para un alto total de 335 cm / 3350 mm), indica fijoSuperior: { activo: true, alto: <en mm>, divisiones: <1 o más> }. Si no tiene fijo superior, indica fijoSuperior: { activo: false, alto: 0, divisiones: 0 }. ' +
+        'Si el dibujo muestra anchos parciales distintos para cada hoja inferior (por ejemplo 146 cm izquierda y 90 cm derecha), devuelve cada sección en hojasDetalle: [{ tipo: "AI", ancho: 1460 }, { tipo: "AD", ancho: 900 }] en MILÍMETROS enteros. ' +
+        'Devuelve SIEMPRE ancho, alto, fijoSuperior.alto y hojasDetalle[].ancho en MILÍMETROS enteros (convierte automáticamente si el dibujo está en cm o metros: ej. 1.50 m -> 1500, 150 cm -> 1500, 1500 mm -> 1500). ' +
+        'Devuelve hojas como distribución separada por guiones usando X, O, P, AI, AD (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O-AI-AD", "O"). ' +
         'Si alguna medida no es legible en la imagen, devuelve 0 en ese campo y confianza "baja".';
 
       const promptText =
         'Analiza este croquis/foto de cancelería de aluminio y devuelve estrictamente un objeto JSON válido con: ' +
         '1) tipo: tipo detectado ("Ventana Corrediza", "Puerta", "Ventana Fija", "Ventana Abatible / Proyección", "Mosquitero abatible", o "Cancel / Otro"), ' +
-        '2) ancho: medida horizontal total en MILÍMETROS (número entero, convierte automáticamente desde cm o m si aplica), ' +
-        '3) alto: medida vertical total en MILÍMETROS (número entero, convierte automáticamente desde cm o m si aplica), ' +
-        '4) hojas: distribución de hojas de izquierda a derecha usando X (corrediza), O (fija), P (proyección), AI (abatible izquierda) o AD (abatible derecha) separadas por guion, por ejemplo "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O", ' +
-        '5) area: habitación/área si aparece escrita (ej. "Sala", "Baño", o ""), ' +
-        '6) notas: observaciones breves de taller, y ' +
-        '7) confianza: "alta", "media" o "baja".';
+        '2) ancho: medida horizontal total en MILÍMETROS (número entero), ' +
+        '3) alto: medida vertical total en MILÍMETROS (número entero), ' +
+        '4) hojas: distribución de hojas inferiores de izquierda a derecha usando X (corrediza), O (fija), P (proyección), AI (abatible izquierda) o AD (abatible derecha) separadas por guion, por ejemplo "O-X", "O-P", "AI-AD", "O-AI-AD", ' +
+        '5) fijoSuperior: objeto { activo: boolean, alto: número en mm (0 si inactivo), divisiones: entero (1 o más si activo, 0 si inactivo) } cuando exista un fijo/montante horizontal superior, ' +
+        '6) hojasDetalle: arreglo de hojas inferiores con { tipo: "O"|"X"|"P"|"AI"|"AD", ancho: número en mm } respetando anchos individuales cuando aparezcan cotas parciales (ej. [{ tipo: "AI", ancho: 1460 }, { tipo: "AD", ancho: 900 }]), ' +
+        '7) area: habitación/área si aparece escrita (ej. "Sala", "Baño", o ""), ' +
+        '8) notas: observaciones breves de taller, y ' +
+        '9) confianza: "alta", "media" o "baja".';
 
       const responseSchema = {
         type: Type.OBJECT,
@@ -450,11 +455,31 @@ async function startServer(): Promise<void> {
           ancho: { type: Type.NUMBER },
           alto: { type: Type.NUMBER },
           hojas: { type: Type.STRING },
+          fijoSuperior: {
+            type: Type.OBJECT,
+            properties: {
+              activo: { type: Type.BOOLEAN },
+              alto: { type: Type.NUMBER },
+              divisiones: { type: Type.NUMBER },
+            },
+            required: ['activo', 'alto', 'divisiones'],
+          },
+          hojasDetalle: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                tipo: { type: Type.STRING },
+                ancho: { type: Type.NUMBER },
+              },
+              required: ['tipo', 'ancho'],
+            },
+          },
           area: { type: Type.STRING },
           notas: { type: Type.STRING },
           confianza: { type: Type.STRING },
         },
-        required: ['tipo', 'ancho', 'alto', 'hojas'],
+        required: ['tipo', 'ancho', 'alto', 'hojas', 'fijoSuperior', 'hojasDetalle'],
       };
 
       const contentsPayload = {
@@ -559,6 +584,8 @@ async function startServer(): Promise<void> {
           ancho: parsed.ancho,
           alto: parsed.alto,
           hojas: parsed.hojas,
+          fijoSuperior: parsed.fijoSuperior,
+          hojasDetalle: parsed.hojasDetalle,
         },
         result: normalized,
       });

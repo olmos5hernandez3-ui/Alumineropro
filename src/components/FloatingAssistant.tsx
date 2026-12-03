@@ -18,7 +18,6 @@ import {
   sanitizeWhatsappNumber,
 } from '../utils/storageHelpers';
 import { PhotoPickerButtons } from './PhotoPickerButtons';
-import { CollapsibleAccordion } from './CollapsibleAccordion';
 import type {
   AssistantAvatarId,
   AssistantAvatarMood,
@@ -867,6 +866,20 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     setGuideAnswer(result);
   };
 
+  const guideTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const adjustGuideTextareaHeight = (el?: HTMLTextAreaElement | null) => {
+    const target = el || guideTextareaRef.current;
+    if (!target) return;
+    target.style.height = 'auto';
+    const nextHeight = Math.max(58, Math.min(112, target.scrollHeight));
+    target.style.height = `${nextHeight}px`;
+  };
+
+  useEffect(() => {
+    adjustGuideTextareaHeight();
+  }, [guideQuery, open, modalTab]);
+
   const handleGuideSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1224,12 +1237,13 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               : 'assistant-card-enter fixed bottom-[92px] right-4 sm:right-5 z-[9999] w-[calc(100vw-2rem)] max-w-[400px] max-h-[calc(100vh-6.5rem)]'
           } overflow-y-auto rounded-[22px] border-[1.5px] shadow-2xl p-4`}
         >
-          <div className="flex items-center justify-between gap-2.5 pb-2.5 mb-2.5 border-b border-[#4A6072]/45 assistant-card-divider">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="metal-icon-btn w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
+          {/* Encabezado compacto: avatar + nombre completo + chip compacto "Cambiar asistente ↻" */}
+          <div className="flex items-start justify-between gap-2 pb-2 mb-2 border-b border-[#4A6072]/45 assistant-card-divider">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="metal-icon-btn w-10 h-10 rounded-2xl flex items-center justify-center shrink-0">
                 {avatarId === 'robot' ? (
                   <RobotClassicImmediate
-                    size={38}
+                    size={34}
                     skin={skin}
                     skinVariant={skinVariant}
                     santaHat={skin === 'navidena'}
@@ -1240,7 +1254,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   <Suspense
                     fallback={
                       <RobotClassicImmediate
-                        size={38}
+                        size={34}
                         skin={skin}
                         skinVariant={skinVariant}
                         santaHat={skin === 'navidena'}
@@ -1250,7 +1264,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   >
                     <LazyExtraAssistantCharacter
                       avatarId={avatarId}
-                      size={38}
+                      size={34}
                       skin={skin}
                       skinVariant={skinVariant}
                       santaHat={skin === 'navidena'}
@@ -1260,17 +1274,43 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   </Suspense>
                 )}
               </div>
-              <div className="min-w-0">
-                <h2 className="m-0 text-[15px] font-extrabold leading-tight truncate">
+              <div className="min-w-0 flex-1">
+                <h2 className="m-0 text-[14.5px] font-extrabold leading-tight break-words">
                   Asistente · {avatarMeta.label}
                 </h2>
-                <p className="m-0 text-[11.5px] font-semibold assistant-subtext leading-tight mt-0.5">
-                  {getCharacterQuickGreeting(avatarId)}
-                </p>
+                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    id="acc-assistant-character-picker"
+                    aria-expanded={avatarPickerOpen}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      unlockAssistantAudio();
+                    }}
+                    onPointerUp={stopEventBubble}
+                    onTouchStart={(e) => {
+                      e.stopPropagation();
+                      unlockAssistantAudio();
+                    }}
+                    onTouchEnd={stopEventBubble}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      unlockAssistantAudio();
+                      setAvatarPickerOpen((prev) => !prev);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold leading-tight whitespace-nowrap cursor-pointer transition-colors ${
+                      avatarPickerOpen
+                        ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                        : 'border-sky-400/45 bg-sky-500/12 hover:bg-sky-500/22 text-sky-200'
+                    }`}
+                  >
+                    <span>Cambiar asistente ↻</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 id="btn-assistant-modal-sound-toggle"
@@ -1291,7 +1331,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   e.stopPropagation();
                   handleToggleModalSound();
                 }}
-                className={`min-w-[34px] min-h-[34px] rounded-xl border text-[15px] font-extrabold cursor-pointer flex items-center justify-center transition-colors ${
+                className={`min-w-[32px] min-h-[32px] rounded-xl border text-[14px] font-extrabold cursor-pointer flex items-center justify-center transition-colors ${
                   soundEnabled
                     ? 'border-sky-400/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
                     : 'border-slate-500/50 bg-slate-800/70 text-slate-400 hover:bg-slate-700/80'
@@ -1316,89 +1356,50 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   handleCloseAssistant();
                 }}
                 aria-label="Cerrar Asistente Aluminero Pro"
-                className="min-w-[34px] min-h-[34px] rounded-xl assistant-close-btn font-extrabold text-[14px] cursor-pointer shrink-0 transition-colors"
+                className="min-w-[32px] min-h-[32px] rounded-xl assistant-close-btn font-extrabold text-[13.5px] cursor-pointer shrink-0 transition-colors"
               >
                 ✕
               </button>
             </div>
           </div>
 
-          <div
-            id="assistant-quick-avatar-bar"
-            className="mb-3"
-            onPointerDown={stopEventBubble}
-            onPointerUp={stopEventBubble}
-            onTouchStart={stopEventBubble}
-            onTouchEnd={stopEventBubble}
-          >
-            <CollapsibleAccordion
-              id="acc-assistant-character-picker"
-              title="Cambiar asistente (1 toque)"
-              summary={`Seleccionado: ${avatarMeta.label}`}
-              open={avatarPickerOpen}
-              onToggle={() => {
-                unlockAssistantAudio();
-                setAvatarPickerOpen((prev) => !prev);
-              }}
-              tone="dark"
-              className="!rounded-2xl !border-[#4A6072]/45 !bg-[#0b1520]/65"
-            >
-              {avatarPickerOpen && (
-                <Suspense
-                  fallback={
-                    <div className="py-4 text-center text-[11.5px] font-bold text-slate-300">
-                      Cargando galería de personajes...
-                    </div>
-                  }
-                >
-                  <LazyAssistantCharacterGallery
-                    avatarId={avatarId}
-                    robotVariant={robotVariant}
-                    skin={skin}
-                    skinVariant={skinVariant}
-                    open={open}
-                    avatarPickerOpen={avatarPickerOpen}
-                    onUnlockAudio={unlockAssistantAudio}
-                    onStopEventBubble={stopEventBubble}
-                    onSelectRobotVariant={handleQuickSelectRobotVariant}
-                    onSelectAvatar={handleQuickSelectAvatar}
-                  />
-                </Suspense>
-              )}
-            </CollapsibleAccordion>
-          </div>
-
-          {!googleConnected && (
+          {/* Galería desplegable de personajes (solo ocupa altura cuando se abre el chip) */}
+          {avatarPickerOpen && (
             <div
-              id="assistant-cloud-backup-tip"
-              className="mb-3 p-2.5 rounded-2xl border border-sky-400/40 bg-[#0d1829] text-slate-100 flex flex-col gap-2"
+              id="assistant-quick-avatar-bar"
+              className="mb-2.5 p-2 rounded-2xl border border-[#4A6072]/45 bg-[#0b1520]/70"
+              onPointerDown={stopEventBubble}
+              onPointerUp={stopEventBubble}
+              onTouchStart={stopEventBubble}
+              onTouchEnd={stopEventBubble}
             >
-              <p className="m-0 text-[11.5px] leading-snug font-semibold text-sky-100">
-                ☁️ {GOOGLE_CLOUD_PERSUASIVE_TIP}
-              </p>
-              {onConnectGoogle && (
-                <button
-                  type="button"
-                  id="btn-assistant-connect-google"
-                  onPointerDown={stopEventBubble}
-                  onPointerUp={stopEventBubble}
-                  onTouchStart={stopEventBubble}
-                  onTouchEnd={stopEventBubble}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCloseAssistant();
-                    onConnectGoogle();
-                  }}
-                  className="self-end px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-[11.5px] cursor-pointer transition-colors"
-                >
-                  Conectar con Google
-                </button>
-              )}
+              <Suspense
+                fallback={
+                  <div className="py-3 text-center text-[11.5px] font-bold text-slate-300">
+                    Cargando galería de personajes...
+                  </div>
+                }
+              >
+                <LazyAssistantCharacterGallery
+                  avatarId={avatarId}
+                  robotVariant={robotVariant}
+                  skin={skin}
+                  skinVariant={skinVariant}
+                  open={open}
+                  avatarPickerOpen={avatarPickerOpen}
+                  onUnlockAudio={unlockAssistantAudio}
+                  onStopEventBubble={stopEventBubble}
+                  onSelectRobotVariant={handleQuickSelectRobotVariant}
+                  onSelectAvatar={handleQuickSelectAvatar}
+                />
+              </Suspense>
             </div>
           )}
 
+          {/* Barra superior delgada de pestañas */}
           <div
-            className="grid grid-cols-2 gap-2 mb-3"
+            id="assistant-tabs-bar"
+            className="grid grid-cols-2 gap-1.5 mb-2.5"
             role="tablist"
             aria-label="Modo del Asistente Aluminero Pro"
           >
@@ -1415,7 +1416,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 e.stopPropagation();
                 setModalTab('guide');
               }}
-              className={`px-2.5 py-2.5 rounded-xl border text-center cursor-pointer transition-all text-[12px] font-extrabold leading-tight ${
+              className={`px-2 py-1.5 rounded-xl border text-center cursor-pointer transition-all text-[11.5px] font-extrabold leading-tight ${
                 modalTab === 'guide' ? 'assistant-tab-active' : 'assistant-tab-idle'
               }`}
             >
@@ -1434,7 +1435,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 e.stopPropagation();
                 setModalTab('admin');
               }}
-              className={`px-2.5 py-2.5 rounded-xl border text-center cursor-pointer transition-all text-[12px] font-extrabold leading-tight ${
+              className={`px-2 py-1.5 rounded-xl border text-center cursor-pointer transition-all text-[11.5px] font-extrabold leading-tight ${
                 modalTab === 'admin' ? 'assistant-tab-active' : 'assistant-tab-idle'
               }`}
             >
@@ -1444,43 +1445,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
           {modalTab === 'guide' && (
             <div id="panel-assistant-guide" className="flex flex-col gap-2.5">
-              <form
-                id="form-assistant-guide"
-                onSubmit={handleGuideSubmit}
-                className="flex items-stretch gap-1.5"
-              >
-                <input
-                  id="inp-assistant-question"
-                  type="text"
-                  value={guideQuery}
-                  onClick={stopEventBubble}
-                  onPointerDown={stopEventBubble}
-                  onPointerMove={stopEventBubble}
-                  onPointerUp={stopEventBubble}
-                  onTouchStart={stopEventBubble}
-                  onTouchEnd={stopEventBubble}
-                  style={{ touchAction: 'auto' }}
-                  onChange={(e) => setGuideQuery(e.target.value)}
-                  placeholder="Ej. ¿Cómo hago una cotización o saco descuentos?"
-                  className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-[#4A6072] px-3 text-[12.5px] font-semibold select-text"
-                />
-                <button
-                  type="submit"
-                  id="btn-assistant-ask"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    unlockAssistantAudio();
-                  }}
-                  onPointerUp={stopEventBubble}
-                  onTouchStart={stopEventBubble}
-                  onTouchEnd={stopEventBubble}
-                  onClick={stopEventBubble}
-                  className="px-3.5 min-h-[40px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-[12.5px] cursor-pointer shrink-0 transition-colors"
-                >
-                  Preguntar
-                </button>
-              </form>
-
+              {/* Accesos rápidos al centro (cuadrícula 2x2 justo debajo de las pestañas) */}
               <div id="assistant-quick-chips" className="grid grid-cols-2 gap-1.5">
                 {ASSISTANT_QUICK_CHIPS.map((chip) => (
                   <button
@@ -1505,6 +1470,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 ))}
               </div>
 
+              {/* Zona de respuesta del asistente */}
               {guideAnswer ? (
                 <div
                   id="assistant-guide-answer"
@@ -1541,16 +1507,98 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                       e.stopPropagation();
                       handleGoToGuideTarget(guideAnswer);
                     }}
-                    className="metal-emerald-pill w-full min-h-[42px] px-3.5 rounded-xl font-extrabold text-[13px] cursor-pointer flex items-center justify-center gap-1.5 mt-0.5"
+                    className="metal-emerald-pill w-full min-h-[40px] px-3.5 rounded-xl font-extrabold text-[12.5px] cursor-pointer flex items-center justify-center gap-1.5 mt-0.5"
                   >
                     <span>Ir al apartado y guiarme →</span>
                   </button>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-[#4A6072]/40 bg-[#0b1520]/45 px-3 py-2.5 text-[11.5px] font-semibold assistant-subtext leading-relaxed">
-                  Toca cualquiera de los 4 accesos rápidos o escribe tu duda arriba. Te explico paso a paso y te llevo directo al apartado sin gastar internet.
+                <div className="rounded-2xl border border-[#4A6072]/40 bg-[#0b1520]/45 px-3 py-2 text-[11.5px] font-semibold assistant-subtext leading-snug">
+                  Toca uno de los 4 accesos rápidos o escribe tu pregunta abajo. Te guío paso a paso sin gastar internet.
                 </div>
               )}
+
+              {!googleConnected && (
+                <div
+                  id="assistant-cloud-backup-tip"
+                  className="px-2.5 py-2 rounded-xl border border-sky-400/35 bg-[#0d1829]/85 text-slate-100 flex items-center justify-between gap-2"
+                >
+                  <p className="m-0 text-[11px] leading-snug font-semibold text-sky-100 min-w-0 flex-1">
+                    ☁️ Respalda tus cotizaciones en la nube con Google.
+                  </p>
+                  {onConnectGoogle && (
+                    <button
+                      type="button"
+                      id="btn-assistant-connect-google"
+                      onPointerDown={stopEventBubble}
+                      onPointerUp={stopEventBubble}
+                      onTouchStart={stopEventBubble}
+                      onTouchEnd={stopEventBubble}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseAssistant();
+                        onConnectGoogle();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-[11px] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      Conectar
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Cuadro de escritura grande estilo chat moderno en la parte inferior */}
+              <form
+                id="form-assistant-guide"
+                onSubmit={handleGuideSubmit}
+                className="pt-2 border-t border-[#4A6072]/40 flex items-end gap-2"
+              >
+                <textarea
+                  ref={guideTextareaRef}
+                  id="inp-assistant-question"
+                  rows={2}
+                  value={guideQuery}
+                  onClick={stopEventBubble}
+                  onPointerDown={stopEventBubble}
+                  onPointerMove={stopEventBubble}
+                  onPointerUp={stopEventBubble}
+                  onTouchStart={stopEventBubble}
+                  onTouchEnd={stopEventBubble}
+                  style={{ touchAction: 'auto' }}
+                  onChange={(e) => {
+                    setGuideQuery(e.target.value);
+                    adjustGuideTextareaHeight(e.target);
+                  }}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleAskGuide(guideQuery);
+                    }
+                  }}
+                  placeholder="Escribe aquí tu duda completa (ej. ¿Cómo saco los descuentos de una ventana corrediza de 3 pulgadas?)..."
+                  className="flex-1 min-w-0 w-full min-h-[58px] max-h-[112px] rounded-2xl border border-[#4A6072] px-3 py-2 text-[13px] font-semibold leading-snug resize-none overflow-y-auto select-text"
+                />
+                <button
+                  type="submit"
+                  id="btn-assistant-ask"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    unlockAssistantAudio();
+                  }}
+                  onPointerUp={stopEventBubble}
+                  onTouchStart={stopEventBubble}
+                  onTouchEnd={stopEventBubble}
+                  onClick={stopEventBubble}
+                  className="px-3.5 min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-[12.5px] cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <span>Preguntar</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <line x1="22" y1="2" x2="11" y2="13" />
+                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                  </svg>
+                </button>
+              </form>
             </div>
           )}
 

@@ -9,6 +9,7 @@ import {
   formatMedida,
   formatMedidaText,
   getDefaultLineaPerfilForTipo,
+  getLeafTokenLabel,
   LEV_COLOR_ALUMINIO_OPTS,
   LEV_COLOR_VIDRIO_OPTS,
   LEV_KEYS,
@@ -25,12 +26,15 @@ import {
   NormalizedSketchScanResult,
   normalizeScannedSketchResult,
   overwriteHojaProyectoInStorage,
+  parseLeafTokens,
   resolveColorAluminioFromLevantamiento,
   resolveHojasFromLevantamiento,
   resolveLineaFromLevantamiento,
   resolveVidrioFromLevantamiento,
   resumenLevantamiento,
   SKETCH_SCANNER_OFFLINE_MESSAGE,
+  SketchFijoSuperior,
+  SketchHojaDetalle,
   stripBase64DataUrlPrefix,
 } from '../utils/levantamientoLogic';
 import {
@@ -90,6 +94,8 @@ interface LevantamientoFormState {
   u: LevantamientoUnidad;
   cant: number;
   hojas: string;
+  fijoSuperior?: SketchFijoSuperior;
+  hojasDetalle?: SketchHojaDetalle[];
   lineaPerfil: string;
   colorAluminio: string;
   colorVidrio: string;
@@ -590,6 +596,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
       colorVidrio: form.colorVidrio || 'Vidrio claro',
       mosquitero: form.mosquitero,
       hojas: form.hojas.trim() || undefined,
+      ...(form.fijoSuperior?.activo ? { fijoSuperior: form.fijoSuperior } : {}),
+      ...(form.hojasDetalle && form.hojasDetalle.length > 0 ? { hojasDetalle: form.hojasDetalle } : {}),
       notas: form.notas.trim(),
       foto: form.foto,
     };
@@ -771,6 +779,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
           ancho: normalized.anchoCm ? String(normalized.anchoCm) : prev.ancho,
           alto: normalized.altoCm ? String(normalized.altoCm) : prev.alto,
           hojas: normalized.hojasDistribucion || prev.hojas,
+          fijoSuperior: normalized.fijoSuperior.activo ? normalized.fijoSuperior : undefined,
+          hojasDetalle: normalized.hojasDetalle.length > 0 ? normalized.hojasDetalle : undefined,
           area: normalized.area || prev.area,
           lineaPerfil: prev.editId
             ? prev.lineaPerfil
@@ -1488,45 +1498,79 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       </span>
                     </div>
 
-                    {sketchResult.disposicionHojas && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          gap: '6px',
-                          marginTop: '8px',
-                        }}
-                      >
-                        {sketchResult.disposicionHojas.split('').map((leaf, i) => (
-                          <span
-                            key={`${leaf}-${i}`}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '4px 8px',
-                              borderRadius: '8px',
-                              fontSize: '11.5px',
-                              fontWeight: 800,
-                              background:
-                                leaf === 'X'
-                                  ? 'rgba(14, 165, 233, 0.28)'
-                                  : 'rgba(148, 163, 184, 0.22)',
-                              border:
-                                leaf === 'X'
-                                  ? '1px solid rgba(56, 189, 248, 0.7)'
-                                  : '1px solid rgba(148, 163, 184, 0.5)',
-                              color: '#ffffff',
-                            }}
-                          >
-                            <span>{leaf}</span>
-                            <span style={{ fontWeight: 600, fontSize: '10.5px', opacity: 0.9 }}>
-                              {leaf === 'X' ? 'Corrediza' : 'Fija'}
+                    {(sketchResult.disposicionHojas || sketchResult.fijoSuperior?.activo) && (() => {
+                      const leafItems =
+                        sketchResult.hojasDetalle && sketchResult.hojasDetalle.length > 0
+                          ? sketchResult.hojasDetalle
+                          : parseLeafTokens(
+                              sketchResult.hojasDistribucion || sketchResult.disposicionHojas
+                            ).map((tok) => ({ tipo: tok, ancho: 0 }));
+                      return (
+                        <div
+                          data-testid="sketch-leaf-chips"
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '6px',
+                            marginTop: '8px',
+                          }}
+                        >
+                          {sketchResult.fijoSuperior?.activo && (
+                            <span
+                              data-testid="sketch-chip-fijo-superior"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '4px 8px',
+                                borderRadius: '8px',
+                                fontSize: '11.5px',
+                                fontWeight: 800,
+                                background: 'rgba(16, 185, 129, 0.25)',
+                                border: '1px solid rgba(52, 211, 153, 0.65)',
+                                color: '#ffffff',
+                              }}
+                            >
+                              <span>O</span>
+                              <span style={{ fontWeight: 600, fontSize: '10.5px', opacity: 0.95 }}>
+                                Fijo sup. · {formatMedida(sketchResult.fijoSuperior.alto)} cm
+                              </span>
                             </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                          )}
+                          {leafItems.map((item, i) => {
+                            const tok = item.tipo;
+                            const isMoving = tok === 'X' || tok === 'P' || tok === 'AI' || tok === 'AD';
+                            return (
+                              <span
+                                key={`${tok}-${i}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '4px 8px',
+                                  borderRadius: '8px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 800,
+                                  background: isMoving
+                                    ? 'rgba(14, 165, 233, 0.28)'
+                                    : 'rgba(148, 163, 184, 0.22)',
+                                  border: isMoving
+                                    ? '1px solid rgba(56, 189, 248, 0.7)'
+                                    : '1px solid rgba(148, 163, 184, 0.5)',
+                                  color: '#ffffff',
+                                }}
+                              >
+                                <span>{tok}</span>
+                                <span style={{ fontWeight: 600, fontSize: '10.5px', opacity: 0.92 }}>
+                                  {getLeafTokenLabel(tok)}
+                                  {item.ancho > 0 ? ` · ${formatMedida(item.ancho)} cm` : ''}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {sketchResult.anchoCm && sketchResult.altoCm && (
                       <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'center' }}>
@@ -1536,6 +1580,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           unit="cm"
                           hojas={sketchResult.hojasDistribucion}
                           tipo={sketchResult.tipo}
+                          fijoSuperior={sketchResult.fijoSuperior}
+                          hojasDetalle={sketchResult.hojasDetalle}
                           selected
                         />
                       </div>
@@ -2126,6 +2172,14 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       unit={form.u}
                       hojas={form.hojas}
                       tipo={form.tipo}
+                      fijoSuperior={form.fijoSuperior}
+                      hojasDetalle={
+                        form.hojasDetalle &&
+                        form.hojasDetalle.length > 0 &&
+                        parseLeafTokens(form.hojas).length === form.hojasDetalle.length
+                          ? form.hojasDetalle
+                          : undefined
+                      }
                       selected
                     />
                   </div>
@@ -2466,6 +2520,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                   unit={form.u}
                                   hojas={p.hojas}
                                   tipo={p.tipo}
+                                  fijoSuperior={p.fijoSuperior}
+                                  hojasDetalle={p.hojasDetalle}
                                   selected={isCheckedForCut}
                                   compact
                                 />

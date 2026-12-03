@@ -182,6 +182,9 @@ export interface TallerConfig {
   ivaPorDefecto?: boolean;
   termsAcceptedAt?: number | null;
   pdfHeader?: PdfHeaderConfig;
+  banco?: string;
+  titularCuenta?: string;
+  clabeTarjeta?: string;
 }
 
 export interface RegisteredUserLocalProfile {
@@ -475,6 +478,9 @@ export const DEFAULT_TALLER: TallerConfig = {
   ivaPorDefecto: false,
   termsAcceptedAt: null,
   pdfHeader: { ...DEFAULT_PDF_HEADER },
+  banco: '',
+  titularCuenta: '',
+  clabeTarjeta: '',
 };
 
 export function loadTaller(): TallerConfig {
@@ -497,6 +503,9 @@ export function loadTaller(): TallerConfig {
     estado: resolvedEstado,
     municipio: resolvedMunicipio,
     ubicacion: resolvedUbicacion,
+    banco: String(saved.banco || '').trim().slice(0, 80),
+    titularCuenta: String(saved.titularCuenta || '').trim().slice(0, 140),
+    clabeTarjeta: String(saved.clabeTarjeta || '').trim().slice(0, 32),
     toleranciasPorLinea:
       saved.toleranciasPorLinea && typeof saved.toleranciasPorLinea === 'object'
         ? saved.toleranciasPorLinea
@@ -519,6 +528,9 @@ export function saveTaller(t: TallerConfig): void {
   const cleanMunicipio = String(t.municipio || '').trim().slice(0, 100);
   const cleanUbicacion =
     String(t.ubicacion || '').trim() || formatEstadoMunicipio(cleanEstado, cleanMunicipio);
+  const cleanBanco = String(t.banco || '').trim().slice(0, 80);
+  const cleanTitularCuenta = String(t.titularCuenta || '').trim().slice(0, 140);
+  const cleanClabeTarjeta = String(t.clabeTarjeta || '').trim().slice(0, 32);
   saveInventoryMinThreshold(cleanStockMin);
   localStorage.setItem(
     KEYS.TALLER,
@@ -527,6 +539,9 @@ export function saveTaller(t: TallerConfig): void {
       estado: cleanEstado,
       municipio: cleanMunicipio,
       ubicacion: cleanUbicacion,
+      banco: cleanBanco,
+      titularCuenta: cleanTitularCuenta,
+      clabeTarjeta: cleanClabeTarjeta,
       stockMinimoPerfiles: cleanStockMin,
       inventarioAlertas: cleanAlertas,
     })
@@ -819,6 +834,9 @@ export interface CotizacionGuardada {
   piezasCount?: number;
   materiales?: CotizacionMaterialResumen[];
   estado: CotizacionEstado;
+  aprobadaPorCliente?: boolean;
+  aprobadaPorClienteAt?: number;
+  presupuestoInteractivoId?: string;
   createdAt: number;
 }
 
@@ -852,8 +870,9 @@ export function recordCotizacionGuardada(
 ): CotizacionGuardada[] {
   const list = loadCotizacionesGuardadas(storage);
   const existingIdx = list.findIndex((c) => c.folio === entry.folio);
+  const existing = existingIdx >= 0 ? list[existingIdx] : null;
   const nextEntry: CotizacionGuardada = {
-    id: existingIdx >= 0 ? list[existingIdx].id : `cot-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
+    id: existing ? existing.id : `cot-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
     folio: entry.folio,
     fecha: entry.fecha,
     cliente: entry.cliente.trim() || 'Cliente General',
@@ -864,10 +883,11 @@ export function recordCotizacionGuardada(
     materiales:
       Array.isArray(entry.materiales) && entry.materiales.length > 0
         ? entry.materiales
-        : existingIdx >= 0
-          ? list[existingIdx].materiales
-          : undefined,
-    estado: entry.estado || (existingIdx >= 0 ? list[existingIdx].estado : 'enviada'),
+        : existing?.materiales,
+    estado: entry.estado || (existing ? existing.estado : 'enviada'),
+    aprobadaPorCliente: entry.aprobadaPorCliente ?? existing?.aprobadaPorCliente,
+    aprobadaPorClienteAt: entry.aprobadaPorClienteAt ?? existing?.aprobadaPorClienteAt,
+    presupuestoInteractivoId: entry.presupuestoInteractivoId ?? existing?.presupuestoInteractivoId,
     createdAt: Date.now(),
   };
   const next = [nextEntry, ...list.filter((c) => c.folio !== entry.folio)];
@@ -883,6 +903,51 @@ export function updateCotizacionEstado(
   const next = loadCotizacionesGuardadas(storage).map((c) => (c.id === id ? { ...c, estado } : c));
   saveCotizacionesGuardadas(next, storage);
   return next;
+}
+
+export function markCotizacionAprobadaPorCliente(
+  params: {
+    folio: string;
+    cliente?: string;
+    total?: number;
+    presupuestoInteractivoId?: string;
+    aprobadaPorClienteAt?: number;
+  },
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
+): CotizacionGuardada[] {
+  const folio = String(params.folio || '').trim();
+  if (!folio) return loadCotizacionesGuardadas(storage);
+  const now = params.aprobadaPorClienteAt ?? Date.now();
+  const list = loadCotizacionesGuardadas(storage);
+  const existing = list.find((c) => c.folio === folio);
+  if (existing) {
+    const next = list.map((c) =>
+      c.folio === folio
+        ? {
+            ...c,
+            estado: 'aprobada' as CotizacionEstado,
+            aprobadaPorCliente: true,
+            aprobadaPorClienteAt: now,
+            presupuestoInteractivoId: params.presupuestoInteractivoId || c.presupuestoInteractivoId,
+          }
+        : c
+    );
+    saveCotizacionesGuardadas(next, storage);
+    return next;
+  }
+  return recordCotizacionGuardada(
+    {
+      folio,
+      fecha: new Date(now).toLocaleDateString('es-MX'),
+      cliente: params.cliente?.trim() || 'Cliente General',
+      total: Number.isFinite(params.total) ? Number(params.total) : 0,
+      estado: 'aprobada',
+      aprobadaPorCliente: true,
+      aprobadaPorClienteAt: now,
+      presupuestoInteractivoId: params.presupuestoInteractivoId,
+    },
+    storage
+  );
 }
 
 export function filterCotizacionesByEstado(

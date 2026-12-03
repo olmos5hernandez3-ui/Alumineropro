@@ -1,4 +1,10 @@
-import { LevantamientoPieza, LevantamientoUnidad, parseLeafTokens } from './levantamientoLogic';
+import {
+  getLeafTokenLabel,
+  LevantamientoPieza,
+  LevantamientoUnidad,
+  parseLeafTokens,
+  SketchHojaDetalle,
+} from './levantamientoLogic';
 
 export type BlueprintLeafKind = 'O' | 'X' | 'A' | 'P' | 'AI' | 'AD';
 
@@ -6,33 +12,39 @@ export interface BlueprintLeafSpec {
   code: BlueprintLeafKind;
   label: string;
   arrowDir?: 'left' | 'right';
+  anchoCm?: number;
 }
 
 /**
- * Parsea la distribución de hojas (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O")
- * y el tipo de pieza para construir un plano técnico limpio con flechas de corrediza y triángulos de proyección/abatible.
+ * Parsea la distribución de hojas (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "O-AI-AD", "O")
+ * o un arreglo detallado `hojasDetalle` con anchos individuales (ej. [{ tipo: 'AI', ancho: 146 }, { tipo: 'AD', ancho: 90 }])
+ * para construir un plano técnico limpio con flechas de corrediza y triángulos de proyección/abatible.
  */
 export function parseHojasBlueprint(
   hojasRaw?: string,
-  tipo?: string
+  tipo?: string,
+  hojasDetalle?: SketchHojaDetalle[] | null
 ): BlueprintLeafSpec[] {
   const t = (tipo || '').toLowerCase();
-  const tokens = parseLeafTokens(hojasRaw);
+  const detailList = Array.isArray(hojasDetalle) ? hojasDetalle.slice(0, 6) : [];
+  const tokens =
+    detailList.length > 0 ? detailList.map((h) => h.tipo) : parseLeafTokens(hojasRaw);
 
   if (tokens.length > 0) {
     const sliced = tokens.slice(0, 6);
     return sliced.map((tok, idx) => {
+      const anchoCm = detailList[idx]?.ancho && detailList[idx].ancho > 0 ? detailList[idx].ancho : undefined;
       if (tok === 'O') {
-        return { code: 'O', label: 'Fija' };
+        return { code: 'O', label: getLeafTokenLabel('O'), anchoCm };
       }
       if (tok === 'P') {
-        return { code: 'P', label: 'Proyección' };
+        return { code: 'P', label: getLeafTokenLabel('P'), anchoCm };
       }
       if (tok === 'AI') {
-        return { code: 'AI', label: 'Abatible Izq.', arrowDir: 'right' };
+        return { code: 'AI', label: getLeafTokenLabel('AI'), arrowDir: 'right', anchoCm };
       }
       if (tok === 'AD') {
-        return { code: 'AD', label: 'Abatible Der.', arrowDir: 'left' };
+        return { code: 'AD', label: getLeafTokenLabel('AD'), arrowDir: 'left', anchoCm };
       }
       // Determinar dirección intuitiva de la flecha de corrediza:
       const leftTok = idx > 0 ? sliced[idx - 1] : null;
@@ -43,12 +55,12 @@ export function parseHojasBlueprint(
       } else if (rightTok === 'O' && leftTok !== 'O') {
         arrowDir = 'right';
       }
-      return { code: 'X', label: 'Corrediza', arrowDir };
+      return { code: 'X', label: getLeafTokenLabel('X'), arrowDir, anchoCm };
     });
   }
 
   if (t.includes('fija')) {
-    return [{ code: 'O', label: 'Fija' }];
+    return [{ code: 'O', label: 'Fijo' }];
   }
   if (t.includes('proyecc')) {
     return [{ code: 'P', label: 'Proyección' }];
@@ -58,9 +70,32 @@ export function parseHojasBlueprint(
   }
   // Por defecto para ventanas corredizas o canceles: O-X (fija + corrediza)
   return [
-    { code: 'O', label: 'Fija' },
+    { code: 'O', label: 'Fijo' },
     { code: 'X', label: 'Corrediza', arrowDir: 'left' },
   ];
+}
+
+/**
+ * Calcula los anchos proporcionales en píxeles dentro de `totalWidth` a partir de las medidas
+ * reales de cada hoja (ej. [146, 90]), garantizando un mínimo legible por sección.
+ */
+export function computeProportionalLeafWidths(
+  leaves: BlueprintLeafSpec[],
+  totalWidth: number
+): number[] {
+  const count = Math.max(1, leaves.length);
+  const allHavePositiveWidth = leaves.every((l) => typeof l.anchoCm === 'number' && l.anchoCm > 0);
+  if (!allHavePositiveWidth) {
+    return leaves.map(() => totalWidth / count);
+  }
+  const sum = leaves.reduce((acc, l) => acc + (l.anchoCm || 0), 0);
+  if (sum <= 0) {
+    return leaves.map(() => totalWidth / count);
+  }
+  const minW = Math.min(totalWidth / count, Math.max(18, totalWidth * 0.14));
+  const raw = leaves.map((l) => Math.max(minW, (totalWidth * (l.anchoCm || 0)) / sum));
+  const rawSum = raw.reduce((a, b) => a + b, 0);
+  return raw.map((w) => (w * totalWidth) / rawSum);
 }
 
 /**

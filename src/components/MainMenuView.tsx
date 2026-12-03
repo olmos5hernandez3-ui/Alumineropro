@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   LayoutGrid,
   Check,
+  Ruler,
 } from 'lucide-react';
 import {
   AdminMessageItem,
@@ -1250,7 +1251,7 @@ export const MainMenuView: React.FC<Props> = ({
         >
           ¿Qué vamos a trabajar?
         </h1>
-        {hasReferral && (
+        {hasReferral && effectiveHomeMode === 'full' && (
           <span
             id="badge-menu-referred-by"
             className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300/95 bg-emerald-100 dark:bg-emerald-500/12 border border-emerald-400/50 rounded-full px-3.5 py-1 leading-none"
@@ -1260,38 +1261,38 @@ export const MainMenuView: React.FC<Props> = ({
           </span>
         )}
 
-        {/* Interruptor superior de modo: Modo Fácil vs Modo Completo */}
+        {/* Interruptor superior de modo: Básico vs Experto */}
         <div
           id="menu-home-mode-toggle"
           role="group"
           aria-label="Modo de pantalla principal"
-          className="mt-1.5 w-full max-w-[460px] grid grid-cols-2 gap-1.5 p-1 rounded-2xl border border-slate-300 dark:border-[#4A6072]/70 bg-white/90 dark:bg-[#0D1E2B]/90 shadow-sm"
+          className="mt-1.5 mx-auto w-full max-w-[280px] grid grid-cols-2 gap-1 p-1 rounded-2xl border border-slate-300 dark:border-[#4A6072]/70 bg-white/90 dark:bg-[#0D1E2B]/90 shadow-sm"
         >
           <button
             type="button"
             id="btn-home-mode-easy"
             aria-pressed={effectiveHomeMode === 'easy'}
             onClick={() => handleSelectHomeMode('easy')}
-            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-[12px] font-extrabold leading-tight cursor-pointer transition-all active:scale-[0.98] ${
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] ${
               effectiveHomeMode === 'easy'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-[#1D4ED8] text-white shadow-sm'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
             }`}
           >
-            Modo Fácil (Recomendado)
+            Básico
           </button>
           <button
             type="button"
             id="btn-home-mode-full"
             aria-pressed={effectiveHomeMode === 'full'}
             onClick={() => handleSelectHomeMode('full')}
-            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-[12px] font-extrabold leading-tight cursor-pointer transition-all active:scale-[0.98] ${
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] ${
               effectiveHomeMode === 'full'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-[#1D4ED8] text-white shadow-sm'
                 : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
             }`}
           >
-            Modo Completo (Todas las herramientas)
+            Experto
           </button>
         </div>
 
@@ -1555,12 +1556,12 @@ export const MainMenuView: React.FC<Props> = ({
         </section>
       )}
 
-      {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (MODO FÁCIL vs MODO COMPLETO) */}
+      {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (BÁSICO vs EXPERTO) */}
       {effectiveHomeMode === 'easy' ? (
         <div
           id="menu-easy-mode-view"
           data-menu-layout-mode="easy-3-steps"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-3.5 pb-28 sm:pb-12"
         >
           {/* Tarjeta de bienvenida rápida (solo la primera vez) */}
           {!easyWelcomeDismissed && (
@@ -1589,7 +1590,7 @@ export const MainMenuView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 3 tarjetas grandes, claras y numeradas */}
+          {/* 3 botones grandes en color sólido (plasta) con texto e íconos blancos de alto contraste */}
           <div className="flex flex-col gap-3">
             {EASY_MODE_CARDS.map((card) => {
               const handleCardAction = () => {
@@ -1608,53 +1609,67 @@ export const MainMenuView: React.FC<Props> = ({
                 }
               };
 
+              const solidSurfaceClass =
+                card.id === 'cotizar'
+                  ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                  : card.id === 'cortes'
+                    ? 'bg-[#047857] hover:bg-[#065F46]'
+                    : 'bg-[#B45309] hover:bg-[#92400E]';
+
+              const stepBadgeTextClass =
+                card.id === 'cotizar'
+                  ? 'text-[#1D4ED8]'
+                  : card.id === 'cortes'
+                    ? 'text-[#047857]'
+                    : 'text-[#B45309]';
+
               return (
                 <button
                   key={card.id}
                   type="button"
                   id={`btn-easy-card-${card.id}`}
+                  data-solid-color={
+                    card.id === 'cotizar'
+                      ? '#1D4ED8'
+                      : card.id === 'cortes'
+                        ? '#047857'
+                        : '#B45309'
+                  }
                   onClick={handleCardAction}
-                  className="menu-grid-card metal-grid-card group w-full rounded-[20px] p-4 sm:p-5 text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5"
+                  className={`${solidSurfaceClass} group w-full rounded-[20px] border-0 p-4 sm:p-5 text-left text-white shadow-md cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
                     <div className="relative shrink-0">
-                      <div
-                        className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center border shadow-sm ${
-                          card.id === 'cotizar'
-                            ? 'bg-blue-600/15 border-blue-400/50 text-blue-600 dark:text-sky-300'
-                            : card.id === 'cortes'
-                              ? 'bg-emerald-600/15 border-emerald-400/50 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-amber-500/15 border-amber-400/50 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
+                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/18 text-white flex items-center justify-center">
                         {card.id === 'cotizar' ? (
-                          <MetallicSetSquareIcon size={34} />
+                          <Ruler className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
                         ) : card.id === 'cortes' ? (
-                          <Scissors className="w-6 h-6" aria-hidden="true" />
+                          <Scissors className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
                         ) : (
-                          <SlidersHorizontal className="w-6 h-6" aria-hidden="true" />
+                          <SlidersHorizontal className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
                         )}
                       </div>
                       <span
                         aria-hidden="true"
-                        className="mono absolute -top-2 -left-2 w-6 h-6 rounded-full bg-blue-600 text-white text-[12px] font-black flex items-center justify-center border-2 border-white dark:border-[#0B1722] shadow-sm"
+                        data-preserve-light="true"
+                        className={`mono absolute -top-2 -left-2 w-6 h-6 rounded-full bg-white ${stepBadgeTextClass} text-[12px] font-black flex items-center justify-center shadow-sm`}
                       >
                         {card.stepNumber}
                       </span>
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <span className="block text-[16px] sm:text-[18px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.015em]">
+                      <span className="block text-[16.5px] sm:text-[18.5px] font-extrabold text-white leading-tight tracking-[-0.015em]">
                         {card.stepNumber}. {card.title}
                       </span>
-                      <span className="menu-card-sub block text-[12.5px] sm:text-[13.5px] mt-1 leading-snug">
+                      <span className="block text-[12.5px] sm:text-[13.5px] text-white/90 font-medium mt-1 leading-snug">
                         {card.description}
                       </span>
                     </div>
                   </div>
 
                   <ChevronRight
-                    className="w-5 h-5 text-slate-400 dark:text-[#8CA6BA] shrink-0 transition-transform group-hover:translate-x-0.5"
+                    className="w-5 h-5 text-white/90 shrink-0 transition-transform group-hover:translate-x-0.5"
                     aria-hidden="true"
                   />
                 </button>
@@ -1662,16 +1677,16 @@ export const MainMenuView: React.FC<Props> = ({
             })}
           </div>
 
-          {/* Botón discreto para pasar a Modo Completo */}
-          <div className="pt-1 flex justify-center">
+          {/* Botón discreto para pasar a modo Experto (con margen libre lejos del asistente flotante) */}
+          <div className="pt-2 pb-2 pr-[110px] sm:pr-0 flex justify-start sm:justify-center">
             <button
               type="button"
               id="btn-easy-switch-to-full"
               onClick={() => handleSelectHomeMode('full')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/75 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-[12.5px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer transition-all active:scale-[0.98]"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/85 dark:bg-slate-900/75 hover:bg-slate-100 dark:hover:bg-slate-800/90 text-[12px] sm:text-[12.5px] font-bold text-slate-700 dark:text-slate-200 text-left cursor-pointer transition-all active:scale-[0.98]"
             >
               <LayoutGrid className="w-4 h-4 text-sky-500 shrink-0" aria-hidden="true" />
-              <span>¿Necesitas más herramientas? Cambia a Modo Completo</span>
+              <span>¿Necesitas más herramientas? Cambia a modo Experto</span>
             </button>
           </div>
         </div>

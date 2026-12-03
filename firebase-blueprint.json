@@ -573,6 +573,9 @@
         "estado": { "type": "string", "maxLength": 60 },
         "municipio": { "type": "string", "maxLength": 100 },
         "ubicacion": { "type": "string", "maxLength": 200 },
+        "banco": { "type": "string", "maxLength": 80, "description": "Banco para transferencia de anticipo." },
+        "titularCuenta": { "type": "string", "maxLength": 140, "description": "Nombre del titular de la cuenta bancaria." },
+        "clabeTarjeta": { "type": "string", "maxLength": 32, "description": "CLABE interbancaria (18 dígitos) o tarjeta (16 dígitos)." },
         "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" }
       },
@@ -726,6 +729,60 @@
         "expiresAt",
         "updatedAt"
       ]
+    },
+    "PresupuestoInteractivo": {
+      "title": "PresupuestoInteractivo",
+      "description": "Presupuesto interactivo compartible estilo comprobante móvil con datos bancarios para anticipo y aprobación del cliente en 1 toque.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folio": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fechaLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "estatus": { "type": "string", "enum": ["enviado", "aprobado_cliente"] },
+        "tallerNombre": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tallerResponsable": { "type": "string", "maxLength": 120 },
+        "tallerTel": { "type": "string", "maxLength": 40 },
+        "tallerUbicacion": { "type": "string", "maxLength": 180 },
+        "tallerLogoDataUrl": { "type": "string", "maxLength": 180000 },
+        "clienteNombre": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "clienteTel": { "type": "string", "maxLength": 40 },
+        "clienteDir": { "type": "string", "maxLength": 200 },
+        "partidas": { "type": "array", "description": "Partidas cotizadas (máximo 60)." },
+        "subtotal": { "type": "number" },
+        "descuentoPct": { "type": "number" },
+        "descuentoVal": { "type": "number" },
+        "incluirIva": { "type": "boolean" },
+        "ivaVal": { "type": "number" },
+        "total": { "type": "number" },
+        "anticipoPct": { "type": "number" },
+        "anticipoSugerido": { "type": "number" },
+        "vigenciaDias": { "type": "number" },
+        "tiempoEntrega": { "type": "string", "maxLength": 80 },
+        "banco": { "type": "string", "maxLength": 80 },
+        "titularCuenta": { "type": "string", "maxLength": 140 },
+        "clabeTarjeta": { "type": "string", "maxLength": 32 },
+        "ownerUid": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "aprobadoPorClienteAt": { "type": "number" }
+      },
+      "required": [
+        "id",
+        "folio",
+        "fechaLabel",
+        "estatus",
+        "tallerNombre",
+        "clienteNombre",
+        "partidas",
+        "subtotal",
+        "total",
+        "anticipoPct",
+        "anticipoSugerido",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -792,6 +849,10 @@
     "/marketplace_materiales/{postId}": {
       "schema": { "$ref": "#/entities/MarketplaceMaterial" },
       "description": "Bolsa de Materiales comunitaria entre colegas (compra/venta de sobrantes filtrada por los 32 Estados de México, vigencia 30 días)."
+    },
+    "/presupuestos_interactivos/{quoteId}": {
+      "schema": { "$ref": "#/entities/PresupuestoInteractivo" },
+      "description": "Presupuestos interactivos compartibles con aprobación en 1 toque y datos de transferencia."
     }
   }
 }

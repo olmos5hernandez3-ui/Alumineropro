@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.33';
+export const APP_VERSION = '1.0.36';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -7223,6 +7223,93 @@ export function buildTopMaterialsSeries(
     }))
     .sort((a, b) => b.usos - a.usos || b.tramosEstimados - a.tramosEstimados)
     .slice(0, 7);
+}
+
+export interface HistorialMaterialPieSlice {
+  key: string;
+  name: string;
+  linea: string;
+  colorAcabado: string;
+  cantidadTotal: number;
+  registros: number;
+  porcentaje: number;
+  fill: string;
+}
+
+const HISTORIAL_MATERIALS_PIE_PALETTE = [
+  '#38bdf8',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#94a3b8',
+] as const;
+
+export function buildHistorialMaterialsPieData(
+  historial: Array<{ linea?: LineaId | string; color?: ColorId | string; cantidad?: number }> = []
+): HistorialMaterialPieSlice[] {
+  if (!Array.isArray(historial) || historial.length === 0) return [];
+
+  const buckets = new Map<
+    string,
+    { linea: string; colorAcabado: string; cantidadTotal: number; registros: number }
+  >();
+
+  for (const item of historial) {
+    if (!item || !item.linea) continue;
+    const normLineaId = normalizeLineaId(item.linea);
+    const lineaName = LINEAS_CONFIG[normLineaId]?.nombre || String(item.linea);
+    const colorId = item.color && item.color in COLORES_CONFIG ? (item.color as ColorId) : null;
+    const colorName = colorId ? COLORES_CONFIG[colorId].corto : 'Estándar';
+    const key = `${normLineaId}::${colorId || 'std'}`;
+    const qty = Math.max(1, Math.round(Number(item.cantidad) || 1));
+
+    const prev = buckets.get(key) || {
+      linea: lineaName,
+      colorAcabado: colorName,
+      cantidadTotal: 0,
+      registros: 0,
+    };
+    prev.cantidadTotal += qty;
+    prev.registros += 1;
+    buckets.set(key, prev);
+  }
+
+  if (buckets.size === 0) return [];
+
+  const sorted = Array.from(buckets.entries())
+    .map(([key, v]) => ({
+      key,
+      name: `${v.linea} · ${v.colorAcabado}`,
+      linea: v.linea,
+      colorAcabado: v.colorAcabado,
+      cantidadTotal: v.cantidadTotal,
+      registros: v.registros,
+    }))
+    .sort((a, b) => b.cantidadTotal - a.cantidadTotal || b.registros - a.registros);
+
+  const totalCantidad = sorted.reduce((acc, s) => acc + s.cantidadTotal, 0);
+  if (totalCantidad <= 0) return [];
+
+  const top = sorted.slice(0, 6);
+  const rest = sorted.slice(6);
+  if (rest.length > 0) {
+    top.push({
+      key: 'otros',
+      name: 'Otros materiales',
+      linea: 'Otros',
+      colorAcabado: 'Varios',
+      cantidadTotal: rest.reduce((acc, s) => acc + s.cantidadTotal, 0),
+      registros: rest.reduce((acc, s) => acc + s.registros, 0),
+    });
+  }
+
+  return top.map((slice, idx) => ({
+    ...slice,
+    porcentaje: Math.round((slice.cantidadTotal / totalCantidad) * 100),
+    fill: HISTORIAL_MATERIALS_PIE_PALETTE[idx % HISTORIAL_MATERIALS_PIE_PALETTE.length],
+  }));
 }
 
 // ==================== TEXTOS CANÓNICOS CONECTAR CON GOOGLE ====================

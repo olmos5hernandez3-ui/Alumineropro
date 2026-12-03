@@ -87,6 +87,7 @@ import {
   AdminMessageType,
   APP_VERSION,
   buildAdminWelcomeMessage,
+  buildHistorialMaterialsPieData,
   buildMonthlyQuotesSeries,
   buildTopMaterialsSeries,
   buildWhatsAppDirectUrl,
@@ -1306,6 +1307,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         backupData.inventario || {}
       ),
     [savedQuotesForCharts, backupData.historial, backupData.inventario]
+  );
+
+  const historialMaterialsPieData = useMemo(
+    () => buildHistorialMaterialsPieData(backupData.historial || []),
+    [backupData.historial]
   );
 
   // Contador de talleres activos por Estado (32 Estados de México)
@@ -3933,6 +3939,116 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Fila 5: Gráfica de Pastel de Materiales más utilizados desde Historial (Recharts PieChart) */}
+          <div
+            id="admin-historial-materials-pie-section"
+            className="rounded-2xl border border-cyan-500/35 bg-slate-900/95 p-5 sm:p-6 shadow-md"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="m-0 text-[16px] font-extrabold text-white">
+                  Materiales más usados del historial
+                </h3>
+                <p className="m-0 mt-0.5 text-[12px] text-slate-400">
+                  Distribución proporcional de líneas y acabados registrados en el historial de cotizaciones
+                </p>
+              </div>
+              <PieChartIcon className="w-5 h-5 text-cyan-400 shrink-0" aria-hidden="true" />
+            </div>
+
+            {historialMaterialsPieData.length === 0 ? (
+              <div className="h-[240px] flex flex-col items-center justify-center text-center px-4 rounded-xl border border-dashed border-slate-700 bg-slate-950/60">
+                <p className="m-0 text-[13px] font-bold text-slate-300">
+                  Aún no hay materiales en el historial de cotizaciones
+                </p>
+                <p className="m-0 mt-1 text-[11.5px] text-slate-400">
+                  Cuando guardes o emitas cotizaciones en el historial, verás aquí el pastel de líneas y acabados más frecuentes.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                <div className="lg:col-span-5 w-full h-[260px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={historialMaterialsPieData}
+                        dataKey="cantidadTotal"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={52}
+                        outerRadius={96}
+                        paddingAngle={3}
+                        isAnimationActive={false}
+                      >
+                        {historialMaterialsPieData.map((slice) => (
+                          <Cell
+                            key={slice.key}
+                            fill={slice.fill}
+                            stroke="rgba(15,23,42,0.88)"
+                            strokeWidth={2}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          border: '1px solid rgba(56,189,248,0.45)',
+                          borderRadius: '12px',
+                          color: '#f8fafc',
+                          fontSize: '12px',
+                        }}
+                        itemStyle={{ color: '#e2e8f0', fontWeight: 700 }}
+                        formatter={(value, _name, item) => {
+                          const payload = item?.payload as { registros?: number; porcentaje?: number } | undefined;
+                          const regs = payload?.registros ?? 0;
+                          const pct = payload?.porcentaje ?? 0;
+                          return [
+                            `${Number(value || 0)} pzas (${pct}% · ${regs} ${regs === 1 ? 'cot.' : 'cots.'})`,
+                            'Frecuencia',
+                          ];
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="lg:col-span-7 flex flex-col gap-2">
+                  {historialMaterialsPieData.map((slice) => (
+                    <div
+                      key={slice.key}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-950/75 border border-slate-800"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: slice.fill }}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-bold text-slate-100 truncate">
+                            {slice.name}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {slice.registros} {slice.registros === 1 ? 'registro' : 'registros'} en historial
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="mono text-[13px] font-extrabold text-white">
+                          {slice.cantidadTotal} pzas
+                        </span>
+                        <span className="mono ml-2 text-[12px] font-bold text-cyan-300">
+                          ({slice.porcentaje}%)
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

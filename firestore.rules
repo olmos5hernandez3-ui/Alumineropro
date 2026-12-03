@@ -158,7 +158,8 @@ service cloud.firestore {
     function isValidTallerDoc(data, userId) {
       return data.keys().hasOnly([
           'uid', 'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
-          'clienteDefault', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
+          'clienteDefault', 'banco', 'titularCuenta', 'clabeTarjeta',
+          'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'termsAcceptedAt', 'createdAt', 'updatedAt'
         ])
         && isValidReqString(data, 'uid', 3, 128)
@@ -171,6 +172,9 @@ service cloud.firestore {
         && isValidOptString(data, 'municipio', 100)
         && isValidOptString(data, 'ubicacion', 200)
         && isValidOptString(data, 'clienteDefault', 120)
+        && isValidOptString(data, 'banco', 80)
+        && isValidOptString(data, 'titularCuenta', 140)
+        && isValidOptString(data, 'clabeTarjeta', 32)
         && isValidOptString(data, 'preferredTheme', 16)
         && isValidOptString(data, 'preferredSkin', 24)
         && isValidOptString(data, 'preferredSkinVariant', 24)
@@ -506,7 +510,8 @@ service cloud.firestore {
         && (isOwner(userId) || isAdmin())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
-          'clienteDefault', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
+          'clienteDefault', 'banco', 'titularCuenta', 'clabeTarjeta',
+          'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'termsAcceptedAt', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();
@@ -908,6 +913,99 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    function isValidPresupuestoInteractivoDoc(data, quoteId) {
+      return data.keys().hasAll([
+          'id', 'folio', 'fechaLabel', 'estatus', 'tallerNombre', 'clienteNombre',
+          'partidas', 'subtotal', 'total', 'anticipoPct', 'anticipoSugerido',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'folio', 'fechaLabel', 'estatus',
+          'tallerNombre', 'tallerResponsable', 'tallerTel', 'tallerUbicacion', 'tallerLogoDataUrl',
+          'clienteNombre', 'clienteTel', 'clienteDir',
+          'partidas', 'subtotal', 'descuentoPct', 'descuentoVal',
+          'incluirIva', 'ivaVal', 'total', 'anticipoPct', 'anticipoSugerido',
+          'vigenciaDias', 'tiempoEntrega',
+          'banco', 'titularCuenta', 'clabeTarjeta',
+          'ownerUid', 'deviceId', 'createdAt', 'updatedAt', 'aprobadoPorClienteAt'
+        ])
+        && isValidReqString(data, 'id', 3, 128)
+        && data.id == quoteId
+        && isValidReqString(data, 'folio', 1, 40)
+        && isValidReqString(data, 'fechaLabel', 1, 32)
+        && data.estatus in ['enviado', 'aprobado_cliente']
+        && isValidReqString(data, 'tallerNombre', 1, 120)
+        && isValidOptString(data, 'tallerResponsable', 120)
+        && isValidOptString(data, 'tallerTel', 40)
+        && isValidOptString(data, 'tallerUbicacion', 180)
+        && isValidOptString(data, 'tallerLogoDataUrl', 180000)
+        && isValidReqString(data, 'clienteNombre', 1, 140)
+        && isValidOptString(data, 'clienteTel', 40)
+        && isValidOptString(data, 'clienteDir', 200)
+        && data.partidas is list
+        && data.partidas.size() <= 60
+        && (data.partidas.size() == 0 || data.partidas[0] is map)
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000000
+        && (!('descuentoPct' in data) || (data.descuentoPct is number && data.descuentoPct >= 0 && data.descuentoPct <= 100))
+        && (!('descuentoVal' in data) || (data.descuentoVal is number && data.descuentoVal >= 0 && data.descuentoVal <= 500000000))
+        && (!('incluirIva' in data) || data.incluirIva is bool)
+        && (!('ivaVal' in data) || (data.ivaVal is number && data.ivaVal >= 0 && data.ivaVal <= 500000000))
+        && data.total is number && data.total >= 0 && data.total <= 500000000
+        && data.anticipoPct is number && data.anticipoPct >= 0 && data.anticipoPct <= 100
+        && data.anticipoSugerido is number && data.anticipoSugerido >= 0 && data.anticipoSugerido <= 500000000
+        && (!('vigenciaDias' in data) || (data.vigenciaDias is number && data.vigenciaDias >= 1 && data.vigenciaDias <= 365))
+        && isValidOptString(data, 'tiempoEntrega', 80)
+        && isValidOptString(data, 'banco', 80)
+        && isValidOptString(data, 'titularCuenta', 140)
+        && isValidOptString(data, 'clabeTarjeta', 32)
+        && isValidReqString(data, 'ownerUid', 3, 128)
+        && isValidOptString(data, 'deviceId', 64)
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt)
+        && isValidOptionalTimestampMs(data, 'aprobadoPorClienteAt');
+    }
+
+    match /presupuestos_interactivos/{quoteId} {
+      allow get: if isValidId(quoteId);
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(quoteId)
+        && isSignedIn()
+        && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().estatus == 'enviado'
+        && (!('aprobadoPorClienteAt' in incoming()) || incoming().aprobadoPorClienteAt == null);
+      allow update: if isValidId(quoteId)
+        && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && existing().ownerUid == request.auth.uid
+            && existing().estatus == 'enviado'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'tallerNombre', 'tallerResponsable', 'tallerTel', 'tallerUbicacion', 'tallerLogoDataUrl',
+              'clienteNombre', 'clienteTel', 'clienteDir', 'partidas',
+              'subtotal', 'descuentoPct', 'descuentoVal', 'incluirIva', 'ivaVal', 'total',
+              'anticipoPct', 'anticipoSugerido', 'vigenciaDias', 'tiempoEntrega',
+              'banco', 'titularCuenta', 'clabeTarjeta', 'updatedAt'
+            ])
+          )
+          || (
+            existing().estatus == 'enviado'
+            && incoming().estatus == 'aprobado_cliente'
+            && incoming().aprobadoPorClienteAt is int
+            && incoming().aprobadoPorClienteAt >= existing().createdAt
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estatus', 'aprobadoPorClienteAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(quoteId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
     }
   }
 }

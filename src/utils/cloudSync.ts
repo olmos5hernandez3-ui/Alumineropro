@@ -61,6 +61,7 @@ import {
   type TutorialVideoCategory,
   type TutorialVideoItem,
 } from './storageHelpers';
+import type { PresupuestoInteractivoDoc } from './presupuestoInteractivo';
 import {
   activateKeyRtdb,
   checkCloudAccountSessionRtdb,
@@ -3023,6 +3024,10 @@ export async function syncTallerProfileToCloud(params: {
   estado?: string;
   municipio?: string;
   ubicacion?: string;
+  banco?: string;
+  titularCuenta?: string;
+  clabeTarjeta?: string;
+  clienteDefault?: string;
   termsAcceptedAt?: number | null;
   preferredTheme?: ResolvedAppTheme;
   preferredSkin?: AppSkin;
@@ -3036,6 +3041,10 @@ export async function syncTallerProfileToCloud(params: {
   const estado = String(params.estado || '').trim().slice(0, 60);
   const municipio = String(params.municipio || '').trim().slice(0, 100);
   const ubicacion = String(params.ubicacion || '').trim().slice(0, 200);
+  const banco = String(params.banco || '').trim().slice(0, 80);
+  const titularCuenta = String(params.titularCuenta || '').trim().slice(0, 140);
+  const clabeTarjeta = String(params.clabeTarjeta || '').trim().slice(0, 32);
+  const clienteDefault = String(params.clienteDefault || '').trim().slice(0, 120);
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
 
@@ -3088,8 +3097,82 @@ export async function syncTallerProfileToCloud(params: {
     );
     await setDoc(doc(db, 'devices', normId), nextRecord, { merge: true });
   } catch (err) {
+    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+      console.warn('No se pudo sincronizar perfil de Mi Taller en devices:', err);
+    }
+  }
+
+  // Sincronizar también /talleres/{uid} (incluyendo datos bancarios para anticipo)
+  const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
+  if (!uid) return;
+  try {
+    const tallerRef = doc(db, 'talleres', uid);
+    const snap = await getDoc(tallerRef);
+    const prevData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    const createdAt =
+      typeof prevData?.createdAt === 'number' && Number.isFinite(prevData.createdAt)
+        ? Math.round(prevData.createdAt)
+        : now;
+    const payload: Record<string, unknown> = {
+      uid,
+      deviceId: normId,
+      nombre,
+      responsable,
+      tel,
+      estado,
+      municipio,
+      ubicacion,
+      clienteDefault,
+      banco,
+      titularCuenta,
+      clabeTarjeta,
+      preferredTheme: params.preferredTheme || 'dark',
+      preferredSkin: params.preferredSkin || 'basica',
+      preferredSkinVariant: params.preferredSkinVariant || 'default',
+      termsAcceptedAt:
+        typeof params.termsAcceptedAt === 'number' && Number.isFinite(params.termsAcceptedAt)
+          ? Math.round(params.termsAcceptedAt)
+          : null,
+      createdAt,
+      updatedAt: now,
+    };
+    await setDoc(tallerRef, payload, { merge: true });
+  } catch (err) {
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return;
-    console.warn('No se pudo sincronizar perfil de Mi Taller:', err);
+    console.warn('No se pudo sincronizar /talleres/{uid}:', err);
+  }
+}
+
+export async function fetchTallerProfileFromCloud(): Promise<{
+  nombre?: string;
+  responsable?: string;
+  tel?: string;
+  estado?: string;
+  municipio?: string;
+  ubicacion?: string;
+  banco?: string;
+  titularCuenta?: string;
+  clabeTarjeta?: string;
+} | null> {
+  const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
+  if (!uid || !isFirebaseSignedIn()) return null;
+  try {
+    const snap = await getDoc(doc(db, 'talleres', uid));
+    if (!snap.exists()) return null;
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      nombre: typeof d.nombre === 'string' ? d.nombre : undefined,
+      responsable: typeof d.responsable === 'string' ? d.responsable : undefined,
+      tel: typeof d.tel === 'string' ? d.tel : undefined,
+      estado: typeof d.estado === 'string' ? d.estado : undefined,
+      municipio: typeof d.municipio === 'string' ? d.municipio : undefined,
+      ubicacion: typeof d.ubicacion === 'string' ? d.ubicacion : undefined,
+      banco: typeof d.banco === 'string' ? d.banco : undefined,
+      titularCuenta: typeof d.titularCuenta === 'string' ? d.titularCuenta : undefined,
+      clabeTarjeta: typeof d.clabeTarjeta === 'string' ? d.clabeTarjeta : undefined,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -4257,6 +4340,106 @@ export async function cleanupTestDevicesCloud(params: {
     cloudSynced: true,
   };
 }
+
+// ==================== PRESUPUESTO INTERACTIVO (APROBACIÓN EN 1 TOQUE) ====================
+
+export async function publishPresupuestoInteractivoCloud(
+  quote: PresupuestoInteractivoDoc
+): Promise<boolean> {
+  if (!isFirebaseSignedIn() || !auth.currentUser?.uid) return false;
+  const safeId = toSafeDocId(quote.id);
+  if (!safeId) return false;
+  const now = Date.now();
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    folio: String(quote.folio || '').slice(0, 40),
+    fechaLabel: String(quote.fechaLabel || '').slice(0, 32),
+    estatus: quote.estatus === 'aprobado_cliente' ? 'aprobado_cliente' : 'enviado',
+    tallerNombre: String(quote.tallerNombre || 'Taller de Aluminio y Vidrio').slice(0, 120),
+    tallerResponsable: String(quote.tallerResponsable || '').slice(0, 120),
+    tallerTel: String(quote.tallerTel || '').slice(0, 40),
+    tallerUbicacion: String(quote.tallerUbicacion || '').slice(0, 180),
+    tallerLogoDataUrl:
+      typeof quote.tallerLogoDataUrl === 'string' && quote.tallerLogoDataUrl.length <= 180000
+        ? quote.tallerLogoDataUrl
+        : '',
+    clienteNombre: String(quote.clienteNombre || 'Cliente General').slice(0, 140),
+    clienteTel: String(quote.clienteTel || '').slice(0, 40),
+    clienteDir: String(quote.clienteDir || '').slice(0, 200),
+    partidas: (quote.partidas || []).slice(0, 60).map((item) => ({
+      id: String(item.id || '').slice(0, 64),
+      titulo: String(item.titulo || '').slice(0, 120),
+      detalle: String(item.detalle || '').slice(0, 180),
+      medidas: String(item.medidas || '').slice(0, 60),
+      cantidad: Math.max(1, Math.round(Number(item.cantidad) || 1)),
+      precioUnitario: Number.isFinite(item.precioUnitario) ? Number(item.precioUnitario) : 0,
+      totalLinea: Number.isFinite(item.totalLinea) ? Number(item.totalLinea) : 0,
+    })),
+    subtotal: Number.isFinite(quote.subtotal) ? Number(quote.subtotal) : 0,
+    descuentoPct: Number.isFinite(quote.descuentoPct) ? Number(quote.descuentoPct) : 0,
+    descuentoVal: Number.isFinite(quote.descuentoVal) ? Number(quote.descuentoVal) : 0,
+    incluirIva: Boolean(quote.incluirIva),
+    ivaVal: Number.isFinite(quote.ivaVal) ? Number(quote.ivaVal) : 0,
+    total: Number.isFinite(quote.total) ? Number(quote.total) : 0,
+    anticipoPct: Number.isFinite(quote.anticipoPct) ? Math.round(quote.anticipoPct) : 50,
+    anticipoSugerido: Number.isFinite(quote.anticipoSugerido) ? Number(quote.anticipoSugerido) : 0,
+    vigenciaDias: Math.max(1, Math.min(90, Math.round(Number(quote.vigenciaDias) || 15))),
+    tiempoEntrega: String(quote.tiempoEntrega || '5 a 7 días hábiles').slice(0, 80),
+    banco: String(quote.banco || '').slice(0, 80),
+    titularCuenta: String(quote.titularCuenta || '').slice(0, 140),
+    clabeTarjeta: String(quote.clabeTarjeta || '').slice(0, 32),
+    ownerUid: auth.currentUser.uid,
+    deviceId: String(quote.deviceId || '').slice(0, 64),
+    createdAt: Math.round(quote.createdAt || now),
+    updatedAt: now,
+    aprobadoPorClienteAt:
+      typeof quote.aprobadoPorClienteAt === 'number' && Number.isFinite(quote.aprobadoPorClienteAt)
+        ? Math.round(quote.aprobadoPorClienteAt)
+        : null,
+  };
+  try {
+    await setDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
+    return true;
+  } catch (err) {
+    if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return false;
+    console.warn('No se pudo publicar presupuesto interactivo en Firestore:', err);
+    return false;
+  }
+}
+
+export async function fetchPresupuestoInteractivoCloud(
+  quoteId: string
+): Promise<PresupuestoInteractivoDoc | null> {
+  const safeId = toSafeDocId(quoteId);
+  if (!safeId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'presupuestos_interactivos', safeId));
+    if (!snap.exists()) return null;
+    return snap.data() as PresupuestoInteractivoDoc;
+  } catch {
+    return null;
+  }
+}
+
+export async function approvePresupuestoInteractivoCloud(
+  quoteId: string,
+  approvedAt = Date.now()
+): Promise<boolean> {
+  const safeId = toSafeDocId(quoteId);
+  if (!safeId) return false;
+  const ts = Math.round(approvedAt);
+  try {
+    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), {
+      estatus: 'aprobado_cliente',
+      aprobadoPorClienteAt: ts,
+      updatedAt: ts,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 
 
 

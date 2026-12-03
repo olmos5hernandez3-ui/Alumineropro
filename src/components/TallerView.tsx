@@ -172,6 +172,7 @@ export const TallerView: React.FC<Props> = ({
   const [lastBulkUndo, setLastBulkUndo] = useState<BulkAdjustmentUndoSnapshot | null>(null);
   const [metricasOpen, setMetricasOpen] = useState(false);
   const [identidadOpen, setIdentidadOpen] = useState(false);
+  const [bancosOpen, setBancosOpen] = useState(false);
   const [ajusteMasivoOpen, setAjusteMasivoOpen] = useState(false);
   const [tarifasOpen, setTarifasOpen] = useState(false);
   const [descuentosOpen, setDescuentosOpen] = useState(false);
@@ -627,6 +628,143 @@ export const TallerView: React.FC<Props> = ({
           onUpdateTaller={onUpdateTaller}
           onShowToast={onShowToast}
         />
+      </CollapsibleAccordion>
+
+      {/* 2.2 Datos Bancarios para Anticipo */}
+      <CollapsibleAccordion
+        id="acc-taller-datos-bancarios"
+        title="🏦 Datos Bancarios para Anticipo"
+        summary={
+          taller.banco || taller.clabeTarjeta
+            ? `${taller.banco || 'Cuenta registrada'}${taller.clabeTarjeta ? ` · •••• ${taller.clabeTarjeta.replace(/\s+/g, '').slice(-4)}` : ''}`
+            : 'Opcional · Se muestran con botón "Copiar CLABE" en tus cotizaciones interactivas'
+        }
+        open={bancosOpen}
+        onToggle={() => setBancosOpen((v) => !v)}
+        tone={accordionTone}
+        className="mb-4 shadow-xl"
+      >
+        <div id="card-taller-datos-bancarios" className={`p-3.5 sm:p-4 space-y-3 ${subCardCls}`}>
+          <div>
+            <h2 className="m-0 text-[15.5px] font-extrabold">
+              Datos Bancarios para Anticipo (Opcional)
+            </h2>
+            <p className={`m-0 mt-0.5 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              Guarda tu Banco, Titular y CLABE Interbancaria o Tarjeta para que tu cliente pueda aprobar y transferirte el anticipo en 1 toque desde el presupuesto interactivo.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="inp-taller-banco"
+                className={`block text-[12px] font-extrabold mb-1 ${
+                  isDark ? 'text-slate-200' : 'text-slate-700'
+                }`}
+              >
+                Banco
+              </label>
+              <input
+                id="inp-taller-banco"
+                type="text"
+                maxLength={80}
+                value={taller.banco || ''}
+                onChange={(e) => onUpdateTaller({ banco: e.target.value.slice(0, 80) })}
+                placeholder="Ej. BBVA, Santander, Banamex, Mercado Pago"
+                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold ${inputCls}`}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="inp-taller-titular"
+                className={`block text-[12px] font-extrabold mb-1 ${
+                  isDark ? 'text-slate-200' : 'text-slate-700'
+                }`}
+              >
+                Titular
+              </label>
+              <input
+                id="inp-taller-titular"
+                type="text"
+                maxLength={140}
+                value={taller.titularCuenta || ''}
+                onChange={(e) => onUpdateTaller({ titularCuenta: e.target.value.slice(0, 140) })}
+                placeholder="Nombre completo del titular o razón social"
+                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold ${inputCls}`}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+              <label
+                htmlFor="inp-taller-clabe"
+                className={`block text-[12px] font-extrabold ${
+                  isDark ? 'text-slate-200' : 'text-slate-700'
+                }`}
+              >
+                CLABE Interbancaria / Tarjeta
+              </label>
+              {(() => {
+                const digits = (taller.clabeTarjeta || '').replace(/\D+/g, '').length;
+                if (digits === 0) return null;
+                const badgeText =
+                  digits === 18
+                    ? '18 dígitos · CLABE válida'
+                    : digits === 16
+                      ? '16 dígitos · Tarjeta'
+                      : `${digits} dígitos`;
+                return (
+                  <span
+                    className={`text-[11px] font-extrabold mono ${
+                      digits === 18 || digits === 16
+                        ? isDark
+                          ? 'text-emerald-300'
+                          : 'text-emerald-700'
+                        : isDark
+                          ? 'text-amber-300'
+                          : 'text-amber-700'
+                    }`}
+                  >
+                    {badgeText}
+                  </span>
+                );
+              })()}
+            </div>
+            <input
+              id="inp-taller-clabe"
+              type="text"
+              inputMode="numeric"
+              maxLength={32}
+              value={taller.clabeTarjeta || ''}
+              onChange={(e) => onUpdateTaller({ clabeTarjeta: e.target.value.slice(0, 32) })}
+              placeholder="Ej. 012180001234567890 (18 dígitos CLABE o 16 de tarjeta)"
+              className={`w-full min-h-[42px] px-3 mono text-[13.5px] font-bold tracking-wider ${inputCls}`}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className={`text-[11.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Se guarda automáticamente en este equipo y en tu respaldo de Firestore.
+            </span>
+            <button
+              type="button"
+              id="btn-taller-guardar-bancos"
+              onClick={() => {
+                onUpdateTaller({
+                  banco: (taller.banco || '').trim().slice(0, 80),
+                  titularCuenta: (taller.titularCuenta || '').trim().slice(0, 140),
+                  clabeTarjeta: (taller.clabeTarjeta || '').trim().slice(0, 32),
+                });
+                onShowToast('Datos bancarios para anticipo guardados', true);
+              }}
+              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12px] cursor-pointer shadow-xs"
+            >
+              Guardar datos bancarios
+            </button>
+          </div>
+        </div>
       </CollapsibleAccordion>
 
       {/* 2.5 Ajuste Masivo de Precios (%) */}

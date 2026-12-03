@@ -64,7 +64,9 @@ import {
   enqueueDeviceAnalyticsHeartbeat,
   fetchAdminMessagesOnce,
   fetchCloudDevicesState,
+  fetchPresupuestoInteractivoCloud,
   fetchReferencePricesOnce,
+  fetchTallerProfileFromCloud,
   flushAnalyticsBatch,
   flushPendingCloudDeviceSync,
   flushPendingCloudUsuarioSync,
@@ -82,6 +84,13 @@ import {
   uploadCloudAccountBackup,
   verifyDeviceStatusInCloud,
 } from './utils/cloudSync';
+import {
+  loadLocalPresupuestosInteractivos,
+  parseInteractiveQuoteFromSearch,
+  PresupuestoInteractivoDoc,
+  saveLocalPresupuestoInteractivo,
+} from './utils/presupuestoInteractivo';
+import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
@@ -690,6 +699,24 @@ export default function App() {
   const [adminShortcutOnBoot] = useState<boolean>(() =>
     typeof window !== 'undefined' ? parseAdminUrlShortcut(window.location.search) : false
   );
+  const [standaloneQuoteId, setStandaloneQuoteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parseInteractiveQuoteFromSearch(window.location.search).id;
+  });
+  const [standaloneQuoteDoc, setStandaloneQuoteDoc] = useState<PresupuestoInteractivoDoc | null>(
+    () => {
+      if (typeof window === 'undefined') return null;
+      const parsed = parseInteractiveQuoteFromSearch(window.location.search);
+      if (!parsed.id) return null;
+      const localMap = loadLocalPresupuestosInteractivos();
+      return localMap[parsed.id] || parsed.fallbackDoc || null;
+    }
+  );
+  const [standaloneQuoteLoading, setStandaloneQuoteLoading] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const parsed = parseInteractiveQuoteFromSearch(window.location.search);
+    return Boolean(parsed.id);
+  });
   const [themePreference, setThemePreference] = useState<AppTheme>(() => loadTheme());
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     getSystemPrefersDark()
@@ -1515,8 +1542,60 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (!standaloneQuoteId) {
+      setStandaloneQuoteLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setStandaloneQuoteLoading(true);
+    void fetchPresupuestoInteractivoCloud(standaloneQuoteId)
+      .then((cloudDoc) => {
+        if (cancelled) return;
+        if (cloudDoc) {
+          saveLocalPresupuestoInteractivo(cloudDoc);
+          setStandaloneQuoteDoc(cloudDoc);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setStandaloneQuoteLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [standaloneQuoteId]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    let cancelled = false;
+    void fetchTallerProfileFromCloud().then((remote) => {
+      if (cancelled || !remote) return;
+      setTaller((prev) => {
+        const nextBanco = prev.banco || remote.banco || '';
+        const nextTitular = prev.titularCuenta || remote.titularCuenta || '';
+        const nextClabe = prev.clabeTarjeta || remote.clabeTarjeta || '';
+        if (
+          nextBanco === (prev.banco || '') &&
+          nextTitular === (prev.titularCuenta || '') &&
+          nextClabe === (prev.clabeTarjeta || '')
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          banco: nextBanco,
+          titularCuenta: nextTitular,
+          clabeTarjeta: nextClabe,
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
     saveTaller(taller);
-    if (isTallerOnboardingComplete(taller)) {
+    if (isTallerOnboardingComplete(taller) || taller.banco || taller.titularCuenta || taller.clabeTarjeta) {
       void syncTallerProfileToCloud({
         deviceId,
         nombre: taller.nombre,
@@ -1525,6 +1604,10 @@ export default function App() {
         estado: taller.estado || '',
         municipio: taller.municipio || '',
         ubicacion: taller.ubicacion || '',
+        banco: taller.banco || '',
+        titularCuenta: taller.titularCuenta || '',
+        clabeTarjeta: taller.clabeTarjeta || '',
+        clienteDefault: taller.clienteDefault || '',
         termsAcceptedAt: taller.termsAcceptedAt ?? null,
         preferredTheme: resolvedTheme,
         preferredSkin: skin,
@@ -3099,6 +3182,10 @@ export default function App() {
         estado: nextTaller.estado || '',
         municipio: nextTaller.municipio || '',
         ubicacion: nextTaller.ubicacion || '',
+        banco: nextTaller.banco || '',
+        titularCuenta: nextTaller.titularCuenta || '',
+        clabeTarjeta: nextTaller.clabeTarjeta || '',
+        clienteDefault: nextTaller.clienteDefault || '',
         termsAcceptedAt: nextTaller.termsAcceptedAt || now,
         preferredTheme: resolvedTheme,
         preferredSkin: skin,
@@ -4169,6 +4256,58 @@ export default function App() {
   // Entrada libre en Modo Gratuito: sin pantallas previas bloqueantes al abrir la app.
   // El modal unificado 'Aviso Legal, Deslinde y Registro de Taller' se muestra únicamente
   // la primera vez que el usuario gratuito entra a Levantamiento Rápido, Hoja de Cotización u Optimizar Cortes.
+
+  if (standaloneQuoteId) {
+    if (standaloneQuoteDoc) {
+      return (
+        <PresupuestoInteractivoView
+          doc={standaloneQuoteDoc}
+          mode="standalone"
+          onApproved={(updated) => {
+            setStandaloneQuoteDoc(updated);
+          }}
+          onBackToApp={() => {
+            setStandaloneQuoteId(null);
+            setStandaloneQuoteDoc(null);
+            if (!isRunningInIframe() && typeof window !== 'undefined') {
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('presupuesto');
+                url.searchParams.delete('p');
+                window.history.replaceState({}, '', url.toString());
+              } catch {
+                // ignore history error
+              }
+            }
+          }}
+          onShowToast={showToast}
+        />
+      );
+    }
+    return (
+      <div className="min-h-screen w-full bg-slate-950 text-white flex items-center justify-center p-5">
+        <div className="max-w-[420px] w-full rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center space-y-3 shadow-2xl">
+          <h1 className="m-0 text-[18px] font-black">
+            {standaloneQuoteLoading ? 'Cargando presupuesto interactivo...' : 'Presupuesto no encontrado'}
+          </h1>
+          <p className="m-0 text-[13px] text-slate-300">
+            {standaloneQuoteLoading
+              ? 'Obteniendo los detalles de tu cotización y datos para transferencia.'
+              : 'Este enlace pudo haber caducado o estar incompleto. Solicita un nuevo enlace al taller.'}
+          </p>
+          {!standaloneQuoteLoading && (
+            <button
+              type="button"
+              onClick={() => setStandaloneQuoteId(null)}
+              className="mt-2 min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[13px] cursor-pointer"
+            >
+              Abrir Aluminero Pro
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -6097,6 +6236,10 @@ export default function App() {
             estado: resolvedEstado,
             municipio: resolvedMunicipio,
             ubicacion: resolvedUbicacion,
+            banco: taller.banco || '',
+            titularCuenta: taller.titularCuenta || '',
+            clabeTarjeta: taller.clabeTarjeta || '',
+            clienteDefault: taller.clienteDefault || '',
             termsAcceptedAt: acceptedTs,
             preferredTheme: resolvedTheme,
             preferredSkin: skin,
