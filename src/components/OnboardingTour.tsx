@@ -35,13 +35,25 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
     }
   }, [open]);
 
+  const findTargetEl = useCallback((selector: string): HTMLElement | null => {
+    const direct = document.querySelector(selector) as HTMLElement | null;
+    if (direct) return direct;
+    if (selector === '#lev-entry' || selector === '#btn-menu-levantamiento') {
+      return document.querySelector('#btn-easy-card-cotizar') as HTMLElement | null;
+    }
+    if (selector === '#btn-menu-hoja') {
+      return document.querySelector('#btn-easy-card-cortes') as HTMLElement | null;
+    }
+    return null;
+  }, []);
+
   const measureTarget = useCallback(() => {
     if (!open || !currentStep) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     setViewport({ width: vw, height: vh });
 
-    const el = document.querySelector(currentStep.targetSelector) as HTMLElement | null;
+    const el = findTargetEl(currentStep.targetSelector);
     if (!el) {
       setTargetRect(null);
       return;
@@ -59,12 +71,12 @@ export const OnboardingTour: React.FC<OnboardingTourProps> = ({
       width: Math.min(vw - 16, r.width + SPOTLIGHT_PADDING * 2),
       height: r.height + SPOTLIGHT_PADDING * 2,
     });
-  }, [open, currentStep]);
+  }, [open, currentStep, findTargetEl]);
 
   useLayoutEffect(() => {
     if (!open || !currentStep) return;
 
-    const el = document.querySelector(currentStep.targetSelector) as HTMLElement | null;
+    const el = findTargetEl(currentStep.targetSelector);
     if (el) {
       const rect = el.getBoundingClientRect();
       const outOfView = rect.top < 72 || rect.bottom > window.innerHeight - 96;

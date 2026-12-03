@@ -1,6 +1,7 @@
 import {
   AjusteDescuentosConfig,
   AperturaVentanaId,
+  calcularCotizacion,
   calcularMedidaZocloCorredizo,
   CATALOGO_PERFILES,
   ColorId,
@@ -384,6 +385,8 @@ export interface ModulacionCalculoResult {
   conMosquitero: boolean;
   anchoCm: number;
   altoCm: number;
+  hojas?: number;
+  distribucionHojas?: string;
   perfiles: ModulacionPerfilCorteRow[];
   vidrios: CorteVidrio[];
   totalAluminioM: number;
@@ -766,6 +769,8 @@ export function calcularModulacionCortes(input: {
   sublineaId: ModulacionSublineaId;
   anchoCm: number;
   altoCm: number;
+  hojas?: number;
+  distribucionHojas?: string;
   configuracionHojas?: ConfiguracionHojasCorrediza;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
 }): ModulacionCalculoResult {
@@ -803,111 +808,299 @@ export function calcularModulacionCortes(input: {
         : serie.descuentos;
 
   const isSerieEuropea =
-    serie.id === 'serie-70' || serie.id === 'serie-80' || serie.id === 'serie-100';
+    serie.id === 'serie-1400' ||
+    serie.id === 'serie-70' ||
+    serie.id === 'serie-80' ||
+    serie.id === 'serie-100';
   const anguloMarco: '90°' | '45°' = isSerieEuropea ? '45°' : '90°';
 
-  const perfiles: ModulacionPerfilCorteRow[] = getPerfilesBaseModulacion(
-    modelo.id,
-    input.conMosquitero,
-    input.configuracionHojas || 'fijo-corredizo'
-  ).map((item) => {
-    let medidaCm = 0;
-    let formulaTexto = '';
-    let angulo: '90°' | '45°' = '90°';
+  const isSerie1400ProyAbat =
+    serie.id === 'serie-1400' &&
+    (modelo.id === 'win-proyeccion' || modelo.id === 'win-abatible');
 
-    if (item.calcRule === 'contramarco') {
-      const desc = round2(d.contramarco);
-      medidaCm = round2(Math.max(10, ancho - desc));
-      formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
-      angulo = anguloMarco;
-    } else if (item.calcRule === 'jamba') {
-      const desc = round1(d.jamba);
-      medidaCm = round1(Math.max(10, alto - desc));
-      formulaTexto = desc === 0 ? 'Alto exacto (0.0 cm)' : `Alto - ${desc.toFixed(1)} cm`;
-      angulo = anguloMarco;
-    } else if (item.calcRule === 'riel') {
-      // Cabezal (contramarco) y Riel llevan exactamente la misma medida (sin diferencia de 2 mm)
-      const desc = round2(d.contramarco);
-      medidaCm = round2(Math.max(10, ancho - desc));
-      formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
-      angulo = anguloMarco;
-    } else if (item.calcRule === 'zoclo') {
-      if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
-        const descTotal = round1(d.zocloTotalAncho + adj);
-        medidaCm = calcularMedidaZocloCorredizo(ancho, descTotal, 2);
-        formulaTexto = `(Ancho - ${descTotal.toFixed(1)} cm) ÷ 2`;
-      } else {
-        const desc = round1(d.hojaFijaAncho + adj);
+  const resolvedHojas = isSerie1400ProyAbat
+    ? Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 1))
+    : modelo.esCorrediza
+      ? Math.max(2, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 2))
+      : Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 1 ? Math.floor(input.hojas!) : 1));
+
+  let perfiles: ModulacionPerfilCorteRow[];
+
+  if (isSerie1400ProyAbat) {
+    // Despiece real exacto Serie 1400 Proyección / Abatible (sin sustituir perfiles de 2"/3"):
+    // Contramarco (5844), Cerco hoja (9204), Cabezal PP (9207 x1 por hoja), Zoclo (9187 x1 por hoja), Junquillo PP (6370 x4 = 2H+2V por hoja)
+    const tol1400 = LINEAS_CONFIG['1400'].toleranciasDefault;
+    const marcoH = round1(Math.max(15, ancho - tol1400.marcoH));
+    const marcoV = round1(Math.max(15, alto));
+    const hojaV = round1(Math.max(15, alto - (tol1400.hojaV + adj)));
+    const hojaH = round1(Math.max(15, (ancho - (tol1400.hojaH + adj)) / resolvedHojas));
+    const junqH = round1(Math.max(10, hojaH - 8.0));
+    const junqV = round1(Math.max(10, hojaV - 9.0));
+    const hojaSuffix = resolvedHojas > 1 ? ` (${resolvedHojas} hojas)` : ' (1 hoja)';
+
+    perfiles = [
+      {
+        id: 's1400_marco_h',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.alumer_5844,
+        perfilId: 'alumer_5844',
+        nombre: 'Contramarco Serie 1400 Horiz. (5844)',
+        rol: 'Cabezal y base de contramarco perimetral Serie 1400',
+        orientacion: 'horizontal',
+        cantidad: 2,
+        cantidadLabel: 'x2 horizontales',
+        formulaTexto: tol1400.marcoH === 0 ? 'Ancho exacto (45°)' : `Ancho - ${tol1400.marcoH.toFixed(1)} cm`,
+        medidaCm: marcoH,
+        medidaM: round2(marcoH / 100),
+        totalMetros: round2((marcoH * 2) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_marco_v',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.alumer_5844,
+        perfilId: 'alumer_5844',
+        nombre: 'Contramarco Serie 1400 Vert. (5844)',
+        rol: 'Jambas laterales de contramarco Serie 1400',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        formulaTexto: 'Alto exacto (45°)',
+        medidaCm: marcoV,
+        medidaM: round2(marcoV / 100),
+        totalMetros: round2((marcoV * 2) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_cerco_v',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.alumer_9204,
+        perfilId: 'alumer_9204',
+        nombre: 'Cerco Hoja Vert. Serie 1400 (9204)',
+        rol: `Largueros verticales de hoja${hojaSuffix}`,
+        orientacion: 'vertical',
+        cantidad: 2 * resolvedHojas,
+        cantidadLabel: `x${2 * resolvedHojas} verticales`,
+        formulaTexto: `Alto - ${(tol1400.hojaV + adj).toFixed(1)} cm`,
+        medidaCm: hojaV,
+        medidaM: round2(hojaV / 100),
+        totalMetros: round2((hojaV * 2 * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_cabezal_pp',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.alumer_9207,
+        perfilId: 'alumer_9207',
+        nombre: 'Cabezal PP Superior Hoja (9207)',
+        rol: `Cabezal superior de hoja Serie 1400${hojaSuffix}`,
+        orientacion: 'horizontal',
+        cantidad: 1 * resolvedHojas,
+        cantidadLabel: `x${resolvedHojas} horizontal`,
+        formulaTexto:
+          resolvedHojas > 1
+            ? `(Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm) ÷ ${resolvedHojas}`
+            : `Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm`,
+        medidaCm: hojaH,
+        medidaM: round2(hojaH / 100),
+        totalMetros: round2((hojaH * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_zoclo_inf',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.alumer_9187,
+        perfilId: 'alumer_9187',
+        nombre: 'Zoclo / Base Inferior Hoja (9187)',
+        rol: `Horizontal inferior de hoja Serie 1400${hojaSuffix}`,
+        orientacion: 'horizontal',
+        cantidad: 1 * resolvedHojas,
+        cantidadLabel: `x${resolvedHojas} horizontal`,
+        formulaTexto:
+          resolvedHojas > 1
+            ? `(Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm) ÷ ${resolvedHojas}`
+            : `Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm`,
+        medidaCm: hojaH,
+        medidaM: round2(hojaH / 100),
+        totalMetros: round2((hojaH * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_junq_h',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.alumer_6370,
+        perfilId: 'alumer_6370',
+        nombre: 'Junquillo PP Horizontal (6370)',
+        rol: `Junquillos horizontales de cristal${hojaSuffix}`,
+        orientacion: 'horizontal',
+        cantidad: 2 * resolvedHojas,
+        cantidadLabel: `x${2 * resolvedHojas} horizontales`,
+        formulaTexto: 'Ancho hoja - 8.0 cm',
+        medidaCm: junqH,
+        medidaM: round2(junqH / 100),
+        totalMetros: round2((junqH * 2 * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_junq_v',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.alumer_6370,
+        perfilId: 'alumer_6370',
+        nombre: 'Junquillo PP Vertical (6370)',
+        rol: `Junquillos verticales de cristal${hojaSuffix}`,
+        orientacion: 'vertical',
+        cantidad: 2 * resolvedHojas,
+        cantidadLabel: `x${2 * resolvedHojas} verticales`,
+        formulaTexto: 'Alto hoja - 9.0 cm',
+        medidaCm: junqV,
+        medidaM: round2(junqV / 100),
+        totalMetros: round2((junqV * 2 * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+    ];
+
+    if (input.conMosquitero) {
+      const mh = round1(Math.max(10, ancho - 4.5));
+      const mv = round1(Math.max(10, alto - 4.5));
+      perfiles.push(
+        {
+          id: 'mosq_h',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Horizontales)',
+          rol: 'Cabezal y zoclo de la hoja de malla mosquitera',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          formulaTexto: 'Ancho - 4.5 cm',
+          medidaCm: mh,
+          medidaM: round2(mh / 100),
+          totalMetros: round2((mh * 2) / 100),
+          angulo: '45°',
+        },
+        {
+          id: 'mosq_v',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Verticales)',
+          rol: 'Laterales verticales de la hoja de malla mosquitera',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: 'Alto - 4.5 cm',
+          medidaCm: mv,
+          medidaM: round2(mv / 100),
+          totalMetros: round2((mv * 2) / 100),
+          angulo: '45°',
+        }
+      );
+    }
+  } else {
+    perfiles = getPerfilesBaseModulacion(
+      modelo.id,
+      input.conMosquitero,
+      input.configuracionHojas || 'fijo-corredizo'
+    ).map((item) => {
+      let medidaCm = 0;
+      let formulaTexto = '';
+      let angulo: '90°' | '45°' = '90°';
+
+      if (item.calcRule === 'contramarco') {
+        const desc = round2(d.contramarco);
+        medidaCm = round2(Math.max(10, ancho - desc));
+        formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
+        angulo = anguloMarco;
+      } else if (item.calcRule === 'jamba') {
+        const desc = round1(d.jamba);
+        medidaCm = round1(Math.max(10, alto - desc));
+        formulaTexto = desc === 0 ? 'Alto exacto (0.0 cm)' : `Alto - ${desc.toFixed(1)} cm`;
+        angulo = anguloMarco;
+      } else if (item.calcRule === 'riel') {
+        // Cabezal (contramarco) y Riel llevan exactamente la misma medida (sin diferencia de 2 mm)
+        const desc = round2(d.contramarco);
+        medidaCm = round2(Math.max(10, ancho - desc));
+        formulaTexto = desc === 0 ? 'Ancho exacto (0.0 cm)' : `Ancho - ${desc.toFixed(1)} cm`;
+        angulo = anguloMarco;
+      } else if (item.calcRule === 'zoclo') {
+        if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
+          const descTotal = round1(d.zocloTotalAncho + adj);
+          medidaCm = calcularMedidaZocloCorredizo(ancho, descTotal, 2);
+          formulaTexto = `(Ancho - ${descTotal.toFixed(1)} cm) ÷ 2`;
+        } else {
+          const desc = round1(d.hojaFijaAncho + adj);
+          medidaCm = round1(Math.max(10, ancho - desc));
+          formulaTexto = `Ancho - ${desc.toFixed(1)} cm`;
+        }
+        angulo = isSerieEuropea && !modelo.esCorrediza ? '45°' : '90°';
+      } else if (item.calcRule === 'cerco') {
+        if (modelo.id === 'win-guillotina') {
+          const desc = round1(d.cercoAlto + adj);
+          medidaCm = round1(Math.max(10, (alto - desc) / 2));
+          formulaTexto = `(Alto - ${desc.toFixed(1)} cm) ÷ 2`;
+        } else {
+          const desc = round1(
+            (modelo.esFija || item.seccion === 'hoja-fija' ? d.hojaFijaAlto : d.cercoAlto) + adj
+          );
+          medidaCm = round1(Math.max(10, alto - desc));
+          formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
+        }
+        angulo = isSerieEuropea && !modelo.esCorrediza ? '45°' : '90°';
+      } else if (item.calcRule === 'traslape') {
+        if (modelo.id === 'win-guillotina' || modelo.categoria === 'puertas') {
+          const desc = round1(d.traslapeAlto + adj);
+          medidaCm = round1(
+            Math.max(10, modelo.esCorrediza ? alto - desc : ancho - d.zocloTotalAncho)
+          );
+          formulaTexto = modelo.esCorrediza
+            ? `Alto - ${desc.toFixed(1)} cm`
+            : `Ancho - ${d.zocloTotalAncho.toFixed(1)} cm`;
+        } else {
+          const desc = round1(
+            (item.seccion === 'hoja-fija' ? d.hojaFijaAlto : d.traslapeAlto) + adj
+          );
+          medidaCm = round1(Math.max(10, alto - desc));
+          formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
+        }
+      } else if (item.calcRule === 'mosq_h') {
+        const desc = round1((d.zocloTotalAncho + adj) / 2 + 2.2);
+        medidaCm = round1(Math.max(10, ancho / 2 - (modelo.esCorrediza ? 1.8 : 4.5)));
+        formulaTexto = modelo.esCorrediza
+          ? '(Ancho ÷ 2) - 1.8 cm'
+          : `Ancho - ${desc.toFixed(1)} cm`;
+        if (!modelo.esCorrediza) {
+          medidaCm = round1(Math.max(10, ancho - desc));
+        }
+      } else if (item.calcRule === 'mosq_v') {
+        const desc = round1(d.cercoAlto + 0.6);
+        medidaCm = round1(Math.max(10, alto - desc));
+        formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
+      } else if (item.calcRule === 'riel_mosq') {
+        const desc = round1(d.riel);
         medidaCm = round1(Math.max(10, ancho - desc));
         formulaTexto = `Ancho - ${desc.toFixed(1)} cm`;
       }
-      angulo = isSerieEuropea && !modelo.esCorrediza ? '45°' : '90°';
-    } else if (item.calcRule === 'cerco') {
-      if (modelo.id === 'win-guillotina') {
-        const desc = round1(d.cercoAlto + adj);
-        medidaCm = round1(Math.max(10, (alto - desc) / 2));
-        formulaTexto = `(Alto - ${desc.toFixed(1)} cm) ÷ 2`;
-      } else {
-        const desc = round1(
-          (modelo.esFija || item.seccion === 'hoja-fija' ? d.hojaFijaAlto : d.cercoAlto) + adj
-        );
-        medidaCm = round1(Math.max(10, alto - desc));
-        formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
-      }
-      angulo = isSerieEuropea && !modelo.esCorrediza ? '45°' : '90°';
-    } else if (item.calcRule === 'traslape') {
-      if (modelo.id === 'win-guillotina' || modelo.categoria === 'puertas') {
-        const desc = round1(d.traslapeAlto + adj);
-        medidaCm = round1(
-          Math.max(10, modelo.esCorrediza ? alto - desc : ancho - d.zocloTotalAncho)
-        );
-        formulaTexto = modelo.esCorrediza
-          ? `Alto - ${desc.toFixed(1)} cm`
-          : `Ancho - ${d.zocloTotalAncho.toFixed(1)} cm`;
-      } else {
-        const desc = round1(
-          (item.seccion === 'hoja-fija' ? d.hojaFijaAlto : d.traslapeAlto) + adj
-        );
-        medidaCm = round1(Math.max(10, alto - desc));
-        formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
-      }
-    } else if (item.calcRule === 'mosq_h') {
-      const desc = round1((d.zocloTotalAncho + adj) / 2 + 2.2);
-      medidaCm = round1(Math.max(10, ancho / 2 - (modelo.esCorrediza ? 1.8 : 4.5)));
-      formulaTexto = modelo.esCorrediza
-        ? '(Ancho ÷ 2) - 1.8 cm'
-        : `Ancho - ${desc.toFixed(1)} cm`;
-      if (!modelo.esCorrediza) {
-        medidaCm = round1(Math.max(10, ancho - desc));
-      }
-    } else if (item.calcRule === 'mosq_v') {
-      const desc = round1(d.cercoAlto + 0.6);
-      medidaCm = round1(Math.max(10, alto - desc));
-      formulaTexto = `Alto - ${desc.toFixed(1)} cm`;
-    } else if (item.calcRule === 'riel_mosq') {
-      const desc = round1(d.riel);
-      medidaCm = round1(Math.max(10, ancho - desc));
-      formulaTexto = `Ancho - ${desc.toFixed(1)} cm`;
-    }
 
-    const totalMetros = round2((medidaCm * item.cantidad) / 100);
-    return {
-      id: item.id,
-      seccion: item.seccion,
-      codigo: item.codigo,
-      perfilId: item.perfilId,
-      nombre: item.nombre,
-      rol: item.rol,
-      orientacion: item.orientacion,
-      cantidad: item.cantidad,
-      cantidadLabel: item.cantidadLabel,
-      formulaTexto,
-      medidaCm,
-      medidaM: round2(medidaCm / 100),
-      totalMetros,
-      angulo,
-    };
-  });
+      const totalMetros = round2((medidaCm * item.cantidad) / 100);
+      return {
+        id: item.id,
+        seccion: item.seccion,
+        codigo: item.codigo,
+        perfilId: item.perfilId,
+        nombre: item.nombre,
+        rol: item.rol,
+        orientacion: item.orientacion,
+        cantidad: item.cantidad,
+        cantidadLabel: item.cantidadLabel,
+        formulaTexto,
+        medidaCm,
+        medidaM: round2(medidaCm / 100),
+        totalMetros,
+        angulo,
+      };
+    });
+  }
 
   const vidrios: CorteVidrio[] = [];
   if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
@@ -937,15 +1130,18 @@ export function calcularModulacionCortes(input: {
       permitirRotacion: true,
     });
   } else {
-    const vw = round1(Math.max(15, ancho - (d.hojaFijaAncho + adj) - 3.2));
+    const vw = round1(
+      Math.max(15, (ancho - (d.hojaFijaAncho + adj) - 3.2) / (isSerie1400ProyAbat ? resolvedHojas : 1))
+    );
     const vh = round1(Math.max(15, alto - (d.hojaFijaAlto + adj) - 4.2));
+    const glassQty = isSerie1400ProyAbat ? resolvedHojas : 1;
     vidrios.push({
       tipo: 'vidrio',
       nombre: `Vidrio ${modelo.nombre} (${serie.nombre})`,
-      pzas: 1,
+      pzas: glassQty,
       anchoCm: vw,
       altoCm: vh,
-      areaM2: round2((vw * vh) / 10000),
+      areaM2: round2(((vw * vh) / 10000) * glassQty),
       espesorLabel: 'Claro 6 mm',
       permitirRotacion: true,
     });
@@ -961,6 +1157,8 @@ export function calcularModulacionCortes(input: {
     conMosquitero: input.conMosquitero,
     anchoCm: round1(ancho),
     altoCm: round1(alto),
+    hojas: resolvedHojas,
+    distribucionHojas: input.distribucionHojas,
     perfiles,
     vidrios,
     totalAluminioM,
@@ -1382,6 +1580,13 @@ export function buildPartidaFromModulacion(
     relleno?: PanelRellenoSelection;
     area?: string;
     notas?: string;
+    modoPrecio?: 'm2' | 'perfiles';
+    utilidadManoObraPct?: number;
+    inventarioPreciosUnitarios?: Record<string, number>;
+    herrajesPrecios?: Record<string, number>;
+    descDistribuidorPct?: number;
+    precioListaTramo?: number;
+    sentidoPuerta?: 'izq' | 'der';
   }
 ): PartidaObra {
   const lineaId =
@@ -1391,7 +1596,6 @@ export function buildPartidaFromModulacion(
   const cfg = LINEAS_CONFIG[lineaId];
   const areaM2 = Math.max(0.5, (calc.anchoCm / 100) * (calc.altoCm / 100));
   const rate = tarifasBase[lineaId] ?? cfg.tarifaBaseDefault;
-  const totalLinea = round2(areaM2 * rate);
 
   const aperturaMap: Record<ModulacionModeloId, AperturaVentanaId> = {
     'win-corrediza': 'corrediza',
@@ -1413,41 +1617,71 @@ export function buildPartidaFromModulacion(
     medidaCm: p.medidaCm,
   }));
 
+  const despieceObj = {
+    perfiles: perfilesDespiece,
+    vidrios: calc.vidrios,
+    herrajes: [],
+    totalAluminioM: calc.totalAluminioM,
+    tramos610: calc.tramos610,
+    escuadrasCount: calc.serie.id.startsWith('serie-') ? 4 : 0,
+    telaMosquiteraM2: calc.conMosquitero ? round2(areaM2 * 0.55) : 0,
+    colaDeRataM: calc.conMosquitero ? round2(((calc.anchoCm + calc.altoCm) * 2) / 100) : 0,
+    carretillasMosq: calc.conMosquitero && calc.modelo.esCorrediza ? 2 : 0,
+  };
+
+  const useRealProfilesMode = options?.modoPrecio === 'perfiles';
+  const cotReal = useRealProfilesMode
+    ? calcularCotizacion({
+        linea: lineaId,
+        anchoCm: calc.anchoCm,
+        altoCm: calc.altoCm,
+        color: options?.color || 'natural',
+        vidrio: options?.vidrio || 'claro6',
+        relleno: options?.relleno,
+        modoPrecio: 'perfiles',
+        precioInput: rate,
+        cantidad: 1,
+        cobrarMinM2: false,
+        incluirIva: false,
+        extraPct: 0,
+        descDistribuidorPct: options?.descDistribuidorPct ?? 25,
+        precioListaTramo: options?.precioListaTramo ?? 920,
+        despiece: despieceObj,
+        apertura: aperturaMap[calc.modelo.id],
+        utilidadManoObraPct: options?.utilidadManoObraPct,
+        herrajesPrecios: options?.herrajesPrecios,
+        inventarioPreciosUnitarios: options?.inventarioPreciosUnitarios,
+      })
+    : null;
+
+  const totalLinea = cotReal ? cotReal.totalFinal : round2(areaM2 * rate);
+  const hojasFinal = calc.hojas ?? (calc.modelo.esCorrediza ? 2 : 1);
+
   return {
     id: `p-mod-${Date.now()}`,
     categoria: calc.modelo.categoria,
     linea: lineaId,
     area: options?.area?.trim() || 'Modulación y Cortes',
-    etiqueta: `${calc.modelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'} ${calc.modelo.nombre} · ${calc.serie.nombre} · ${calc.sublinea.nombre}${calc.conMosquitero ? ' (Con mosquitero)' : ''}`,
+    etiqueta: `${calc.modelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'} ${calc.modelo.nombre}${calc.distribucionHojas ? ` (${calc.distribucionHojas})` : ''} · ${calc.serie.nombre} · ${calc.sublinea.nombre}${calc.conMosquitero ? ' (Con mosquitero)' : ''}`,
     anchoCm: calc.anchoCm,
     altoCm: calc.altoCm,
     color: options?.color || 'natural',
     vidrio: options?.vidrio || 'claro6',
     ...(options?.relleno ? { relleno: options.relleno } : {}),
-    hojas: calc.modelo.esCorrediza ? 2 : 1,
+    hojas: hojasFinal,
     apertura: aperturaMap[calc.modelo.id],
-    sentidoPuerta: 'izq',
+    sentidoPuerta: options?.sentidoPuerta || 'izq',
     puertaIntermedio: calc.modelo.categoria === 'puertas',
     puertaEconomica: calc.sublinea.id === 'economica-hermetica',
     invertido: false,
     cantidad: 1,
-    modoPrecio: 'm2',
-    precioInput: rate,
+    modoPrecio: useRealProfilesMode ? 'perfiles' : 'm2',
+    precioInput: useRealProfilesMode ? totalLinea : rate,
     cobrarMinM2: false,
     extraPct: 0,
     totalLinea,
     ...(options?.notas ? { notas: options.notas } : {}),
-    despiece: {
-      perfiles: perfilesDespiece,
-      vidrios: calc.vidrios,
-      herrajes: [],
-      totalAluminioM: calc.totalAluminioM,
-      tramos610: calc.tramos610,
-      escuadrasCount: calc.serie.id.startsWith('serie-') ? 4 : 0,
-      telaMosquiteraM2: calc.conMosquitero ? round2(areaM2 * 0.55) : 0,
-      colaDeRataM: calc.conMosquitero ? round2(((calc.anchoCm + calc.altoCm) * 2) / 100) : 0,
-      carretillasMosq: calc.conMosquitero && calc.modelo.esCorrediza ? 2 : 0,
-    },
+    despiece: despieceObj,
   };
 }
 
@@ -1464,6 +1698,8 @@ export interface ModulacionMultiJobInput {
   color?: ColorId;
   vidrioLabel?: string;
   sinVidrio?: boolean;
+  hojas?: number;
+  distribucionHojas?: string;
 }
 
 export interface ModulacionMultiJobItemResult {
@@ -1505,6 +1741,8 @@ export function aggregateModulacionJobs(
       anchoCm: job.anchoCm,
       altoCm: job.altoCm,
       ajusteDescuentos,
+      ...(typeof job.hojas === 'number' && job.hojas >= 1 ? { hojas: job.hojas } : {}),
+      ...(job.distribucionHojas ? { distribucionHojas: job.distribucionHojas } : {}),
     });
 
     const perfilesEscalados = calculo.perfiles.map((row) => {

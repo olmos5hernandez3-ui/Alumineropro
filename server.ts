@@ -427,18 +427,18 @@ async function startServer(): Promise<void> {
 
       const systemInstruction =
         'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
-        'Reglas estrictas de taller: una "X" o flecha horizontal (↔, →, ←) dentro de un módulo indica hoja CORREDIZA ("X"); una "O", círculo o letra "F" indica hoja FIJA ("O"). ' +
+        'Reglas estrictas de taller: "X" o flecha horizontal (↔, →, ←) indica hoja CORREDIZA ("X"); "O", círculo o "F" indica hoja FIJA ("O"); "P" o triángulo apuntando arriba indica hoja de PROYECCIÓN ("P"); "AI" indica ABATIBLE IZQUIERDA y "AD" indica ABATIBLE DERECHA. ' +
         'Lee las cotas de ANCHO total (horizontal) y ALTO total (vertical) escritas en el croquis. ' +
         'Devuelve SIEMPRE ancho y alto en MILÍMETROS enteros (convierte automáticamente si el dibujo está en cm o metros: ej. 1.50 m -> 1500, 150 cm -> 1500, 1500 mm -> 1500). ' +
-        'Devuelve hojas como distribución separada por guiones usando X y O (ej. "O-X", "X-O", "O-X-O", "X-X", "O"). ' +
+        'Devuelve hojas como distribución separada por guiones usando X, O, P, AI, AD (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O"). ' +
         'Si alguna medida no es legible en la imagen, devuelve 0 en ese campo y confianza "baja".';
 
       const promptText =
         'Analiza este croquis/foto de cancelería de aluminio y devuelve estrictamente un objeto JSON válido con: ' +
-        '1) tipo: tipo detectado ("Ventana Corrediza", "Puerta", "Fijo", "Ventana Abatible / Proyección", "Mosquitero abatible", o "Cancel / Otro"), ' +
+        '1) tipo: tipo detectado ("Ventana Corrediza", "Puerta", "Ventana Fija", "Ventana Abatible / Proyección", "Mosquitero abatible", o "Cancel / Otro"), ' +
         '2) ancho: medida horizontal total en MILÍMETROS (número entero, convierte automáticamente desde cm o m si aplica), ' +
         '3) alto: medida vertical total en MILÍMETROS (número entero, convierte automáticamente desde cm o m si aplica), ' +
-        '4) hojas: distribución de hojas de izquierda a derecha usando X (corrediza) y O (fija) separadas por guion, por ejemplo "O-X", "X-O", "O-X-O", "X-X", "O", ' +
+        '4) hojas: distribución de hojas de izquierda a derecha usando X (corrediza), O (fija), P (proyección), AI (abatible izquierda) o AD (abatible derecha) separadas por guion, por ejemplo "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O", ' +
         '5) area: habitación/área si aparece escrita (ej. "Sala", "Baño", o ""), ' +
         '6) notas: observaciones breves de taller, y ' +
         '7) confianza: "alta", "media" o "baja".';
@@ -471,33 +471,51 @@ async function startServer(): Promise<void> {
         ],
       };
 
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: contentsPayload,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema,
-          },
-        });
-      } catch (primaryErr) {
-        const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr || '');
-        const primaryStatus = (primaryErr as { status?: number } | null)?.status;
-        const isNotFound = primaryStatus === 404 || /NOT_FOUND|404|model.*not.*found/i.test(primaryMsg);
-        if (!isNotFound) throw primaryErr;
-        console.warn('[scan-sketch] gemini-2.5-flash no disponible en este proyecto (404), reintentando con gemini-4-hydrogen...');
-        response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: contentsPayload,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema,
-          },
-        });
+      const scanModelCandidates = [
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-4-hydrogen',
+        'gemini-2.5-flash-lite',
+        'gemini-3-flash',
+      ];
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let lastModelErr: unknown = null;
+      for (let i = 0; i < scanModelCandidates.length; i++) {
+        const candidateModel = scanModelCandidates[i];
+        try {
+          response = await ai.models.generateContent({
+            model: candidateModel,
+            contents: contentsPayload,
+            config: {
+              systemInstruction,
+              ...(candidateModel.startsWith('gemini-4')
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          });
+          break;
+        } catch (modelErr) {
+          lastModelErr = modelErr;
+          const errMsg = modelErr instanceof Error ? modelErr.message : String(modelErr || '');
+          const errStatus = (modelErr as { status?: number } | null)?.status;
+          const isUnavailable =
+            errStatus === 404 ||
+            /NOT_FOUND|404|model.*not.*found|not.*supported|deprecated|unavailable/i.test(errMsg);
+          if (isUnavailable && i < scanModelCandidates.length - 1) {
+            console.warn(
+              `[scan-sketch] ${candidateModel} no disponible (${errStatus || '404'}), reintentando con ${scanModelCandidates[i + 1]}...`
+            );
+            continue;
+          }
+          throw modelErr;
+        }
+      }
+      if (!response) {
+        throw lastModelErr instanceof Error
+          ? lastModelErr
+          : new Error('No se encontró un modelo Gemini disponible para escanear el croquis.');
       }
 
       const rawText = (response.text || '').trim();

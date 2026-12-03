@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   AdminMessageItem,
@@ -314,42 +314,22 @@ const NAVIDENA_TWINKLES = [
   { left: '83%', top: '74%', size: 5, delay: '0.9s' },
 ] as const;
 
-const AdminDashboardView = lazy(() =>
-  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
-);
-const VideoTutorialesView = lazy(() => import('./components/VideoTutorialesView'));
-const PortalProveedoresView = lazy(() =>
-  import('./components/PortalProveedoresView').then((m) => ({ default: m.PortalProveedoresView }))
-);
-const BolsaMaterialesView = lazy(() =>
-  import('./components/BolsaMaterialesView').then((m) => ({ default: m.BolsaMaterialesView }))
-);
-const HojaCotizacionView = lazy(() =>
-  import('./components/HojaCotizacionView').then((m) => ({ default: m.HojaCotizacionView }))
-);
-const TallerView = lazy(() =>
-  import('./components/TallerView').then((m) => ({ default: m.TallerView }))
-);
-const InventarioView = lazy(() =>
-  import('./components/InventarioView').then((m) => ({ default: m.InventarioView }))
-);
-const ModulacionCortesView = lazy(() =>
-  import('./components/ModulacionCortesView').then((m) => ({ default: m.ModulacionCortesView }))
-);
-const VidrioOptimizerView = lazy(() =>
-  import('./components/VidrioOptimizerView').then((m) => ({ default: m.VidrioOptimizerView }))
-);
-const HistorialCotizacionesView = lazy(() =>
-  import('./components/HistorialCotizacionesView').then((m) => ({
-    default: m.HistorialCotizacionesView,
-  }))
-);
+import {
+  AdminDashboardView,
+  BolsaMaterialesView,
+  HistorialCotizacionesView,
+  HojaCotizacionView,
+  InventarioView,
+  LevantamientoRapido,
+  ModulacionCortesView,
+  PortalProveedoresView,
+  TallerView,
+  VideoTutorialesView,
+  VidrioOptimizerView,
+} from './components/lazyViews';
 import { AnnualCelebrationOverlay } from './components/AnnualCelebrationOverlay';
 import { FloatingInstallButton } from './components/FloatingInstallButton';
 import { CalculadoraModal } from './components/CalculadoraModal';
-const LevantamientoRapido = lazy(() =>
-  import('./components/LevantamientoRapido').then((m) => ({ default: m.LevantamientoRapido }))
-);
 import {
   AlumBridgePayload,
   LevantamientoDraft,
@@ -689,7 +669,7 @@ export default function App() {
   const [adminKeys, setAdminKeys] = useState<AdminKeyRecord[]>(() => loadAdminKeys());
 
   // Cotización controls in TrabajoView
-  const [modoPrecio, setModoPrecio] = useState<'m2' | 'base'>('m2');
+  const [modoPrecio, setModoPrecio] = useState<'m2' | 'base' | 'perfiles'>('m2');
   const [precioInput, setPrecioInput] = useState<number>(
     () => taller.tarifasBase['3'] ?? LINEAS_CONFIG['3'].tarifaBaseDefault
   );
@@ -1809,9 +1789,12 @@ export default function App() {
         extraPct,
         descDistribuidorPct: taller.descDistribuidorPct,
         precioListaTramo: taller.precioListaTramo,
+        utilidadManoObraPct: taller.utilidadManoObraPct,
+        apertura: params.apertura,
         despiece,
         herrajesAdicionales: params.herrajesAdicionales,
         inventarioPreciosUnitarios: taller.inventarioPreciosUnitarios,
+        herrajesPrecios: taller.herrajesPrecios,
       }),
     [
       params,
@@ -1822,8 +1805,10 @@ export default function App() {
       extraPct,
       taller.descDistribuidorPct,
       taller.precioListaTramo,
+      taller.utilidadManoObraPct,
       taller.rellenoPreciosM2,
       taller.inventarioPreciosUnitarios,
+      taller.herrajesPrecios,
       despiece,
     ]
   );
@@ -3595,7 +3580,7 @@ export default function App() {
           hojas: hojasInfo.hojas,
           configuracionHojas: hojasInfo.configuracionHojas,
           apertura,
-          sentidoPuerta: 'izq',
+          sentidoPuerta: hojasInfo.sentidoPuerta || 'izq',
           puertaIntermedio: true,
           puertaEconomica: false,
           cancelEstilo: 'semilujo',
@@ -3616,7 +3601,7 @@ export default function App() {
           vidrio,
           relleno,
           rellenoPrecioM2: getRellenoPrecioM2(relleno, taller.rellenoPreciosM2, vidrio),
-          modoPrecio: 'm2',
+          modoPrecio: 'perfiles',
           precioInput: piecePrecioInput,
           cantidad: qty,
           cobrarMinM2,
@@ -3624,8 +3609,11 @@ export default function App() {
           extraPct: 0,
           descDistribuidorPct: taller.descDistribuidorPct,
           precioListaTramo: taller.precioListaTramo,
+          utilidadManoObraPct: taller.utilidadManoObraPct,
+          apertura,
           despiece: pieceDespiece,
           inventarioPreciosUnitarios: taller.inventarioPreciosUnitarios,
+          herrajesPrecios: taller.herrajesPrecios,
         });
 
         partidas.push({
@@ -3633,7 +3621,9 @@ export default function App() {
           categoria: lineaCfg.categoria,
           linea: resolved.linea,
           area: p.area.trim() || 'General',
-          etiqueta: p.tipo || '',
+          etiqueta: hojasInfo.distribucionHojas
+            ? `${p.tipo || 'Ventana'} (${hojasInfo.distribucionHojas})`
+            : p.tipo || '',
           anchoCm: p.anchoCm,
           altoCm: p.altoCm,
           color,
@@ -3642,14 +3632,14 @@ export default function App() {
           hojas: hojasInfo.hojas,
           configuracionHojas: hojasInfo.configuracionHojas,
           apertura,
-          sentidoPuerta: 'izq',
+          sentidoPuerta: hojasInfo.sentidoPuerta || 'izq',
           puertaIntermedio: true,
           puertaEconomica: false,
           cancelEstilo: 'semilujo',
           invertido: false,
           cantidad: qty,
-          modoPrecio: 'm2',
-          precioInput: piecePrecioInput,
+          modoPrecio: 'perfiles',
+          precioInput: pieceCot.precioPorDespieceReal ?? pieceCot.totalFinal,
           cobrarMinM2,
           extraPct: 0,
           totalLinea: pieceCot.totalFinal,
@@ -3685,11 +3675,13 @@ export default function App() {
       showToast,
       taller.ajusteDescuentos,
       taller.descDistribuidorPct,
+      taller.herrajesPrecios,
       taller.inventarioPreciosUnitarios,
       taller.precioListaTramo,
       taller.rellenoPreciosM2,
       taller.tarifasBase,
       taller.toleranciasPorLinea,
+      taller.utilidadManoObraPct,
     ]
   );
 
@@ -3741,10 +3733,14 @@ export default function App() {
         ...(p.apertura ? { apertura: p.apertura } : {}),
         ...(typeof p.hojas === 'number' && p.hojas >= 1 ? { hojas: p.hojas } : {}),
         configuracionHojas: p.configuracionHojas,
+        ...(p.sentidoPuerta ? { sentidoPuerta: p.sentidoPuerta } : {}),
         ...(p.color ? { color: p.color } : {}),
         ...(p.vidrio ? { vidrio: p.vidrio } : {}),
         ...(p.relleno ? { relleno: p.relleno } : {}),
       }));
+      if (p.destino === 'cotizacion') {
+        setModoPrecio('perfiles');
+      }
       if (typeof p.notas === 'string') {
         setReferencia(p.notas);
       }
@@ -4004,11 +4000,11 @@ export default function App() {
 
     // Asegurar registro del SW y monitorear mediante navigator.serviceWorker.ready
     navigator.serviceWorker
-      .getRegistration('./')
+      .getRegistration('/')
       .then((existing) => {
         if (!existing && !cancelled) {
           return navigator.serviceWorker
-            .register('./sw.js', { scope: './', updateViaCache: 'none' })
+            .register('/sw.js', { scope: '/', updateViaCache: 'none' })
             .catch(() => undefined);
         }
         return existing;
@@ -4407,6 +4403,9 @@ export default function App() {
             onChangeParams={(patch) => setParams((prev) => ({ ...prev, ...patch }))}
             onSelectLinea={handleSelectLinea}
             onChangeModoPrecio={setModoPrecio}
+            onChangeUtilidadManoObraPct={(pct) =>
+              setTaller((prev) => ({ ...prev, utilidadManoObraPct: pct }))
+            }
             onChangePrecioInput={setPrecioInput}
             onChangeCobrarMinM2={setCobrarMinM2}
             onChangeIncluirIva={setIncluirIva}
@@ -4821,6 +4820,11 @@ export default function App() {
               partidas={hoja.partidas}
               ajusteDescuentos={taller.ajusteDescuentos}
               optimizadorConfig={taller.optimizador}
+              inventarioPreciosUnitarios={taller.inventarioPreciosUnitarios}
+              herrajesPrecios={taller.herrajesPrecios}
+              utilidadManoObraPct={taller.utilidadManoObraPct}
+              descDistribuidorPct={taller.descDistribuidorPct}
+              precioListaTramo={taller.precioListaTramo}
               catalogVigenciaLabel={catalogVigenciaLabel}
               step={modStep}
               paso5Tab={modPaso5Tab}

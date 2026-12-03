@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.32';
+export const APP_VERSION = '1.0.33';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -3988,6 +3988,18 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
   };
 }
 
+export interface DesglosePerfilCosto {
+  perfilId: PerfilCatalogoId;
+  nombre: string;
+  pzas: number;
+  medidaCm: number;
+  metrosLineales: number;
+  precioTramo: number;
+  precioPorMetro: number;
+  costoTotal: number;
+  desdeInventario: boolean;
+}
+
 export interface CotizacionCalculada {
   areaRealM2: number;
   areaCobradaM2: number;
@@ -4002,6 +4014,13 @@ export interface CotizacionCalculada {
   ivaMonto: number;
   totalFinal: number;
   costoMaterialEstimado: number;
+  costoAluminioReal?: number;
+  costoVidrioReal?: number;
+  costoHerrajesReal?: number;
+  utilidadManoObraPct?: number;
+  utilidadManoObraMonto?: number;
+  precioPorDespieceReal?: number;
+  desglosePerfiles?: DesglosePerfilCosto[];
   gananciaLibre: number;
   margenPct: number;
 }
@@ -4052,7 +4071,7 @@ export function calcularCotizacion(args: {
   vidrio: VidrioId;
   relleno?: PanelRellenoSelection;
   rellenoPrecioM2?: number;
-  modoPrecio: 'm2' | 'base';
+  modoPrecio: 'm2' | 'base' | 'perfiles';
   precioInput: number;
   cantidad: number;
   cobrarMinM2: boolean;
@@ -4061,6 +4080,9 @@ export function calcularCotizacion(args: {
   descDistribuidorPct: number;
   precioListaTramo: number;
   despiece: DespieceCalculado;
+  apertura?: AperturaVentanaId;
+  utilidadManoObraPct?: number;
+  herrajesPrecios?: Record<string, number>;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
   inventarioPreciosUnitarios?: Record<string, number>;
 }): CotizacionCalculada {
@@ -4081,6 +4103,8 @@ export function calcularCotizacion(args: {
     descDistribuidorPct,
     precioListaTramo,
     despiece,
+    apertura,
+    herrajesPrecios,
     inventarioPreciosUnitarios,
   } = args;
 
@@ -4104,6 +4128,115 @@ export function calcularCotizacion(args: {
           ? 290
           : 440;
 
+  const herrajesAdicionalesMonto = calcularTotalHerrajesAdicionales(args.herrajesAdicionales);
+
+  // Costo real de aluminio estrictamente con los perfiles reales del despiece (SIN inflar piezas ni factores ocultos)
+  const descFactor = Math.max(0.2, 1 - Math.min(80, Math.max(0, descDistribuidorPct)) / 100);
+  const tramoNeto = round2(
+    Math.max(100, precioListaTramo) *
+      descFactor *
+      (color === 'madera' ? 1.25 : color === 'negro' ? 1.08 : 1)
+  );
+
+  const desglosePerfiles: DesglosePerfilCosto[] = [];
+  let costoAluminioReal = 0;
+
+  if (Array.isArray(despiece.perfiles) && despiece.perfiles.length > 0) {
+    for (const p of despiece.perfiles) {
+      const pzas = Math.max(0, Number(p.pzas) || 0);
+      const medidaCm = Math.max(0, Number(p.medidaCm) || 0);
+      const metrosLineales = round2((medidaCm * pzas) / 100);
+      const resolvedPrice = resolvePerfilTramoPriceFromInventory({
+        perfilId: p.perfilId,
+        linea,
+        color,
+        inventarioPreciosUnitarios,
+        fallbackTramoNeto: tramoNeto,
+      });
+      const precioTramo = round2(resolvedPrice.price);
+      const precioPorMetro = round2(precioTramo / TRAMO_STD_M);
+      const costoTotal = round2((metrosLineales / TRAMO_STD_M) * precioTramo);
+      costoAluminioReal += costoTotal;
+      desglosePerfiles.push({
+        perfilId: p.perfilId,
+        nombre: p.nombre,
+        pzas,
+        medidaCm,
+        metrosLineales,
+        precioTramo,
+        precioPorMetro,
+        costoTotal,
+        desdeInventario: resolvedPrice.fromInventory,
+      });
+    }
+    costoAluminioReal = round2(costoAluminioReal);
+  } else {
+    costoAluminioReal = round2((Math.max(0, despiece.totalAluminioM) / TRAMO_STD_M) * tramoNeto);
+  }
+
+  const costoVidrioReal = round2(
+    esMosq
+      ? despiece.telaMosquiteraM2 * 95
+      : despiece.vidrios.reduce(
+          (s, v) =>
+            s +
+            v.areaM2 *
+              (hasCustomRelleno
+                ? effectiveRellenoM2
+                : vidrio === 'filtrasol6' || vidrio === 'tintex6'
+                  ? 580
+                  : vidrio === 'claro4'
+                    ? 320
+                    : 440),
+          0
+        )
+  );
+
+  // Costo real de herrajes según tipología (proyección, abatible, fija, puerta, corrediza, mosquitero)
+  const precioHerraje = (id: string, fallback: number): number => {
+    const val = herrajesPrecios?.[id];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallback;
+  };
+  let costoHerrajesBase = 0;
+  if (esMosq) {
+    costoHerrajesBase =
+      despiece.carretillasMosq * precioHerraje('carretilla_mosq', 35) +
+      despiece.colaDeRataM * 8 +
+      45 * qty;
+  } else if (linea.startsWith('puerta')) {
+    costoHerrajesBase =
+      (precioHerraje('bisagra_puerta', 65) * 3 + precioHerraje('chapa_puerta', 285)) * qty;
+  } else if (apertura === 'proyeccion') {
+    costoHerrajesBase =
+      (precioHerraje('brazo_proyeccion', 110) * 2 +
+        precioHerraje('manija_proyeccion', 95) +
+        (despiece.escuadrasCount || 4) * precioHerraje('escuadra_armado', 18)) *
+      qty;
+  } else if (apertura === 'abatible' || apertura === 'oscilobatiente') {
+    costoHerrajesBase =
+      (precioHerraje('bisagra_ventana', 55) * 2 +
+        precioHerraje('manija_ventana', 110) +
+        (despiece.escuadrasCount || 4) * precioHerraje('escuadra_armado', 18)) *
+      qty;
+  } else if (apertura === 'fija') {
+    costoHerrajesBase = precioHerraje('vinil_calzas_fijo', 85) * qty;
+  } else {
+    costoHerrajesBase =
+      (precioHerraje('carretilla_ventana', 45) * 2 +
+        precioHerraje('jaladera_ventana', 95) +
+        35) *
+      qty;
+  }
+  const costoHerrajesReal = round2(costoHerrajesBase + herrajesAdicionalesMonto);
+  const costoMaterialEstimado = round2(costoAluminioReal + costoVidrioReal + costoHerrajesReal);
+
+  const utilidadManoObraPct =
+    typeof args.utilidadManoObraPct === 'number' && Number.isFinite(args.utilidadManoObraPct)
+      ? Math.max(0, Math.min(300, args.utilidadManoObraPct))
+      : 35;
+  const utilidadManoObraMonto = round2(costoMaterialEstimado * (utilidadManoObraPct / 100));
+  const precioPorDespieceReal = round2(costoMaterialEstimado + utilidadManoObraMonto);
+
   const extraColorM2 = COLORES_CONFIG[color]?.extraM2 ?? 0;
   const extraVidrioM2 = esMosq
     ? 0
@@ -4114,73 +4247,26 @@ export function calcularCotizacion(args: {
   const tarifaCombinadaM2 =
     modoPrecio === 'm2' ? Math.max(0, tarifaBaseM2 + extraColorM2 + extraVidrioM2) : tarifaBaseM2;
 
-  const subtotalUnitario =
-    modoPrecio === 'm2' ? round2(areaCobradaM2 * tarifaCombinadaM2) : round2(tarifaBaseM2);
+  let subtotalPiezas = 0;
+  let subtotalUnitario = 0;
+  let extraPctMonto = 0;
+  let baseConExtra = 0;
 
-  const subtotalPiezas = round2(subtotalUnitario * qty);
-  const extraPctMonto = round2(subtotalPiezas * (Math.max(0, extraPct || 0) / 100));
-  const herrajesAdicionalesMonto = calcularTotalHerrajesAdicionales(args.herrajesAdicionales);
-  const baseConExtra = round2(subtotalPiezas + extraPctMonto + herrajesAdicionalesMonto);
+  if (modoPrecio === 'perfiles') {
+    subtotalPiezas = precioPorDespieceReal;
+    subtotalUnitario = round2(subtotalPiezas / qty);
+    extraPctMonto = round2(subtotalPiezas * (Math.max(0, extraPct || 0) / 100));
+    baseConExtra = round2(subtotalPiezas + extraPctMonto);
+  } else {
+    subtotalUnitario =
+      modoPrecio === 'm2' ? round2(areaCobradaM2 * tarifaCombinadaM2) : round2(tarifaBaseM2);
+    subtotalPiezas = round2(subtotalUnitario * qty);
+    extraPctMonto = round2(subtotalPiezas * (Math.max(0, extraPct || 0) / 100));
+    baseConExtra = round2(subtotalPiezas + extraPctMonto + herrajesAdicionalesMonto);
+  }
+
   const ivaMonto = incluirIva ? round2(baseConExtra * 0.16) : 0;
   const totalFinal = round2(baseConExtra + ivaMonto);
-
-  const descFactor = Math.max(0.2, 1 - Math.min(80, Math.max(0, descDistribuidorPct)) / 100);
-  const tramoNeto =
-    Math.max(100, precioListaTramo) *
-    descFactor *
-    (color === 'madera' ? 1.25 : color === 'negro' ? 1.08 : 1);
-
-  const hasInventoryUnitPrices =
-    Boolean(inventarioPreciosUnitarios) &&
-    Object.keys(inventarioPreciosUnitarios || {}).length > 0 &&
-    Array.isArray(despiece.perfiles) &&
-    despiece.perfiles.length > 0;
-
-  let costoAluminio = (despiece.totalAluminioM / TRAMO_STD_M) * tramoNeto * 1.08;
-  if (hasInventoryUnitPrices) {
-    let anyMatched = false;
-    let perPerfilCost = 0;
-    let perPerfilMeters = 0;
-    for (const p of despiece.perfiles) {
-      const lenM = (Math.max(0, Number(p.medidaCm) || 0) * Math.max(0, Number(p.pzas) || 0)) / 100;
-      perPerfilMeters += lenM;
-      const resolvedPrice = resolvePerfilTramoPriceFromInventory({
-        perfilId: p.perfilId,
-        linea,
-        color,
-        inventarioPreciosUnitarios,
-        fallbackTramoNeto: tramoNeto,
-      });
-      if (resolvedPrice.fromInventory) anyMatched = true;
-      perPerfilCost += (lenM / TRAMO_STD_M) * resolvedPrice.price * 1.08;
-    }
-    if (anyMatched && perPerfilMeters > 0) {
-      const remainingM = Math.max(0, despiece.totalAluminioM - perPerfilMeters);
-      costoAluminio = perPerfilCost + (remainingM / TRAMO_STD_M) * tramoNeto * 1.08;
-    }
-  }
-  const costoVidrioOMalla = esMosq
-    ? despiece.telaMosquiteraM2 * 95
-    : despiece.vidrios.reduce(
-        (s, v) =>
-          s +
-          v.areaM2 *
-            (hasCustomRelleno
-              ? effectiveRellenoM2
-              : vidrio === 'filtrasol6' || vidrio === 'tintex6'
-                ? 580
-                : vidrio === 'claro4'
-                  ? 320
-                  : 440),
-        0
-      );
-  const costoHerrajes =
-    (esMosq
-      ? despiece.carretillasMosq * 35 + despiece.colaDeRataM * 8 + 45 * qty
-      : linea.startsWith('puerta')
-        ? 480 * qty
-        : 220 * qty) + herrajesAdicionalesMonto;
-  const costoMaterialEstimado = round2(costoAluminio + costoVidrioOMalla + costoHerrajes);
   const gananciaLibre = round2(baseConExtra - costoMaterialEstimado);
   const margenPct = baseConExtra > 0 ? Math.round((gananciaLibre / baseConExtra) * 100) : 0;
 
@@ -4198,6 +4284,13 @@ export function calcularCotizacion(args: {
     ivaMonto,
     totalFinal,
     costoMaterialEstimado,
+    costoAluminioReal,
+    costoVidrioReal,
+    costoHerrajesReal,
+    utilidadManoObraPct,
+    utilidadManoObraMonto,
+    precioPorDespieceReal,
+    desglosePerfiles,
     gananciaLibre,
     margenPct,
   };
@@ -4491,7 +4584,7 @@ export interface PartidaObra {
   cancelEstilo?: CancelEstiloId;
   invertido: boolean;
   cantidad: number;
-  modoPrecio: 'm2' | 'base';
+  modoPrecio: 'm2' | 'base' | 'perfiles';
   precioInput: number;
   cobrarMinM2: boolean;
   extraPct: number;

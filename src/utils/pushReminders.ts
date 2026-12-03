@@ -609,8 +609,8 @@ export async function getReadyServiceWorkerRegistration(
   try {
     let existing = await navigator.serviceWorker.getRegistration();
     if (!existing && typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
-      existing = await navigator.serviceWorker.register('./sw.js', {
-        scope: './',
+      existing = await navigator.serviceWorker.register('/sw.js', {
+        scope: '/',
         updateViaCache: 'none',
       });
     }

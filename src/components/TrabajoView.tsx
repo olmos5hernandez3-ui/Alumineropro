@@ -58,7 +58,7 @@ interface Props {
   params: TrabajoParams;
   despiece: DespieceCalculado;
   cot: CotizacionCalculada;
-  modoPrecio: 'm2' | 'base';
+  modoPrecio: 'm2' | 'base' | 'perfiles';
   precioInput: number;
   cobrarMinM2: boolean;
   incluirIva: boolean;
@@ -75,7 +75,8 @@ interface Props {
   perfilFotos: PerfilFotosMap;
   onChangeParams: (patch: Partial<TrabajoParams>) => void;
   onSelectLinea: (linea: LineaId) => void;
-  onChangeModoPrecio: (m: 'm2' | 'base') => void;
+  onChangeModoPrecio: (m: 'm2' | 'base' | 'perfiles') => void;
+  onChangeUtilidadManoObraPct?: (pct: number) => void;
   onChangePrecioInput: (v: number) => void;
   onChangeCobrarMinM2: (v: boolean) => void;
   onChangeIncluirIva: (v: boolean) => void;
@@ -147,6 +148,7 @@ export const TrabajoView: React.FC<Props> = ({
   onChangeParams,
   onSelectLinea,
   onChangeModoPrecio,
+  onChangeUtilidadManoObraPct,
   onChangePrecioInput,
   onChangeCobrarMinM2,
   onChangeIncluirIva,
@@ -1606,13 +1608,24 @@ export const TrabajoView: React.FC<Props> = ({
       {workTab === 'cotizacion' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
           <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 sm:p-5 shadow-xl">
-            <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span className="text-[14px] font-extrabold">Cálculo de Costo y Ajustes</span>
-              <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl w-[170px]">
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-[270px]">
                 <button
                   type="button"
+                  id="btn-modo-perfiles"
+                  onClick={() => onChangeModoPrecio('perfiles')}
+                  className={`min-h-[34px] rounded-lg text-[11.5px] font-bold cursor-pointer px-1.5 ${
+                    modoPrecio === 'perfiles' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
+                  }`}
+                >
+                  Por perfiles
+                </button>
+                <button
+                  type="button"
+                  id="btn-modo-m2"
                   onClick={() => onChangeModoPrecio('m2')}
-                  className={`min-h-[34px] rounded-lg text-[12px] font-bold cursor-pointer ${
+                  className={`min-h-[34px] rounded-lg text-[11.5px] font-bold cursor-pointer px-1.5 ${
                     modoPrecio === 'm2' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
                   }`}
                 >
@@ -1620,8 +1633,9 @@ export const TrabajoView: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
+                  id="btn-modo-base"
                   onClick={() => onChangeModoPrecio('base')}
-                  className={`min-h-[34px] rounded-lg text-[12px] font-bold cursor-pointer ${
+                  className={`min-h-[34px] rounded-lg text-[11.5px] font-bold cursor-pointer px-1.5 ${
                     modoPrecio === 'base' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
                   }`}
                 >
@@ -1631,20 +1645,42 @@ export const TrabajoView: React.FC<Props> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="inp-precio" className="block text-[12px] font-bold text-slate-500 mb-1.5">
-                  {modoPrecio === 'm2' ? 'Base por m² ($ MXN)' : 'Precio unitario fijo ($ MXN)'}
-                </label>
-                <input
-                  id="inp-precio"
-                  type="number"
-                  min={0}
-                  step={50}
-                  value={precioInput}
-                  onChange={(e) => onChangePrecioInput(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 mono text-[14.5px] font-semibold"
-                />
-              </div>
+              {modoPrecio === 'perfiles' ? (
+                <div>
+                  <label htmlFor="inp-utilidad-trabajo" className="block text-[12px] font-bold text-slate-500 mb-1.5">
+                    % Utilidad / Mano de Obra
+                  </label>
+                  <input
+                    id="inp-utilidad-trabajo"
+                    type="number"
+                    min={0}
+                    max={200}
+                    step={5}
+                    value={taller.utilidadManoObraPct ?? 35}
+                    onChange={(e) =>
+                      onChangeUtilidadManoObraPct?.(
+                        Math.max(0, Math.min(200, Number(e.target.value) || 0))
+                      )
+                    }
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 mono text-[14.5px] font-semibold"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="inp-precio" className="block text-[12px] font-bold text-slate-500 mb-1.5">
+                    {modoPrecio === 'm2' ? 'Base por m² ($ MXN)' : 'Precio unitario fijo ($ MXN)'}
+                  </label>
+                  <input
+                    id="inp-precio"
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={precioInput}
+                    onChange={(e) => onChangePrecioInput(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 mono text-[14.5px] font-semibold"
+                  />
+                </div>
+              )}
 
               <div>
                 <span className="block text-[12px] font-bold text-slate-500 mb-1.5">
@@ -1917,27 +1953,81 @@ export const TrabajoView: React.FC<Props> = ({
             </div>
 
             <div className="border-y border-slate-100 py-2.5 my-3 flex flex-col gap-1.5 text-[13.5px] text-slate-600">
-              <div className="flex justify-between">
-                <span>
-                  Base {lineaCfg.nombre} ({modoPrecio === 'm2' ? `${formatMXN(cot.tarifaBaseM2)}/m²` : 'fijo'})
-                </span>
-                <span className="mono font-bold text-slate-900">
-                  {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.tarifaBaseM2 * params.cantidad : cot.subtotalPiezas)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>Acabado {colorCfg.nombre}</span>
-                <span className="mono font-bold text-slate-900">
-                  {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraColorM2 * params.cantidad : 0)}
-                </span>
-              </div>
-              {!esMosq && (
-                <div className="flex justify-between">
-                  <span>Panel {rellenoLabel}</span>
-                  <span className="mono font-bold text-slate-900">
-                    {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraVidrioM2 * params.cantidad : 0)}
-                  </span>
-                </div>
+              {modoPrecio === 'perfiles' ? (
+                <>
+                  <div className="flex justify-between">
+                    <span>Aluminio real ({lineaCfg.nombre} · {colorCfg.nombre})</span>
+                    <span className="mono font-bold text-slate-900">
+                      {formatMXN(cot.costoAluminioReal ?? 0)}
+                    </span>
+                  </div>
+                  {(cot.desglosePerfiles ?? []).length > 0 && (
+                    <div
+                      id="cot-desglose-perfiles"
+                      className="rounded-xl bg-slate-50 border border-slate-200/80 px-2.5 py-2 my-0.5 flex flex-col gap-1 text-[11.5px]"
+                    >
+                      <div className="font-extrabold text-slate-700 text-[11px] uppercase tracking-wide">
+                        Desglose real de perfiles (sin inflar piezas)
+                      </div>
+                      {(cot.desglosePerfiles ?? []).map((row, idx) => (
+                        <div
+                          key={`${row.perfilId}-${idx}`}
+                          className="flex items-center justify-between gap-2 text-slate-600"
+                        >
+                          <span className="min-w-0 truncate">
+                            {row.nombre} ({row.pzas}×{row.medidaCm} cm · {row.metrosLineales.toFixed(2)} m)
+                          </span>
+                          <span className="mono font-semibold text-slate-800 shrink-0 whitespace-nowrap">
+                            {formatMXN(row.costoTotal)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>{esMosq ? 'Malla / mosquitero' : `Panel ${rellenoLabel}`}</span>
+                    <span className="mono font-bold text-slate-900">
+                      {formatMXN(cot.costoVidrioReal ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Herrajes reales ({params.apertura})</span>
+                    <span className="mono font-bold text-slate-900">
+                      {formatMXN(cot.costoHerrajesReal ?? 0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Utilidad y Mano de Obra ({cot.utilidadManoObraPct ?? taller.utilidadManoObraPct ?? 35}%)</span>
+                    <span className="mono font-bold text-emerald-700">
+                      {formatMXN(cot.utilidadManoObraMonto ?? 0)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span>
+                      Base {lineaCfg.nombre} ({modoPrecio === 'm2' ? `${formatMXN(cot.tarifaBaseM2)}/m²` : 'fijo'})
+                    </span>
+                    <span className="mono font-bold text-slate-900">
+                      {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.tarifaBaseM2 * params.cantidad : cot.subtotalPiezas)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Acabado {colorCfg.nombre}</span>
+                    <span className="mono font-bold text-slate-900">
+                      {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraColorM2 * params.cantidad : 0)}
+                    </span>
+                  </div>
+                  {!esMosq && (
+                    <div className="flex justify-between">
+                      <span>Panel {rellenoLabel}</span>
+                      <span className="mono font-bold text-slate-900">
+                        {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraVidrioM2 * params.cantidad : 0)}
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
               {cot.extraPctMonto > 0 && (
                 <div className="flex justify-between">

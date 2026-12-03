@@ -15,11 +15,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Aluminero" />
-    <meta name="app-version" content="v1.0.3" />
-    <link rel="manifest" href="./manifest.json?v=1.0.3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
-    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <meta name="app-version" content="v1.0.33" />
+    <link rel="manifest" href="/manifest.json?v=1.0.33" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -219,17 +219,31 @@
             if (loader && loader.parentNode) {
               loader.parentNode.removeChild(loader);
             }
-          }, 480);
+          }, 360);
         }
-        function scheduleHide() {
-          window.setTimeout(hideLoader, 500);
+        window.__alumineroHideLoader = hideLoader;
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var effType = conn && typeof conn.effectiveType === 'string' ? conn.effectiveType : '';
+        var dynamicFallbackMs =
+          effType === 'slow-2g' || effType === '2g'
+            ? 7000
+            : effType === '3g'
+              ? 4500
+              : effType === '4g'
+                ? 2500
+                : 3500;
+        function onLoadFallback() {
+          var rootEl = document.getElementById('root');
+          if (rootEl && rootEl.childElementCount > 0) {
+            hideLoader();
+          }
         }
         if (document.readyState === 'complete') {
-          scheduleHide();
+          onLoadFallback();
         } else {
-          window.addEventListener('load', scheduleHide, { once: true });
+          window.addEventListener('load', onLoadFallback, { once: true });
         }
-        window.setTimeout(hideLoader, 5500);
+        window.setTimeout(hideLoader, dynamicFallbackMs);
       })();
     </script>
     <div id="root" class="w-full max-w-[100vw] overflow-x-hidden"></div>
@@ -252,7 +266,7 @@
         }
         window.addEventListener('load', function () {
           navigator.serviceWorker
-            .register('./sw.js', { scope: './', updateViaCache: 'none' })
+            .register('/sw.js', { scope: '/', updateViaCache: 'none' })
             .then(function (reg) {
               reg.update().catch(function () {});
             })

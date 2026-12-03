@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.32';
+const APP_VERSION = '1.0.33';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -45,8 +45,8 @@ function normalizePushPayload(raw) {
     body: 'Tienes una cotización pendiente por dar seguimiento al cliente.',
     tag: 'aluminero-quote-push',
     renotify: true,
-    icon: './pwa-192x192.png',
-    badge: './pwa-192x192.png',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
     requireInteraction: true,
     actions: [
       { action: 'open-quote', title: 'Abrir cotización' },
@@ -55,7 +55,7 @@ function normalizePushPayload(raw) {
     data: {
       type: 'quote-followup',
       reminderId: '',
-      url: './?view=hoja',
+      url: '/?view=hoja',
     },
   };
 
@@ -78,7 +78,7 @@ function normalizePushPayload(raw) {
         typeof data.url === 'string' && data.url.trim()
           ? data.url
           : reminderId
-            ? `./?view=hoja&reminderId=${encodeURIComponent(reminderId)}`
+            ? `/?view=hoja&reminderId=${encodeURIComponent(reminderId)}`
             : fallback.data.url,
     },
   };
@@ -171,10 +171,10 @@ self.addEventListener('notificationclick', (event) => {
 
   const targetUrl =
     action === 'snooze-1d'
-      ? `./?reminderAction=snooze-1d&reminderId=${encodeURIComponent(reminderId)}`
+      ? `/?reminderAction=snooze-1d&reminderId=${encodeURIComponent(reminderId)}`
       : typeof data.url === 'string' && data.url.trim()
         ? data.url
-        : `./?view=hoja&reminderId=${encodeURIComponent(reminderId)}`;
+        : `/?view=hoja&reminderId=${encodeURIComponent(reminderId)}`;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

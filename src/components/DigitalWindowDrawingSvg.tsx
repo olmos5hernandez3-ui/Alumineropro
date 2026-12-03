@@ -124,7 +124,9 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
           const cx = lx + leafW / 2;
           const cy = iy + ih / 2;
           const isSliding = leaf.code === 'X';
-          const isHinged = leaf.code === 'A';
+          const isProjected = leaf.code === 'P';
+          const isHingedLeft = leaf.code === 'A' || leaf.code === 'AI';
+          const isHingedRight = leaf.code === 'AD';
 
           return (
             <g key={`leaf-${idx}`}>
@@ -134,7 +136,7 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
                 y={iy + 1}
                 width={Math.max(4, leafW - 2)}
                 height={Math.max(4, ih - 2)}
-                fill={isSliding ? '#dbeafe' : '#e0f2fe'}
+                fill={isSliding ? '#dbeafe' : isProjected || isHingedLeft || isHingedRight ? '#e0f2fe' : '#f0f9ff'}
                 stroke={strokeFrame}
                 strokeWidth="1.2"
               />
@@ -151,8 +153,19 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
                 opacity="0.75"
               />
 
-              {/* Triángulo discontinuo para abatible / puerta */}
-              {isHinged && (
+              {/* Triángulo discontinuo de proyección (bisagra superior, abre abajo) */}
+              {isProjected && (
+                <polyline
+                  points={`${lx + 3},${iy + ih - 3} ${cx},${iy + 3} ${lx + leafW - 3},${iy + ih - 3}`}
+                  fill="none"
+                  stroke="#0284c7"
+                  strokeWidth="1.3"
+                  strokeDasharray="3.5 2.5"
+                />
+              )}
+
+              {/* Triángulo discontinuo para abatible izquierda / puerta */}
+              {isHingedLeft && (
                 <polyline
                   points={`${lx + 3},${iy + 3} ${lx + leafW - 3},${cy} ${lx + 3},${iy + ih - 3}`}
                   fill="none"
@@ -162,12 +175,23 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
                 />
               )}
 
-              {/* Código de hoja (O / X / A) */}
+              {/* Triángulo discontinuo para abatible derecha */}
+              {isHingedRight && (
+                <polyline
+                  points={`${lx + leafW - 3},${iy + 3} ${lx + 3},${cy} ${lx + leafW - 3},${iy + ih - 3}`}
+                  fill="none"
+                  stroke="#0284c7"
+                  strokeWidth="1.2"
+                  strokeDasharray="3.5 2.5"
+                />
+              )}
+
+              {/* Código de hoja (O / X / P / AI / AD) */}
               <text
                 x={cx}
                 y={isSliding ? cy - 4 : cy + 4}
                 textAnchor="middle"
-                fontSize={leafCount >= 4 ? '11' : '13'}
+                fontSize={leafCount >= 4 || leaf.code.length > 1 ? '10.5' : '13'}
                 fontWeight="800"
                 fill="#0f172a"
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"

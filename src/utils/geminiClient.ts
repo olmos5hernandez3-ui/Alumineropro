@@ -1,6 +1,14 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
-export const GEMINI_DIRECT_MODEL = 'gemini-2.5-flash';
+export const GEMINI_DIRECT_MODEL = 'gemini-3.5-flash-lite';
+
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
+  'gemini-3-flash',
+] as const;
 
 export interface GeminiSketchSchemaResponse {
   tipo: string;
@@ -65,85 +73,205 @@ function extractJsonText(rawText: string): string {
   return fenced ? fenced[1].trim() : trimmed;
 }
 
+export function isModelNotFoundOrUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const status = (err as { status?: number; code?: number } | null)?.status ??
+    (err as { status?: number; code?: number } | null)?.code;
+  return (
+    status === 404 ||
+    status === 400 ||
+    /NOT_FOUND|404|model.*not.*found|not.*supported.*for.*generateContent|deprecated|unavailable/i.test(
+      msg
+    )
+  );
+}
+
+async function generateWithFallbackModels(
+  ai: GoogleGenAI,
+  request: {
+    contents: unknown;
+    temperature?: number;
+    responseMimeType: string;
+    responseSchema: Record<string, unknown>;
+  }
+): Promise<{ text?: string; modelUsed: string }> {
+  let lastError: unknown = null;
+  for (let i = 0; i < GEMINI_FALLBACK_MODELS.length; i++) {
+    const model = GEMINI_FALLBACK_MODELS[i];
+    try {
+      const config: Record<string, unknown> = {
+        responseMimeType: request.responseMimeType,
+        responseSchema: request.responseSchema,
+      };
+      // Gemini 4 models should not receive explicit temperature overrides
+      if (typeof request.temperature === 'number' && !model.startsWith('gemini-4')) {
+        config.temperature = request.temperature;
+      }
+      const response = await ai.models.generateContent({
+        model,
+        contents: request.contents as Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'],
+        config,
+      });
+      return { text: response.text, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const hasNext = i < GEMINI_FALLBACK_MODELS.length - 1;
+      if (hasNext && isModelNotFoundOrUnavailableError(err)) {
+        console.warn(`[GeminiClient] Modelo ${model} no disponible, probando respaldo ${GEMINI_FALLBACK_MODELS[i + 1]}...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Ningún modelo Gemini disponible respondió al analizar el croquis.');
+}
+
+async function scanSketchViaBackendApi(cleanBase64Jpeg: string): Promise<GeminiSketchSchemaResponse> {
+  const res = await fetch('/api/scan-sketch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      imageBase64: cleanBase64Jpeg,
+      mimeType: 'image/jpeg',
+    }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    data?: {
+      tipo?: string;
+      ancho?: number;
+      alto?: number;
+      hojas?: string;
+      area?: string;
+      notas?: string;
+    };
+  };
+  if (!res.ok || !payload.ok || !payload.data) {
+    throw new Error(
+      payload.error || `No se pudo analizar el croquis en el servidor (HTTP ${res.status}).`
+    );
+  }
+  const d = payload.data;
+  const anchoMm = Number(d.ancho) || 0;
+  const altoMm = Number(d.alto) || 0;
+  const hojasStr = String(d.hojas || 'O-X').trim();
+  const tokens = hojasStr.split(/[-/\s]+/).filter(Boolean);
+  return {
+    tipo: String(d.tipo || 'Ventana Corrediza'),
+    configuracionHojas: hojasStr || 'O-X',
+    cantidadHojas: Math.max(1, tokens.length || 2),
+    anchoCm: anchoMm > 0 ? Math.round((anchoMm / 10) * 10) / 10 : 0,
+    altoCm: altoMm > 0 ? Math.round((altoMm / 10) * 10) / 10 : 0,
+    observaciones: [d.area ? `Área: ${d.area}` : '', d.notas || ''].filter(Boolean).join(' · '),
+  };
+}
+
 export async function analyzeSketchWithGemini(
   cleanBase64Jpeg: string
 ): Promise<GeminiSketchSchemaResponse> {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey && typeof fetch === 'function') {
+    return scanSketchViaBackendApi(cleanBase64Jpeg);
+  }
+
   const ai = getDirectGeminiClient();
   const prompt = [
     'Eres un técnico experto en cancelería de aluminio y vidrio en México.',
     'Analiza la fotografía de este croquis hecho a mano (o dibujo en libreta/pizarrón) de una ventana, puerta o cancel de aluminio.',
     'Reglas críticas:',
-    '1. Identifica el tipo más cercano entre: "Ventana Corrediza", "Ventana Fija", "Puerta Abatible", "Cancel de Baño", "Proyectante".',
-    '2. Identifica la configuración de hojas usando notación mexicana estándar (O = Fija, X = Corrediza/Móvil), por ejemplo "O-X", "X-O", "X-X", "O-X-O", "O-X-X-O", y el número total en cantidadHojas.',
+    '1. Identifica el tipo más cercano entre: "Ventana Corrediza", "Ventana Fija", "Ventana Abatible / Proyección", "Puerta", "Cancel de Baño", "Mosquitero abatible".',
+    '2. Identifica la configuración de hojas usando nomenclatura mexicana estándar de taller:',
+    '   - O = Hoja Fija',
+    '   - X = Hoja Corrediza / Móvil',
+    '   - P = Hoja Proyección / Proyectante (abre hacia afuera desde abajo)',
+    '   - AI = Abatible Izquierda (bisagra izquierda)',
+    '   - AD = Abatible Derecha (bisagra derecha)',
+    '   Ejemplos válidos: "O-X", "X-O", "X-X", "O-X-O", "O-X-X-O", "P", "O-P", "AI", "AD", "AI-AD", "O".',
+    '   Devuelve también el número total de módulos/hojas en cantidadHojas.',
     '3. Extrae ancho y alto TOTALES y conviértelos OBLIGATORIAMENTE a CENTÍMETROS (cm):',
     '   - Si el croquis dice milímetros (ej. 1500 x 1200 mm), divide entre 10 -> 150 x 120 cm.',
     '   - Si el croquis dice metros (ej. 1.50 x 1.20 m), multiplica por 100 -> 150 x 120 cm.',
     '   - Si ya está en cm (ej. 150 x 120), respétalo en cm.',
-    '4. Incluye en observaciones cualquier nota escrita a mano (color, tipo de vidrio, mosquitero, recámara, dirección de apertura, etc.).',
+    '4. Incluye en observaciones cualquier nota escrita a mano (línea/serie, color, tipo de vidrio, mosquitero, recámara, dirección de apertura, etc.).',
     'Responde exclusivamente con el objeto JSON solicitado.',
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_DIRECT_MODEL,
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: cleanBase64Jpeg,
-            },
-          },
-          { text: prompt },
-        ],
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      tipo: {
+        type: Type.STRING,
+        description:
+          'Ventana Corrediza | Ventana Fija | Ventana Abatible / Proyección | Puerta | Cancel de Baño | Mosquitero abatible',
       },
-    ],
-    config: {
-      temperature: 0.1,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          tipo: {
-            type: Type.STRING,
-            description:
-              'Ventana Corrediza | Ventana Fija | Puerta Abatible | Cancel de Baño | Proyectante',
-          },
-          configuracionHojas: {
-            type: Type.STRING,
-            description: 'Configuración de hojas en formato O-X, X-O, X-X, O-X-O, etc.',
-          },
-          cantidadHojas: {
-            type: Type.NUMBER,
-            description: 'Cantidad total entera de hojas.',
-          },
-          anchoCm: {
-            type: Type.NUMBER,
-            description: 'Ancho total convertido a centímetros (cm).',
-          },
-          altoCm: {
-            type: Type.NUMBER,
-            description: 'Alto total convertido a centímetros (cm).',
-          },
-          observaciones: {
-            type: Type.STRING,
-            description: 'Notas adicionales legibles en el croquis.',
-          },
-        },
-        required: [
-          'tipo',
-          'configuracionHojas',
-          'cantidadHojas',
-          'anchoCm',
-          'altoCm',
-          'observaciones',
-        ],
+      configuracionHojas: {
+        type: Type.STRING,
+        description:
+          'Configuración de hojas en formato O-X, X-O, X-X, O-X-O, P, O-P, AI, AD, AI-AD, O.',
+      },
+      cantidadHojas: {
+        type: Type.NUMBER,
+        description: 'Cantidad total entera de hojas o módulos.',
+      },
+      anchoCm: {
+        type: Type.NUMBER,
+        description: 'Ancho total convertido a centímetros (cm).',
+      },
+      altoCm: {
+        type: Type.NUMBER,
+        description: 'Alto total convertido a centímetros (cm).',
+      },
+      observaciones: {
+        type: Type.STRING,
+        description: 'Notas adicionales legibles en el croquis.',
       },
     },
-  });
+    required: [
+      'tipo',
+      'configuracionHojas',
+      'cantidadHojas',
+      'anchoCm',
+      'altoCm',
+      'observaciones',
+    ],
+  };
 
-  const rawText = response.text || '';
+  let rawText = '';
+  try {
+    const result = await generateWithFallbackModels(ai, {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'image/jpeg',
+                data: cleanBase64Jpeg,
+              },
+            },
+            { text: prompt },
+          ],
+        },
+      ],
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema,
+    });
+    rawText = result.text || '';
+  } catch (directErr) {
+    if (typeof fetch === 'function') {
+      try {
+        return await scanSketchViaBackendApi(cleanBase64Jpeg);
+      } catch {
+        throw directErr;
+      }
+    }
+    throw directErr;
+  }
+
   if (!rawText.trim()) {
     throw new Error('Gemini devolvió una respuesta vacía al analizar el croquis.');
   }
@@ -185,50 +313,47 @@ export async function suggestCostSavingsWithGemini(payload: {
     ...payload.herrajesResumen.slice(0, 15),
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_DIRECT_MODEL,
+  const result = await generateWithFallbackModels(ai, {
     contents: prompt,
-    config: {
-      temperature: 0.35,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          resumen: {
-            type: Type.STRING,
-            description: 'Diagnóstico breve de 1-2 frases sobre dónde está el mayor potencial de ahorro.',
-          },
-          ahorroEstimadoGlobal: {
-            type: Type.STRING,
-            description: 'Rango estimado de ahorro total, ej. "12% – 20% aprox."',
-          },
-          sugerencias: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                titulo: { type: Type.STRING },
-                lineaAlternativa: { type: Type.STRING },
-                herrajeAlternativo: { type: Type.STRING },
-                ahorroEstimadoPct: { type: Type.STRING },
-                detalle: { type: Type.STRING },
-              },
-              required: [
-                'titulo',
-                'lineaAlternativa',
-                'herrajeAlternativo',
-                'ahorroEstimadoPct',
-                'detalle',
-              ],
+    temperature: 0.35,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        resumen: {
+          type: Type.STRING,
+          description: 'Diagnóstico breve de 1-2 frases sobre dónde está el mayor potencial de ahorro.',
+        },
+        ahorroEstimadoGlobal: {
+          type: Type.STRING,
+          description: 'Rango estimado de ahorro total, ej. "12% – 20% aprox."',
+        },
+        sugerencias: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              titulo: { type: Type.STRING },
+              lineaAlternativa: { type: Type.STRING },
+              herrajeAlternativo: { type: Type.STRING },
+              ahorroEstimadoPct: { type: Type.STRING },
+              detalle: { type: Type.STRING },
             },
+            required: [
+              'titulo',
+              'lineaAlternativa',
+              'herrajeAlternativo',
+              'ahorroEstimadoPct',
+              'detalle',
+            ],
           },
         },
-        required: ['resumen', 'ahorroEstimadoGlobal', 'sugerencias'],
       },
+      required: ['resumen', 'ahorroEstimadoGlobal', 'sugerencias'],
     },
   });
 
-  const rawText = response.text || '';
+  const rawText = result.text || '';
   if (!rawText.trim()) {
     throw new Error('Gemini devolvió una respuesta vacía al generar recomendaciones de ahorro.');
   }

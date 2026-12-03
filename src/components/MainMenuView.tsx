@@ -11,6 +11,10 @@ import {
   Layers,
   Square,
   Sparkles,
+  Scissors,
+  SlidersHorizontal,
+  LayoutGrid,
+  Check,
 } from 'lucide-react';
 import {
   AdminMessageItem,
@@ -26,6 +30,14 @@ import {
   moveHomeMenuCard,
   normalizeHomeMenuLayout,
 } from '../utils/alumineroLogic';
+import {
+  EASY_MODE_CARDS,
+  HomeViewMode,
+  dismissEasyWelcomeBanner,
+  isEasyWelcomeBannerDismissed,
+  loadHomeMode,
+  saveHomeMode,
+} from '../utils/homeModeLogic';
 import { formatMXN, SavedColleagueReferral } from '../utils/storageHelpers';
 import { ScreenId } from './TopBarAndDrawer';
 import { ReferralPromoBanner } from './ReferralPromoBanner';
@@ -151,47 +163,6 @@ interface DropTargetState {
   overCardId: HomeMenuCardId | null;
 }
 
-interface MenuPendingPartidasBadgeProps {
-  cardKey: string;
-  partidasCount: number;
-  piezasCount: number;
-  isEditModeActive: boolean;
-}
-
-const MenuPendingPartidasBadge: React.FC<MenuPendingPartidasBadgeProps> = ({
-  cardKey,
-  partidasCount,
-  piezasCount,
-  isEditModeActive,
-}) => {
-  const hasPending = partidasCount > 0;
-  const label = `${partidasCount} ${partidasCount === 1 ? 'partida pendiente' : 'partidas pendientes'} en la Hoja de Cotización (${piezasCount} pzas)`;
-  return (
-    <span
-      data-pending-partidas-badge={partidasCount}
-      data-pending-quote-badge={piezasCount}
-      data-card-counter={cardKey}
-      title={label}
-      aria-label={label}
-      className={`menu-pending-pieces-badge mono pointer-events-none absolute -top-1.5 ${
-        isEditModeActive ? 'right-8' : '-right-1.5'
-      } z-20 inline-flex items-center justify-center gap-1 min-w-[24px] h-[20px] px-1.5 rounded-full text-[10px] font-extrabold leading-none border shadow-md transition-colors ${
-        hasPending
-          ? 'bg-sky-600 border-sky-300 text-white shadow-[0_2px_10px_rgba(56,189,248,0.42)]'
-          : 'bg-slate-900 border-slate-500/75 text-slate-200'
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-          hasPending ? 'bg-sky-200' : 'bg-slate-400/80'
-        }`}
-      />
-      <span>{partidasCount}</span>
-    </span>
-  );
-};
-
 export const MainMenuView: React.FC<Props> = ({
   proActive,
   hojaPiezasCount,
@@ -255,8 +226,27 @@ export const MainMenuView: React.FC<Props> = ({
   );
 
   const [activePage, setActivePage] = useState<0 | 1>(0);
+  const [homeMode, setHomeMode] = useState<HomeViewMode>(() => loadHomeMode());
+  const [easyWelcomeDismissed, setEasyWelcomeDismissed] = useState<boolean>(() =>
+    isEasyWelcomeBannerDismissed()
+  );
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
+
+  const effectiveHomeMode: HomeViewMode = isEditModeActive ? 'full' : homeMode;
+
+  const handleSelectHomeMode = (nextMode: HomeViewMode) => {
+    const saved = saveHomeMode(nextMode);
+    setHomeMode(saved);
+    if (saved === 'easy' && isEditModeActive && onForceExitReorderMode) {
+      onForceExitReorderMode();
+    }
+  };
+
+  const handleDismissEasyWelcome = () => {
+    dismissEasyWelcomeBanner();
+    setEasyWelcomeDismissed(true);
+  };
 
   const sectionRootRef = useRef<HTMLElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -647,17 +637,8 @@ export const MainMenuView: React.FC<Props> = ({
   const inviterDisplayName = (referredByName || savedReferral?.refName || referredById || '').trim();
   const hasReferral = Boolean(inviterDisplayName);
 
-  const pendingPartidasCount =
-    typeof hojaPartidasCount === 'number' ? hojaPartidasCount : hojaPiezasCount;
-
-  const renderPendingQuoteCounter = (cardKey: string) => (
-    <MenuPendingPartidasBadge
-      cardKey={cardKey}
-      partidasCount={pendingPartidasCount}
-      piezasCount={hojaPiezasCount}
-      isEditModeActive={isEditModeActive}
-    />
-  );
+  // Mantener referencia de hojaPartidasCount para compatibilidad de props
+  void hojaPartidasCount;
 
   const renderCardButton = (cardId: HomeMenuCardId): React.ReactNode => {
     switch (cardId) {
@@ -753,11 +734,10 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-ventanas"
             onClick={() => guardActionClick(() => onEntrarTrabajo('ventanas'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
-            {renderPendingQuoteCounter('ventanas')}
-            <div className={`flex items-start justify-between gap-1.5 w-full ${canReorder ? 'pr-8' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : ''}`}>
               <MetallicWindowIcon size={36} className="shrink-0" />
             </div>
             <div className="min-w-0">
@@ -777,11 +757,10 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-puertas"
             onClick={() => guardActionClick(() => onEntrarTrabajo('puertas'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-full min-h-[124px] sm:min-h-[138px] p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
-            {renderPendingQuoteCounter('puertas')}
-            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : ''}`}>
               <MetallicDoorIcon size={36} className="shrink-0" />
               <span
                 className={`${
@@ -811,8 +790,7 @@ export const MainMenuView: React.FC<Props> = ({
             className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[130px] sm:min-h-[144px] p-2.5 sm:p-3.5 pb-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
-            {renderPendingQuoteCounter('catalogo')}
-            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : ''}`}>
               <MetallicProfilesIcon size={36} className="shrink-0" />
               <span className="metal-bronze-free-badge inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold leading-none whitespace-nowrap shrink-0 mt-1.5">
                 3" Gratis
@@ -838,11 +816,10 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-inventario"
             onClick={() => guardActionClick(onEntrarInventario)}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-full min-h-[130px] sm:min-h-[144px] p-2.5 sm:p-3.5 pb-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-full min-h-[130px] sm:min-h-[144px] p-2.5 sm:p-3.5 pb-4 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
             <SteelCornerAccent />
-            {renderPendingQuoteCounter('inventario')}
-            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full ${isEditModeActive ? 'pr-7' : ''}`}>
               <MetallicInventoryBoxIcon size={36} className="shrink-0" />
               <span
                 className={`${
@@ -869,10 +846,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-notas"
             onClick={() => guardActionClick(() => onGoToView('notas'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('notas')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 20h9" />
@@ -900,10 +876,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-modulacion"
             onClick={() => guardActionClick(() => onGoToView('modulacion'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('modulacion')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M21 6H3" />
@@ -933,10 +908,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-taller"
             onClick={() => guardActionClick(() => onGoToView('taller'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('taller')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -964,10 +938,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-antes-despues"
             onClick={() => guardActionClick(onOpenAntesDespues)}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('galeria')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -997,10 +970,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-vidrio"
             onClick={() => guardActionClick(() => onGoToView('vidrio'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('vidrio')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -1029,10 +1001,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-cotizaciones"
             onClick={() => guardActionClick(() => onGoToView('cotizaciones'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('cotizaciones')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
@@ -1062,10 +1033,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-videos"
             onClick={() => guardActionClick(() => onGoToView('videos'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[86px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[86px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985]"
           >
-            {renderPendingQuoteCounter('videos')}
-            <div className={`flex items-center justify-between gap-2.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-center justify-between gap-2.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div className="metal-icon-btn w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1095,10 +1065,9 @@ export const MainMenuView: React.FC<Props> = ({
             type="button"
             id="btn-menu-bolsa-materiales"
             onClick={() => guardActionClick(() => onGoToView('bolsa'))}
-            className="menu-grid-card metal-grid-card relative !overflow-visible flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
+            className="menu-grid-card metal-grid-card relative flex flex-col justify-between gap-2 w-full h-auto min-h-[120px] sm:min-h-[130px] min-w-0 p-2.5 sm:p-3.5 rounded-[18px] text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.97]"
           >
-            {renderPendingQuoteCounter('bolsa')}
-            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : 'pr-3'}`}>
+            <div className={`flex items-start justify-between gap-1.5 w-full min-w-0 ${isEditModeActive ? 'pr-7' : ''}`}>
               <div className="metal-icon-btn w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M8 3 4 7l4 4" />
@@ -1223,6 +1192,7 @@ export const MainMenuView: React.FC<Props> = ({
       ref={sectionRootRef}
       id="view-menu"
       data-pro-active={proActive ? 'true' : 'false'}
+      data-home-mode={effectiveHomeMode}
       data-reorder-enabled={canReorder ? 'true' : 'false'}
       data-reorder-mode={isEditModeActive ? 'true' : 'false'}
       className={`screen-animate ${isEditModeActive ? 'pb-36 sm:pb-28 select-none' : 'pb-28 sm:pb-14'} ${dragState ? 'select-none' : ''}`}
@@ -1290,8 +1260,43 @@ export const MainMenuView: React.FC<Props> = ({
           </span>
         )}
 
-        {/* Controles de paginación (Planes 30d, 90d y 1 Año PRO) */}
-        {isPaged && (
+        {/* Interruptor superior de modo: Modo Fácil vs Modo Completo */}
+        <div
+          id="menu-home-mode-toggle"
+          role="group"
+          aria-label="Modo de pantalla principal"
+          className="mt-1.5 w-full max-w-[460px] grid grid-cols-2 gap-1.5 p-1 rounded-2xl border border-slate-300 dark:border-[#4A6072]/70 bg-white/90 dark:bg-[#0D1E2B]/90 shadow-sm"
+        >
+          <button
+            type="button"
+            id="btn-home-mode-easy"
+            aria-pressed={effectiveHomeMode === 'easy'}
+            onClick={() => handleSelectHomeMode('easy')}
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-[12px] font-extrabold leading-tight cursor-pointer transition-all active:scale-[0.98] ${
+              effectiveHomeMode === 'easy'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
+          >
+            Modo Fácil (Recomendado)
+          </button>
+          <button
+            type="button"
+            id="btn-home-mode-full"
+            aria-pressed={effectiveHomeMode === 'full'}
+            onClick={() => handleSelectHomeMode('full')}
+            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11.5px] sm:text-[12px] font-extrabold leading-tight cursor-pointer transition-all active:scale-[0.98] ${
+              effectiveHomeMode === 'full'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
+          >
+            Modo Completo (Todas las herramientas)
+          </button>
+        </div>
+
+        {/* Controles de paginación (Solo en Modo Completo con Planes 30d, 90d y 1 Año PRO) */}
+        {effectiveHomeMode === 'full' && isPaged && (
           <div
             id="menu-pro-controls-bar"
             data-menu-tier={effectiveTier}
@@ -1490,8 +1495,8 @@ export const MainMenuView: React.FC<Props> = ({
         />
       )}
 
-      {/* Acceso rápido: los 3 perfiles de aluminio o vidrios más utilizados según historial */}
-      {frequentMaterials.length > 0 && onQuickCreateFromFrequentMaterial && (
+      {/* Acceso rápido: los 3 perfiles de aluminio o vidrios más utilizados según historial (Modo Completo) */}
+      {effectiveHomeMode === 'full' && frequentMaterials.length > 0 && onQuickCreateFromFrequentMaterial && (
         <section
           id="section-home-frequent-materials"
           aria-label="Materiales más utilizados"
@@ -1550,8 +1555,127 @@ export const MainMenuView: React.FC<Props> = ({
         </section>
       )}
 
-      {/* DISTRIBUCIÓN SEGÚN PLAN ACTIVO */}
-      {!isPaged ? (
+      {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (MODO FÁCIL vs MODO COMPLETO) */}
+      {effectiveHomeMode === 'easy' ? (
+        <div
+          id="menu-easy-mode-view"
+          data-menu-layout-mode="easy-3-steps"
+          className="flex flex-col gap-3"
+        >
+          {/* Tarjeta de bienvenida rápida (solo la primera vez) */}
+          {!easyWelcomeDismissed && (
+            <div
+              id="easy-mode-welcome-banner"
+              role="status"
+              className="rounded-2xl border border-sky-400/50 bg-sky-50 dark:bg-sky-950/60 px-3.5 py-3 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0 mt-0.5">
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <p className="m-0 text-[12.5px] sm:text-[13px] font-bold text-slate-800 dark:text-sky-100 leading-snug">
+                  ¡Bienvenido! Empieza en 3 pasos: 1) Toca Cotizar, 2) Pon tus medidas, 3) Descarga tu PDF con logo.
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btn-easy-welcome-dismiss"
+                onClick={handleDismissEasyWelcome}
+                className="self-end sm:self-center shrink-0 inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[12px] font-extrabold cursor-pointer whitespace-nowrap transition-transform active:scale-95"
+              >
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Entendido</span>
+              </button>
+            </div>
+          )}
+
+          {/* 3 tarjetas grandes, claras y numeradas */}
+          <div className="flex flex-col gap-3">
+            {EASY_MODE_CARDS.map((card) => {
+              const handleCardAction = () => {
+                if (card.id === 'cotizar') {
+                  if (onOpenLevantamiento) {
+                    onOpenLevantamiento();
+                  } else if (window.__alumLev?.open) {
+                    window.__alumLev.open();
+                  } else {
+                    onEntrarTrabajo('ventanas');
+                  }
+                } else if (card.id === 'cortes') {
+                  onGoToView('modulacion');
+                } else {
+                  onEntrarInventario();
+                }
+              };
+
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  id={`btn-easy-card-${card.id}`}
+                  onClick={handleCardAction}
+                  className="menu-grid-card metal-grid-card group w-full rounded-[20px] p-4 sm:p-5 text-left cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <div className="relative shrink-0">
+                      <div
+                        className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center border shadow-sm ${
+                          card.id === 'cotizar'
+                            ? 'bg-blue-600/15 border-blue-400/50 text-blue-600 dark:text-sky-300'
+                            : card.id === 'cortes'
+                              ? 'bg-emerald-600/15 border-emerald-400/50 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/15 border-amber-400/50 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {card.id === 'cotizar' ? (
+                          <MetallicSetSquareIcon size={34} />
+                        ) : card.id === 'cortes' ? (
+                          <Scissors className="w-6 h-6" aria-hidden="true" />
+                        ) : (
+                          <SlidersHorizontal className="w-6 h-6" aria-hidden="true" />
+                        )}
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="mono absolute -top-2 -left-2 w-6 h-6 rounded-full bg-blue-600 text-white text-[12px] font-black flex items-center justify-center border-2 border-white dark:border-[#0B1722] shadow-sm"
+                      >
+                        {card.stepNumber}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[16px] sm:text-[18px] font-extrabold text-slate-900 dark:text-white leading-tight tracking-[-0.015em]">
+                        {card.stepNumber}. {card.title}
+                      </span>
+                      <span className="menu-card-sub block text-[12.5px] sm:text-[13.5px] mt-1 leading-snug">
+                        {card.description}
+                      </span>
+                    </div>
+                  </div>
+
+                  <ChevronRight
+                    className="w-5 h-5 text-slate-400 dark:text-[#8CA6BA] shrink-0 transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Botón discreto para pasar a Modo Completo */}
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              id="btn-easy-switch-to-full"
+              onClick={() => handleSelectHomeMode('full')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/75 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-[12.5px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer transition-all active:scale-[0.98]"
+            >
+              <LayoutGrid className="w-4 h-4 text-sky-500 shrink-0" aria-hidden="true" />
+              <span>¿Necesitas más herramientas? Cambia a Modo Completo</span>
+            </button>
+          </div>
+        </div>
+      ) : !isPaged ? (
         /* VERSIÓN GRATUITA / PRUEBA 3D: 1 sola vista vertical fija sin división de páginas ni arrastre */
         <div id="menu-free-vertical-view" data-menu-layout-mode="free-vertical">
           {renderSectionGrid('principal', effectiveLayout.principal)}

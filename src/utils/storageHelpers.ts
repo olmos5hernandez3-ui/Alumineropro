@@ -168,6 +168,7 @@ export interface TallerConfig {
   logoDataUrl: string;
   descDistribuidorPct: number;
   precioListaTramo: number;
+  utilidadManoObraPct?: number;
   tarifasBase: Partial<Record<LineaId, number>>;
   rellenoPreciosM2?: Record<string, number>;
   herrajesPrecios?: Record<string, number>;

@@ -150,7 +150,9 @@ export interface AlumBridgePayload {
   vidrio?: VidrioId;
   relleno?: PanelRellenoSelection;
   hojas?: number;
+  distribucionHojas?: string;
   configuracionHojas?: ConfiguracionHojasCorrediza;
+  sentidoPuerta?: 'izq' | 'der';
   tipoOriginal?: string;
   conMosquitero?: boolean;
   lineaPerfil?: string;
@@ -204,12 +206,17 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   const lpLower = lp.toLowerCase();
   const notasLower = String(pieza.notas || '').toLowerCase();
   const tipoLower = String(pieza.tipo || '').toLowerCase();
+  const leafTokens = parseLeafTokens(pieza.hojas);
+  const hasAbatibleToken = leafTokens.some((tok) => tok === 'AI' || tok === 'AD');
+  const hasProyeccionToken = leafTokens.includes('P');
 
-  if (pieza.tipo === 'Ventana Abatible / Proyección') {
+  if (pieza.tipo === 'Ventana Abatible / Proyección' || hasAbatibleToken || hasProyeccionToken) {
     const wantsAbatible =
-      (notasLower.includes('abatible') || tipoLower === 'ventana abatible') &&
-      !notasLower.includes('proyecc') &&
-      !notasLower.includes('proyec');
+      hasAbatibleToken ||
+      (!hasProyeccionToken &&
+        (notasLower.includes('abatible') || tipoLower === 'ventana abatible') &&
+        !notasLower.includes('proyecc') &&
+        !notasLower.includes('proyec'));
     apertura = wantsAbatible ? 'abatible' : 'proyeccion';
     modelo = wantsAbatible ? 'win-abatible' : 'win-proyeccion';
     cat = 'ventanas';
@@ -289,19 +296,57 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
 export function resolveHojasFromLevantamiento(
   pieza: Pick<LevantamientoPieza, 'tipo' | 'hojas'>,
   apertura?: AperturaVentanaId
-): { hojas: number; configuracionHojas?: ConfiguracionHojasCorrediza } {
+): {
+  hojas: number;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
+  distribucionHojas?: string;
+  sentidoPuerta?: 'izq' | 'der';
+} {
+  const tokens = parseLeafTokens(pieza.hojas);
+  const distribucionHojas = tokens.length > 0 ? tokens.join('-') : undefined;
+  const proyectablesCount = tokens.filter((t) => t === 'P').length;
+  const abatiblesCount = tokens.filter((t) => t === 'AI' || t === 'AD').length;
+  const hasAI = tokens.includes('AI');
+  const hasAD = tokens.includes('AD');
+  const sentidoPuerta: 'izq' | 'der' | undefined =
+    hasAD && !hasAI ? 'der' : hasAI ? 'izq' : undefined;
+
   if (
     apertura === 'proyeccion' ||
     apertura === 'abatible' ||
-    apertura === 'fija' ||
     apertura === 'banderola' ||
     apertura === 'oscilobatiente' ||
     pieza.tipo === 'Ventana Abatible / Proyección' ||
+    proyectablesCount > 0 ||
+    abatiblesCount > 0
+  ) {
+    // En Proyección/Abatible contamos las hojas móviles reales:
+    // P -> 1 hoja, O-P -> 1 hoja proyectable (+ 1 fijo), AI -> 1, AD -> 1, AI-AD -> 2 hojas abatibles.
+    const activeLeaves =
+      proyectablesCount + abatiblesCount > 0
+        ? Math.min(4, proyectablesCount + abatiblesCount)
+        : 1;
+    return {
+      hojas: activeLeaves,
+      configuracionHojas: undefined,
+      distribucionHojas:
+        distribucionHojas || (apertura === 'abatible' ? 'AI' : 'P'),
+      sentidoPuerta,
+    };
+  }
+
+  if (
+    apertura === 'fija' ||
     pieza.tipo === 'Ventana Fija' ||
     pieza.tipo === 'Mosquitero abatible' ||
     pieza.tipo === 'Puerta'
   ) {
-    return { hojas: 1, configuracionHojas: undefined };
+    return {
+      hojas: 1,
+      configuracionHojas: undefined,
+      distribucionHojas: distribucionHojas || (pieza.tipo === 'Ventana Fija' ? 'O' : undefined),
+      sentidoPuerta,
+    };
   }
 
   const raw = String(pieza.hojas || '')
@@ -309,25 +354,27 @@ export function resolveHojasFromLevantamiento(
     .toUpperCase();
   if (!raw) {
     return apertura === 'corrediza'
-      ? { hojas: 2, configuracionHojas: 'fijo-corredizo' }
+      ? { hojas: 2, configuracionHojas: 'fijo-corredizo', distribucionHojas: 'O-X' }
       : { hojas: 1, configuracionHojas: undefined };
   }
 
   const letters = raw.replace(/[^OX]/g, '');
   if (letters.length === 1) {
-    return { hojas: 1, configuracionHojas: undefined };
+    return { hojas: 1, configuracionHojas: undefined, distribucionHojas };
   }
   if (letters.length === 2) {
     return {
       hojas: 2,
       configuracionHojas:
         letters === 'XX' ? 'dos-corredizas' : 'fijo-corredizo',
+      distribucionHojas,
     };
   }
   if (letters.length >= 3) {
     return {
       hojas: Math.min(4, letters.length),
       configuracionHojas: undefined,
+      distribucionHojas,
     };
   }
   const num = Number.parseInt(raw, 10);
@@ -335,11 +382,12 @@ export function resolveHojasFromLevantamiento(
     return {
       hojas: num,
       configuracionHojas: num === 2 && apertura === 'corrediza' ? 'fijo-corredizo' : undefined,
+      distribucionHojas,
     };
   }
   return apertura === 'corrediza'
-    ? { hojas: 2, configuracionHojas: 'fijo-corredizo' }
-    : { hojas: 1, configuracionHojas: undefined };
+    ? { hojas: 2, configuracionHojas: 'fijo-corredizo', distribucionHojas: 'O-X' }
+    : { hojas: 1, configuracionHojas: undefined, distribucionHojas };
 }
 
 export function resolveColorAluminioFromLevantamiento(colorAluminio?: string): ColorId {
@@ -461,6 +509,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
       const colorAluminio = typeof p.colorAluminio === 'string' ? p.colorAluminio.trim() : '';
       const colorVidrio = typeof p.colorVidrio === 'string' ? p.colorVidrio.trim() : '';
       const mosquitero = typeof p.mosquitero === 'string' ? p.mosquitero.trim() : '';
+      const hojas = typeof p.hojas === 'string' ? p.hojas.trim().toUpperCase() : '';
       return {
         id: typeof p.id === 'string' && p.id ? p.id : `p-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
         tipo: typeof p.tipo === 'string' && p.tipo ? p.tipo : 'Ventana Corrediza',
@@ -472,6 +521,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
         ...(colorAluminio ? { colorAluminio } : {}),
         ...(colorVidrio ? { colorVidrio } : {}),
         ...(mosquitero ? { mosquitero } : {}),
+        ...(hojas ? { hojas } : {}),
         notas: typeof p.notas === 'string' ? p.notas : '',
         foto: typeof p.foto === 'string' ? p.foto : '',
       };
@@ -652,7 +702,9 @@ export function buildBridgePayloadFromPieza(
       vidrio,
       relleno,
       hojas: hojasInfo.hojas,
+      distribucionHojas: hojasInfo.distribucionHojas || pieza.hojas,
       configuracionHojas: hojasInfo.configuracionHojas,
+      sentidoPuerta: hojasInfo.sentidoPuerta,
       tipoOriginal: pieza.tipo,
       conMosquitero,
       lineaPerfil: pieza.lineaPerfil,
@@ -720,18 +772,32 @@ export function stripBase64DataUrlPrefix(input: string): string {
   return match ? match[1].trim() : trimmed;
 }
 
-export function normalizeLeafDisposition(raw: unknown): string {
-  const cleaned = String(raw || '')
+export type LeafDispositionToken = 'X' | 'O' | 'P' | 'AI' | 'AD';
+
+export function parseLeafTokens(raw: unknown): LeafDispositionToken[] {
+  const upper = String(raw || '')
+    .trim()
     .toUpperCase()
-    .replace(/0/g, 'O')
-    .replace(/[^XO]/g, '');
-  return cleaned.slice(0, 8);
+    .replace(/0/g, 'O');
+  if (!upper) return [];
+  const matches = upper.match(/AI|AD|[XOP]/g);
+  if (!matches) return [];
+  return matches.slice(0, 8) as LeafDispositionToken[];
+}
+
+export function normalizeLeafDisposition(raw: unknown): string {
+  const tokens = parseLeafTokens(raw);
+  if (tokens.length === 0) return '';
+  // Si solo son X/O preservamos formato compacto ('OX', 'XX', 'OXO') para compatibilidad;
+  // si contiene P/AI/AD devolvemos con guiones ('O-P', 'AI-AD', 'P', 'AI', 'AD').
+  const hasExtended = tokens.some((t) => t === 'P' || t === 'AI' || t === 'AD');
+  return hasExtended ? tokens.join('-') : tokens.join('');
 }
 
 export function formatHojasDashed(disposition: string): string {
-  const norm = normalizeLeafDisposition(disposition);
-  if (!norm) return '';
-  return norm.split('').join('-');
+  const tokens = parseLeafTokens(disposition);
+  if (tokens.length === 0) return '';
+  return tokens.join('-');
 }
 
 export function normalizeSketchUnit(raw: unknown): 'cm' | 'mm' | 'm' {
@@ -789,6 +855,7 @@ export function mapSketchTypeToLevantamientoTipo(
   const t = String(rawTipo || '')
     .trim()
     .toLowerCase();
+  const tokens = parseLeafTokens(disposicionHojas);
 
   // Coincidencia exacta primero
   for (const exact of LEV_TIPOS) {
@@ -802,36 +869,44 @@ export function mapSketchTypeToLevantamientoTipo(
   if (t.includes('puerta') || t.includes('plegadiz') || t.includes('batiente')) {
     return 'Puerta';
   }
-  if (t.includes('proyec') || t.includes('abatible') || t.includes('oscilo')) {
+  if (
+    t.includes('proyec') ||
+    t.includes('abatible') ||
+    t.includes('oscilo') ||
+    tokens.some((tok) => tok === 'P' || tok === 'AI' || tok === 'AD')
+  ) {
     return 'Ventana Abatible / Proyección';
   }
   if (t.includes('fija') || t.includes('fijo')) {
-    if (!disposicionHojas.includes('X')) return 'Ventana Fija';
+    if (!tokens.includes('X')) return 'Ventana Fija';
   }
   if (t.includes('corrediz') || t.includes('desliz')) {
     return 'Ventana Corrediza';
   }
 
-  // Fallback guiado por el patrón X/O del croquis
-  if (disposicionHojas.includes('X')) return 'Ventana Corrediza';
-  if (disposicionHojas.length > 0 && !disposicionHojas.includes('X')) return 'Ventana Fija';
+  // Fallback guiado por el patrón X/O/P/AI/AD del croquis
+  if (tokens.includes('X')) return 'Ventana Corrediza';
+  if (tokens.length > 0 && tokens.every((tok) => tok === 'O')) return 'Ventana Fija';
   return 'Ventana Corrediza';
 }
 
 export function normalizeScannedSketchResult(
   raw: RawSketchScanPayload
 ): NormalizedSketchScanResult {
-  // Soportar configuracionHojas ("O-X"), disposicionHojas ("OX") y hojas ("O-X" o número)
+  // Soportar configuracionHojas ("O-X", "O-P", "AI-AD"), disposicionHojas ("OX") y hojas ("P" o número)
   const hojasFromConfig = normalizeLeafDisposition(raw.configuracionHojas);
   const hojasFromString =
-    typeof raw.hojas === 'string' && /[xXoO0]/.test(raw.hojas)
+    typeof raw.hojas === 'string' && /(AI|AD|[xXoOpP0])/i.test(raw.hojas)
       ? normalizeLeafDisposition(raw.hojas)
       : '';
   const disposicionHojas =
     hojasFromConfig || normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
+  const leafTokens = parseLeafTokens(disposicionHojas);
   const hojasDistribucion = formatHojasDashed(disposicionHojas);
-  const hojasCorredizas = (disposicionHojas.match(/X/g) || []).length;
-  const hojasFijas = (disposicionHojas.match(/O/g) || []).length;
+  const hojasCorredizas = leafTokens.filter((t) => t === 'X').length;
+  const hojasFijas = leafTokens.filter((t) => t === 'O').length;
+  const hojasProyeccion = leafTokens.filter((t) => t === 'P').length;
+  const hojasAbatibles = leafTokens.filter((t) => t === 'AI' || t === 'AD').length;
 
   const rawCantidadNum =
     typeof raw.cantidadHojas === 'number' && Number.isFinite(raw.cantidadHojas)
@@ -848,7 +923,7 @@ export function normalizeScannedSketchResult(
         : 0);
   const hojas = Math.max(
     1,
-    Math.min(8, disposicionHojas.length > 0 ? disposicionHojas.length : rawHojasNum || 2)
+    Math.min(8, leafTokens.length > 0 ? leafTokens.length : rawHojasNum || 2)
   );
 
   const hasExplicitMm = raw.anchoMm !== undefined || raw.altoMm !== undefined;
@@ -899,6 +974,12 @@ export function normalizeScannedSketchResult(
     }
     if (hojasFijas > 0) {
       detail.push(`${hojasFijas} fija${hojasFijas === 1 ? '' : 's'} (O)`);
+    }
+    if (hojasProyeccion > 0) {
+      detail.push(`${hojasProyeccion} proyección (P)`);
+    }
+    if (hojasAbatibles > 0) {
+      detail.push(`${hojasAbatibles} abatible${hojasAbatibles === 1 ? '' : 's'} (AI/AD)`);
     }
     layoutParts.push(
       `Disposición ${dashed} (${hojas} hoja${hojas === 1 ? '' : 's'}${detail.length ? `: ${detail.join(', ')}` : ''})`

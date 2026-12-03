@@ -201,6 +201,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
     colorAluminio: string;
     colorVidrio: string;
     mosquitero: string;
+    hojas: string;
     notas: string;
   } | null>(null);
   const [editModalError, setEditModalError] = useState<string | null>(null);
@@ -483,6 +484,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       colorAluminio: p.colorAluminio || 'Natural',
       colorVidrio: p.colorVidrio || (p.tipo === 'Mosquitero abatible' ? 'Sin vidrio' : 'Vidrio claro'),
       mosquitero: p.mosquitero || (p.tipo === 'Mosquitero abatible' ? 'Mosquitero abatible' : 'Sin mosquitero'),
+      hojas: p.hojas || '',
       notas: p.notas || '',
     });
   };
@@ -523,6 +525,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
             colorAluminio: editModalPiece.colorAluminio || 'Natural',
             colorVidrio: editModalPiece.colorVidrio || 'Vidrio claro',
             mosquitero: editModalPiece.mosquitero || 'Sin mosquitero',
+            hojas: editModalPiece.hojas.trim().toUpperCase() || undefined,
             notas: editModalPiece.notas.trim(),
           }
         : x
@@ -1564,11 +1567,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 onChange={(e) => {
                   const nextTipo = e.target.value;
                   const isMosqAbatible = nextTipo === 'Mosquitero abatible';
-                  const isSingleLeafTipo =
-                    nextTipo === 'Ventana Abatible / Proyección' ||
-                    nextTipo === 'Ventana Fija' ||
-                    nextTipo === 'Mosquitero abatible' ||
-                    nextTipo === 'Puerta';
+                  const isAbatProy = nextTipo === 'Ventana Abatible / Proyección';
+                  const isFija = nextTipo === 'Ventana Fija';
+                  const isPuertaTipo = nextTipo === 'Puerta' || isMosqAbatible;
                   setForm((prev) => ({
                     ...prev,
                     tipo: nextTipo,
@@ -1577,11 +1578,15 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       : getDefaultLineaPerfilForTipo(nextTipo),
                     hojas: prev.editId
                       ? prev.hojas
-                      : isSingleLeafTipo
-                        ? 'O'
-                        : prev.hojas === 'O' || !prev.hojas
-                          ? 'O-X'
-                          : prev.hojas,
+                      : isAbatProy
+                        ? 'P'
+                        : isFija
+                          ? 'O'
+                          : isPuertaTipo
+                            ? 'AI'
+                            : !prev.hojas || ['O', 'P', 'O-P', 'AI', 'AD', 'AI-AD'].includes(prev.hojas)
+                              ? 'O-X'
+                              : prev.hojas,
                     colorVidrio: isMosqAbatible
                       ? 'Sin vidrio'
                       : prev.colorVidrio === 'Sin vidrio'
@@ -1717,42 +1722,93 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 );
               })()}
 
-              <label htmlFor="lv-hojas">Hojas / Distribución (X corrediza · O fija)</label>
+              <label htmlFor="lv-hojas">
+                Hojas / Distribución (X corrediza · O fija · P proyección · AI/AD abatible)
+              </label>
               <input
                 id="lv-hojas"
                 type="text"
                 value={form.hojas}
                 onChange={(e) => setForm((prev) => ({ ...prev, hojas: e.target.value.toUpperCase() }))}
-                placeholder="Ej. O-X, X-O, O-X-O, X-X"
+                placeholder={
+                  form.tipo === 'Ventana Abatible / Proyección'
+                    ? 'Ej. P, O-P, AI, AD, AI-AD'
+                    : 'Ej. O-X, X-O, O-X-O, X-X, P, AI-AD'
+                }
               />
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px', marginBottom: '4px' }}>
-                {['O-X', 'X-O', 'O-X-O', 'X-X', 'O'].map((opt) => {
-                  const active = form.hojas === opt;
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      style={{
-                        width: 'auto',
-                        minWidth: '46px',
-                        padding: '5px 11px',
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        minHeight: '30px',
-                        borderRadius: '8px',
-                        border: active ? '1px solid #2563EB' : '1px solid #334155',
-                        background: active ? '#1D4ED8' : '#222936',
-                        color: active ? '#FFFFFF' : '#CBD5E1',
-                        cursor: 'pointer',
-                        flex: '0 0 auto',
-                      }}
-                      onClick={() => setForm((prev) => ({ ...prev, hojas: opt }))}
-                    >
-                      {opt}
-                    </button>
-                  );
-                })}
-              </div>
+              {(() => {
+                const isAbatProySelected = form.tipo === 'Ventana Abatible / Proyección';
+                const abatProyOpts = [
+                  { code: 'P', tip: 'Proyección (1 hoja)' },
+                  { code: 'O-P', tip: 'Fijo + Proyección' },
+                  { code: 'AI', tip: 'Abatible Izquierda' },
+                  { code: 'AD', tip: 'Abatible Derecha' },
+                  { code: 'AI-AD', tip: 'Doble Abatible (Izq. + Der.)' },
+                ];
+                const slidingOpts = [
+                  { code: 'O-X', tip: 'Fijo + Corrediza' },
+                  { code: 'X-O', tip: 'Corrediza + Fijo' },
+                  { code: 'O-X-O', tip: 'Fijo + Corrediza + Fijo' },
+                  { code: 'X-X', tip: 'Dos Corredizas' },
+                  { code: 'O', tip: 'Fija (1 módulo)' },
+                ];
+                const orderedOpts = isAbatProySelected
+                  ? [...abatProyOpts, ...slidingOpts]
+                  : [...slidingOpts, ...abatProyOpts];
+
+                return (
+                  <div
+                    id="lv-hojas-quick-options"
+                    data-primary-group={isAbatProySelected ? 'abatible-proyeccion' : 'corrediza'}
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px', marginBottom: '4px' }}
+                  >
+                    {orderedOpts.map(({ code, tip }) => {
+                      const active = form.hojas.trim().toUpperCase() === code;
+                      const isPrimaryForCurrentTipo = isAbatProySelected
+                        ? abatProyOpts.some((o) => o.code === code)
+                        : slidingOpts.some((o) => o.code === code);
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          title={tip}
+                          data-hojas-opt={code}
+                          aria-pressed={active}
+                          style={{
+                            width: 'auto',
+                            minWidth: '46px',
+                            padding: '5px 11px',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            minHeight: '30px',
+                            borderRadius: '8px',
+                            border: active
+                              ? '1px solid #2563EB'
+                              : isPrimaryForCurrentTipo
+                                ? '1px solid #475569'
+                                : '1px solid #2B3544',
+                            background: active
+                              ? '#1D4ED8'
+                              : isPrimaryForCurrentTipo
+                                ? '#222936'
+                                : '#171D27',
+                            color: active
+                              ? '#FFFFFF'
+                              : isPrimaryForCurrentTipo
+                                ? '#E2E8F0'
+                                : '#94A3B8',
+                            cursor: 'pointer',
+                            flex: '0 0 auto',
+                          }}
+                          onClick={() => setForm((prev) => ({ ...prev, hojas: code }))}
+                        >
+                          {code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
               {(() => {
                 const aCm = cmFromUnit(form.ancho, form.u);
                 const hCm = cmFromUnit(form.alto, form.u);
@@ -2120,7 +2176,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   hojas: hojasInfo.hojas,
                   configuracionHojas: hojasInfo.configuracionHojas,
                   apertura: resolved.apertura || 'corrediza',
-                  sentidoPuerta: 'izq',
+                  sentidoPuerta: hojasInfo.sentidoPuerta || 'izq',
                   puertaIntermedio: false,
                   puertaEconomica: false,
                   invertido: false,
@@ -2948,6 +3004,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   </option>
                 ))}
               </select>
+
+              <label htmlFor="lv-edit-hojas">Hojas / Distribución (X, O, P, AI, AD)</label>
+              <input
+                id="lv-edit-hojas"
+                type="text"
+                value={editModalPiece.hojas}
+                onChange={(e) =>
+                  setEditModalPiece((prev) =>
+                    prev ? { ...prev, hojas: e.target.value.toUpperCase() } : prev
+                  )
+                }
+                placeholder="Ej. P, O-P, AI, AD, AI-AD, O-X"
+              />
 
               <label htmlFor="lv-edit-notas">Notas</label>
               <input

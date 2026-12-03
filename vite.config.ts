@@ -196,21 +196,48 @@ export default defineConfig(({mode}) => {
           rollupOptions: {
             output: {
               manualChunks(id) {
-                if (!id.includes('node_modules')) return undefined;
-                if (id.includes('react-dom') || id.includes('react/') || id.includes('scheduler')) {
-                  return 'vendor-react';
+                if (id.includes('node_modules')) {
+                  if (id.includes('react-dom') || id.includes('react/') || id.includes('scheduler')) {
+                    return 'vendor-react';
+                  }
+                  if (id.includes('firebase') || id.includes('@firebase')) {
+                    return 'vendor-firebase';
+                  }
+                  if (id.includes('jspdf') || id.includes('pdfjs-dist') || id.includes('html2canvas')) {
+                    return 'vendor-pdf';
+                  }
+                  if (id.includes('recharts') || id.includes('d3-')) {
+                    return 'vendor-charts';
+                  }
+                  if (id.includes('lucide-react') || id.includes('qrcode')) {
+                    return 'vendor-ui';
+                  }
+                  return undefined;
                 }
-                if (id.includes('firebase') || id.includes('@firebase')) {
-                  return 'vendor-firebase';
+                if (id.includes('/components/AdminDashboardView')) {
+                  return 'chunk-admin';
                 }
-                if (id.includes('jspdf') || id.includes('pdfjs-dist') || id.includes('html2canvas')) {
-                  return 'vendor-pdf';
+                if (
+                  id.includes('/components/HojaCotizacionView') ||
+                  id.includes('/components/HistorialCotizacionesView') ||
+                  id.includes('/components/LevantamientoRapido')
+                ) {
+                  return 'chunk-cotizacion';
                 }
-                if (id.includes('recharts') || id.includes('d3-')) {
-                  return 'vendor-charts';
+                if (
+                  id.includes('/components/ModulacionCortesView') ||
+                  id.includes('/components/VidrioOptimizerView') ||
+                  id.includes('/components/InventarioView') ||
+                  id.includes('/components/TallerView')
+                ) {
+                  return 'chunk-herramientas';
                 }
-                if (id.includes('lucide-react') || id.includes('qrcode')) {
-                  return 'vendor-ui';
+                if (
+                  id.includes('/components/VideoTutorialesView') ||
+                  id.includes('/components/PortalProveedoresView') ||
+                  id.includes('/components/BolsaMaterialesView')
+                ) {
+                  return 'chunk-comunidad';
                 }
                 return undefined;
               },

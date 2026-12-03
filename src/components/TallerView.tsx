@@ -927,7 +927,7 @@ export const TallerView: React.FC<Props> = ({
             <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               Calcula el costo real de material y tu ganancia aproximada
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
               <div>
                 <label
                   htmlFor="inp-desc-dist"
@@ -969,6 +969,30 @@ export const TallerView: React.FC<Props> = ({
                   onChange={(e) =>
                     onUpdateTaller({
                       precioListaTramo: Math.max(100, Number(e.target.value) || 100),
+                    })
+                  }
+                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls}`}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="inp-utilidad-mano-obra"
+                  className={`block text-[12px] font-bold mb-1 ${
+                    isDark ? 'text-slate-300' : 'text-slate-500'
+                  }`}
+                >
+                  % Utilidad / Mano de Obra
+                </label>
+                <input
+                  id="inp-utilidad-mano-obra"
+                  type="number"
+                  min={0}
+                  max={200}
+                  step={5}
+                  value={taller.utilidadManoObraPct ?? 35}
+                  onChange={(e) =>
+                    onUpdateTaller({
+                      utilidadManoObraPct: Math.max(0, Math.min(200, Number(e.target.value) || 0)),
                     })
                   }
                   className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls}`}

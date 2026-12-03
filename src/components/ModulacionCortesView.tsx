@@ -39,6 +39,7 @@ import {
   mergePiezaSpecsAndNotes,
   normalizeLevantamientoDraft,
   resolveColorAluminioFromLevantamiento,
+  resolveHojasFromLevantamiento,
   resolveLineaFromLevantamiento,
   resolveMosquiteroFromLevantamiento,
   resolveVidrioFromLevantamiento,
@@ -71,6 +72,11 @@ interface ModulacionCortesViewProps {
   onRegisterCloseSubModal?: (fn: (() => void) | null) => void;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   optimizadorConfig?: Partial<OptimizadorConfig>;
+  inventarioPreciosUnitarios?: Record<string, number>;
+  herrajesPrecios?: Record<string, number>;
+  utilidadManoObraPct?: number;
+  descDistribuidorPct?: number;
+  precioListaTramo?: number;
   catalogVigenciaLabel?: string;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -199,6 +205,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   onRegisterCloseSubModal,
   ajusteDescuentos,
   optimizadorConfig,
+  inventarioPreciosUnitarios,
+  herrajesPrecios,
+  utilidadManoObraPct,
+  descDistribuidorPct,
+  precioListaTramo,
   catalogVigenciaLabel,
   onShowToast,
 }) => {
@@ -215,6 +226,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [serieId, setSerieId] = useState<ModulacionSerieId>('linea-3');
   const [sublineaId, setSublineaId] = useState<ModulacionSublineaId>('comercial-hermetica');
   const [colorSeleccionado, setColorSeleccionado] = useState<ColorId>('natural');
+  const [hojasCount, setHojasCount] = useState<number | undefined>(undefined);
+  const [distribucionHojas, setDistribucionHojas] = useState<string | undefined>(undefined);
 
   const [unidad, setUnidad] = useState<'cm' | 'm'>('cm');
   const [anchoInput, setAnchoInput] = useState<string>('120');
@@ -291,6 +304,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     notas?: string;
     vidrio?: VidrioId;
     relleno?: PanelRellenoSelection;
+    sentidoPuerta?: 'izq' | 'der';
   }>({});
 
   useEffect(() => {
@@ -304,6 +318,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       if (p.cat === 'ventanas' || p.cat === 'puertas') setCategoria(p.cat);
       if (p.modelo) setModeloId(p.modelo);
       if (p.serieMod) setSerieId(p.serieMod);
+      setHojasCount(typeof p.hojas === 'number' && p.hojas >= 1 ? p.hojas : undefined);
+      setDistribucionHojas(p.distribucionHojas || undefined);
       if (typeof p.conMosquitero === 'boolean') setConMosquitero(p.conMosquitero);
       if (p.color) {
         setColorSeleccionado(p.color);
@@ -325,6 +341,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         notas: p.notas || undefined,
         vidrio: p.vidrio,
         relleno: p.relleno,
+        sentidoPuerta: p.sentidoPuerta,
       };
       if (onNavigateModState) {
         onNavigateModState({ step: 5, mosquiteroModalOpen: false, paso5Tab: 'cortes' });
@@ -404,6 +421,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     setCategoria(resolved.cat);
     setModeloId(resolved.modelo);
     setSerieId(resolved.serieMod);
+    const hojasInfo = resolveHojasFromLevantamiento(p, resolved.apertura);
+    setHojasCount(hojasInfo.hojas);
+    setDistribucionHojas(hojasInfo.distribucionHojas);
     setConMosquitero(resolveMosquiteroFromLevantamiento(p.mosquitero));
     setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
     const vRaw = String(p.colorVidrio || 'Vidrio claro').trim();
@@ -420,6 +440,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       notas: mergePiezaSpecsAndNotes(p) || undefined,
       vidrio: resolvedVid.vidrio,
       relleno: resolvedVid.relleno,
+      sentidoPuerta: hojasInfo.sentidoPuerta,
     };
     setCortadosMap({});
     if (onNavigateModState) {
@@ -632,6 +653,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       anchoCm,
       altoCm,
       ajusteDescuentos,
+      ...(typeof hojasCount === 'number' && hojasCount >= 1 ? { hojas: hojasCount } : {}),
+      ...(distribucionHojas ? { distribucionHojas } : {}),
     });
     return {
       ...base,
@@ -648,6 +671,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     altoCm,
     vidrioSeleccionado,
     ajusteDescuentos,
+    hojasCount,
+    distribucionHojas,
   ]);
 
   const lineaCompatible: LineaId =
@@ -711,6 +736,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       const sinVidrio = vLow === 'sin vidrio' || p.tipo.toLowerCase().includes('mosquitero');
       const vidrioLabel =
         vLow === 'claro' || vLow === 'vidrio claro' ? 'Vidrio claro 6 mm' : `${vRaw} 6 mm`;
+      const hojasInfo = resolveHojasFromLevantamiento(p, resolved.apertura);
       jobInputs.push({
         id: p.id,
         etiqueta: `#${idx + 1} ${p.area ? `${p.area} · ` : ''}${p.tipo} (${p.anchoCm}×${p.altoCm})`,
@@ -725,6 +751,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         vidrioLabel,
         sinVidrio,
         color: resolveColorAluminioFromLevantamiento(p.colorAluminio),
+        hojas: hojasInfo.hojas,
+        distribucionHojas: hojasInfo.distribucionHojas,
       });
     });
     if (jobInputs.length === 0) return null;
@@ -880,6 +908,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
           relleno: meta.relleno,
           area: meta.area,
           notas: meta.notas,
+          modoPrecio: 'perfiles',
+          utilidadManoObraPct,
+          inventarioPreciosUnitarios,
+          herrajesPrecios,
+          descDistribuidorPct,
+          precioListaTramo,
+          sentidoPuerta: meta.sentidoPuerta,
         }),
         proActive
       ) === false
