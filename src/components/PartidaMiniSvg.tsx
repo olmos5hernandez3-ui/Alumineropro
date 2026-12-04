@@ -7,9 +7,17 @@ import {
   resolveConfiguracionHojasCorrediza,
   VIDRIOS_CONFIG,
 } from '../utils/alumineroLogic';
+import {
+  computeProportionalLeafWidths,
+  parseHojasBlueprint,
+} from '../utils/levantamientoSelection';
 
 interface PartidaMiniSvgProps {
-  partida: PartidaObra;
+  partida: PartidaObra & {
+    distribucionHojas?: string;
+    fijoSuperior?: { activo: boolean; alto: number; divisiones: number };
+    hojasDetalle?: Array<{ tipo: 'O' | 'X' | 'P' | 'AI' | 'AD'; ancho: number }>;
+  };
   width?: number;
   height?: number;
 }
@@ -101,8 +109,156 @@ export const PartidaMiniSvg: React.FC<PartidaMiniSvgProps> = ({
         </g>
       )}
 
-      {/* Puerta / Cancel o Ventanas según apertura */}
-      {isDoor && !linea?.esCancelBano ? (
+      {/* Puerta / Cancel o Ventanas según apertura o distribución de hojas digitalizada */}
+      {(partida.distribucionHojas ||
+        partida.fijoSuperior?.activo ||
+        (partida.hojasDetalle && partida.hojasDetalle.length > 0)) ? (() => {
+        const leaves = parseHojasBlueprint(
+          partida.distribucionHojas,
+          partida.etiqueta || partida.apertura,
+          partida.hojasDetalle
+        );
+        const hasFijoSup = Boolean(
+          partida.fijoSuperior?.activo &&
+            partida.fijoSuperior.alto > 0 &&
+            partida.fijoSuperior.alto < (partida.altoCm || 100)
+        );
+        const transomH = hasFijoSup
+          ? Math.max(
+              10,
+              Math.min(
+                innerH * 0.42,
+                (innerH * partida.fijoSuperior!.alto) / Math.max(1, partida.altoCm || 100)
+              )
+            )
+          : 0;
+        const lowerY = hasFijoSup ? innerY + transomH : innerY;
+        const lowerH = hasFijoSup ? Math.max(12, innerH - transomH) : innerH;
+        const fijoDivs = hasFijoSup
+          ? Math.max(1, Math.min(4, Math.round(partida.fijoSuperior!.divisiones || 1)))
+          : 1;
+        const widths = computeProportionalLeafWidths(leaves, innerW);
+        let runX = innerX;
+        return (
+          <g data-croquis-digital="1">
+            {hasFijoSup && (
+              <g>
+                <line
+                  x1={innerX}
+                  y1={lowerY}
+                  x2={innerX + innerW}
+                  y2={lowerY}
+                  stroke={frameStroke}
+                  strokeWidth="1.8"
+                />
+                {Array.from({ length: Math.max(0, fijoDivs - 1) }).map((_, d) => (
+                  <line
+                    key={`fdiv-${d}`}
+                    x1={innerX + (innerW / fijoDivs) * (d + 1)}
+                    y1={innerY}
+                    x2={innerX + (innerW / fijoDivs) * (d + 1)}
+                    y2={lowerY}
+                    stroke={frameStroke}
+                    strokeWidth="1.2"
+                  />
+                ))}
+                {Array.from({ length: fijoDivs }).map((_, d) => (
+                  <text
+                    key={`ftxt-${d}`}
+                    x={innerX + (innerW / fijoDivs) * (d + 0.5)}
+                    y={innerY + transomH / 2 + 2.5}
+                    textAnchor="middle"
+                    fill="#1E40AF"
+                    fontSize="6.5"
+                    fontWeight="700"
+                  >
+                    O
+                  </text>
+                ))}
+              </g>
+            )}
+            {leaves.map((leaf, i) => {
+              const cellX = runX;
+              const cellW = widths[i] ?? innerW / Math.max(1, leaves.length);
+              runX += cellW;
+              const cx = cellX + cellW / 2;
+              const cy = lowerY + lowerH / 2;
+              return (
+                <g key={`leaf-${i}`}>
+                  {i > 0 && (
+                    <line
+                      x1={cellX}
+                      y1={lowerY}
+                      x2={cellX}
+                      y2={lowerY + lowerH}
+                      stroke={frameStroke}
+                      strokeWidth="1.6"
+                    />
+                  )}
+                  {leaf.code === 'X' ? (
+                    <>
+                      <g stroke="#1D4ED8" strokeWidth="1.25" strokeLinecap="round" fill="none">
+                        <line
+                          x1={cellX + Math.max(2.5, cellW * 0.2)}
+                          y1={cy - 3}
+                          x2={cellX + cellW - Math.max(2.5, cellW * 0.2)}
+                          y2={cy - 3}
+                        />
+                        {leaf.arrowDir === 'left' ? (
+                          <polyline
+                            points={`${cellX + Math.max(2.5, cellW * 0.2) + 3},${cy - 5.5} ${cellX + Math.max(2.5, cellW * 0.2)},${cy - 3} ${cellX + Math.max(2.5, cellW * 0.2) + 3},${cy - 0.5}`}
+                          />
+                        ) : (
+                          <polyline
+                            points={`${cellX + cellW - Math.max(2.5, cellW * 0.2) - 3},${cy - 5.5} ${cellX + cellW - Math.max(2.5, cellW * 0.2)},${cy - 3} ${cellX + cellW - Math.max(2.5, cellW * 0.2) - 3},${cy - 0.5}`}
+                          />
+                        )}
+                      </g>
+                      <text x={cx} y={cy + 7} textAnchor="middle" fill="#1E40AF" fontSize="6.5" fontWeight="800">
+                        X
+                      </text>
+                    </>
+                  ) : leaf.code === 'P' ? (
+                    <>
+                      <polyline
+                        points={`${cellX + 2},${lowerY + 2} ${cx},${lowerY + lowerH - 2} ${cellX + cellW - 2},${lowerY + 2}`}
+                        fill="none"
+                        stroke="#1D4ED8"
+                        strokeWidth="1.2"
+                        strokeDasharray="2.5 2"
+                      />
+                      <text x={cx} y={cy + 2} textAnchor="middle" fill="#1E40AF" fontSize="6.5" fontWeight="800">
+                        P
+                      </text>
+                    </>
+                  ) : leaf.code === 'AI' || leaf.code === 'AD' || leaf.code === 'A' ? (
+                    <>
+                      <polyline
+                        points={
+                          leaf.code === 'AD'
+                            ? `${cellX + cellW - 2},${lowerY + 2} ${cellX + 2},${cy} ${cellX + cellW - 2},${lowerY + lowerH - 2}`
+                            : `${cellX + 2},${lowerY + 2} ${cellX + cellW - 2},${cy} ${cellX + 2},${lowerY + lowerH - 2}`
+                        }
+                        fill="none"
+                        stroke="#1D4ED8"
+                        strokeWidth="1.2"
+                        strokeDasharray="2.5 2"
+                      />
+                      <text x={cx} y={cy + 2.5} textAnchor="middle" fill="#1E40AF" fontSize="6" fontWeight="800">
+                        {leaf.code}
+                      </text>
+                    </>
+                  ) : (
+                    <text x={cx} y={cy + 2.5} textAnchor="middle" fill="#1E40AF" fontSize="7" fontWeight="800">
+                      O
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        );
+      })() : isDoor && !linea?.esCancelBano ? (
         <g>
           {partida.puertaIntermedio && (
             <line

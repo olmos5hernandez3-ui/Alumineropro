@@ -34,6 +34,17 @@ import {
   PdfHeaderSpec,
   PdfLogoMetrics,
 } from './pdfHeaderUtils';
+import {
+  computeProportionalLeafWidths,
+  isCleanTechnicalSketchDataUrl,
+  parseHojasBlueprint,
+} from './levantamientoSelection';
+import {
+  buildApprovalWhatsappUrl,
+  buildQuestionWhatsappUrl,
+  formatClabeDisplay,
+  hasTallerBankData,
+} from './presupuestoInteractivo';
 
 const APERTURA_LABELS: Record<string, string> = {
   corrediza: 'Corrediza',
@@ -442,7 +453,7 @@ export async function generarPdfTecnico(
 
 function drawPartidaCroquisPdf(
   doc: JsPdfType,
-  item: PartidaObra,
+  item: PartidaObraExtended,
   x: number,
   y: number,
   boxMaxW = 24,
@@ -452,6 +463,12 @@ function drawPartidaCroquisPdf(
   const isDoor = item.categoria === 'puertas' && !linea?.esCancelBano;
   const isMosq = Boolean(linea?.esMosquitero);
   const hojas = Math.max(1, Math.min(4, Number(item.hojas) || (item.apertura === 'fija' ? 1 : 2)));
+
+  // Fondo blanco limpio del recuadro técnico
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.2);
+  doc.rect(x - 1, y - 1, boxMaxW + 2, boxMaxH + 2, 'FD');
 
   const ratio = Math.max(0.5, Math.min(1.8, (item.anchoCm || 120) / Math.max(20, item.altoCm || 100)));
   let bw = boxMaxW;
@@ -467,7 +484,7 @@ function drawPartidaCroquisPdf(
   if (isMosq) {
     doc.setFillColor(241, 245, 249);
   } else {
-    doc.setFillColor(224, 242, 254);
+    doc.setFillColor(240, 249, 255);
   }
   doc.setLineWidth(0.35);
   doc.rect(bx, by, bw, bh, 'FD');
@@ -483,7 +500,83 @@ function drawPartidaCroquisPdf(
     doc.setLineWidth(0.35);
   }
 
-  if (isDoor) {
+  const hasDigitalSpec = Boolean(
+    item.distribucionHojas ||
+      item.fijoSuperior?.activo ||
+      (item.hojasDetalle && item.hojasDetalle.length > 0)
+  );
+
+  if (hasDigitalSpec) {
+    const leaves = parseHojasBlueprint(
+      item.distribucionHojas,
+      item.etiqueta || item.apertura,
+      item.hojasDetalle
+    );
+    const hasFijoSup = Boolean(
+      item.fijoSuperior?.activo &&
+        item.fijoSuperior.alto > 0 &&
+        item.fijoSuperior.alto < (item.altoCm || 100)
+    );
+    const transomH = hasFijoSup
+      ? Math.max(2.6, Math.min(bh * 0.42, (bh * item.fijoSuperior!.alto) / Math.max(1, item.altoCm || 100)))
+      : 0;
+    const lowerY = hasFijoSup ? by + transomH : by;
+    const lowerH = hasFijoSup ? Math.max(4, bh - transomH) : bh;
+    const fijoDivs = hasFijoSup
+      ? Math.max(1, Math.min(4, Math.round(item.fijoSuperior!.divisiones || 1)))
+      : 1;
+
+    if (hasFijoSup) {
+      doc.setDrawColor(30, 58, 138);
+      doc.setLineWidth(0.32);
+      doc.line(bx, lowerY, bx + bw, lowerY);
+      for (let d = 1; d < fijoDivs; d += 1) {
+        const dx = bx + (bw / fijoDivs) * d;
+        doc.line(dx, by, dx, lowerY);
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.4);
+      doc.setTextColor(30, 64, 175);
+      for (let d = 0; d < fijoDivs; d += 1) {
+        doc.text('O', bx + (bw / fijoDivs) * (d + 0.5), by + transomH / 2 + 1.1, { align: 'center' });
+      }
+    }
+
+    const widths = computeProportionalLeafWidths(leaves, bw);
+    let runX = bx;
+    leaves.forEach((leaf, i) => {
+      const cw = widths[i] ?? bw / Math.max(1, leaves.length);
+      const cx = runX + cw / 2;
+      const cy = lowerY + lowerH / 2;
+      if (i > 0) {
+        doc.setDrawColor(30, 58, 138);
+        doc.setLineWidth(0.3);
+        doc.line(runX, lowerY, runX, lowerY + lowerH);
+      }
+      doc.setDrawColor(29, 78, 216);
+      doc.setLineWidth(0.24);
+      if (leaf.code === 'X') {
+        const pad = Math.max(0.8, cw * 0.22);
+        doc.line(runX + pad, cy - 0.9, runX + cw - pad, cy - 0.9);
+      } else if (leaf.code === 'P') {
+        doc.line(runX + 0.4, lowerY + 0.4, cx, lowerY + lowerH - 0.4);
+        doc.line(cx, lowerY + lowerH - 0.4, runX + cw - 0.4, lowerY + 0.4);
+      } else if (leaf.code === 'AI' || leaf.code === 'AD' || leaf.code === 'A') {
+        if (leaf.code === 'AD') {
+          doc.line(runX + cw - 0.4, lowerY + 0.4, runX + 0.4, cy);
+          doc.line(runX + 0.4, cy, runX + cw - 0.4, lowerY + lowerH - 0.4);
+        } else {
+          doc.line(runX + 0.4, lowerY + 0.4, runX + cw - 0.4, cy);
+          doc.line(runX + cw - 0.4, cy, runX + 0.4, lowerY + lowerH - 0.4);
+        }
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.6);
+      doc.setTextColor(30, 64, 175);
+      doc.text(leaf.code, cx, cy + (leaf.code === 'X' ? 2.1 : 1.1), { align: 'center' });
+      runX += cw;
+    });
+  } else if (isDoor) {
     if (item.puertaIntermedio) {
       doc.line(bx, by + bh * 0.62, bx + bw, by + bh * 0.62);
     }
@@ -644,6 +737,7 @@ export interface CotizacionPdfOptions {
   };
   signatureDataUrl?: string;
   acceptedDateLabel?: string;
+  interactiveQuoteUrl?: string;
 }
 
 export interface CotizacionPdfBlobResult {
@@ -762,7 +856,16 @@ export async function generarPdfClienteBlob(
           : '';
     const desc = `${item.area ? `[${item.area}] ` : ''}${item.etiqueta ? `${item.etiqueta} · ` : ''}${linea.nombre}${apTag} (${color.corto} · ${panelDesc})${item.notas ? ` · Nota: ${item.notas}` : ''}`;
     const wrappedDesc = doc.splitTextToSize(desc, 68) as string[];
-    const hasPhoto = includePhotos && Boolean(item.fotoDataUrl && item.fotoDataUrl.startsWith('data:image/'));
+    // Nunca incrustar la fotografía cruda de libreta del Escáner IA en el PDF;
+    // el bosquejo vectorial técnico limpio ya se dibuja directamente con drawPartidaCroquisPdf.
+    const isRasterManualPhoto =
+      Boolean(item.fotoDataUrl) &&
+      !item.origenEscanerIa &&
+      !isCleanTechnicalSketchDataUrl(item.fotoDataUrl) &&
+      (item.fotoDataUrl!.startsWith('data:image/jpeg') ||
+        item.fotoDataUrl!.startsWith('data:image/jpg') ||
+        item.fotoDataUrl!.startsWith('data:image/png'));
+    const hasPhoto = includePhotos && isRasterManualPhoto;
     const neededH = Math.max(hasPhoto ? 34 : 24, wrappedDesc.length * 4.5 + (hasPhoto ? 14 : 5));
 
     if (y + neededH > 235) {
@@ -851,7 +954,45 @@ export async function generarPdfClienteBlob(
   doc.setTextColor(15, 23, 42);
   doc.text(`Saldo contra entrega (${saldoPct}%): ${formatMXN(saldoMonto)}`, 200, y, { align: 'right' });
 
-  y += 10;
+  // Bloque "Datos para Depósito / Transferencia de Anticipo" (oculto automáticamente si el taller no llenó sus datos bancarios)
+  if (hasTallerBankData(taller)) {
+    const bancoVal = String(taller.banco || '').trim();
+    const titularVal = String(taller.titularCuenta || '').trim();
+    const clabeVal = String(taller.clabeTarjeta || '').trim();
+    const clabePretty = clabeVal ? formatClabeDisplay(clabeVal) : '';
+    const bankRows: Array<[string, string]> = [];
+    if (bancoVal) bankRows.push(['Banco:', bancoVal]);
+    if (titularVal) bankRows.push(['Titular:', titularVal]);
+    if (clabePretty) bankRows.push(['CLABE Interbancaria / Tarjeta:', clabePretty]);
+    const bankBoxH = 10 + bankRows.length * 5.2;
+    y += 7;
+    if (y + bankBoxH > 250) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFillColor(240, 249, 255);
+    doc.setDrawColor(125, 211, 252);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(14, y, 188, bankBoxH, 2.5, 2.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(11, 37, 69);
+    doc.text('DATOS PARA DEPÓSITO / TRANSFERENCIA DE ANTICIPO', 18, y + 6);
+    let by = y + 11.2;
+    for (const [label, val] of bankRows) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(51, 65, 85);
+      doc.text(label, 18, by);
+      doc.setFont('helvetica', label.includes('CLABE') ? 'bold' : 'normal');
+      doc.setTextColor(15, 23, 42);
+      doc.text(val, 68, by);
+      by += 5.2;
+    }
+    y += bankBoxH + 3;
+  }
+
+  y += 7;
   if (y + 30 > 240) {
     doc.addPage();
     y = 20;
@@ -875,7 +1016,58 @@ export async function generarPdfClienteBlob(
     14,
     afterCondY + 1.5
   );
-  y = afterCondY + 9;
+  y = afterCondY + 7;
+
+  // Sección "Aprobación Rápida en 1 Toque" con enlaces interactivos reales al pie del PDF
+  const approvalActionUrl =
+    (options?.interactiveQuoteUrl && options.interactiveQuoteUrl.trim()) ||
+    buildApprovalWhatsappUrl({
+      folio,
+      total,
+      tallerTel: taller.tel,
+    });
+  const questionActionUrl = buildQuestionWhatsappUrl({
+    folio,
+    tallerNombre: taller.nombre,
+    tallerTel: taller.tel,
+  });
+
+  if (y + 24 > 250) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(14, y, 188, 20.5, 2.5, 2.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(15, 23, 42);
+  doc.text('APROBACIÓN RÁPIDA EN 1 TOQUE (TOCA UN BOTÓN DESDE TU CELULAR)', 18, y + 5.4);
+
+  const btnY = y + 8;
+  const btnH = 9.5;
+  // Botón verde "Aprobar Presupuesto en 1 Toque"
+  doc.setFillColor(5, 150, 105);
+  doc.setDrawColor(4, 120, 87);
+  doc.roundedRect(18, btnY, 106, btnH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Aprobar Presupuesto en 1 Toque', 71, btnY + 6.1, { align: 'center' });
+  doc.link(18, btnY, 106, btnH, { url: approvalActionUrl });
+
+  // Botón secundario "Preguntar por WhatsApp"
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(148, 163, 184);
+  doc.roundedRect(128, btnY, 70, btnH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Preguntar por WhatsApp', 163, btnY + 6.1, { align: 'center' });
+  doc.link(128, btnY, 70, btnH, { url: questionActionUrl });
+
+  y += 24;
 
   // Bloque de firma de aceptación siempre al pie de la última página
   const neededSigSpace = options?.signatureDataUrl ? 34 : 24;
@@ -884,7 +1076,7 @@ export async function generarPdfClienteBlob(
     y = 22;
   }
 
-  const sigLineY = Math.max(y + 18, 248);
+  const sigLineY = Math.max(y + 16, 252);
   if (options?.signatureDataUrl) {
     drawSignatureImageProportional(doc, options.signatureDataUrl, 108, sigLineY, 72, 21);
   }

@@ -17,6 +17,7 @@ import {
   aggregateModulacionJobs,
   buildPartidaFromModulacion,
   calcularModulacionCortes,
+  formatResumenPerfilesCortes,
   getPerfilesBaseModulacion,
   MODULACION_MODELOS,
   MODULACION_SECCIONES_META,
@@ -1713,8 +1714,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           <strong className="mono text-[20px] font-black text-blue-700 leading-none">
                             {totalPiezasCortadas}/{totalPiezasRequeridas}
                           </strong>
-                          <span className="text-[13.5px] font-extrabold text-slate-800">
-                            Total perfiles
+                          <span
+                            id="mod-cut-summary-label"
+                            className="text-[13px] font-extrabold text-slate-800"
+                          >
+                            {formatResumenPerfilesCortes(effectivePerfiles)}
                           </span>
                         </div>
                       </div>

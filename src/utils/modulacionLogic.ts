@@ -433,9 +433,30 @@ const PROFILE_CODES: Record<string, string> = {
   alumer_11035: 'ALM-11035',
   alumer_11046: 'ALM-11046',
   alumer_11173: 'ALM-11173',
+  s1400_marco_1401: 'S1400-73971',
+  s1400_hoja_1402: 'S1400-73981',
+  s1400_junquillo_1405: 'S1400-74073',
   mosq_marco: 'MOSQ-25',
   riel_mosq: 'RM-18',
 };
+
+/**
+ * Formatea el resumen claro de perfiles distintos y total de cortes para taller,
+ * evitando confusión entre cantidad de perfiles distintos y cantidad de cortes/piezas.
+ * Ejemplo: "4 perfiles distintos (16 cortes en total)" o "3 perfiles distintos (12 cortes)".
+ */
+export function formatResumenPerfilesCortes(
+  perfiles: Array<Pick<ModulacionPerfilCorteRow, 'perfilId' | 'cantidad'>>
+): string {
+  const distinctCount = new Set(perfiles.map((p) => p.perfilId)).size;
+  const totalCortes = perfiles.reduce((acc, p) => acc + Math.max(0, Number(p.cantidad) || 0), 0);
+  const perfilWord = distinctCount === 1 ? 'perfil distinto' : 'perfiles distintos';
+  const corteWord = totalCortes === 1 ? 'corte' : 'cortes';
+  if (distinctCount >= 4) {
+    return `${distinctCount} ${perfilWord} (${totalCortes} ${corteWord} en total)`;
+  }
+  return `${distinctCount} ${perfilWord} (${totalCortes} ${corteWord})`;
+}
 
 export interface PerfilBaseModulacion {
   id: string;
@@ -827,8 +848,11 @@ export function calcularModulacionCortes(input: {
   let perfiles: ModulacionPerfilCorteRow[];
 
   if (isSerie1400ProyAbat) {
-    // Despiece real exacto Serie 1400 Proyección / Abatible (sin sustituir perfiles de 2"/3"):
-    // Contramarco (5844), Cerco hoja (9204), Cabezal PP (9207 x1 por hoja), Zoclo (9187 x1 por hoja), Junquillo PP (6370 x4 = 2H+2V por hoja)
+    // Despiece real de Ventana de Proyección / Abatible Serie 1400 (sin plantilla de puerta 9207/5844/9204/9187):
+    // 1. Cerco liso (Marco perimetral): 2 horizontales + 2 verticales
+    // 2. Hoja lisa (Hoja de proyección a 45°): 2 horizontales + 2 verticales (× hojas)
+    // 3. Junquillo: 2 horizontales + 2 verticales (× hojas)
+    // 4. Mosquitero fijo (SOLO cuando conMosquitero está activo): 2 horizontales + 2 verticales
     const tol1400 = LINEAS_CONFIG['1400'].toleranciasDefault;
     const marcoH = round1(Math.max(15, ancho - tol1400.marcoH));
     const marcoV = round1(Math.max(15, alto));
@@ -842,10 +866,10 @@ export function calcularModulacionCortes(input: {
       {
         id: 's1400_marco_h',
         seccion: 'contramarco',
-        codigo: PROFILE_CODES.alumer_5844,
-        perfilId: 'alumer_5844',
-        nombre: 'Contramarco Serie 1400 Horiz. (5844)',
-        rol: 'Cabezal y base de contramarco perimetral Serie 1400',
+        codigo: PROFILE_CODES.s1400_marco_1401,
+        perfilId: 's1400_marco_1401',
+        nombre: 'Cerco liso (Horizontales)',
+        rol: 'Marco perimetral superior e inferior Serie 1400',
         orientacion: 'horizontal',
         cantidad: 2,
         cantidadLabel: 'x2 horizontales',
@@ -858,10 +882,10 @@ export function calcularModulacionCortes(input: {
       {
         id: 's1400_marco_v',
         seccion: 'contramarco',
-        codigo: PROFILE_CODES.alumer_5844,
-        perfilId: 'alumer_5844',
-        nombre: 'Contramarco Serie 1400 Vert. (5844)',
-        rol: 'Jambas laterales de contramarco Serie 1400',
+        codigo: PROFILE_CODES.s1400_marco_1401,
+        perfilId: 's1400_marco_1401',
+        nombre: 'Cerco liso (Verticales)',
+        rol: 'Marco perimetral lateral Serie 1400',
         orientacion: 'vertical',
         cantidad: 2,
         cantidadLabel: 'x2 verticales',
@@ -872,12 +896,31 @@ export function calcularModulacionCortes(input: {
         angulo: '45°',
       },
       {
-        id: 's1400_cerco_v',
+        id: 's1400_hoja_h',
         seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.alumer_9204,
-        perfilId: 'alumer_9204',
-        nombre: 'Cerco Hoja Vert. Serie 1400 (9204)',
-        rol: `Largueros verticales de hoja${hojaSuffix}`,
+        codigo: PROFILE_CODES.s1400_hoja_1402,
+        perfilId: 's1400_hoja_1402',
+        nombre: 'Hoja lisa (Horizontales 45°)',
+        rol: `Hoja de proyección a 45° superior e inferior${hojaSuffix}`,
+        orientacion: 'horizontal',
+        cantidad: 2 * resolvedHojas,
+        cantidadLabel: `x${2 * resolvedHojas} horizontales`,
+        formulaTexto:
+          resolvedHojas > 1
+            ? `(Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm) ÷ ${resolvedHojas}`
+            : `Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm`,
+        medidaCm: hojaH,
+        medidaM: round2(hojaH / 100),
+        totalMetros: round2((hojaH * 2 * resolvedHojas) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's1400_hoja_v',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s1400_hoja_1402,
+        perfilId: 's1400_hoja_1402',
+        nombre: 'Hoja lisa (Verticales 45°)',
+        rol: `Hoja de proyección a 45° laterales${hojaSuffix}`,
         orientacion: 'vertical',
         cantidad: 2 * resolvedHojas,
         cantidadLabel: `x${2 * resolvedHojas} verticales`,
@@ -888,50 +931,12 @@ export function calcularModulacionCortes(input: {
         angulo: '45°',
       },
       {
-        id: 's1400_cabezal_pp',
-        seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.alumer_9207,
-        perfilId: 'alumer_9207',
-        nombre: 'Cabezal PP Superior Hoja (9207)',
-        rol: `Cabezal superior de hoja Serie 1400${hojaSuffix}`,
-        orientacion: 'horizontal',
-        cantidad: 1 * resolvedHojas,
-        cantidadLabel: `x${resolvedHojas} horizontal`,
-        formulaTexto:
-          resolvedHojas > 1
-            ? `(Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm) ÷ ${resolvedHojas}`
-            : `Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm`,
-        medidaCm: hojaH,
-        medidaM: round2(hojaH / 100),
-        totalMetros: round2((hojaH * resolvedHojas) / 100),
-        angulo: '45°',
-      },
-      {
-        id: 's1400_zoclo_inf',
-        seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.alumer_9187,
-        perfilId: 'alumer_9187',
-        nombre: 'Zoclo / Base Inferior Hoja (9187)',
-        rol: `Horizontal inferior de hoja Serie 1400${hojaSuffix}`,
-        orientacion: 'horizontal',
-        cantidad: 1 * resolvedHojas,
-        cantidadLabel: `x${resolvedHojas} horizontal`,
-        formulaTexto:
-          resolvedHojas > 1
-            ? `(Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm) ÷ ${resolvedHojas}`
-            : `Ancho - ${(tol1400.hojaH + adj).toFixed(1)} cm`,
-        medidaCm: hojaH,
-        medidaM: round2(hojaH / 100),
-        totalMetros: round2((hojaH * resolvedHojas) / 100),
-        angulo: '45°',
-      },
-      {
         id: 's1400_junq_h',
         seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.alumer_6370,
-        perfilId: 'alumer_6370',
-        nombre: 'Junquillo PP Horizontal (6370)',
-        rol: `Junquillos horizontales de cristal${hojaSuffix}`,
+        codigo: PROFILE_CODES.s1400_junquillo_1405,
+        perfilId: 's1400_junquillo_1405',
+        nombre: 'Junquillo (Horizontales)',
+        rol: `Junquillo superior e inferior de cristal${hojaSuffix}`,
         orientacion: 'horizontal',
         cantidad: 2 * resolvedHojas,
         cantidadLabel: `x${2 * resolvedHojas} horizontales`,
@@ -944,10 +949,10 @@ export function calcularModulacionCortes(input: {
       {
         id: 's1400_junq_v',
         seccion: 'hoja-movil',
-        codigo: PROFILE_CODES.alumer_6370,
-        perfilId: 'alumer_6370',
-        nombre: 'Junquillo PP Vertical (6370)',
-        rol: `Junquillos verticales de cristal${hojaSuffix}`,
+        codigo: PROFILE_CODES.s1400_junquillo_1405,
+        perfilId: 's1400_junquillo_1405',
+        nombre: 'Junquillo (Verticales)',
+        rol: `Junquillo lateral de cristal${hojaSuffix}`,
         orientacion: 'vertical',
         cantidad: 2 * resolvedHojas,
         cantidadLabel: `x${2 * resolvedHojas} verticales`,
@@ -968,8 +973,8 @@ export function calcularModulacionCortes(input: {
           seccion: 'mosquitero',
           codigo: PROFILE_CODES.mosq_marco,
           perfilId: 'mosq_marco',
-          nombre: 'Marco Mosquitero (Horizontales)',
-          rol: 'Cabezal y zoclo de la hoja de malla mosquitera',
+          nombre: 'Mosquitero fijo (Horizontales)',
+          rol: 'Marco superior e inferior de mosquitero fijo',
           orientacion: 'horizontal',
           cantidad: 2,
           cantidadLabel: 'x2 horizontales',
@@ -984,8 +989,8 @@ export function calcularModulacionCortes(input: {
           seccion: 'mosquitero',
           codigo: PROFILE_CODES.mosq_marco,
           perfilId: 'mosq_marco',
-          nombre: 'Marco Mosquitero (Verticales)',
-          rol: 'Laterales verticales de la hoja de malla mosquitera',
+          nombre: 'Mosquitero fijo (Verticales)',
+          rol: 'Marco lateral de mosquitero fijo',
           orientacion: 'vertical',
           cantidad: 2,
           cantidadLabel: 'x2 verticales',

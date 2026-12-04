@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.36';
+export const APP_VERSION = '1.0.37';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -1443,33 +1443,33 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
   {
     id: 's1400_marco_1401',
     familia: 'serie1400',
-    nombre: 'Cerco Liso / Pilastra Serie 1400 (73971 / 73972)',
+    nombre: 'Cerco liso · Marco perimetral Serie 1400 (73971)',
     codigoRef: 'Panorama-Cuprum Serie 1400 · 73971 Cerco Liso / 73972 Pilastra',
-    uso: 'Marco estructural perimetral y pilastra para fijos y canceles Serie 1400',
+    uso: 'Marco perimetral estructural para ventana de proyección y abatible Serie 1400',
     dimensiones: '44.45 × 38.10 mm · Tramo 6.10 m',
     pesoAprox: '0.94 kg/m',
-    notasTaller: 'Armado oficial con escuadra marco Herralum 204801400.',
+    notasTaller: 'Armado oficial a 45° con escuadra marco Herralum 204801400.',
     marcaCatalogo: 'Panorama / Cuprum',
     sistemaCatalogo: 'Serie 1400',
   },
   {
     id: 's1400_hoja_1402',
     familia: 'serie1400',
-    nombre: 'Hoja Ventana / Puerta Serie 1400 (73981 / 73983)',
-    codigoRef: 'Panorama-Cuprum Serie 1400 · 73981 Ventana / 73983 Puerta / 73974 Monumental',
-    uso: 'Bastidor tubular perimetral de hoja abatible o puerta Serie 1400',
+    nombre: 'Hoja lisa 45° · Ventana Serie 1400 (73981)',
+    codigoRef: 'Panorama-Cuprum Serie 1400 · 73981 Hoja Lisa Proyección / Abatible',
+    uso: 'Bastidor tubular perimetral de hoja de proyección a 45° o abatible Serie 1400',
     dimensiones: '44.45 × 31.75 mm · Tramo 6.10 m',
     pesoAprox: '0.89 kg/m',
-    notasTaller: 'Armado oficial con escuadra hoja Herralum 204901400 y chapa 1096.',
+    notasTaller: 'Armado oficial a 45° con escuadra hoja Herralum 204901400 y brazos de proyección.',
     marcaCatalogo: 'Panorama / Cuprum',
     sistemaCatalogo: 'Serie 1400',
   },
   {
     id: 's1400_junquillo_1405',
     familia: 'serie1400',
-    nombre: 'Junquillos Serie 1400 (74073 / 73978 / 74634)',
+    nombre: 'Junquillo Serie 1400 (74073 / 73978)',
     codigoRef: 'Panorama-Cuprum Serie 1400 · 74073 Redondo / 73978 Ancho / 74634-74635 Estrecho',
-    uso: 'Junquillos clip oficiales Serie 1400 para cristal 6 mm a doble vidrio',
+    uso: 'Junquillo clip oficial Serie 1400 para cristal 6 mm a doble vidrio',
     dimensiones: '19.05 × 15.80 mm · Tramo 6.10 m',
     pesoAprox: '0.31 kg/m',
     notasTaller: 'Ajuste a presión con empaque EPDM Herralum 194 o vinil 185.',
@@ -3291,67 +3291,58 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       const usa45 = es45 || apertura === 'oscilobatiente' || apertura === 'proyeccion';
 
       if (esSerie1400ProyAbat) {
-        // Despiece exacto Línea 1400 (Serie 1400) Proyección / Abatible:
-        // - Respeta el número real de hojas (1 hoja en tipología O; solo multiplica si hojas >= 2).
-        // - Cabezal PP (9207): exactamente 1 pieza superior por hoja (nunca 4 piezas duplicadas para 1 hoja).
-        // - Zoclo / Base inferior (9187): exactamente 1 pieza inferior por hoja.
-        // - Junquillo PP (6370): exactamente 4 piezas reales por hoja (2 horizontales + 2 verticales con descuentos reales).
+        // Despiece real de Ventana de Proyección / Abatible Serie 1400 (sin perfiles de puerta 9207/5844/9204/9187):
+        // 1. Cerco liso (Marco perimetral): 2 horizontales + 2 verticales
+        // 2. Hoja lisa (Hoja de proyección a 45°): 2 horizontales + 2 verticales por hoja
+        // 3. Junquillo Serie 1400: 2 horizontales + 2 verticales por hoja
         const junqH = round1(Math.max(10, hojaH - 8.0));
         const junqV = round1(Math.max(10, hojaV - 9.0));
 
         perfiles.push(
           {
-            perfilId: 'alumer_5844',
-            nombre: 'Contramarco Serie 1400 Horiz. (5844)',
-            funcion: 'Cabezal y base de contramarco (2 horizontales)',
+            perfilId: 's1400_marco_1401',
+            nombre: 'Cerco liso (Marco perimetral Horiz.)',
+            funcion: 'Marco perimetral superior e inferior Serie 1400 (2 horizontales)',
             pzas: 2 * qty,
-            angulo: usa45 ? '45°' : '90°',
+            angulo: '45°',
             medidaCm: marcoHoriz,
           },
           {
-            perfilId: 'alumer_5844',
-            nombre: 'Contramarco Serie 1400 Vert. (5844)',
-            funcion: 'Jambas laterales de contramarco (2 verticales)',
+            perfilId: 's1400_marco_1401',
+            nombre: 'Cerco liso (Marco perimetral Vert.)',
+            funcion: 'Marco perimetral lateral Serie 1400 (2 verticales)',
             pzas: 2 * qty,
-            angulo: usa45 ? '45°' : '90°',
+            angulo: '45°',
             medidaCm: marcoVert,
           },
           {
-            perfilId: 'alumer_9204',
-            nombre: 'Cerco Hoja Vert. Serie 1400 (9204)',
-            funcion: `Largueros verticales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            perfilId: 's1400_hoja_1402',
+            nombre: 'Hoja lisa 45° (Horizontal)',
+            funcion: `Hoja de proyección a 45° superior e inferior (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
             pzas: 2 * numHojas * qty,
-            angulo: usa45 ? '45°' : '90°',
+            angulo: '45°',
+            medidaCm: hojaH,
+          },
+          {
+            perfilId: 's1400_hoja_1402',
+            nombre: 'Hoja lisa 45° (Vertical)',
+            funcion: `Hoja de proyección a 45° laterales (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
+            pzas: 2 * numHojas * qty,
+            angulo: '45°',
             medidaCm: hojaV,
           },
           {
-            perfilId: 'alumer_9207',
-            nombre: 'Cabezal PP Superior Hoja (9207)',
-            funcion: `Cabezal superior de hoja (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
-            pzas: 1 * numHojas * qty,
-            angulo: usa45 ? '45°' : '90°',
-            medidaCm: hojaH,
-          },
-          {
-            perfilId: 'alumer_9187',
-            nombre: 'Zoclo / Base Inferior Hoja (9187)',
-            funcion: `Horizontal inferior de hoja (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
-            pzas: 1 * numHojas * qty,
-            angulo: usa45 ? '45°' : '90°',
-            medidaCm: hojaH,
-          },
-          {
-            perfilId: 'alumer_6370',
-            nombre: 'Junquillo PP Horizontal (6370)',
-            funcion: `Junquillos horizontales de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''} · hojaH - 8.0 cm)`,
+            perfilId: 's1400_junquillo_1405',
+            nombre: 'Junquillo (Horizontal)',
+            funcion: `Junquillo superior e inferior de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
             pzas: 2 * numHojas * qty,
             angulo: '45°',
             medidaCm: junqH,
           },
           {
-            perfilId: 'alumer_6370',
-            nombre: 'Junquillo PP Vertical (6370)',
-            funcion: `Junquillos verticales de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''} · hojaV - 9.0 cm)`,
+            perfilId: 's1400_junquillo_1405',
+            nombre: 'Junquillo (Vertical)',
+            funcion: `Junquillo lateral de cristal (${numHojas} hoja${numHojas > 1 ? 's' : ''})`,
             pzas: 2 * numHojas * qty,
             angulo: '45°',
             medidaCm: junqV,

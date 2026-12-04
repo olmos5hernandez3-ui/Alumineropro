@@ -91,6 +91,7 @@ import {
   saveLocalPresupuestoInteractivo,
 } from './utils/presupuestoInteractivo';
 import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
+import { sanitizePartidaFotoDataUrl } from './utils/levantamientoSelection';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
@@ -3732,7 +3733,11 @@ export default function App() {
           totalLinea: pieceCot.totalFinal,
           despiece: pieceDespiece,
           notas: pieceNotas || undefined,
-          fotoDataUrl: p.foto || undefined,
+          fotoDataUrl: sanitizePartidaFotoDataUrl(p.foto, p.origenEscanerIa),
+          ...(p.origenEscanerIa ? { origenEscanerIa: true } : {}),
+          ...(hojasInfo.distribucionHojas ? { distribucionHojas: hojasInfo.distribucionHojas } : {}),
+          ...(p.fijoSuperior?.activo ? { fijoSuperior: p.fijoSuperior } : {}),
+          ...(p.hojasDetalle && p.hojasDetalle.length > 0 ? { hojasDetalle: p.hojasDetalle } : {}),
         });
       }
 

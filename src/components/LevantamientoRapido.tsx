@@ -59,7 +59,9 @@ import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { DigitalWindowDrawingSvg } from './DigitalWindowDrawingSvg';
 import {
+  buildCleanTechnicalSketchSvgDataUrl,
   filterSelectedPiezasForCut,
+  isCleanTechnicalSketchDataUrl,
   syncSelectedPiezaIds,
   togglePiezaSelection,
   toggleSelectAllPiezas,
@@ -102,6 +104,7 @@ interface LevantamientoFormState {
   mosquitero: string;
   notas: string;
   foto: string;
+  origenEscanerIa?: boolean;
   editId: string | null;
 }
 
@@ -124,6 +127,7 @@ function createEmptyForm(
     mosquitero: specs?.mosquitero || 'Sin mosquitero',
     notas: '',
     foto: '',
+    origenEscanerIa: false,
     editId: null,
   };
 }
@@ -584,6 +588,30 @@ export const LevantamientoRapido: React.FC<Props> = ({
       form.lineaPerfil === 'Otra' && customLineaText.trim()
         ? customLineaText.trim()
         : form.lineaPerfil;
+    const shouldUseCleanDigitalSketch =
+      Boolean(form.origenEscanerIa) &&
+      (!form.foto || isCleanTechnicalSketchDataUrl(form.foto));
+    const fotoFinal = shouldUseCleanDigitalSketch
+      ? buildCleanTechnicalSketchSvgDataUrl({
+          anchoCm,
+          altoCm,
+          hojas: form.hojas.trim() || undefined,
+          tipo: form.tipo,
+          fijoSuperior: form.fijoSuperior?.activo ? form.fijoSuperior : undefined,
+          hojasDetalle: form.hojasDetalle && form.hojasDetalle.length > 0 ? form.hojasDetalle : undefined,
+          unit: 'cm',
+        })
+      : form.origenEscanerIa && !isCleanTechnicalSketchDataUrl(form.foto)
+        ? buildCleanTechnicalSketchSvgDataUrl({
+            anchoCm,
+            altoCm,
+            hojas: form.hojas.trim() || undefined,
+            tipo: form.tipo,
+            fijoSuperior: form.fijoSuperior?.activo ? form.fijoSuperior : undefined,
+            hojasDetalle: form.hojasDetalle && form.hojasDetalle.length > 0 ? form.hojasDetalle : undefined,
+            unit: 'cm',
+          })
+        : form.foto;
     const pieza: LevantamientoPieza = {
       id: form.editId || `lv-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
       tipo: form.tipo,
@@ -599,7 +627,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
       ...(form.fijoSuperior?.activo ? { fijoSuperior: form.fijoSuperior } : {}),
       ...(form.hojasDetalle && form.hojasDetalle.length > 0 ? { hojasDetalle: form.hojasDetalle } : {}),
       notas: form.notas.trim(),
-      foto: form.foto,
+      foto: fotoFinal,
+      ...(form.origenEscanerIa ? { origenEscanerIa: true } : {}),
     };
     const isEditing = Boolean(form.editId);
     const nextPiezas = form.editId
@@ -772,15 +801,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
 
       setForm((prev) => {
         const isMosqAbatible = normalized.tipo === 'Mosquitero abatible';
+        const nextAncho = normalized.anchoCm || Number(prev.ancho) || 120;
+        const nextAlto = normalized.altoCm || Number(prev.alto) || 100;
+        const nextHojas = normalized.hojasDistribucion || prev.hojas;
+        const nextFijoSup = normalized.fijoSuperior.activo ? normalized.fijoSuperior : undefined;
+        const nextHojasDet = normalized.hojasDetalle.length > 0 ? normalized.hojasDetalle : undefined;
+        const cleanSketchDataUrl = buildCleanTechnicalSketchSvgDataUrl({
+          anchoCm: nextAncho,
+          altoCm: nextAlto,
+          hojas: nextHojas,
+          tipo: normalized.tipo,
+          fijoSuperior: nextFijoSup,
+          hojasDetalle: nextHojasDet,
+          unit: 'cm',
+        });
         return {
           ...prev,
           tipo: normalized.tipo,
           u: 'cm',
           ancho: normalized.anchoCm ? String(normalized.anchoCm) : prev.ancho,
           alto: normalized.altoCm ? String(normalized.altoCm) : prev.alto,
-          hojas: normalized.hojasDistribucion || prev.hojas,
-          fijoSuperior: normalized.fijoSuperior.activo ? normalized.fijoSuperior : undefined,
-          hojasDetalle: normalized.hojasDetalle.length > 0 ? normalized.hojasDetalle : undefined,
+          hojas: nextHojas,
+          fijoSuperior: nextFijoSup,
+          hojasDetalle: nextHojasDet,
           area: normalized.area || prev.area,
           lineaPerfil: prev.editId
             ? prev.lineaPerfil
@@ -788,7 +831,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
           colorVidrio: isMosqAbatible ? 'Sin vidrio' : prev.colorVidrio,
           mosquitero: isMosqAbatible ? 'Mosquitero abatible' : prev.mosquitero,
           notas: normalized.notasFormateadas,
-          foto: thumbDataUrl,
+          // Nunca guardar la foto cruda de la libreta; guardar únicamente el bosquejo técnico vectorial limpio
+          foto: cleanSketchDataUrl,
+          origenEscanerIa: true,
         };
       });
 

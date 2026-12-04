@@ -377,12 +377,12 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                 Para compra de material e inicio de fabricación
               </span>
             </div>
-            <strong
+            <span
               id="presupuesto-interactivo-anticipo"
-              className="mono text-[17px] font-black text-emerald-300 whitespace-nowrap"
+              className="mono text-[17px] font-black !text-emerald-300 whitespace-nowrap"
             >
               {formatMXN(quoteDoc.anticipoSugerido)}
-            </strong>
+            </span>
           </div>
         </div>
 
@@ -395,7 +395,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             <div className="flex items-center gap-2 text-[#0B2545]">
               <CreditCard className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
               <span className="text-[12.5px] font-black uppercase tracking-wide">
-                Datos para Transferencia de Anticipo
+                Datos para Depósito / Transferencia de Anticipo
               </span>
             </div>
 
@@ -458,14 +458,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
               </div>
             )}
           </div>
-        ) : (
-          mode === 'modal' && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-900">
-              <strong>Tip:</strong> Aún no has capturado tu Banco o CLABE. Puedes agregarlos en{' '}
-              <strong>Mi Taller → Datos Bancarios para Anticipo</strong> para que aparezcan aquí con el botón <em>Copiar CLABE</em>.
-            </div>
-          )
-        )}
+        ) : null}
 
         {/* Confirmación si ya fue aprobada */}
         {isApproved && (
@@ -507,7 +500,11 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             onClick={() => void handleApproveBudget()}
             className="w-full min-h-[52px] px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-[15px] cursor-pointer shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all disabled:opacity-60"
           >
-            <span>{isApproved ? '✅ Aprobado · Enviar comprobante por WhatsApp' : '✅ Aprobar Presupuesto'}</span>
+            <span>
+              {isApproved
+                ? '✅ Aprobado · Enviar comprobante por WhatsApp'
+                : '✅ Aprobar Presupuesto en 1 Toque'}
+            </span>
           </button>
 
           <a

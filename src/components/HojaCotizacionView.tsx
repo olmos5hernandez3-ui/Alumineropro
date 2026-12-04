@@ -908,7 +908,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
               <span>Gran Total Final</span>
               <span className="mono text-[25px] text-blue-600">{formatMXN(grandTotal)}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2 mb-4 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[12px]">
+            <div className="grid grid-cols-2 gap-2 mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[12px]">
               <div>
                 <span className="block text-[10.5px] font-bold text-emerald-800 uppercase">
                   Anticipo ({anticipoPctVal}%)
@@ -922,6 +922,39 @@ export const HojaCotizacionView: React.FC<Props> = ({
                 <strong className="mono text-[14px] text-slate-900">{formatMXN(saldoMonto)}</strong>
               </div>
             </div>
+
+            {(String(taller.banco || '').trim() ||
+              String(taller.titularCuenta || '').trim() ||
+              String(taller.clabeTarjeta || '').trim()) && (
+              <div
+                id="hoja-datos-bancarios-card"
+                className="mb-4 p-3 rounded-xl bg-sky-50/85 border border-sky-200 text-[12px] text-slate-800 space-y-1"
+              >
+                <div className="text-[10.5px] font-black uppercase tracking-wide text-[#0B2545]">
+                  Datos para Depósito / Transferencia de Anticipo
+                </div>
+                {String(taller.banco || '').trim() && (
+                  <div>
+                    <span className="text-slate-500 font-semibold">Banco:</span>{' '}
+                    <strong className="text-slate-900">{taller.banco}</strong>
+                  </div>
+                )}
+                {String(taller.titularCuenta || '').trim() && (
+                  <div>
+                    <span className="text-slate-500 font-semibold">Titular:</span>{' '}
+                    <strong className="text-slate-900">{taller.titularCuenta}</strong>
+                  </div>
+                )}
+                {String(taller.clabeTarjeta || '').trim() && (
+                  <div>
+                    <span className="text-slate-500 font-semibold">CLABE / Tarjeta:</span>{' '}
+                    <strong className="mono text-[#0B2545] tracking-wide">
+                      {String(taller.clabeTarjeta).replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim()}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
 
             <CollapsibleAccordion
               id="acc-hoja-condiciones"

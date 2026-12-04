@@ -209,10 +209,21 @@ export function buildPresupuestoInteractivoFromHoja(params: {
   };
 }
 
+export function hasTallerBankData(
+  taller?: { banco?: string; titularCuenta?: string; clabeTarjeta?: string } | null
+): boolean {
+  if (!taller) return false;
+  return Boolean(
+    String(taller.banco || '').trim() ||
+      String(taller.titularCuenta || '').trim() ||
+      String(taller.clabeTarjeta || '').trim()
+  );
+}
+
 export function buildApprovalWhatsappMessage(folio: string, total: number): string {
   const cleanFolio = cleanFolioTag(folio);
   const totalFormatted = formatMXN(Number.isFinite(total) ? total : 0);
-  return `¡Hola! Ya revisé y apruebo el presupuesto Folio #${cleanFolio} por ${totalFormatted}. Te envío mi comprobante de anticipo.`;
+  return `¡Hola! Ya revisé y apruebo la cotización Folio #${cleanFolio} por ${totalFormatted}. Te envío mi comprobante de anticipo.`;
 }
 
 export function buildApprovalWhatsappUrl(params: {

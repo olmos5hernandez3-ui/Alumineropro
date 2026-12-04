@@ -128,6 +128,7 @@ export interface LevantamientoPieza {
   hojasDetalle?: SketchHojaDetalle[];
   notas: string;
   foto: string;
+  origenEscanerIa?: boolean;
 }
 
 export interface LevantamientoDraft {

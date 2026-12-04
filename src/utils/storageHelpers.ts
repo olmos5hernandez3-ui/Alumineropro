@@ -199,6 +199,10 @@ export interface RegisteredUserLocalProfile {
 export interface PartidaObraExtended extends PartidaObra {
   notas?: string;
   fotoDataUrl?: string;
+  origenEscanerIa?: boolean;
+  distribucionHojas?: string;
+  fijoSuperior?: { activo: boolean; alto: number; divisiones: number };
+  hojasDetalle?: Array<{ tipo: 'O' | 'X' | 'P' | 'AI' | 'AD'; ancho: number }>;
 }
 
 export interface HojaState {

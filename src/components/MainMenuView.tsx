@@ -1251,15 +1251,6 @@ export const MainMenuView: React.FC<Props> = ({
         >
           ¿Qué vamos a trabajar?
         </h1>
-        {hasReferral && effectiveHomeMode === 'full' && (
-          <span
-            id="badge-menu-referred-by"
-            className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300/95 bg-emerald-100 dark:bg-emerald-500/12 border border-emerald-400/50 rounded-full px-3.5 py-1 leading-none"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
-            Invitado por: {inviterDisplayName}
-          </span>
-        )}
 
         {/* Interruptor superior de modo: Básico vs Experto */}
         <div
@@ -1399,8 +1390,8 @@ export const MainMenuView: React.FC<Props> = ({
         );
       })()}
 
-      {/* Banner horizontal verde esmeralda: SOLO visible cuando el usuario llegó por invitación de un colega */}
-      {!proActive && hasReferral && (
+      {/* Banner horizontal verde esmeralda: SOLO visible en modo Experto cuando el usuario llegó por invitación de un colega */}
+      {effectiveHomeMode === 'full' && !proActive && hasReferral && (
         <div
           id="card-menu-colleague-promo"
           className={`mb-3 w-full rounded-[16px] px-3.5 py-2.5 text-left transition-all ${
@@ -1616,13 +1607,6 @@ export const MainMenuView: React.FC<Props> = ({
                     ? 'bg-[#047857] hover:bg-[#065F46]'
                     : 'bg-[#B45309] hover:bg-[#92400E]';
 
-              const stepBadgeTextClass =
-                card.id === 'cotizar'
-                  ? 'text-[#1D4ED8]'
-                  : card.id === 'cortes'
-                    ? 'text-[#047857]'
-                    : 'text-[#B45309]';
-
               return (
                 <button
                   key={card.id}
@@ -1639,23 +1623,14 @@ export const MainMenuView: React.FC<Props> = ({
                   className={`${solidSurfaceClass} group w-full rounded-[20px] border-0 p-4 sm:p-5 text-left text-white shadow-md cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="relative shrink-0">
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/18 text-white flex items-center justify-center">
-                        {card.id === 'cotizar' ? (
-                          <Ruler className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                        ) : card.id === 'cortes' ? (
-                          <Scissors className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                        ) : (
-                          <SlidersHorizontal className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                        )}
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        data-preserve-light="true"
-                        className={`mono absolute -top-2 -left-2 w-6 h-6 rounded-full bg-white ${stepBadgeTextClass} text-[12px] font-black flex items-center justify-center shadow-sm`}
-                      >
-                        {card.stepNumber}
-                      </span>
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/18 text-white flex items-center justify-center shrink-0">
+                      {card.id === 'cotizar' ? (
+                        <Ruler className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
+                      ) : card.id === 'cortes' ? (
+                        <Scissors className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
+                      ) : (
+                        <SlidersHorizontal className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
+                      )}
                     </div>
 
                     <div className="min-w-0 flex-1">
