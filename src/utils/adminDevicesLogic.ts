@@ -1,0 +1,905 @@
+import {
+  CloudDeviceRecord,
+  formatClientHeaderDisplay,
+  formatMxPhoneDashed,
+  inferEstadoFromUbicacion,
+  isColleaguePromoPlan,
+  isFreeTestProRecord,
+  isProActive,
+  isUnassignedAutoTrialDevice,
+  normalizeDeviceIdInput,
+  normalizeEstadoMexico,
+} from './alumineroLogic';
+import {
+  AdminKeyRecord,
+  LicenciaState,
+} from './storageHelpers';
+import { SECTION_ANALYTICS_STORAGE_KEY } from './marginTrafficLight';
+import type { CloudUsuarioRecord } from './cloudSync';
+
+export const LOCAL_DEVICE_REGISTRY_STORAGE_KEY = 'aluminero_local_device_registry_v1';
+
+export type UnifiedSimpleDeviceStatus = 'gratis' | 'prueba3d' | 'pro' | 'bloqueado';
+
+export type UnifiedPlanTier =
+  | 'gratis'
+  | 'colega3d'
+  | 'prueba_gratis'
+  | '30d'
+  | '90d'
+  | '365d'
+  | 'otros_pro'
+  | 'bloqueado';
+
+export interface UnifiedAdminDeviceRow {
+  deviceId: string;
+  isSelf: boolean;
+  tallerNombre: string;
+  clienteRaw: string;
+  clienteDisplay: string;
+  nombreSolo: string;
+  telefonoDisplay: string;
+  linkedEmail: string;
+  estado: string;
+  municipio: string;
+  ubicacion: string;
+  deviceLabel: string;
+  tier: UnifiedPlanTier;
+  simpleStatus: UnifiedSimpleDeviceStatus;
+  hasActivePro: boolean;
+  isBlocked: boolean;
+  isRevoked: boolean;
+  isTest: boolean;
+  planCode: string;
+  planLabel: string;
+  keyCode: string;
+  promoColegaUsed: boolean;
+  fechaActivacionColega: number | null;
+  activatedAt: number | null;
+  expiresAt: number | null;
+  trialHoursRemaining: number | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  historyKeys: AdminKeyRecord[];
+  deleteRecord: AdminKeyRecord;
+}
+
+export interface UnifiedAdminKpis {
+  totalUsers: number;
+  gratis: number;
+  colega3d: number;
+  pruebasGratis: number;
+  pro30: number;
+  pro90: number;
+  pro365: number;
+  otrosPro: number;
+  totalProPaid: number;
+  totalProIncluyendoPrueba: number;
+  bloqueados: number;
+  colegaUsadaTotal: number;
+}
+
+export interface SafeTestCleanupPlan {
+  removableDeviceIds: string[];
+  removableAdminKeyIds: string[];
+  localTelemetryHits: number;
+  protectedCount: number;
+}
+
+function classifyUnifiedTier(params: {
+  isBlocked: boolean;
+  hasActivePro: boolean;
+  planCode: string;
+  planLabel: string;
+  dias?: number | null;
+  keyCode?: string;
+  tipo?: string | null;
+}): UnifiedPlanTier {
+  if (params.isBlocked) return 'bloqueado';
+  if (!params.hasActivePro) return 'gratis';
+  if (
+    isFreeTestProRecord({
+      tipo: params.tipo,
+      planCode: params.planCode,
+      planLabel: params.planLabel,
+      keyCode: params.keyCode,
+    })
+  ) {
+    return 'prueba_gratis';
+  }
+  const code = (params.planCode || '').toUpperCase();
+  const label = (params.planLabel || '').toLowerCase();
+  const dias = params.dias ?? null;
+  if (isColleaguePromoPlan(code, dias, params.keyCode) || label.includes('3 días') || label.includes('colega')) {
+    return 'colega3d';
+  }
+  if (code === 'M' || dias === 30 || label.includes('30 días') || label.includes('mensual')) return '30d';
+  if (code === 'Q' || dias === 90 || label.includes('90 días') || label.includes('trimestral')) return '90d';
+  if (code === 'A' || dias === 365 || label.includes('1 año') || label.includes('anual') || label.includes('vitalici')) {
+    return '365d';
+  }
+  return 'otros_pro';
+}
+
+export function loadLocalDeviceRegistry(): CloudDeviceRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DEVICE_REGISTRY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CloudDeviceRecord =>
+        Boolean(item && typeof item === 'object' && typeof (item as CloudDeviceRecord).deviceId === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalDeviceRegistry(records: CloudDeviceRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const dedup = new Map<string, CloudDeviceRecord>();
+    for (const r of records) {
+      const norm = normalizeDeviceIdInput(r.deviceId);
+      if (!norm) continue;
+      dedup.set(norm, { ...r, deviceId: norm });
+    }
+    const sorted = Array.from(dedup.values())
+      .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))
+      .slice(0, 300);
+    window.localStorage.setItem(LOCAL_DEVICE_REGISTRY_STORAGE_KEY, JSON.stringify(sorted));
+  } catch {
+    // ignore storage quota issues
+  }
+}
+
+export function upsertLocalDeviceRegistryEntry(
+  entry: Partial<CloudDeviceRecord> & { deviceId: string }
+): CloudDeviceRecord[] {
+  const norm = normalizeDeviceIdInput(entry.deviceId);
+  if (!norm) return loadLocalDeviceRegistry();
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const list = loadLocalDeviceRegistry();
+  const idx = list.findIndex((item) => normalizeDeviceIdInput(item.deviceId) === norm);
+  const existing = idx >= 0 ? list[idx] : null;
+  const tallerClean = String(
+    entry.tallerNombre ?? entry.nombreTaller ?? existing?.tallerNombre ?? existing?.nombreTaller ?? ''
+  )
+    .trim()
+    .slice(0, 120);
+  const activeDays = Array.from(
+    new Set([...(existing?.activeDays || []), ...(entry.activeDays || [today])])
+  )
+    .filter(Boolean)
+    .sort()
+    .slice(-60);
+  const proActiveVal =
+    entry.proActive !== undefined ? Boolean(entry.proActive) : Boolean(existing?.proActive);
+  const blockedVal =
+    entry.blocked !== undefined ? Boolean(entry.blocked) : Boolean(existing?.blocked);
+  const revokedVal =
+    entry.revoked !== undefined ? Boolean(entry.revoked) : Boolean(existing?.revoked);
+  const planCodeVal = String(entry.planCode ?? existing?.planCode ?? (proActiveVal ? 'PRO' : 'FREE'))
+    .trim()
+    .slice(0, 24) || 'FREE';
+  const statusVal: 'free' | 'pro' | 'blocked' =
+    entry.status ??
+    (blockedVal || planCodeVal === 'BLOCKED'
+      ? 'blocked'
+      : proActiveVal && !revokedVal && planCodeVal !== 'FREE' && planCodeVal !== 'REVOKED'
+        ? 'pro'
+        : 'free');
+  const merged: CloudDeviceRecord = {
+    ...(existing || {}),
+    ...entry,
+    deviceId: norm,
+    cliente: String(entry.cliente ?? existing?.cliente ?? tallerClean).trim().slice(0, 120),
+    tallerNombre: tallerClean || existing?.tallerNombre || '',
+    nombreTaller: tallerClean || existing?.nombreTaller || '',
+    deviceLabel: String(entry.deviceLabel ?? existing?.deviceLabel ?? 'Navegador Web').slice(0, 80),
+    firstSeenAt: existing?.firstSeenAt || entry.firstSeenAt || now,
+    lastSeenAt: Math.max(existing?.lastSeenAt || 0, entry.lastSeenAt || entry.ultimaConexion || now),
+    ultimaConexion: Math.max(existing?.ultimaConexion || 0, entry.ultimaConexion || entry.lastSeenAt || now),
+    totalSessions: Math.max(existing?.totalSessions || 1, entry.totalSessions || 1),
+    totalMinutes: Math.max(existing?.totalMinutes || 1, entry.totalMinutes || 1),
+    activeDays,
+    proActive: proActiveVal,
+    plan: statusVal === 'pro' ? 'pro' : 'gratis',
+    planCode: planCodeVal,
+    planLabel: String(
+      entry.planLabel ?? existing?.planLabel ?? (statusVal === 'pro' ? 'PRO' : 'Versión Gratuita')
+    ).slice(0, 80),
+    status: statusVal,
+    expiresAt: entry.expiresAt !== undefined ? entry.expiresAt : (existing?.expiresAt ?? null),
+    lastKey: String(entry.lastKey ?? existing?.lastKey ?? '').trim().toUpperCase().slice(0, 40),
+    updatedAt: entry.updatedAt || now,
+    revoked: revokedVal,
+    revokedAt: entry.revokedAt !== undefined ? entry.revokedAt : (existing?.revokedAt ?? null),
+    blocked: blockedVal,
+    blockedAt: entry.blockedAt !== undefined ? entry.blockedAt : (existing?.blockedAt ?? null),
+    trialActive: entry.trialActive !== undefined ? Boolean(entry.trialActive) : Boolean(existing?.trialActive),
+    adminAssigned:
+      entry.adminAssigned !== undefined ? Boolean(entry.adminAssigned) : Boolean(existing?.adminAssigned),
+    promo_colega_usada:
+      entry.promo_colega_usada !== undefined
+        ? Boolean(entry.promo_colega_usada)
+        : Boolean(existing?.promo_colega_usada),
+    fecha_activacion_colega:
+      entry.fecha_activacion_colega !== undefined
+        ? entry.fecha_activacion_colega
+        : (existing?.fecha_activacion_colega ?? null),
+    isTest: entry.isTest !== undefined ? Boolean(entry.isTest) : existing?.isTest,
+  };
+  const next = idx >= 0 ? list.map((it, i) => (i === idx ? merged : it)) : [merged, ...list];
+  saveLocalDeviceRegistry(next);
+  return next;
+}
+
+export function removeDevicesFromLocalRegistry(deviceIds: string[]): CloudDeviceRecord[] {
+  const removeSet = new Set(
+    (deviceIds || []).map((id) => normalizeDeviceIdInput(id)).filter(Boolean)
+  );
+  if (removeSet.size === 0) return loadLocalDeviceRegistry();
+  const next = loadLocalDeviceRegistry().filter(
+    (item) => !removeSet.has(normalizeDeviceIdInput(item.deviceId))
+  );
+  saveLocalDeviceRegistry(next);
+  return next;
+}
+
+export function clearAdminLocalTelemetry(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(SECTION_ANALYTICS_STORAGE_KEY);
+    let hits = 0;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        hits = Object.values(parsed).reduce<number>((sum, val) => {
+          const n = Number(val);
+          return sum + (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+        }, 0);
+      }
+    }
+    window.localStorage.removeItem(SECTION_ANALYTICS_STORAGE_KEY);
+    return hits;
+  } catch {
+    return 0;
+  }
+}
+
+export function countLocalTelemetryHits(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(SECTION_ANALYTICS_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return 0;
+    return Object.values(parsed).reduce<number>((sum, val) => {
+      const n = Number(val);
+      return sum + (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+    }, 0);
+  } catch {
+    return 0;
+  }
+}
+
+const TEST_DEVICE_PATTERN = /(^|[-_\s])(TEST|DEMO|QA|PRUEBA|SANDBOX|SIMULAD|DUMMY|TEMP|MOCK|AUTO[-_]?TEST|DEV[-_]?LOCAL)/i;
+
+export function isExplicitOrPatternTestDevice(params: {
+  deviceId: string;
+  tallerNombre?: string;
+  cliente?: string;
+  isTest?: boolean;
+}): boolean {
+  if (params.isTest === true) return true;
+  const hay = `${params.deviceId || ''} ${params.tallerNombre || ''} ${params.cliente || ''}`.trim();
+  return TEST_DEVICE_PATTERN.test(hay);
+}
+
+/**
+ * Construye una única fuente unificada y deduplicada de dispositivos únicos
+ * combinando Firestore `devices`, Firestore `usuarios`, `adminKeys`, el registro
+ * local silencioso y el equipo actual para alimentar las 4 tarjetas KPI y la lista detallada.
+ */
+export function buildUnifiedAdminDevicesDirectory(params: {
+  cloudDevices: CloudDeviceRecord[];
+  serverUsuarios?: CloudUsuarioRecord[] | null;
+  adminKeys: AdminKeyRecord[];
+  localRegistry?: CloudDeviceRecord[];
+  selfDeviceId: string;
+  selfTallerNombre?: string;
+  selfTallerTel?: string;
+  selfTallerEstado?: string;
+  selfTallerMunicipio?: string;
+  selfTallerUbicacion?: string;
+  selfClienteDefault?: string;
+  selfLicencia?: LicenciaState | null;
+  revokedDevicesMap?: Record<string, number>;
+  revokedKeys?: string[];
+  countersResetAt?: number;
+  nowMs?: number;
+}): {
+  devices: UnifiedAdminDeviceRow[];
+  kpis: UnifiedAdminKpis;
+} {
+  const now = typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+  const cleanSelfId = normalizeDeviceIdInput(params.selfDeviceId) || params.selfDeviceId.trim().toUpperCase();
+  const resetAt = Math.max(0, Number(params.countersResetAt) || 0);
+  const revokedMap = params.revokedDevicesMap || {};
+  const revokedKeysSet = new Set(
+    (params.revokedKeys || []).map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  // 1. Consolidar llaves por deviceId normalizado
+  const keysByDevice = new Map<string, AdminKeyRecord[]>();
+  for (const k of params.adminKeys || []) {
+    if (resetAt > 0 && (k.createdAt || 0) < resetAt) continue;
+    const norm = normalizeDeviceIdInput(k.deviceId);
+    if (!norm) continue;
+    const list = keysByDevice.get(norm) || [];
+    list.push(k);
+    keysByDevice.set(norm, list);
+  }
+  for (const [norm, list] of keysByDevice.entries()) {
+    list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    keysByDevice.set(norm, list);
+  }
+
+  // 2. Consolidar mapa de dispositivos: localRegistry -> usuarios -> cloudDevices (cloud tiene prioridad en licencia)
+  const mergedDevById = new Map<string, CloudDeviceRecord>();
+
+  const upsertIntoMap = (rec: CloudDeviceRecord, priority: 'local' | 'usuario' | 'cloud') => {
+    const norm = normalizeDeviceIdInput(rec.deviceId);
+    if (!norm) return;
+    if (resetAt > 0) {
+      const ts = Math.max(rec.lastSeenAt || 0, rec.ultimaConexion || 0, rec.updatedAt || 0, rec.firstSeenAt || 0);
+      if (ts > 0 && ts < resetAt) return;
+    }
+    const prev = mergedDevById.get(norm);
+    if (!prev) {
+      mergedDevById.set(norm, { ...rec, deviceId: norm });
+      return;
+    }
+    const mergedTaller =
+      (rec.tallerNombre || rec.nombreTaller || '').trim() ||
+      (prev.tallerNombre || prev.nombreTaller || '').trim();
+    const mergedLastSeen = Math.max(
+      prev.lastSeenAt || 0,
+      prev.ultimaConexion || 0,
+      rec.lastSeenAt || 0,
+      rec.ultimaConexion || 0
+    );
+    const mergedFirstSeen = Math.min(
+      prev.firstSeenAt || mergedLastSeen || now,
+      rec.firstSeenAt || mergedLastSeen || now
+    );
+    if (priority === 'cloud') {
+      mergedDevById.set(norm, {
+        ...prev,
+        ...rec,
+        deviceId: norm,
+        tallerNombre: mergedTaller || undefined,
+        nombreTaller: mergedTaller || undefined,
+        cliente: (rec.cliente && rec.cliente !== 'Cliente sin nombre' ? rec.cliente : prev.cliente) || mergedTaller,
+        firstSeenAt: mergedFirstSeen,
+        lastSeenAt: mergedLastSeen || now,
+        ultimaConexion: mergedLastSeen || now,
+        promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
+        fecha_activacion_colega: rec.fecha_activacion_colega ?? prev.fecha_activacion_colega ?? null,
+        isTest: rec.isTest !== undefined ? rec.isTest : prev.isTest,
+      });
+    } else {
+      mergedDevById.set(norm, {
+        ...rec,
+        ...prev,
+        deviceId: norm,
+        tallerNombre: (prev.tallerNombre || prev.nombreTaller || '').trim() || mergedTaller || undefined,
+        nombreTaller: (prev.nombreTaller || prev.tallerNombre || '').trim() || mergedTaller || undefined,
+        cliente: (prev.cliente && prev.cliente !== 'Cliente sin nombre' ? prev.cliente : rec.cliente) || mergedTaller,
+        firstSeenAt: mergedFirstSeen,
+        lastSeenAt: mergedLastSeen || now,
+        ultimaConexion: mergedLastSeen || now,
+        promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
+        fecha_activacion_colega: prev.fecha_activacion_colega ?? rec.fecha_activacion_colega ?? null,
+        isTest: prev.isTest !== undefined ? prev.isTest : rec.isTest,
+      });
+    }
+  };
+
+  for (const loc of params.localRegistry || []) {
+    upsertIntoMap(loc, 'local');
+  }
+
+  for (const u of params.serverUsuarios || []) {
+    const rawId = (u.deviceId || '').trim() || (u.uid || '').trim();
+    const norm = normalizeDeviceIdInput(rawId);
+    if (!norm) continue;
+    const lastMs = u.ultimaConexionMs || u.fechaRegistroMs || now;
+    const firstMs = u.fechaRegistroMs || lastMs;
+    const uTaller = (u.tallerNombre || '').trim();
+    const uCliente = uTaller || (u.nombreCompleto || '').trim();
+    upsertIntoMap(
+      {
+        deviceId: norm,
+        cliente: uCliente,
+        tallerNombre: uTaller || undefined,
+        nombreTaller: uTaller || undefined,
+        estado: u.estado || undefined,
+        municipio: u.municipio || undefined,
+        ubicacion: u.ubicacion || undefined,
+        linkedEmail: u.correo || undefined,
+        deviceLabel: u.dispositivo || 'Navegador Web',
+        firstSeenAt: firstMs,
+        lastSeenAt: lastMs,
+        ultimaConexion: lastMs,
+        totalSessions: Math.max(1, Number(u.totalSesiones) || 1),
+        totalMinutes: 1,
+        activeDays: [],
+        proActive: u.plan === 'pro',
+        plan: u.plan === 'pro' ? 'pro' : 'gratis',
+        planCode: u.plan === 'pro' ? 'PRO' : 'FREE',
+        planLabel: u.plan === 'pro' ? 'PRO' : 'Versión Gratuita',
+        status: u.plan === 'pro' ? 'pro' : 'free',
+        expiresAt: null,
+        lastKey: '',
+        updatedAt: lastMs,
+        revoked: false,
+        blocked: false,
+        trialActive: false,
+        adminAssigned: false,
+      },
+      'usuario'
+    );
+  }
+
+  for (const dev of params.cloudDevices || []) {
+    upsertIntoMap(dev, 'cloud');
+  }
+
+  // Asegurar que el equipo actual esté contabilizado si no hay reset posterior que lo oculte
+  if (cleanSelfId && !mergedDevById.has(cleanSelfId) && resetAt === 0) {
+    const selfTaller = (params.selfTallerNombre || '').trim();
+    const selfLicActive = Boolean(
+      params.selfLicencia?.active &&
+        (Boolean(params.selfLicencia.activatedKey?.trim()) || Boolean(params.selfLicencia.adminAssigned)) &&
+        isProActive(params.selfLicencia, now)
+    );
+    upsertIntoMap(
+      {
+        deviceId: cleanSelfId,
+        cliente: selfTaller || params.selfClienteDefault?.trim() || 'Este equipo',
+        tallerNombre: selfTaller || undefined,
+        nombreTaller: selfTaller || undefined,
+        estado: params.selfTallerEstado || undefined,
+        municipio: params.selfTallerMunicipio || undefined,
+        ubicacion: params.selfTallerUbicacion || undefined,
+        deviceLabel: 'Este equipo',
+        firstSeenAt: now,
+        lastSeenAt: now,
+        ultimaConexion: now,
+        totalSessions: 1,
+        totalMinutes: 1,
+        activeDays: [new Date(now).toISOString().slice(0, 10)],
+        proActive: selfLicActive,
+        plan: selfLicActive ? 'pro' : 'gratis',
+        planCode: selfLicActive ? params.selfLicencia?.planCode || 'PRO' : 'FREE',
+        planLabel: selfLicActive ? params.selfLicencia?.planLabel || 'PRO' : 'Versión Gratuita',
+        status: selfLicActive ? 'pro' : 'free',
+        expiresAt: selfLicActive ? (params.selfLicencia?.expiresAt ?? null) : null,
+        lastKey: selfLicActive ? (params.selfLicencia?.activatedKey || '') : '',
+        updatedAt: now,
+        revoked: false,
+        blocked: false,
+        trialActive: false,
+        adminAssigned: Boolean(params.selfLicencia?.adminAssigned),
+      },
+      'local'
+    );
+  }
+
+  const allIds = Array.from(new Set([...mergedDevById.keys(), ...keysByDevice.keys()])).filter(Boolean);
+
+  const devices: UnifiedAdminDeviceRow[] = allIds
+    .map((normId) => {
+      const dev = mergedDevById.get(normId) || null;
+      const historyKeys = keysByDevice.get(normId) || [];
+      const latestKey = historyKeys[0] || null;
+      const isSelf = normId === cleanSelfId;
+
+      const isBlocked = Boolean(dev?.blocked || dev?.planCode === 'BLOCKED');
+      const keyCode = (latestKey?.key || dev?.lastKey || '').trim().toUpperCase();
+      const localRevokedTs = revokedMap[normId] ?? 0;
+      const isDevRevoked = Boolean(dev && (dev.revoked || dev.planCode === 'REVOKED'));
+      const isKeyRevoked = Boolean(
+        latestKey && (latestKey.revoked || localRevokedTs >= latestKey.createdAt || revokedKeysSet.has(keyCode))
+      );
+      const unassignedAutoTrial = Boolean(dev && !isBlocked && !isDevRevoked && isUnassignedAutoTrialDevice(dev));
+
+      const localSelfActivePro = Boolean(
+        isSelf &&
+          !isDevRevoked &&
+          params.selfLicencia?.active &&
+          (Boolean(params.selfLicencia.activatedKey?.trim()) || Boolean(params.selfLicencia.adminAssigned)) &&
+          isProActive(params.selfLicencia, now)
+      );
+      const devActivePro = Boolean(
+        dev &&
+          !isBlocked &&
+          !isDevRevoked &&
+          !unassignedAutoTrial &&
+          dev.proActive &&
+          (dev.expiresAt === null || dev.expiresAt > now)
+      );
+      const keyActivePro = Boolean(
+        latestKey &&
+          !isBlocked &&
+          !isKeyRevoked &&
+          (!dev || !isDevRevoked) &&
+          (latestKey.expiresAt === null || latestKey.expiresAt > now)
+      );
+
+      const hasActivePro = !isBlocked && (localSelfActivePro || devActivePro || keyActivePro);
+      const isRevoked = !isBlocked && !hasActivePro && (isDevRevoked || isKeyRevoked);
+
+      const effectivePlanCode = isBlocked
+        ? 'BLOCKED'
+        : hasActivePro
+          ? localSelfActivePro
+            ? params.selfLicencia!.planCode
+            : devActivePro
+              ? dev!.planCode
+              : latestKey?.dias === 3
+                ? 'G'
+                : latestKey?.dias === 30
+                  ? 'M'
+                  : latestKey?.dias === 90
+                    ? 'Q'
+                    : latestKey?.dias === 365
+                      ? 'A'
+                      : 'PRO'
+          : 'FREE';
+
+      const effectivePlanLabel = isBlocked
+        ? 'Bloqueado'
+        : hasActivePro
+          ? localSelfActivePro
+            ? params.selfLicencia!.planLabel
+            : devActivePro
+              ? dev!.planLabel
+              : latestKey?.planLabel || 'PRO'
+          : isRevoked
+            ? 'Versión Gratuita (Revocada)'
+            : 'Versión Gratuita';
+
+      const effectiveTipo =
+        (localSelfActivePro ? params.selfLicencia?.tipo : null) ||
+        latestKey?.tipo ||
+        dev?.tipo ||
+        (isFreeTestProRecord({
+          planCode: effectivePlanCode,
+          planLabel: effectivePlanLabel,
+          keyCode,
+        })
+          ? 'prueba_gratis'
+          : undefined);
+
+      const tier = classifyUnifiedTier({
+        isBlocked,
+        hasActivePro,
+        planCode: effectivePlanCode,
+        planLabel: effectivePlanLabel,
+        dias: latestKey?.dias ?? null,
+        keyCode,
+        tipo: effectiveTipo,
+      });
+
+      const simpleStatus: UnifiedSimpleDeviceStatus =
+        tier === 'bloqueado'
+          ? 'bloqueado'
+          : tier === 'colega3d'
+            ? 'prueba3d'
+            : tier === 'gratis'
+              ? 'gratis'
+              : 'pro';
+
+      const hasHistoricalColleagueKey = historyKeys.some((k) => isColleaguePromoPlan(null, k.dias, k.key));
+      const promoColegaUsed = Boolean(
+        dev?.promo_colega_usada || tier === 'colega3d' || hasHistoricalColleagueKey
+      );
+      const colegaKeyDate =
+        historyKeys.find((k) => isColleaguePromoPlan(null, k.dias, k.key))?.createdAt ?? null;
+      const fechaActivacionColega =
+        dev?.fecha_activacion_colega ?? colegaKeyDate ?? (tier === 'colega3d' ? dev?.updatedAt ?? null : null);
+
+      const activatedAt = hasActivePro
+        ? localSelfActivePro
+          ? params.selfLicencia!.activatedAt
+          : latestKey?.createdAt || dev?.updatedAt || dev?.firstSeenAt || null
+        : latestKey?.createdAt || dev?.firstSeenAt || null;
+
+      const expiresAt =
+        isBlocked || !hasActivePro
+          ? null
+          : localSelfActivePro
+            ? params.selfLicencia!.expiresAt
+            : devActivePro
+              ? dev!.expiresAt
+              : (latestKey?.expiresAt ?? null);
+
+      const trialHoursRemaining =
+        tier === 'colega3d' && typeof expiresAt === 'number' && expiresAt > now
+          ? Math.max(1, Math.ceil((expiresAt - now) / (60 * 60 * 1000)))
+          : null;
+
+      const tallerNombreClean = String(
+        dev?.tallerNombre ||
+          dev?.nombreTaller ||
+          (isSelf ? params.selfTallerNombre : '') ||
+          ''
+      ).trim();
+
+      const selfDisplayName =
+        params.selfTallerNombre?.trim() ||
+        params.selfClienteDefault?.trim() ||
+        'Este equipo (Admin)';
+
+      const rawCliente =
+        tallerNombreClean ||
+        (dev?.cliente && dev.cliente !== 'Cliente sin nombre' ? dev.cliente : '') ||
+        latestKey?.cliente ||
+        (isSelf ? selfDisplayName : 'Sin nombre de taller');
+
+      const clienteDisplay = formatClientHeaderDisplay(rawCliente) || 'Sin nombre de taller';
+      const linkedEmail = dev?.linkedEmail || latestKey?.linkedEmail || '';
+
+      const phoneMatch = rawCliente.match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
+      const rawPhoneDigits = phoneMatch
+        ? phoneMatch[1].replace(/\D/g, '').slice(-10)
+        : isSelf
+          ? String(params.selfTallerTel || '').replace(/\D/g, '').slice(-10)
+          : String(dev?.tallerWhatsapp || '').replace(/\D/g, '').slice(-10);
+      const telefonoDisplay = rawPhoneDigits ? formatMxPhoneDashed(rawPhoneDigits) : 'Sin teléfono';
+      const nombreSolo =
+        clienteDisplay
+          .replace(/\s*·\s*[\d\s-]{8,}$/, '')
+          .replace(/\s+[\d-]{10,}$/, '')
+          .trim() || 'Sin nombre de taller';
+
+      const deleteRecord: AdminKeyRecord = latestKey
+        ? { ...latestKey, deviceId: normId, cliente: rawCliente }
+        : {
+            id: `FREE-${normId}`,
+            deviceId: normId,
+            cliente: rawCliente,
+            planLabel: effectivePlanLabel,
+            dias: null,
+            key: keyCode,
+            createdAt: dev?.firstSeenAt || now,
+            expiresAt: null,
+            linkedEmail: linkedEmail || undefined,
+          };
+
+      const resolvedEstado =
+        normalizeEstadoMexico(dev?.estado) ||
+        inferEstadoFromUbicacion(dev?.ubicacion) ||
+        (isSelf
+          ? normalizeEstadoMexico(params.selfTallerEstado) ||
+            inferEstadoFromUbicacion(params.selfTallerUbicacion)
+          : '');
+      const resolvedMunicipio = String(
+        dev?.municipio || (isSelf ? params.selfTallerMunicipio : '') || ''
+      ).trim();
+
+      const isTest = isExplicitOrPatternTestDevice({
+        deviceId: normId,
+        tallerNombre: tallerNombreClean,
+        cliente: rawCliente,
+        isTest: dev?.isTest,
+      });
+
+      return {
+        deviceId: normId,
+        isSelf,
+        tallerNombre: tallerNombreClean,
+        clienteRaw: rawCliente,
+        clienteDisplay,
+        nombreSolo,
+        telefonoDisplay,
+        linkedEmail,
+        estado: resolvedEstado,
+        municipio: resolvedMunicipio,
+        ubicacion: dev?.ubicacion || (isSelf ? params.selfTallerUbicacion || '' : ''),
+        deviceLabel: dev?.deviceLabel || 'Dispositivo Web',
+        tier,
+        simpleStatus,
+        hasActivePro,
+        isBlocked,
+        isRevoked,
+        isTest,
+        planCode: effectivePlanCode,
+        planLabel: effectivePlanLabel,
+        keyCode,
+        promoColegaUsed,
+        fechaActivacionColega,
+        activatedAt,
+        expiresAt,
+        trialHoursRemaining,
+        firstSeenAt: dev?.firstSeenAt ?? latestKey?.createdAt ?? now,
+        lastSeenAt: dev?.lastSeenAt ?? dev?.ultimaConexion ?? latestKey?.createdAt ?? now,
+        historyKeys,
+        deleteRecord,
+      };
+    })
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+
+  // 3. Calcular KPIs unificados desde LA MISMA lista deduplicada
+  let gratis = 0;
+  let colega3d = 0;
+  let pruebasGratis = 0;
+  let pro30 = 0;
+  let pro90 = 0;
+  let pro365 = 0;
+  let otrosPro = 0;
+  let bloqueados = 0;
+  let colegaUsadaTotal = 0;
+
+  for (const u of devices) {
+    if (u.promoColegaUsed) colegaUsadaTotal++;
+    switch (u.tier) {
+      case 'gratis':
+        gratis++;
+        break;
+      case 'colega3d':
+        colega3d++;
+        break;
+      case 'prueba_gratis':
+        pruebasGratis++;
+        break;
+      case '30d':
+        pro30++;
+        break;
+      case '90d':
+        pro90++;
+        break;
+      case '365d':
+        pro365++;
+        break;
+      case 'otros_pro':
+        otrosPro++;
+        break;
+      case 'bloqueado':
+        bloqueados++;
+        break;
+    }
+  }
+
+  const totalProPaid = pro30 + pro90 + pro365 + otrosPro;
+  const totalProIncluyendoPrueba = totalProPaid + colega3d;
+  const totalUsers = Math.max(0, devices.length - pruebasGratis);
+
+  return {
+    devices,
+    kpis: {
+      totalUsers,
+      gratis,
+      colega3d,
+      pruebasGratis,
+      pro30,
+      pro90,
+      pro365,
+      otrosPro,
+      totalProPaid,
+      totalProIncluyendoPrueba,
+      bloqueados,
+      colegaUsadaTotal,
+    },
+  };
+}
+
+export function filterUnifiedAdminDevices(
+  devices: UnifiedAdminDeviceRow[],
+  options: {
+    query?: string;
+    statusFilter?: 'todos' | 'gratis' | 'prueba3d' | 'pro';
+  }
+): UnifiedAdminDeviceRow[] {
+  const q = String(options.query || '').trim().toLowerCase();
+  const statusFilter = options.statusFilter || 'todos';
+  return devices.filter((row) => {
+    if (statusFilter === 'gratis' && row.simpleStatus !== 'gratis') return false;
+    if (statusFilter === 'prueba3d' && row.simpleStatus !== 'prueba3d') return false;
+    if (statusFilter === 'pro' && row.simpleStatus !== 'pro') return false;
+    if (!q) return true;
+    return (
+      row.deviceId.toLowerCase().includes(q) ||
+      row.tallerNombre.toLowerCase().includes(q) ||
+      row.clienteDisplay.toLowerCase().includes(q) ||
+      row.nombreSolo.toLowerCase().includes(q) ||
+      row.linkedEmail.toLowerCase().includes(q)
+    );
+  });
+}
+
+/**
+ * Identifica de forma 100% segura qué registros de prueba pueden eliminarse.
+ * REGLA ESTRICTA:
+ * - Solo elimina dispositivos marcados explícitamente `isTest: true` o con patrones claros de prueba/demo.
+ * - NUNCA elimina usuarios reales externos, suscripciones PRO pagadas activas, códigos de prueba asignados reales ni el equipo Admin actual.
+ */
+export function identifySafeTestCleanupPlan(params: {
+  devices: UnifiedAdminDeviceRow[];
+  adminKeys: AdminKeyRecord[];
+  selfDeviceId: string;
+  localTelemetryHits?: number;
+}): SafeTestCleanupPlan {
+  const cleanSelfId = normalizeDeviceIdInput(params.selfDeviceId);
+  const removableDevSet = new Set<string>();
+  let protectedCount = 0;
+
+  for (const row of params.devices) {
+    const normId = normalizeDeviceIdInput(row.deviceId);
+    if (!normId || normId === cleanSelfId) {
+      protectedCount++;
+      continue;
+    }
+    const isProtectedPaidPro =
+      row.hasActivePro &&
+      (row.tier === '30d' || row.tier === '90d' || row.tier === '365d' || row.tier === 'otros_pro') &&
+      !row.isTest;
+    const isProtectedAssignedTrial =
+      (row.tier === 'colega3d' || row.promoColegaUsed) && !row.isTest;
+
+    if (isProtectedPaidPro || isProtectedAssignedTrial) {
+      protectedCount++;
+      continue;
+    }
+
+    if (row.isTest || row.tier === 'prueba_gratis') {
+      removableDevSet.add(normId);
+    } else {
+      protectedCount++;
+    }
+  }
+
+  const removableAdminKeyIds: string[] = [];
+  for (const k of params.adminKeys || []) {
+    const normDev = normalizeDeviceIdInput(k.deviceId);
+    if (!normDev || normDev === cleanSelfId) continue;
+    const isTestKey =
+      removableDevSet.has(normDev) ||
+      isFreeTestProRecord({
+        tipo: k.tipo,
+        planLabel: k.planLabel,
+        keyCode: k.key,
+      });
+    if (isTestKey) {
+      removableAdminKeyIds.push(k.id);
+    }
+  }
+
+  return {
+    removableDeviceIds: Array.from(removableDevSet),
+    removableAdminKeyIds: Array.from(new Set(removableAdminKeyIds)),
+    localTelemetryHits: Math.max(0, Math.round(Number(params.localTelemetryHits) || 0)),
+    protectedCount,
+  };
+}
+
+export function formatDeviceLastSeenLabel(tsMs: number): string {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return 'Sin registro';
+  try {
+    const d = new Date(tsMs);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+  } catch {
+    return 'Sin registro';
+  }
+}

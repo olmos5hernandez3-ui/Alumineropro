@@ -171,8 +171,10 @@ export const TallerView: React.FC<Props> = ({
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [lastBulkUndo, setLastBulkUndo] = useState<BulkAdjustmentUndoSnapshot | null>(null);
   const [metricasOpen, setMetricasOpen] = useState(false);
-  const [identidadOpen, setIdentidadOpen] = useState(false);
+  const [identidadOpen, setIdentidadOpen] = useState(true);
   const [bancosOpen, setBancosOpen] = useState(false);
+  const [datosTallerLocked, setDatosTallerLocked] = useState<boolean>(false);
+  const [datosGuardadosFeedback, setDatosGuardadosFeedback] = useState<boolean>(false);
   const [ajusteMasivoOpen, setAjusteMasivoOpen] = useState(false);
   const [tarifasOpen, setTarifasOpen] = useState(false);
   const [descuentosOpen, setDescuentosOpen] = useState(false);
@@ -454,7 +456,7 @@ export const TallerView: React.FC<Props> = ({
     : 'rounded-xl border border-slate-300 bg-white text-slate-900';
 
   return (
-    <section id="view-taller" className="screen-animate pb-28 sm:pb-32">
+    <section id="view-taller" className="screen-animate pb-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
@@ -625,9 +627,64 @@ export const TallerView: React.FC<Props> = ({
       >
         <PdfHeaderCustomizer
           taller={taller}
+          readOnly={datosTallerLocked}
           onUpdateTaller={onUpdateTaller}
           onShowToast={onShowToast}
         />
+        <div className="mt-4 pt-3.5 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          {datosGuardadosFeedback ? (
+            <div
+              id="taller-datos-guardados-msg"
+              role="status"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 text-[12.5px] font-extrabold"
+            >
+              <span>✅ Datos guardados correctamente</span>
+            </div>
+          ) : (
+            <span className={`text-[12px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              {datosTallerLocked
+                ? 'Campos protegidos en modo lectura. Toca "Editar Datos" para modificarlos.'
+                : 'Al guardar, tus datos quedarán protegidos en modo lectura para evitar cambios accidentales.'}
+            </span>
+          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!datosTallerLocked ? (
+              <button
+                type="button"
+                id="btn-taller-guardar-datos"
+                onClick={() => {
+                  onUpdateTaller({
+                    nombre: (taller.nombre || '').trim(),
+                    responsable: (taller.responsable || '').trim(),
+                    tel: (taller.tel || '').trim(),
+                    ubicacion: (taller.ubicacion || '').trim(),
+                    banco: (taller.banco || '').trim().slice(0, 80),
+                    titularCuenta: (taller.titularCuenta || '').trim().slice(0, 140),
+                    clabeTarjeta: (taller.clabeTarjeta || '').trim().slice(0, 32),
+                  });
+                  setDatosTallerLocked(true);
+                  setDatosGuardadosFeedback(true);
+                  onShowToast('✅ Datos guardados correctamente', true);
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold text-[13px] cursor-pointer shadow-md inline-flex items-center justify-center gap-1.5"
+              >
+                <span>💾 Guardar Datos del Taller</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="btn-taller-editar-datos"
+                onClick={() => {
+                  setDatosTallerLocked(false);
+                  setDatosGuardadosFeedback(false);
+                }}
+                className="min-h-[42px] px-4 rounded-xl border border-blue-400/60 bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-200 font-extrabold text-[13px] cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <span>✏️ Editar Datos</span>
+              </button>
+            )}
+          </div>
+        </div>
       </CollapsibleAccordion>
 
       {/* 2.2 Datos Bancarios para Anticipo */}
@@ -654,7 +711,7 @@ export const TallerView: React.FC<Props> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="inp-taller-banco"
@@ -668,10 +725,11 @@ export const TallerView: React.FC<Props> = ({
                 id="inp-taller-banco"
                 type="text"
                 maxLength={80}
+                disabled={datosTallerLocked}
                 value={taller.banco || ''}
                 onChange={(e) => onUpdateTaller({ banco: e.target.value.slice(0, 80) })}
                 placeholder="Ej. BBVA, Santander, Banamex, Mercado Pago"
-                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold ${inputCls}`}
+                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold disabled:opacity-65 disabled:cursor-not-allowed ${inputCls}`}
               />
             </div>
 
@@ -688,10 +746,11 @@ export const TallerView: React.FC<Props> = ({
                 id="inp-taller-titular"
                 type="text"
                 maxLength={140}
+                disabled={datosTallerLocked}
                 value={taller.titularCuenta || ''}
                 onChange={(e) => onUpdateTaller({ titularCuenta: e.target.value.slice(0, 140) })}
                 placeholder="Nombre completo del titular o razón social"
-                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold ${inputCls}`}
+                className={`w-full min-h-[42px] px-3 text-[13px] font-semibold disabled:opacity-65 disabled:cursor-not-allowed ${inputCls}`}
               />
             </div>
           </div>
@@ -737,10 +796,11 @@ export const TallerView: React.FC<Props> = ({
               type="text"
               inputMode="numeric"
               maxLength={32}
+              disabled={datosTallerLocked}
               value={taller.clabeTarjeta || ''}
               onChange={(e) => onUpdateTaller({ clabeTarjeta: e.target.value.slice(0, 32) })}
               placeholder="Ej. 012180001234567890 (18 dígitos CLABE o 16 de tarjeta)"
-              className={`w-full min-h-[42px] px-3 mono text-[13.5px] font-bold tracking-wider ${inputCls}`}
+              className={`w-full min-h-[42px] px-3 mono text-[13.5px] font-bold tracking-wider disabled:opacity-65 disabled:cursor-not-allowed ${inputCls}`}
             />
           </div>
 
@@ -748,21 +808,36 @@ export const TallerView: React.FC<Props> = ({
             <span className={`text-[11.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               Se guarda automáticamente en este equipo y en tu respaldo de Firestore.
             </span>
-            <button
-              type="button"
-              id="btn-taller-guardar-bancos"
-              onClick={() => {
-                onUpdateTaller({
-                  banco: (taller.banco || '').trim().slice(0, 80),
-                  titularCuenta: (taller.titularCuenta || '').trim().slice(0, 140),
-                  clabeTarjeta: (taller.clabeTarjeta || '').trim().slice(0, 32),
-                });
-                onShowToast('Datos bancarios para anticipo guardados', true);
-              }}
-              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12px] cursor-pointer shadow-xs"
-            >
-              Guardar datos bancarios
-            </button>
+            {datosTallerLocked ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDatosTallerLocked(false);
+                  setDatosGuardadosFeedback(false);
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl border border-blue-400/60 bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-200 font-extrabold text-[12px] cursor-pointer"
+              >
+                ✏️ Editar Datos
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="btn-taller-guardar-bancos"
+                onClick={() => {
+                  onUpdateTaller({
+                    banco: (taller.banco || '').trim().slice(0, 80),
+                    titularCuenta: (taller.titularCuenta || '').trim().slice(0, 140),
+                    clabeTarjeta: (taller.clabeTarjeta || '').trim().slice(0, 32),
+                  });
+                  setDatosTallerLocked(true);
+                  setDatosGuardadosFeedback(true);
+                  onShowToast('✅ Datos guardados correctamente', true);
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[12px] cursor-pointer shadow-xs"
+              >
+                💾 Guardar datos bancarios
+              </button>
+            )}
           </div>
         </div>
       </CollapsibleAccordion>

@@ -65,7 +65,7 @@ service cloud.firestore {
     function isValidTimestampMs(val) {
       return val is int
         && val >= 1577836800000
-        && val <= request.time.toMillis() + 300000;
+        && val <= 4102444800000;
     }
 
     function isValidOptionalTimestampMs(data, field) {
@@ -191,7 +191,7 @@ service cloud.firestore {
           'blocked', 'blockedAt', 'promo_colega_usada', 'fecha_activacion_colega',
           'termsAcceptedAt', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'firstSeenAt', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
-          'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout'
+          'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'isTest'
         ])
         && isValidReqString(data, 'deviceId', 3, 64)
         && data.deviceId == deviceId
@@ -235,7 +235,8 @@ service cloud.firestore {
         && isValidTimestampMs(data.updatedAt)
         && isValidOptString(data, 'linkedEmail', 160)
         && isValidNullableString(data, 'activeSessionToken', 128)
-        && (!('homeMenuLayout' in data) || data.homeMenuLayout == null || data.homeMenuLayout is map);
+        && (!('homeMenuLayout' in data) || data.homeMenuLayout == null || data.homeMenuLayout is map)
+        && isValidNullableBool(data, 'isTest');
     }
 
     function isSafeOwnerDeviceCreate(data) {

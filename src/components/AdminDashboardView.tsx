@@ -160,6 +160,19 @@ import {
   subscribeTutorialVideos,
 } from '../utils/cloudSync';
 import {
+  buildUnifiedAdminDevicesDirectory,
+  clearAdminLocalTelemetry,
+  countLocalTelemetryHits,
+  filterUnifiedAdminDevices,
+  formatDeviceLastSeenLabel,
+  identifySafeTestCleanupPlan,
+  loadLocalDeviceRegistry,
+  removeDevicesFromLocalRegistry,
+  UnifiedAdminDeviceRow,
+  UnifiedPlanTier,
+  upsertLocalDeviceRegistryEntry,
+} from '../utils/adminDevicesLogic';
+import {
   CLOUDFLARE_HEADERS_TXT,
   CLOUDFLARE_REDIRECTS_TXT,
   ensureJSZipLoaded,
@@ -224,47 +237,7 @@ const ADMIN_COUNTERS_RESET_KEY = 'aluminero_admin_counters_reset_at_v2';
 type AdminTabId = 'dashboard' | 'graficas' | 'claves' | 'referidos' | 'precios' | 'mensajes' | 'herramientas' | 'videos' | 'proveedores';
 type PlanFilterId = 'todos' | 'gratis' | 'colega3d' | '30d' | '90d' | '365d' | 'bloqueados';
 type ChartGranularity = 'week' | 'month';
-
-type ClassifiedTier = 'gratis' | 'colega3d' | 'prueba_gratis' | '30d' | '90d' | '365d' | 'otros_pro' | 'bloqueado';
-
-function classifyPlanTier(params: {
-  isBlocked: boolean;
-  hasActivePro: boolean;
-  planCode?: string | null;
-  planLabel?: string | null;
-  dias?: number | null;
-  keyCode?: string | null;
-  tipo?: string | null;
-}): ClassifiedTier {
-  if (params.isBlocked) return 'bloqueado';
-  if (!params.hasActivePro) return 'gratis';
-  if (
-    isFreeTestProRecord({
-      tipo: params.tipo,
-      planCode: params.planCode,
-      planLabel: params.planLabel,
-      keyCode: params.keyCode,
-    })
-  ) {
-    return 'prueba_gratis';
-  }
-  const code = String(params.planCode || '').trim().toUpperCase();
-  const label = String(params.planLabel || '').toLowerCase();
-  const key = String(params.keyCode || '').trim().toUpperCase();
-  if (isColleaguePromoPlan(code, params.dias ?? null, key) || /colega|3\s*d[ií]as|regalo/.test(label)) {
-    return 'colega3d';
-  }
-  if (code === 'A' || code === 'V' || /^AP-A-/i.test(key) || /1\s*a[ñn]o|anual|365|vitalici/.test(label) || (params.dias ?? 0) >= 300) {
-    return '365d';
-  }
-  if (code === 'Q' || /^AP-Q-/i.test(key) || /90\s*d[ií]as|trimestral/.test(label) || ((params.dias ?? 0) >= 80 && (params.dias ?? 0) < 300)) {
-    return '90d';
-  }
-  if (code === 'M' || /^AP-M-/i.test(key) || /30\s*d[ií]as|mensual/.test(label) || ((params.dias ?? 0) >= 20 && (params.dias ?? 0) < 80)) {
-    return '30d';
-  }
-  return 'otros_pro';
-}
+type RegisteredDevicesFilterId = 'todos' | 'gratis' | 'prueba3d' | 'pro';
 
 function getIsoWeekLabel(ts: number): { sortKey: string; label: string } {
   const d = new Date(ts);
@@ -380,6 +353,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<PlanFilterId>('todos');
   const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
+  const [registeredDevicesSearch, setRegisteredDevicesSearch] = useState('');
+  const [registeredDevicesStatusFilter, setRegisteredDevicesStatusFilter] =
+    useState<RegisteredDevicesFilterId>('todos');
+  const [localDeviceRegistry, setLocalDeviceRegistry] = useState<CloudDeviceRecord[]>(() =>
+    loadLocalDeviceRegistry()
+  );
+  const [telemetryRefreshTick, setTelemetryRefreshTick] = useState(0);
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
@@ -863,295 +843,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const audience7dMetrics = useMemo(
     () => computeAdminAudience7dAndTopSections(activeCloudDevices, loadLocalSectionAnalytics(), nowTick),
-    [activeCloudDevices, nowTick, activeTab]
+    [activeCloudDevices, nowTick, activeTab, telemetryRefreshTick]
   );
 
-  // Merge filtered cloud devices + adminKeys history into a single auditable user directory (starts at 0 cleanly)
-  const auditUsers = useMemo(() => {
-    const cleanSelfId = normalizeDeviceIdInput(deviceId) || deviceId.trim().toUpperCase();
-    const now = nowTick;
+  // Fuente única unificada y deduplicada de dispositivos únicos (Firestore devices + usuarios + adminKeys + registro local)
+  const unifiedDirectory = useMemo(
+    () =>
+      buildUnifiedAdminDevicesDirectory({
+        cloudDevices: activeCloudDevices,
+        serverUsuarios: serverUsuariosList,
+        adminKeys,
+        localRegistry: localDeviceRegistry,
+        selfDeviceId: deviceId,
+        selfTallerNombre: backupData.taller?.nombre,
+        selfTallerTel: backupData.taller?.tel,
+        selfTallerEstado: backupData.taller?.estado,
+        selfTallerMunicipio: backupData.taller?.municipio,
+        selfTallerUbicacion: backupData.taller?.ubicacion,
+        selfClienteDefault: backupData.taller?.clienteDefault,
+        selfLicencia: licencia,
+        revokedDevicesMap,
+        revokedKeys,
+        countersResetAt,
+        nowMs: nowTick,
+      }),
+    [
+      activeCloudDevices,
+      serverUsuariosList,
+      adminKeys,
+      localDeviceRegistry,
+      deviceId,
+      backupData.taller,
+      licencia,
+      revokedDevicesMap,
+      revokedKeys,
+      countersResetAt,
+      nowTick,
+    ]
+  );
 
-    const effectiveAdminKeys = filterAdminRecordsByResetBaseline(adminKeys, countersResetAt);
-    const effectiveCloudDevices = filterAdminRecordsByResetBaseline(activeCloudDevices, countersResetAt);
+  const auditUsers = unifiedDirectory.devices;
+  const kpis = unifiedDirectory.kpis;
 
-    // Group all historical keys per device
-    const keysByDevice = new Map<string, AdminKeyRecord[]>();
-    for (const k of effectiveAdminKeys) {
-      const norm = normalizeDeviceIdInput(k.deviceId);
-      if (!norm) continue;
-      const list = keysByDevice.get(norm) || [];
-      list.push(k);
-      keysByDevice.set(norm, list);
-    }
-    for (const [norm, list] of keysByDevice.entries()) {
-      list.sort((a, b) => b.createdAt - a.createdAt);
-      keysByDevice.set(norm, list);
-    }
-
-    const devById = new Map<string, CloudDeviceRecord>();
-    for (const dev of effectiveCloudDevices) {
-      const norm = normalizeDeviceIdInput(dev.deviceId);
-      if (norm) devById.set(norm, dev);
-    }
-
-    // Do NOT inject cleanSelfId as a dummy user when there is no real record after reset
-    const allIds = Array.from(new Set([...devById.keys(), ...keysByDevice.keys()])).filter(Boolean);
-
-    return allIds
-      .map((normId) => {
-        const dev = devById.get(normId) || null;
-        const historyKeys = keysByDevice.get(normId) || [];
-        const latestKey = historyKeys[0] || null;
-        const isSelf = normId === cleanSelfId;
-
-        const isBlocked = Boolean(dev?.blocked || dev?.planCode === 'BLOCKED');
-        const keyCode = (latestKey?.key || dev?.lastKey || '').trim().toUpperCase();
-        const localRevokedTs = revokedDevicesMap[normId] ?? 0;
-        const isDevRevoked = Boolean(dev && (dev.revoked || dev.planCode === 'REVOKED'));
-        const isKeyRevoked = Boolean(
-          latestKey && (latestKey.revoked || localRevokedTs >= latestKey.createdAt || revokedKeysSet.has(keyCode))
-        );
-        const unassignedAutoTrial = Boolean(dev && !isBlocked && !isDevRevoked && isUnassignedAutoTrialDevice(dev));
-
-        const localSelfActivePro = Boolean(
-          isSelf &&
-            licencia?.active &&
-            (Boolean(licencia.activatedKey?.trim()) || Boolean(licencia.adminAssigned)) &&
-            isProActive(licencia, now)
-        );
-        const devActivePro = Boolean(
-          dev &&
-            !isBlocked &&
-            !isDevRevoked &&
-            !unassignedAutoTrial &&
-            dev.proActive &&
-            (dev.expiresAt === null || dev.expiresAt > now)
-        );
-        const keyActivePro = Boolean(
-          latestKey &&
-            !isBlocked &&
-            !isKeyRevoked &&
-            (!dev || !isDevRevoked) &&
-            (latestKey.expiresAt === null || latestKey.expiresAt > now)
-        );
-
-        const hasActivePro = !isBlocked && (localSelfActivePro || devActivePro || keyActivePro);
-        const isRevoked = !isBlocked && !hasActivePro && (isDevRevoked || isKeyRevoked);
-
-        const effectivePlanCode = isBlocked
-          ? 'BLOCKED'
-          : hasActivePro
-            ? (localSelfActivePro ? licencia!.planCode : devActivePro ? dev!.planCode : latestKey?.dias === 3 ? 'G' : latestKey?.dias === 30 ? 'M' : latestKey?.dias === 90 ? 'Q' : latestKey?.dias === 365 ? 'A' : 'PRO')
-            : 'FREE';
-
-        const effectivePlanLabel = isBlocked
-          ? 'Bloqueado'
-          : hasActivePro
-            ? (localSelfActivePro
-                ? licencia!.planLabel
-                : devActivePro
-                  ? dev!.planLabel
-                  : latestKey?.planLabel || 'PRO')
-            : isRevoked
-              ? 'Versión Gratuita (Revocada)'
-              : 'Versión Gratuita';
-
-        const effectiveTipo =
-          (localSelfActivePro ? licencia?.tipo : null) ||
-          latestKey?.tipo ||
-          dev?.tipo ||
-          (isFreeTestProRecord({
-            planCode: effectivePlanCode,
-            planLabel: effectivePlanLabel,
-            keyCode,
-          })
-            ? 'prueba_gratis'
-            : undefined);
-
-        const tier = classifyPlanTier({
-          isBlocked,
-          hasActivePro,
-          planCode: effectivePlanCode,
-          planLabel: effectivePlanLabel,
-          dias: latestKey?.dias ?? null,
-          keyCode,
-          tipo: effectiveTipo,
-        });
-
-        const hasHistoricalColleagueKey = historyKeys.some((k) =>
-          isColleaguePromoPlan(null, k.dias, k.key)
-        );
-        const promoColegaUsed = Boolean(
-          dev?.promo_colega_usada ||
-            tier === 'colega3d' ||
-            hasHistoricalColleagueKey
-        );
-        const colegaKeyDate =
-          historyKeys.find((k) => isColleaguePromoPlan(null, k.dias, k.key))?.createdAt ?? null;
-        const fechaActivacionColega =
-          dev?.fecha_activacion_colega ?? colegaKeyDate ?? (tier === 'colega3d' ? dev?.updatedAt ?? null : null);
-
-        const activatedAt =
-          hasActivePro
-            ? (localSelfActivePro
-                ? licencia!.activatedAt
-                : latestKey?.createdAt || dev?.updatedAt || dev?.firstSeenAt || null)
-            : latestKey?.createdAt || dev?.firstSeenAt || null;
-
-        const expiresAt = isBlocked || !hasActivePro
-          ? null
-          : localSelfActivePro
-            ? licencia!.expiresAt
-            : devActivePro
-              ? dev!.expiresAt
-              : latestKey?.expiresAt ?? null;
-
-        const selfDisplayName =
-          backupData.taller?.clienteDefault?.trim() ||
-          backupData.taller?.nombre?.trim() ||
-          'Este equipo (Admin)';
-
-        const rawCliente =
-          dev?.nombreTaller && dev.nombreTaller.trim()
-            ? dev.nombreTaller.trim()
-            : dev?.cliente && dev.cliente !== 'Cliente sin nombre'
-              ? dev.cliente
-              : latestKey?.cliente || (isSelf ? selfDisplayName : 'Usuario sin nombre');
-
-        const clienteDisplay = formatClientHeaderDisplay(rawCliente) || 'Usuario sin nombre';
-        const linkedEmail = dev?.linkedEmail || latestKey?.linkedEmail || '';
-
-        const phoneMatch = rawCliente.match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
-        const rawPhoneDigits = phoneMatch
-          ? phoneMatch[1].replace(/\D/g, '').slice(-10)
-          : isSelf
-            ? String(backupData.taller?.tel || '').replace(/\D/g, '').slice(-10)
-            : '';
-        const telefonoDisplay = rawPhoneDigits ? formatMxPhoneDashed(rawPhoneDigits) : 'Sin teléfono';
-        const nombreSolo =
-          clienteDisplay
-            .replace(/\s*·\s*[\d\s-]{8,}$/, '')
-            .replace(/\s+[\d-]{10,}$/, '')
-            .trim() || 'Usuario sin nombre';
-
-        const deleteRecord: AdminKeyRecord = latestKey
-          ? { ...latestKey, deviceId: normId, cliente: rawCliente }
-          : {
-              id: `FREE-${normId}`,
-              deviceId: normId,
-              cliente: rawCliente,
-              planLabel: effectivePlanLabel,
-              dias: null,
-              key: keyCode,
-              createdAt: dev?.firstSeenAt || now,
-              expiresAt: null,
-              linkedEmail: linkedEmail || undefined,
-            };
-
-        const resolvedEstado =
-          normalizeEstadoMexico(dev?.estado) ||
-          inferEstadoFromUbicacion(dev?.ubicacion) ||
-          (isSelf
-            ? normalizeEstadoMexico(backupData.taller?.estado) ||
-              inferEstadoFromUbicacion(backupData.taller?.ubicacion)
-            : '');
-        const resolvedMunicipio =
-          String(dev?.municipio || (isSelf ? backupData.taller?.municipio : '') || '').trim();
-
-        return {
-          deviceId: normId,
-          isSelf,
-          clienteRaw: rawCliente,
-          clienteDisplay,
-          nombreSolo,
-          telefonoDisplay,
-          linkedEmail,
-          estado: resolvedEstado,
-          municipio: resolvedMunicipio,
-          ubicacion: dev?.ubicacion || (isSelf ? backupData.taller?.ubicacion || '' : ''),
-          deviceLabel: dev?.deviceLabel || 'Dispositivo Web',
-          tier,
-          hasActivePro,
-          isBlocked,
-          isRevoked,
-          planCode: effectivePlanCode,
-          planLabel: effectivePlanLabel,
-          keyCode,
-          promoColegaUsed,
-          fechaActivacionColega,
-          activatedAt,
-          expiresAt,
-          firstSeenAt: dev?.firstSeenAt ?? latestKey?.createdAt ?? now,
-          lastSeenAt: dev?.lastSeenAt ?? latestKey?.createdAt ?? now,
-          historyKeys,
-          deleteRecord,
-        };
-      })
-      .sort((a, b) => {
-        if (a.isSelf) return -1;
-        if (b.isSelf) return 1;
-        return b.lastSeenAt - a.lastSeenAt;
-      });
-  }, [activeCloudDevices, adminKeys, deviceId, licencia, backupData.taller, revokedDevicesMap, revokedKeysSet, nowTick, countersResetAt]);
-
-  // KPI metrics (los planes internos tipo 'prueba_gratis' NUNCA suman a ventas ni a Conversión a PRO Pagado)
-  const kpis = useMemo(() => {
-    let gratis = 0;
-    let colega3d = 0;
-    let pruebasGratis = 0;
-    let pro30 = 0;
-    let pro90 = 0;
-    let pro365 = 0;
-    let otrosPro = 0;
-    let bloqueados = 0;
-    let colegaUsadaTotal = 0;
-
-    for (const u of auditUsers) {
-      if (u.promoColegaUsed) colegaUsadaTotal++;
-      switch (u.tier) {
-        case 'gratis':
-          gratis++;
-          break;
-        case 'colega3d':
-          colega3d++;
-          break;
-        case 'prueba_gratis':
-          pruebasGratis++;
-          break;
-        case '30d':
-          pro30++;
-          break;
-        case '90d':
-          pro90++;
-          break;
-        case '365d':
-          pro365++;
-          break;
-        case 'otros_pro':
-          otrosPro++;
-          break;
-        case 'bloqueado':
-          bloqueados++;
-          break;
-      }
-    }
-
-    const totalProPaid = pro30 + pro90 + pro365 + otrosPro;
-    const totalNonTestUsers = Math.max(0, auditUsers.length - pruebasGratis);
-    return {
-      totalUsers: totalNonTestUsers,
-      gratis,
-      colega3d,
-      pruebasGratis,
-      pro30,
-      pro90,
-      pro365,
-      otrosPro,
-      totalProPaid,
-      bloqueados,
-      colegaUsadaTotal,
-    };
-  }, [auditUsers]);
+  const filteredRegisteredDevices = useMemo(
+    () =>
+      filterUnifiedAdminDevices(auditUsers, {
+        query: registeredDevicesSearch,
+        statusFilter: registeredDevicesStatusFilter,
+      }),
+    [auditUsers, registeredDevicesSearch, registeredDevicesStatusFilter]
+  );
 
   // Chart 1 & 2: Plan distribution (Bars + Donut)
   const planDistributionData = useMemo(
@@ -1421,6 +1162,174 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         onShowToast(`Plan "${opt.label}" asignado a ${targetUser.deviceId}`, true);
         setExpandedActionDevId(null);
       }
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  // Acción directa por fila: 🎁 Dar 3 días PRO (72h) en Firestore y estado local
+  const handleDirectGrant3DaysPro = async (targetUser: UnifiedAdminDeviceRow) => {
+    setBusyDeviceId(targetUser.deviceId);
+    try {
+      const now = Date.now();
+      const expiresAt = now + 72 * 60 * 60 * 1000;
+      const key = generateActivationKey(targetUser.deviceId, 0, 3);
+      const planLabel = 'Prueba Colega 3 días PRO';
+      const cleanCliente = targetUser.tallerNombre || targetUser.clienteRaw || targetUser.clienteDisplay || 'Cliente';
+
+      onRecordAdminKey({
+        id: `ak-3d-${now}`,
+        cliente: cleanCliente,
+        deviceId: targetUser.deviceId,
+        planLabel,
+        dias: 3,
+        key,
+        createdAt: now,
+        expiresAt,
+      });
+
+      const updatedRegistry = upsertLocalDeviceRegistryEntry({
+        deviceId: targetUser.deviceId,
+        cliente: cleanCliente,
+        tallerNombre: targetUser.tallerNombre || undefined,
+        nombreTaller: targetUser.tallerNombre || undefined,
+        proActive: true,
+        trialActive: true,
+        plan: 'pro',
+        planCode: 'G',
+        planLabel,
+        status: 'pro',
+        expiresAt,
+        lastKey: key,
+        revoked: false,
+        revokedAt: null,
+        blocked: false,
+        blockedAt: null,
+        adminAssigned: true,
+        promo_colega_usada: true,
+        fecha_activacion_colega: now,
+        updatedAt: now,
+        lastSeenAt: Math.max(targetUser.lastSeenAt, now),
+      });
+      setLocalDeviceRegistry(updatedRegistry);
+
+      setServerDevicesList((prev) => {
+        if (!prev) return prev;
+        const norm = normalizeDeviceIdInput(targetUser.deviceId);
+        let found = false;
+        const next = prev.map((d) => {
+          if (normalizeDeviceIdInput(d.deviceId) !== norm) return d;
+          found = true;
+          return {
+            ...d,
+            proActive: true,
+            trialActive: true,
+            plan: 'pro' as const,
+            planCode: 'G',
+            planLabel,
+            status: 'pro' as const,
+            expiresAt,
+            lastKey: key,
+            revoked: false,
+            revokedAt: null,
+            blocked: false,
+            blockedAt: null,
+            adminAssigned: true,
+            promo_colega_usada: true,
+            fecha_activacion_colega: now,
+            updatedAt: now,
+          };
+        });
+        return found ? next : prev;
+      });
+
+      if (targetUser.isSelf) {
+        onActivateLic({
+          active: true,
+          planCode: 'G',
+          planLabel,
+          expiresAt,
+          activatedAt: now,
+          activatedKey: key,
+          adminAssigned: true,
+        });
+      }
+
+      const ok = await onCloudActivateDevice({
+        deviceId: targetUser.deviceId,
+        cliente: cleanCliente,
+        planCode: 'G',
+        planLabel,
+        expiresAt,
+        key,
+        dias: 3,
+        revoke: false,
+        recordKeyOnly: false,
+      });
+
+      setNowTick(Date.now());
+      if (ok === false) {
+        onShowToast(`3 días PRO activados localmente para ${targetUser.deviceId} (conecta Google Admin para sincronizar en Firestore)`, true);
+      } else {
+        onShowToast(`🎁 3 días PRO (72h) activados para ${targetUser.deviceId}`, true);
+      }
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  // Acción directa por fila: 🚫 Revocar PRO / Prueba (regresa de inmediato a plan gratuito)
+  const handleDirectRevokeDevice = async (targetUser: UnifiedAdminDeviceRow) => {
+    setBusyDeviceId(targetUser.deviceId);
+    try {
+      const now = Date.now();
+      const updatedRegistry = upsertLocalDeviceRegistryEntry({
+        deviceId: targetUser.deviceId,
+        cliente: targetUser.tallerNombre || targetUser.clienteRaw || 'Sin nombre de taller',
+        tallerNombre: targetUser.tallerNombre || undefined,
+        nombreTaller: targetUser.tallerNombre || undefined,
+        proActive: false,
+        trialActive: false,
+        plan: 'gratis',
+        planCode: 'FREE',
+        planLabel: 'Versión Gratuita',
+        status: 'free',
+        expiresAt: null,
+        revoked: true,
+        revokedAt: now,
+        blocked: false,
+        blockedAt: null,
+        adminAssigned: false,
+        updatedAt: now,
+      });
+      setLocalDeviceRegistry(updatedRegistry);
+
+      setServerDevicesList((prev) => {
+        if (!prev) return prev;
+        const norm = normalizeDeviceIdInput(targetUser.deviceId);
+        return prev.map((d) =>
+          normalizeDeviceIdInput(d.deviceId) === norm
+            ? {
+                ...d,
+                proActive: false,
+                trialActive: false,
+                plan: 'gratis' as const,
+                planCode: 'FREE',
+                planLabel: 'Versión Gratuita',
+                status: 'free' as const,
+                expiresAt: null,
+                revoked: true,
+                revokedAt: now,
+                adminAssigned: false,
+                updatedAt: now,
+              }
+            : d
+        );
+      });
+
+      await onRevokePromo(targetUser.deviceId, targetUser.keyCode || undefined);
+      setNowTick(Date.now());
+      onShowToast(`🚫 Plan revocado: ${targetUser.deviceId} regresó a plan gratuito`, true);
     } finally {
       setBusyDeviceId(null);
     }
@@ -2047,7 +1956,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [referralHistory]
   );
 
-  const tierBadgeMeta = (tier: ClassifiedTier, planLabel: string) => {
+  const tierBadgeMeta = (tier: UnifiedPlanTier, planLabel: string) => {
     switch (tier) {
       case 'bloqueado':
         return { text: 'Bloqueado', cls: 'bg-red-500/20 text-red-300 border-red-500/45' };
@@ -2069,7 +1978,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   return (
     <section
       id="view-admin-dashboard"
-      className="w-full max-w-[1400px] mx-auto pb-32 text-slate-100 screen-animate"
+      className="w-full max-w-[1400px] mx-auto pb-6 text-slate-100 screen-animate"
     >
       {/* Cabecera Full-Screen del Panel de Administrador */}
       <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 sm:p-6 shadow-xl mb-6">
@@ -2533,7 +2442,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </CollapsibleAccordion>
 
-          {/* 2. Tarjetas KPI principales */}
+          {/* 2. Tarjetas KPI principales (fuente única deduplicada) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
             <div
               id="kpi-card-usuarios-nube"
@@ -2549,29 +2458,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 id="kpi-val-usuarios-nube"
                 className="mt-2 mono text-[28px] font-extrabold text-white leading-none"
               >
-                {serverUsuariosCount !== null
-                  ? serverUsuariosCount
-                  : serverDevicesCount !== null
-                    ? serverDevicesCount
-                    : cloudRealtimeCounts.total > 0
-                      ? cloudRealtimeCounts.total
-                      : kpis.totalUsers}
+                {kpis.totalUsers}
               </div>
               <p className="m-0 mt-1 text-[11px] text-slate-400">
-                Equipos únicos en directorio y nube
+                IDs únicos deduplicados (Gratis + PRO)
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
                 <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600 text-slate-200 mono">
-                  Gratis: {serverDevicesCount !== null || cloudRealtimeCounts.total > 0 ? cloudRealtimeCounts.gratis : kpis.gratis}
+                  Gratis: {kpis.gratis}
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 mono">
-                  PRO: {serverDevicesCount !== null || cloudRealtimeCounts.total > 0 ? cloudRealtimeCounts.pro : kpis.totalProPaid + kpis.colega3d}
+                  PRO: {kpis.totalProIncluyendoPrueba}
                 </span>
-                {serverDevicesCount !== null && serverUsuariosCount !== null && (
-                  <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-sky-200 mono">
-                    Equipos: {serverDevicesCount}
-                  </span>
-                )}
               </div>
               {countersResetAt > 0 && (
                 <button
@@ -2592,29 +2490,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               )}
             </div>
 
-            <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 shadow-md">
+            <div id="kpi-card-version-gratuita" className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 shadow-md">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-400">
                   Versión Gratuita
                 </span>
                 <UserCheck className="w-4 h-4 text-slate-300 shrink-0" aria-hidden="true" />
               </div>
-              <div className="mt-2 mono text-[28px] font-extrabold text-slate-100 leading-none">
+              <div id="kpi-val-version-gratuita" className="mt-2 mono text-[28px] font-extrabold text-slate-100 leading-none">
                 {kpis.gratis}
               </div>
               <p className="m-0 mt-1.5 text-[11.5px] text-slate-400">
-                Equipos en plan gratuito{kpis.bloqueados > 0 ? ` · ${kpis.bloqueados} bloqueado(s)` : ''}
+                Equipos únicos sin plan PRO ni prueba activa{kpis.bloqueados > 0 ? ` · ${kpis.bloqueados} bloqueado(s)` : ''}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-emerald-500/35 bg-slate-900/95 p-4 shadow-md">
+            <div id="kpi-card-prueba-colega" className="rounded-2xl border border-emerald-500/35 bg-slate-900/95 p-4 shadow-md">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11.5px] font-bold uppercase tracking-wider text-emerald-300">
                   Prueba Colega (3 días)
                 </span>
                 <Gift className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
               </div>
-              <div className="mt-2 mono text-[28px] font-extrabold text-emerald-300 leading-none">
+              <div id="kpi-val-prueba-colega" className="mt-2 mono text-[28px] font-extrabold text-emerald-300 leading-none">
                 {kpis.colega3d}
               </div>
               <p className="m-0 mt-1.5 text-[11.5px] text-slate-300">
@@ -2644,6 +2542,173 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* 2.2 Lista Detallada de Equipos / IDs Registrados (visible debajo de las 4 tarjetas) */}
+          <div
+            id="admin-registered-devices-panel"
+            className="rounded-2xl border border-slate-700/90 bg-slate-900/95 p-4 shadow-lg space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h2 className="m-0 text-[15.5px] font-extrabold text-white flex items-center gap-2">
+                  <span>📋 Equipos / IDs Registrados</span>
+                  <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 mono text-[12px]">
+                    {auditUsers.length}
+                  </span>
+                </h2>
+                <p className="m-0 mt-0.5 text-[11.5px] text-slate-400">
+                  Ordenados por última conexión · Acciones directas de 3 días PRO o revocación por equipo
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btn-admin-cleanup-test-devices-top"
+                disabled={cleanupTestDevicesBusy}
+                onClick={() => setConfirmCleanupTestDevicesOpen(true)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[12px] cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <span>🧹 Limpiar datos de prueba</span>
+              </button>
+            </div>
+
+            {/* Buscador + Filtros rápidos */}
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                id="inp-admin-registered-devices-search"
+                type="search"
+                value={registeredDevicesSearch}
+                onChange={(e) => setRegisteredDevicesSearch(e.target.value)}
+                placeholder="Buscar por ID (ALM-XXXX) o nombre del taller..."
+                className="flex-1 min-h-[40px] rounded-xl border border-slate-700 bg-slate-950/90 px-3 text-[12.5px] text-white placeholder-slate-500 font-semibold"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'todos', label: 'Todos', count: auditUsers.length },
+                    { id: 'gratis', label: 'Gratis', count: kpis.gratis },
+                    { id: 'prueba3d', label: 'Prueba 3 días', count: kpis.colega3d },
+                    { id: 'pro', label: 'PRO', count: kpis.totalProPaid + kpis.pruebasGratis },
+                  ] as const
+                ).map((tab) => {
+                  const active = registeredDevicesStatusFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      id={`btn-admin-devices-filter-${tab.id}`}
+                      onClick={() => setRegisteredDevicesStatusFilter(tab.id)}
+                      className={`min-h-[38px] px-3 py-1 rounded-xl border text-[11.5px] font-extrabold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-sky-600 border-sky-400 text-white'
+                          : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {tab.label} ({tab.count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Lista detallada de equipos */}
+            {filteredRegisteredDevices.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-center text-[12.5px] text-slate-400">
+                No se encontraron equipos con ese criterio de búsqueda o filtro.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 max-h-[440px] overflow-y-auto pr-1">
+                {filteredRegisteredDevices.map((row) => {
+                  const isBusy = busyDeviceId === row.deviceId;
+                  const statusBadge =
+                    row.simpleStatus === 'prueba3d'
+                      ? {
+                          text: `Prueba 3 días · vence en ${row.trialHoursRemaining ?? 72} h`,
+                          cls: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+                        }
+                      : row.simpleStatus === 'pro'
+                        ? {
+                            text: `PRO Activo${row.planLabel ? ` · ${row.planLabel}` : ''}`,
+                            cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200',
+                          }
+                        : row.simpleStatus === 'bloqueado'
+                          ? {
+                              text: 'Bloqueado',
+                              cls: 'bg-rose-500/20 border-rose-400/50 text-rose-200',
+                            }
+                          : {
+                              text: 'Gratis',
+                              cls: 'bg-slate-700/70 border-slate-500/60 text-slate-200',
+                            };
+                  return (
+                    <div
+                      key={row.deviceId}
+                      data-registered-device-id={row.deviceId}
+                      data-device-status={row.simpleStatus}
+                      className="rounded-xl border border-slate-700/80 bg-slate-950/80 p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyId(row.deviceId)}
+                            title="Copiar ID del equipo"
+                            className="mono px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-200 font-extrabold text-[12px] cursor-pointer"
+                          >
+                            {copiedId === row.deviceId ? '✓ Copiado' : row.deviceId}
+                          </button>
+                          <strong className="text-[13px] font-extrabold text-white truncate max-w-[260px]">
+                            {row.tallerNombre || row.nombreSolo}
+                          </strong>
+                          {row.isSelf && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold">
+                              Este equipo
+                            </span>
+                          )}
+                          {row.isTest && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-extrabold">
+                              Prueba
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span
+                            data-testid="device-status-badge"
+                            className={`px-2 py-0.5 rounded-md border font-extrabold ${statusBadge.cls}`}
+                          >
+                            {statusBadge.text}
+                          </span>
+                          <span className="text-slate-400 mono">
+                            Última conexión: {formatDeviceLastSeenLabel(row.lastSeenAt)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          data-action="grant-3d"
+                          disabled={isBusy}
+                          onClick={() => void handleDirectGrant3DaysPro(row)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold text-[11.5px] cursor-pointer whitespace-nowrap"
+                        >
+                          🎁 Dar 3 días PRO
+                        </button>
+                        <button
+                          type="button"
+                          data-action="revoke"
+                          disabled={isBusy || row.simpleStatus === 'gratis'}
+                          onClick={() => void handleDirectRevokeDevice(row)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-rose-500/60 bg-rose-950/60 hover:bg-rose-900/70 disabled:opacity-40 text-rose-100 font-extrabold text-[11.5px] cursor-pointer whitespace-nowrap"
+                        >
+                          🚫 Revocar PRO / Prueba
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Acceso rápido hacia la página dedicada de Gráficas y Analíticas */}
@@ -5714,22 +5779,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         </div>
       )}
-      {/* Diálogo in-app de confirmación: Limpiar equipos de prueba (portaleado a document.body por encima de acordiones y robot flotante) */}
+      {/* Diálogo in-app de confirmación: Limpiar datos de prueba (portaleado a document.body) */}
       {confirmCleanupTestDevicesOpen && (() => {
-        const plan = identifyTestDevicesToClean({
-          devices: serverDevicesList !== null ? serverDevicesList : cloudDevices,
+        const localHits = countLocalTelemetryHits();
+        const plan = identifySafeTestCleanupPlan({
+          devices: auditUsers,
           adminKeys,
-          currentDeviceId: deviceId,
-          currentUserUid: firebaseUser?.uid || null,
+          selfDeviceId: deviceId,
+          localTelemetryHits: localHits,
         });
-        const totalTargets = plan.removableDeviceIds.length + plan.removableAdminKeyIds.length;
+        const totalTargets =
+          plan.removableDeviceIds.length +
+          plan.removableAdminKeyIds.length +
+          (plan.localTelemetryHits > 0 ? 1 : 0);
         const modalNode = (
           <div
             id="modal-confirm-cleanup-test-devices"
             className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 overflow-y-auto"
             role="dialog"
             aria-modal="true"
-            aria-label="Confirmar limpieza de equipos de prueba"
+            aria-label="Confirmar limpieza de datos de prueba"
             onClick={(e) => {
               if (e.target === e.currentTarget && !cleanupTestDevicesBusy) {
                 setConfirmCleanupTestDevicesOpen(false);
@@ -5741,28 +5810,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 <Eraser className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <h3 className="m-0 text-[16px] font-extrabold text-white">
-                    ¿Limpiar equipos de prueba y duplicados?
+                    🧹 ¿Limpiar datos de prueba?
                   </h3>
                   <p className="m-0 mt-1.5 text-[12.5px] text-slate-200 leading-relaxed">
                     {totalTargets > 0 ? (
                       <>
                         Se detectaron{' '}
                         <strong className="text-amber-300">
-                          {plan.removableDeviceIds.length} equipo(s) de prueba/duplicados
+                          {plan.removableDeviceIds.length} registro(s) de prueba
                         </strong>
                         {plan.removableAdminKeyIds.length > 0
-                          ? ` y ${plan.removableAdminKeyIds.length} registro(s) de claves de prueba`
+                          ? `, ${plan.removableAdminKeyIds.length} clave(s) de prueba`
                           : ''}
-                        . Se eliminarán únicamente los registros de prueba o temporales en Firestore y
-                        en caché local, conservando intactos tu cuenta de Administrador (
-                        <span className="mono text-sky-300">{deviceId}</span>), tu licencia Vitalicia
-                        y los usuarios reales registrados.
+                        {plan.localTelemetryHits > 0
+                          ? ` y ${plan.localTelemetryHits} evento(s) de telemetría local del equipo Admin`
+                          : ''}
+                        . Se eliminarán únicamente registros marcados como prueba y métricas locales
+                        de prueba, <strong>sin tocar nunca</strong> usuarios reales externos,
+                        suscripciones PRO activas ni códigos de prueba asignados reales (
+                        <span className="mono text-sky-300">{plan.protectedCount} protegido(s)</span>).
                       </>
                     ) : (
                       <>
-                        No se encontraron registros antiguos ni duplicados de prueba para eliminar. Tu
-                        cuenta actual (<span className="mono text-sky-300">{deviceId}</span>), tu
-                        licencia Vitalicia y los usuarios reales registrados están limpios e intactos.
+                        No se encontraron registros ni telemetría de prueba para eliminar. Tu cuenta
+                        actual (<span className="mono text-sky-300">{deviceId}</span>), tus
+                        suscripciones activas y todos los usuarios reales están intactos.
                       </>
                     )}
                   </p>
@@ -5793,18 +5865,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       });
                       const removeDevSet = new Set(plan.removableDeviceIds);
                       const removeKeySet = new Set(plan.removableAdminKeyIds);
-                      // Limpiar registros temporales locales (localStorage) de los equipos de prueba
+                      // Limpiar registros temporales locales y telemetría de prueba del Admin
                       purgeLocalTestDeviceRecords({
                         deviceIds: plan.removableDeviceIds,
                         keepDeviceId: deviceId,
                       });
-                      // Limpiar registros locales de adminKeys de prueba coincidentes
+                      const nextLocalReg = removeDevicesFromLocalRegistry(plan.removableDeviceIds);
+                      setLocalDeviceRegistry(nextLocalReg);
+                      const clearedTelemetryHits = clearAdminLocalTelemetry();
+                      setTelemetryRefreshTick((t) => t + 1);
+
                       for (const rec of adminKeys) {
                         if (removeKeySet.has(rec.id)) {
                           onDeleteAdminKey(rec);
                         }
                       }
-                      // Actualizar estado local en vivo conservando Administrador y usuarios reales
                       setServerDevicesList((prev) =>
                         prev
                           ? prev.filter(
@@ -5821,14 +5896,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             )
                           : prev
                       );
-                      const totalEliminados = res.cloudSynced
-                        ? Math.max(totalTargets, res.deletedDevices + res.deletedKeys)
-                        : totalTargets;
+                      setNowTick(Date.now());
+                      const summaryParts: string[] = [];
+                      const removedRecordsCount =
+                        plan.removableDeviceIds.length + plan.removableAdminKeyIds.length;
+                      if (removedRecordsCount > 0) {
+                        summaryParts.push(`${removedRecordsCount} registro(s) de prueba`);
+                      }
+                      if (clearedTelemetryHits > 0) {
+                        summaryParts.push(`${clearedTelemetryHits} evento(s) de telemetría local`);
+                      }
                       setConfirmCleanupTestDevicesOpen(false);
                       onShowToast(
                         res.cloudSynced
-                          ? `Limpieza completada: ${totalEliminados} registros de prueba eliminados`
-                          : `Limpieza completada: ${totalEliminados} registros de prueba eliminados (modo local; conecta Google Admin para sincronizar en Firebase)`,
+                          ? `Limpieza segura completada: ${summaryParts.join(' y ')} eliminados. Contadores recalculados.`
+                          : `Limpieza local completada: ${summaryParts.join(' y ')} eliminados. Contadores recalculados.`,
                         true
                       );
                       try {
@@ -5837,7 +5919,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         // no sobrescribir el mensaje de limpieza completada
                       }
                     } catch (err) {
-                      const msg = err instanceof Error ? err.message : 'Error al limpiar equipos de prueba';
+                      const msg = err instanceof Error ? err.message : 'Error al limpiar datos de prueba';
                       onShowToast(msg);
                     } finally {
                       setCleanupTestDevicesBusy(false);

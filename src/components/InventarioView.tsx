@@ -7,6 +7,7 @@ import {
   COLORES_CONFIG,
   ColorId,
   ExistenciasPriceContext,
+  FrequentMaterialSuggestion,
   getAlertasStockBajoTaller,
   getHerrajeCatalogPrice,
   getItemEffectiveMinStock,
@@ -83,6 +84,8 @@ interface Props {
     inventarioPreciosUnitarios: Record<string, number>;
     herrajesPrecios: Record<string, number>;
   }) => void;
+  frequentMaterials?: FrequentMaterialSuggestion[];
+  onQuickCreateFromFrequentMaterial?: (item: FrequentMaterialSuggestion) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -211,6 +214,8 @@ export const InventarioView: React.FC<Props> = ({
   inventarioAlertas: controlledInventarioAlertas,
   onUpdateInventarioAlertas,
   onSaveExistenciasPrices,
+  frequentMaterials = [],
+  onQuickCreateFromFrequentMaterial,
   onShowToast,
 }) => {
   const [localInvTab, setLocalInvTab] = useState<'existencias' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
@@ -244,6 +249,7 @@ export const InventarioView: React.FC<Props> = ({
     summary: string;
   } | null>(null);
   const [accBulkPriceOpen, setAccBulkPriceOpen] = useState(false);
+  const [accTop3MaterialesOpen, setAccTop3MaterialesOpen] = useState(false);
   const [accResumenBodegaOpen, setAccResumenBodegaOpen] = useState(false);
   const [accObrasAprobadasOpen, setAccObrasAprobadasOpen] = useState(false);
   const [minStockThreshold, setMinStockThreshold] = useState<number>(() =>
@@ -753,7 +759,7 @@ export const InventarioView: React.FC<Props> = ({
   };
 
   return (
-    <section id="view-inventario" className="screen-animate pb-28 sm:pb-32">
+    <section id="view-inventario" className="screen-animate pb-6">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-white">Mi Inventario de Taller</h1>
@@ -785,6 +791,54 @@ export const InventarioView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* Acordeón colapsable (cerrado por defecto): Tus 3 Materiales Más Usados */}
+      <CollapsibleAccordion
+        id="acc-inv-top3-materiales"
+        title="✨ Tus 3 Materiales Más Usados"
+        summary={
+          frequentMaterials.length > 0
+            ? frequentMaterials
+                .slice(0, 3)
+                .map((m) => m.title)
+                .join(' · ')
+            : 'Se genera automáticamente según tu historial de cotizaciones'
+        }
+        open={accTop3MaterialesOpen}
+        onToggle={() => setAccTop3MaterialesOpen((v) => !v)}
+        tone="dark"
+        className="mb-4 border-sky-500/45 shadow-md"
+      >
+        {frequentMaterials.length === 0 ? (
+          <p className="m-0 text-[12.5px] text-slate-300">
+            Aún no hay suficientes cotizaciones en tu historial. Conforme cotices ventanas, puertas o vidrios, aquí aparecerán tus 3 materiales más usados con acceso rápido.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {frequentMaterials.slice(0, 3).map((item, idx) => (
+              <button
+                key={item.key}
+                type="button"
+                id={`btn-inv-frequent-mat-${idx + 1}`}
+                onClick={() => onQuickCreateFromFrequentMaterial?.(item)}
+                className="group w-full rounded-xl border border-slate-700/85 bg-slate-800/85 hover:bg-slate-800 hover:border-sky-400/60 px-3 py-2.5 text-left cursor-pointer transition-all active:scale-[0.98] flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-extrabold text-white leading-tight truncate">
+                    {idx + 1}. {item.title}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-400 leading-tight mt-0.5 truncate">
+                    {item.subtitle} · {item.count} {item.count === 1 ? 'uso' : 'usos'}
+                  </div>
+                </div>
+                <span className="shrink-0 inline-flex items-center px-2 py-1 rounded-lg bg-sky-500/20 group-hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-[10.5px] font-extrabold whitespace-nowrap">
+                  + Pieza
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </CollapsibleAccordion>
 
       {/* Alerta visual SOLO cuando piezas elegidas por el taller (con mínimo > 0) caen por debajo de su stock mínimo */}
       {lowStockAlertas.length > 0 && (

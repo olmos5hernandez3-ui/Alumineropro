@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AjusteDescuentosConfig,
+  buildHojaShoppingList,
+  buildHojaShoppingListWhatsAppText,
+  buildWhatsAppDirectUrl,
   COLORES_CONFIG,
   ColorId,
+  consolidarMaterialesObra,
   CorteVidrio,
   LineaId,
   OptimizadorConfig,
@@ -28,9 +33,16 @@ import {
   ModulacionMultiJobInput,
   ModulacionSerieId,
   ModulacionSublineaId,
+  optimizarPartidasTramos1D,
   optimizarTramos1D,
 } from '../utils/modulacionLogic';
-import { SobranteItem } from '../utils/storageHelpers';
+import {
+  HojaState,
+  ObraAprobadaApartado,
+  peekNextCotizacionFolio,
+  SobranteItem,
+  TallerConfig,
+} from '../utils/storageHelpers';
 import {
   formatMedidaText,
   formatPiezaSpecs,
@@ -79,6 +91,10 @@ interface ModulacionCortesViewProps {
   descDistribuidorPct?: number;
   precioListaTramo?: number;
   catalogVigenciaLabel?: string;
+  hoja?: HojaState;
+  taller?: TallerConfig;
+  inventario?: Record<string, number>;
+  obrasAprobadas?: ObraAprobadaApartado[];
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -212,6 +228,10 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   descDistribuidorPct,
   precioListaTramo,
   catalogVigenciaLabel,
+  hoja,
+  taller,
+  inventario = {},
+  obrasAprobadas = [],
   onShowToast,
 }) => {
   const resolvedOptCfg = useMemo(
@@ -235,6 +255,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [altoInput, setAltoInput] = useState<string>('100');
   const [accClienteOpen, setAccClienteOpen] = useState<boolean>(false);
   const [accTrabajosOpen, setAccTrabajosOpen] = useState<boolean>(true);
+  const [showHojaDespiece, setShowHojaDespiece] = useState<boolean>(false);
+  const [hojaShoppingModalOpen, setHojaShoppingModalOpen] = useState<boolean>(false);
+  const [hojaShoppingOnlyMissing, setHojaShoppingOnlyMissing] = useState<boolean>(true);
+  const [hojaShoppingIncludeVidrios, setHojaShoppingIncludeVidrios] = useState<boolean>(true);
+  const [hojaShoppingIncludeHerrajes, setHojaShoppingIncludeHerrajes] = useState<boolean>(true);
   const [localPaso5Tab, setLocalPaso5Tab] = useState<'cortes' | 'tramos'>('cortes');
   const [cortadosMap, setCortadosMap] = useState<Record<string, number>>({});
   const [discoKerfMm, setDiscoKerfMm] = useState<number>(() => round2(resolvedOptCfg.kerfCm * 10));
@@ -930,8 +955,89 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     );
   };
 
+  const hojaPartidas = useMemo(
+    () => (hoja?.partidas && hoja.partidas.length > 0 ? hoja.partidas : partidas),
+    [hoja?.partidas, partidas]
+  );
+
+  const hojaOpt1D = useMemo(
+    () => optimizarPartidasTramos1D(hojaPartidas, sobrantes, taller?.optimizador || optimizadorConfig),
+    [hojaPartidas, sobrantes, taller?.optimizador, optimizadorConfig]
+  );
+
+  const hojaComprometidosMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    obrasAprobadas.forEach((o) => {
+      Object.entries(o.tramos || {}).forEach(([k, v]) => {
+        map[k] = (map[k] || 0) + (Number(v) || 0);
+      });
+    });
+    return map;
+  }, [obrasAprobadas]);
+
+  const hojaConsolidado = useMemo(
+    () => consolidarMaterialesObra(hojaPartidas, inventario, hojaComprometidosMap),
+    [hojaPartidas, inventario, hojaComprometidosMap]
+  );
+
+  const hojaShoppingList = useMemo(
+    () =>
+      buildHojaShoppingList(
+        {
+          proyecto: hoja?.proyecto || 'Obra actual',
+          folio: peekNextCotizacionFolio(),
+          partidas: hojaPartidas,
+        },
+        hojaConsolidado
+      ),
+    [hoja?.proyecto, hojaPartidas, hojaConsolidado]
+  );
+
+  const hojaShoppingWaText = useMemo(
+    () =>
+      buildHojaShoppingListWhatsAppText(hojaShoppingList, {
+        onlyMissing: hojaShoppingOnlyMissing,
+        tallerNombre: taller?.nombre || 'Mi Taller',
+        includeVidrios: hojaShoppingIncludeVidrios,
+        includeHerrajes: hojaShoppingIncludeHerrajes,
+      }),
+    [
+      hojaShoppingList,
+      hojaShoppingOnlyMissing,
+      taller?.nombre,
+      hojaShoppingIncludeVidrios,
+      hojaShoppingIncludeHerrajes,
+    ]
+  );
+
+  const hojaShoppingWaUrl = useMemo(
+    () => buildWhatsAppDirectUrl('', hojaShoppingWaText),
+    [hojaShoppingWaText]
+  );
+
+  const handleDescargarOrdenProduccionHoja = useCallback(async () => {
+    if (!hoja || hoja.partidas.length === 0 || !taller) {
+      onShowToast('Agrega al menos una pieza en tu cotización primero');
+      return;
+    }
+    const { generarPdfOrdenProduccionTaller } = await import('../utils/pdfExport');
+    const ok = await generarPdfOrdenProduccionTaller(hoja, taller, hojaOpt1D);
+    if (ok) {
+      onShowToast('PDF Orden de Producción (Para Taller) descargado sin precios', true);
+    }
+  }, [hoja, taller, hojaOpt1D, onShowToast]);
+
+  const handleCopyHojaShoppingList = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(hojaShoppingWaText);
+      onShowToast('Lista de compras copiada al portapapeles', true);
+    } catch {
+      onShowToast('No se pudo copiar automáticamente; usa el botón de WhatsApp');
+    }
+  }, [hojaShoppingWaText, onShowToast]);
+
   return (
-    <section id="view-modulacion" className="screen-animate pb-28 sm:pb-14">
+    <section id="view-modulacion" className="screen-animate pb-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <div className="flex items-center gap-2">
@@ -944,6 +1050,66 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             Asistente técnico en 5 pasos con checklist de taller y optimizador 1D de tramos (6.10 m)
           </p>
         </div>
+      </div>
+
+      {/* Herramientas de Taller y Producción para la Cotización Actual (movidas desde Hoja de Cotización) */}
+      <div
+        id="mod-herramientas-taller-cotizacion"
+        className="mb-4 rounded-2xl border border-slate-700 bg-[#141a26] p-3.5 shadow-lg"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div>
+            <h2 className="m-0 text-[14px] font-extrabold text-white">
+              🛠️ Herramientas de Taller (Cotización Actual)
+            </h2>
+            <p className="m-0 text-[11.5px] text-slate-300 mt-0.5">
+              {hojaPartidas.length > 0
+                ? `${hojaPartidas.length} partida(s) en tu cotización · ${hojaOpt1D.tramos610Totales} tramo(s) 6.10 m estimados`
+                : 'Agrega piezas en tu Cotización para despiece total, PDF de taller y lista de compras'}
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="button"
+            id="btn-mod-despiece-total-obra"
+            disabled={hojaPartidas.length === 0}
+            onClick={() => setShowHojaDespiece((prev) => !prev)}
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-blue-400/50 bg-blue-950/60 hover:bg-blue-900/70 disabled:opacity-50 text-blue-100 font-extrabold text-[12px] cursor-pointer text-center"
+          >
+            {showHojaDespiece
+              ? '📐 Ocultar Despiece Total (6.10 m)'
+              : '📐 Ver Despiece Total (Tramos 6.10 m)'}
+          </button>
+          <button
+            type="button"
+            id="btn-mod-pdf-orden-taller"
+            disabled={hojaPartidas.length === 0}
+            onClick={() => void handleDescargarOrdenProduccionHoja()}
+            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-600 text-white font-extrabold text-[12px] cursor-pointer text-center"
+          >
+            🏭 PDF Orden de Producción
+          </button>
+          <button
+            type="button"
+            id="btn-mod-lista-compras-wa"
+            disabled={hojaPartidas.length === 0}
+            onClick={() => setHojaShoppingModalOpen(true)}
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/50 bg-emerald-950/60 hover:bg-emerald-900/70 disabled:opacity-50 text-emerald-100 font-extrabold text-[12px] cursor-pointer text-center"
+          >
+            🛒 Lista de Compras WhatsApp
+          </button>
+        </div>
+
+        {showHojaDespiece && hojaPartidas.length > 0 && (
+          <div id="mod-despiece-total-panel" className="mt-3 pt-3 border-t border-slate-700/80">
+            <Tramos610AcomodadosSection
+              id="mod-tramos-610-hoja-actual"
+              optimizacion={hojaOpt1D}
+              compact
+            />
+          </div>
+        )}
       </div>
 
       {activoLev && activoLev.piezas.length > 0 && (
@@ -2470,6 +2636,123 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         data={zoomPerfil}
         onClose={() => (onRequestBack ? onRequestBack() : setZoomPerfil(null))}
       />
+
+      {hojaShoppingModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            id="modal-mod-lista-compras"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-mod-lista-compras-title"
+            className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setHojaShoppingModalOpen(false);
+            }}
+          >
+            <div className="w-full max-w-[560px] max-h-[90dvh] rounded-2xl border border-slate-700 bg-[#121722] text-slate-100 shadow-2xl flex flex-col overflow-hidden my-auto">
+              <div className="px-4 py-3.5 bg-[#181f2e] border-b border-slate-700 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <h2
+                    id="modal-mod-lista-compras-title"
+                    className="m-0 text-[16px] font-black text-white leading-tight"
+                  >
+                    🛒 Lista de Compras WhatsApp
+                  </h2>
+                  <p className="m-0 text-[11.5px] text-slate-300 mt-0.5 truncate">
+                    {hojaShoppingList.proyecto} · {hojaShoppingList.partidasCount} partida(s)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  id="btn-close-mod-lista-compras"
+                  onClick={() => setHojaShoppingModalOpen(false)}
+                  aria-label="Cerrar lista de compras"
+                  className="min-w-[34px] min-h-[34px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-extrabold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHojaShoppingOnlyMissing(true)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors ${
+                      hojaShoppingOnlyMissing
+                        ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200'
+                        : 'bg-[#1a2233] border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Solo faltantes vs bodega ({hojaShoppingList.totalTramosAComprar} tr.)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHojaShoppingOnlyMissing(false)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors ${
+                      !hojaShoppingOnlyMissing
+                        ? 'bg-sky-600/25 border-sky-400 text-sky-200'
+                        : 'bg-[#1a2233] border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Todo el material ({hojaShoppingList.totalTramosRequeridos} tr.)
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-[#182030] text-[11.5px] font-bold text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={hojaShoppingIncludeVidrios}
+                      onChange={(e) => setHojaShoppingIncludeVidrios(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                    <span>Incluir Vidrios ({hojaShoppingList.vidrios.length})</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-[#182030] text-[11.5px] font-bold text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={hojaShoppingIncludeHerrajes}
+                      onChange={(e) => setHojaShoppingIncludeHerrajes(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                    <span>Incluir Herrajes ({hojaShoppingList.herrajes.length})</span>
+                  </label>
+                </div>
+
+                <div className="rounded-xl border border-slate-700 bg-[#0d111a] p-3">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 mb-1.5">
+                    Vista previa lista para WhatsApp
+                  </div>
+                  <pre className="m-0 whitespace-pre-wrap break-words font-sans text-[12px] leading-relaxed text-slate-200 max-h-[260px] overflow-y-auto">
+                    {hojaShoppingWaText}
+                  </pre>
+                </div>
+              </div>
+
+              <div className="px-4 py-3 bg-[#181f2e] border-t border-slate-700 flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyHojaShoppingList()}
+                  className="flex-1 min-w-[130px] min-h-[44px] px-3 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100 font-extrabold text-[13px] cursor-pointer"
+                >
+                  📋 Copiar lista
+                </button>
+                <a
+                  href={hojaShoppingWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onShowToast('Abriendo WhatsApp con tu lista de compras', true)}
+                  className="flex-[1.5] min-w-[180px] min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[13.5px] inline-flex items-center justify-center gap-2 no-underline shadow-md"
+                >
+                  💬 Enviar por WhatsApp
+                </a>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 };

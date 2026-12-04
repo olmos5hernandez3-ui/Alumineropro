@@ -40,8 +40,6 @@ import {
   parseHojasBlueprint,
 } from './levantamientoSelection';
 import {
-  buildApprovalWhatsappUrl,
-  buildQuestionWhatsappUrl,
   formatClabeDisplay,
   hasTallerBankData,
 } from './presupuestoInteractivo';
@@ -1017,57 +1015,6 @@ export async function generarPdfClienteBlob(
     afterCondY + 1.5
   );
   y = afterCondY + 7;
-
-  // Sección "Aprobación Rápida en 1 Toque" con enlaces interactivos reales al pie del PDF
-  const approvalActionUrl =
-    (options?.interactiveQuoteUrl && options.interactiveQuoteUrl.trim()) ||
-    buildApprovalWhatsappUrl({
-      folio,
-      total,
-      tallerTel: taller.tel,
-    });
-  const questionActionUrl = buildQuestionWhatsappUrl({
-    folio,
-    tallerNombre: taller.nombre,
-    tallerTel: taller.tel,
-  });
-
-  if (y + 24 > 250) {
-    doc.addPage();
-    y = 20;
-  }
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(14, y, 188, 20.5, 2.5, 2.5, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.setTextColor(15, 23, 42);
-  doc.text('APROBACIÓN RÁPIDA EN 1 TOQUE (TOCA UN BOTÓN DESDE TU CELULAR)', 18, y + 5.4);
-
-  const btnY = y + 8;
-  const btnH = 9.5;
-  // Botón verde "Aprobar Presupuesto en 1 Toque"
-  doc.setFillColor(5, 150, 105);
-  doc.setDrawColor(4, 120, 87);
-  doc.roundedRect(18, btnY, 106, btnH, 2, 2, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.8);
-  doc.setTextColor(255, 255, 255);
-  doc.text('Aprobar Presupuesto en 1 Toque', 71, btnY + 6.1, { align: 'center' });
-  doc.link(18, btnY, 106, btnH, { url: approvalActionUrl });
-
-  // Botón secundario "Preguntar por WhatsApp"
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(148, 163, 184);
-  doc.roundedRect(128, btnY, 70, btnH, 2, 2, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Preguntar por WhatsApp', 163, btnY + 6.1, { align: 'center' });
-  doc.link(128, btnY, 70, btnH, { url: questionActionUrl });
-
-  y += 24;
 
   // Bloque de firma de aceptación siempre al pie de la última página
   const neededSigSpace = options?.signatureDataUrl ? 34 : 24;

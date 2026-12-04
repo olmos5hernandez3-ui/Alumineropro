@@ -93,59 +93,60 @@ const MarginTrafficLightCardInner: React.FC<MarginTrafficLightCardProps> = ({
             text: 'text-red-400',
           };
 
-  const renderLights = (small = false) => {
-    const dotSize = small ? 'w-3.5 h-3.5' : 'w-4 h-4';
+  const renderLightsDots = (small = false) => {
+    const dotSize = small ? 'w-3 h-3' : 'w-3.5 h-3.5';
     return (
-      <div className="flex flex-col items-end gap-1 shrink-0">
-        <div
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950 border border-slate-700 shrink-0"
-          aria-label={`Semáforo: ${result.label}`}
-        >
-          <span
-            data-light="rojo"
-            data-active={hasValues && result.status === 'rojo' ? 'true' : 'false'}
-            className={`${dotSize} rounded-full transition-all ${
-              hasValues && result.status === 'rojo'
-                ? 'bg-red-500 opacity-100 ring-2 ring-red-400/70 shadow-[0_0_12px_rgba(239,68,68,0.85)]'
-                : 'bg-red-950 opacity-35'
-            }`}
-            title="Rojo (<18% Bajo)"
-          />
-          <span
-            data-light="amarillo"
-            data-active={hasValues && result.status === 'amarillo' ? 'true' : 'false'}
-            className={`${dotSize} rounded-full transition-all ${
-              hasValues && result.status === 'amarillo'
-                ? 'bg-amber-400 opacity-100 ring-2 ring-amber-300/75 shadow-[0_0_12px_rgba(251,191,36,0.92)]'
-                : 'bg-amber-950 opacity-35'
-            }`}
-            title="Amarillo (18% a 29.9% Justo)"
-          />
-          <span
-            data-light="verde"
-            data-active={hasValues && result.status === 'verde' ? 'true' : 'false'}
-            className={`${dotSize} rounded-full transition-all ${
-              hasValues && result.status === 'verde'
-                ? 'bg-emerald-400 opacity-100 ring-2 ring-emerald-300/70 shadow-[0_0_12px_rgba(52,211,153,0.85)]'
-                : 'bg-emerald-950 opacity-35'
-            }`}
-            title="Verde (≥30% Óptimo)"
-          />
-        </div>
-        <div
-          data-testid="semaforo-legend"
-          className="text-[10px] font-bold text-slate-300 text-right leading-tight"
-        >
-          <span>{MARGIN_TRAFFIC_LIGHT_LEGEND}</span>
-          {hasValues && (
-            <span className={`block mono font-extrabold mt-0.5 ${statusStyles.text}`}>
-              {result.margenPct.toFixed(1)}% · {formatMXN(result.gananciaNeta)}
-            </span>
-          )}
-        </div>
+      <div
+        className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-slate-950 border border-slate-700 shrink-0"
+        aria-label={`Semáforo: ${result.label}`}
+      >
+        <span
+          data-light="rojo"
+          data-active={hasValues && result.status === 'rojo' ? 'true' : 'false'}
+          className={`${dotSize} rounded-full transition-all ${
+            hasValues && result.status === 'rojo'
+              ? 'bg-red-500 opacity-100 ring-2 ring-red-400/70 shadow-[0_0_12px_rgba(239,68,68,0.85)]'
+              : 'bg-red-950 opacity-35'
+          }`}
+          title="Rojo (<18% Bajo)"
+        />
+        <span
+          data-light="amarillo"
+          data-active={hasValues && result.status === 'amarillo' ? 'true' : 'false'}
+          className={`${dotSize} rounded-full transition-all ${
+            hasValues && result.status === 'amarillo'
+              ? 'bg-amber-400 opacity-100 ring-2 ring-amber-300/75 shadow-[0_0_12px_rgba(251,191,36,0.92)]'
+              : 'bg-amber-950 opacity-35'
+          }`}
+          title="Amarillo (18% a 29.9% Justo)"
+        />
+        <span
+          data-light="verde"
+          data-active={hasValues && result.status === 'verde' ? 'true' : 'false'}
+          className={`${dotSize} rounded-full transition-all ${
+            hasValues && result.status === 'verde'
+              ? 'bg-emerald-400 opacity-100 ring-2 ring-emerald-300/70 shadow-[0_0_12px_rgba(52,211,153,0.85)]'
+              : 'bg-emerald-950 opacity-35'
+          }`}
+          title="Verde (≥30% Óptimo)"
+        />
       </div>
     );
   };
+
+  const renderLegendStrip = () => (
+    <div
+      data-testid="semaforo-legend"
+      className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-[10.5px] font-bold text-slate-300 leading-snug"
+    >
+      <span className="break-words">{MARGIN_TRAFFIC_LIGHT_LEGEND}</span>
+      {hasValues && (
+        <span className={`mono font-extrabold whitespace-nowrap ${statusStyles.text}`}>
+          {result.margenPct.toFixed(1)}% · {formatMXN(result.gananciaNeta)}
+        </span>
+      )}
+    </div>
+  );
 
   if (variant === 'compact') {
     return (
@@ -156,21 +157,22 @@ const MarginTrafficLightCardInner: React.FC<MarginTrafficLightCardProps> = ({
         aria-label="Semáforo de Margen PRO"
         className={`mt-3 rounded-xl bg-slate-900 text-slate-100 border-2 ${
           hasValues ? statusStyles.border : 'border-slate-700'
-        } p-3`}
+        } p-3 overflow-hidden`}
       >
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <div className="min-w-0">
-            <div className="text-[12.5px] font-black text-white flex items-center gap-1.5">
+        <div className="mb-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex flex-wrap items-center gap-1.5 text-[12.5px] font-black text-white">
               <span>🚦 Semáforo de Margen</span>
               <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-600 text-white uppercase">
                 PRO
               </span>
             </div>
-            <p className="m-0 text-[10.5px] text-slate-400">
-              Verifica tu ganancia rápida antes de responder al cliente
-            </p>
+            {renderLightsDots(true)}
           </div>
-          {renderLights(true)}
+          {renderLegendStrip()}
+          <p className="m-0 mt-1 text-[10.5px] text-slate-400">
+            Verifica tu ganancia rápida antes de responder al cliente
+          </p>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -260,23 +262,24 @@ const MarginTrafficLightCardInner: React.FC<MarginTrafficLightCardProps> = ({
       aria-label="Semáforo de Margen PRO"
       className={`rounded-2xl bg-slate-900 text-slate-100 border-2 ${
         hasValues ? statusStyles.border : 'border-slate-700'
-      } p-4 mb-3`}
+      } p-4 mb-3 overflow-hidden`}
     >
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div>
-          <div className="flex items-center gap-2">
+      <div className="mb-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
             <h3 className="m-0 text-[14.5px] font-black text-white">
               🚦 Semáforo de Margen
             </h3>
-            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-600 text-white uppercase tracking-wide">
+            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-600 text-white uppercase tracking-wide shrink-0">
               Exclusivo PRO
             </span>
           </div>
-          <p className="m-0 mt-0.5 text-[11.5px] text-slate-400">
-            Revisa tu margen real neto antes de descargar o enviar tu cotización.
-          </p>
+          {renderLightsDots(false)}
         </div>
-        {renderLights(false)}
+        {renderLegendStrip()}
+        <p className="m-0 mt-1 text-[11.5px] text-slate-400">
+          Revisa tu margen real neto antes de descargar o enviar tu cotización.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

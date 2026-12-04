@@ -416,7 +416,7 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
   return (
     <section
       id="view-bolsa-materiales"
-      className="w-full max-w-5xl mx-auto px-3 sm:px-4 pt-2 pb-28 space-y-4"
+      className="w-full max-w-5xl mx-auto px-3 sm:px-4 pt-2 pb-6 space-y-4"
     >
       {/* Encabezado principal */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/95 p-4 sm:p-5 shadow-sm">

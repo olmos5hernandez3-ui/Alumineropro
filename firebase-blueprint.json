@@ -172,6 +172,10 @@
           "type": "string",
           "description": "Preferencia de carátula visual (basica, ejecutiva o industrial).",
           "maxLength": 24
+        },
+        "isTest": {
+          "type": "boolean",
+          "description": "Bandera opcional que marca un dispositivo como registro de prueba para limpieza segura en el panel administrador."
         }
       },
       "required": [

@@ -1196,7 +1196,7 @@ export const MainMenuView: React.FC<Props> = ({
       data-home-mode={effectiveHomeMode}
       data-reorder-enabled={canReorder ? 'true' : 'false'}
       data-reorder-mode={isEditModeActive ? 'true' : 'false'}
-      className={`screen-animate ${isEditModeActive ? 'pb-36 sm:pb-28 select-none' : 'pb-28 sm:pb-14'} ${dragState ? 'select-none' : ''}`}
+      className={`screen-animate ${isEditModeActive ? 'pb-20 select-none' : 'pb-4'} ${dragState ? 'select-none' : ''}`}
     >
       {/* Avisos / Mensajes del Administrador (sin leer) */}
       {unreadAdminMessages.length > 0 && (
@@ -1487,72 +1487,12 @@ export const MainMenuView: React.FC<Props> = ({
         />
       )}
 
-      {/* Acceso rápido: los 3 perfiles de aluminio o vidrios más utilizados según historial (Modo Completo) */}
-      {effectiveHomeMode === 'full' && frequentMaterials.length > 0 && onQuickCreateFromFrequentMaterial && (
-        <section
-          id="section-home-frequent-materials"
-          aria-label="Materiales más utilizados"
-          className="mb-4 w-full rounded-2xl border border-slate-700/80 bg-slate-900/75 p-3 sm:p-3.5 text-left shadow-md"
-        >
-          <div className="flex items-center justify-between gap-2 mb-2.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 truncate">
-                Tus {frequentMaterials.length} materiales más usados · Acceso rápido
-              </span>
-            </div>
-            <span className="text-[10px] font-bold text-slate-400 shrink-0">
-              Según tu historial
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {frequentMaterials.slice(0, 3).map((item, idx) => (
-              <button
-                key={item.key}
-                type="button"
-                id={`btn-home-frequent-mat-${idx + 1}`}
-                onClick={() => onQuickCreateFromFrequentMaterial(item)}
-                className="group w-full rounded-xl border border-slate-700/85 bg-slate-800/85 hover:bg-slate-800 hover:border-sky-400/60 px-3 py-2.5 text-left cursor-pointer transition-all active:scale-[0.98] flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0 flex items-start gap-2">
-                  <span
-                    className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
-                      item.kind === 'vidrio'
-                        ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-300'
-                        : 'bg-blue-500/15 border-blue-400/40 text-sky-300'
-                    }`}
-                  >
-                    {item.kind === 'vidrio' ? (
-                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[12px] font-extrabold text-white leading-tight truncate">
-                      {item.title}
-                    </div>
-                    <div className="text-[10.5px] font-semibold text-slate-400 leading-tight mt-0.5 truncate">
-                      {item.subtitle} · {item.count} {item.count === 1 ? 'uso' : 'usos'}
-                    </div>
-                  </div>
-                </div>
-                <span className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-sky-500/20 group-hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-[10.5px] font-extrabold whitespace-nowrap">
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  <span>Pieza</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (BÁSICO vs EXPERTO) */}
       {effectiveHomeMode === 'easy' ? (
         <div
           id="menu-easy-mode-view"
           data-menu-layout-mode="easy-3-steps"
-          className="flex flex-col gap-3.5 pb-28 sm:pb-12"
+          className="flex flex-col gap-3.5 pb-4"
         >
           {/* Tarjeta de bienvenida rápida (solo la primera vez) */}
           {!easyWelcomeDismissed && (

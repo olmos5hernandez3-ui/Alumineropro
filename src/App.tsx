@@ -4397,7 +4397,7 @@ export default function App() {
       <main
         className={`w-full ${
           displayedView === 'admin' ? 'max-w-[1440px] px-4 sm:px-6 lg:px-8' : 'max-w-[1120px] px-3 sm:px-4'
-        } mx-auto pt-5 pb-24 box-border overflow-x-hidden`}
+        } mx-auto pt-5 pb-6 box-border overflow-x-hidden`}
       >
         {!isOnline ? (
           <div
@@ -4937,6 +4937,8 @@ export default function App() {
                   herrajesPrecios,
                 }));
               }}
+              frequentMaterials={frequentHistorialMaterials}
+              onQuickCreateFromFrequentMaterial={handleQuickCreateFromFrequentMaterial}
               onShowToast={showToast}
             />
         )}
@@ -4970,6 +4972,10 @@ export default function App() {
               descDistribuidorPct={taller.descDistribuidorPct}
               precioListaTramo={taller.precioListaTramo}
               catalogVigenciaLabel={catalogVigenciaLabel}
+              hoja={hoja}
+              taller={taller}
+              inventario={inventario}
+              obrasAprobadas={obrasAprobadas}
               step={modStep}
               paso5Tab={modPaso5Tab}
               mosquiteroModalOpen={modMosqOpen}

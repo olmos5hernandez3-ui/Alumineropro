@@ -341,7 +341,7 @@ export const PortalProveedoresView: React.FC<Props> = ({ onBack, onShowToast }) 
   return (
     <section
       id="view-portal-proveedores"
-      className="max-w-[980px] mx-auto px-3 sm:px-5 pt-3 pb-28 flex flex-col gap-4"
+      className="max-w-[980px] mx-auto px-3 sm:px-5 pt-3 pb-6 flex flex-col gap-4"
     >
       {/* Encabezado */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/95 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">

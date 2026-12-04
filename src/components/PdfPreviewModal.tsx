@@ -19,8 +19,6 @@ import {
 } from '../utils/historyOverlayStack';
 import { isRunningInIframe } from '../utils/iframeEnv';
 import {
-  buildApprovalWhatsappUrl,
-  buildQuestionWhatsappUrl,
   formatClabeDisplay,
   hasTallerBankData,
 } from '../utils/presupuestoInteractivo';
@@ -701,43 +699,6 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   </div>
                 </div>
               )}
-
-              {/* Sección Aprobación Rápida en 1 Toque estilo comprobante móvil */}
-              <div
-                id="pdf-preview-aprobacion-rapida"
-                style={{ backgroundColor: '#f8fafc', color: '#0f172a' }}
-                className="mt-4 p-3.5 rounded-xl border border-slate-300"
-              >
-                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#0B2545] mb-2.5">
-                  Aprobación Rápida en 1 Toque
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <a
-                    href={buildApprovalWhatsappUrl({
-                      folio: folioDisplay,
-                      total: totals.granTotal,
-                      tallerTel: taller.tel,
-                    })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12.5px] no-underline flex items-center justify-center gap-1.5"
-                  >
-                    <span>✅ Aprobar Presupuesto en 1 Toque</span>
-                  </a>
-                  <a
-                    href={buildQuestionWhatsappUrl({
-                      folio: folioDisplay,
-                      tallerNombre: taller.nombre,
-                      tallerTel: taller.tel,
-                    })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="sm:w-auto min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-[12.5px] no-underline flex items-center justify-center gap-1.5"
-                  >
-                    <span>💬 Preguntar por WhatsApp</span>
-                  </a>
-                </div>
-              </div>
 
               {/* Firma de Aceptación del Cliente */}
               {signatureDataUrl && (

@@ -236,6 +236,7 @@ interface CustomizerProps {
   taller: TallerConfig;
   proyectoNombre?: string;
   compact?: boolean;
+  readOnly?: boolean;
   defaultPreviewKind?: PdfDocumentKind;
   onUpdateTaller: (patch: Partial<TallerConfig>) => void;
   onShowToast?: (msg: string, topSuccess?: boolean) => void;
@@ -245,6 +246,7 @@ export const PdfHeaderCustomizer: React.FC<CustomizerProps> = ({
   taller,
   proyectoNombre,
   compact = false,
+  readOnly = false,
   defaultPreviewKind = 'cotizacion',
   onUpdateTaller,
   onShowToast,
@@ -326,7 +328,14 @@ export const PdfHeaderCustomizer: React.FC<CustomizerProps> = ({
         />
       </div>
 
-      {/* Logo y controles de visibilidad */}
+      {/* Logo y controles de visibilidad (bloqueables en modo lectura) */}
+      <fieldset
+        disabled={readOnly}
+        data-readonly={readOnly ? 'true' : 'false'}
+        className={`m-0 p-0 border-0 flex flex-col gap-3.5 transition-opacity ${
+          readOnly ? 'opacity-75' : ''
+        }`}
+      >
       <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
         <div className="w-16 h-16 rounded-xl border border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
           {taller.logoDataUrl ? (
@@ -774,6 +783,7 @@ export const PdfHeaderCustomizer: React.FC<CustomizerProps> = ({
           />
         </div>
       </div>
+      </fieldset>
     </div>
   );
 };

@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.38';
+export const APP_VERSION = '1.0.39';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -5071,6 +5071,7 @@ export interface CloudDeviceRecord {
   preferredTheme?: 'dark' | 'light';
   preferredSkin?: 'basica' | 'navidena' | 'ejecutiva' | 'industrial';
   preferredSkinVariant?: string;
+  isTest?: boolean;
 }
 
 export const PROMO_COLEGA_ALREADY_USED_ERROR =

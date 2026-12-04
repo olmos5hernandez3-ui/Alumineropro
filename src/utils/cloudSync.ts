@@ -62,6 +62,7 @@ import {
   type TutorialVideoItem,
 } from './storageHelpers';
 import type { PresupuestoInteractivoDoc } from './presupuestoInteractivo';
+import { upsertLocalDeviceRegistryEntry } from './adminDevicesLogic';
 import {
   activateKeyRtdb,
   checkCloudAccountSessionRtdb,
@@ -778,6 +779,38 @@ export async function syncDeviceToCloud(params: {
   }
   const normId = toSafeDocId(normalizeDeviceIdInput(params.deviceId));
   if (!normId) return null;
+
+  // Registro silencioso inmediato en registro local (para usuarios nuevos/gratuitos y PRO, incluso offline)
+  const silentNow = Date.now();
+  const silentTaller = String(params.tallerNombre || params.cliente || '').trim().slice(0, 120);
+  const silentProActive = Boolean(
+    params.licencia?.active &&
+      (params.licencia.expiresAt === null || params.licencia.expiresAt > silentNow)
+  );
+  upsertLocalDeviceRegistryEntry({
+    deviceId: normId,
+    cliente: silentTaller || undefined,
+    tallerNombre: silentTaller || undefined,
+    nombreTaller: silentTaller || undefined,
+    tallerResponsable: params.tallerResponsable,
+    tallerWhatsapp: params.tallerWhatsapp,
+    estado: params.estado,
+    municipio: params.municipio,
+    ubicacion: params.ubicacion,
+    deviceLabel: params.deviceLabel || 'Navegador Web',
+    lastSeenAt: silentNow,
+    ultimaConexion: silentNow,
+    proActive: silentProActive,
+    plan: silentProActive ? 'pro' : 'gratis',
+    planCode: silentProActive ? params.licencia?.planCode || 'PRO' : 'FREE',
+    planLabel: silentProActive ? params.licencia?.planLabel || 'PRO' : 'Versión Gratuita',
+    status: silentProActive ? 'pro' : 'free',
+    expiresAt: silentProActive ? (params.licencia?.expiresAt ?? null) : null,
+    lastKey: silentProActive ? (params.licencia?.activatedKey || '') : '',
+    trialActive: Boolean(params.trialActive),
+    adminAssigned: Boolean(params.licencia?.adminAssigned),
+    updatedAt: silentNow,
+  });
 
   // Si estamos sin conexión, encolar el registro/latido localmente para sincronizar al reconectar
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {

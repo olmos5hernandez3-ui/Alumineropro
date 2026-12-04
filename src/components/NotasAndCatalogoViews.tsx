@@ -734,7 +734,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   };
 
   return (
-    <section id="view-catalogo" className="screen-animate pb-28 sm:pb-32">
+    <section id="view-catalogo" className="screen-animate pb-6">
       <div id="catalogo-header" className="mb-4 flex flex-col gap-2.5">
         <div
           id="catalogo-header-top-row"

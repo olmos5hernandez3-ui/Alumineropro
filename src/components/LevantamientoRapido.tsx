@@ -226,6 +226,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const [sketchResult, setSketchResult] = useState<NormalizedSketchScanResult | null>(null);
   const [accScannerOpen, setAccScannerOpen] = useState<boolean>(false);
   const [accManualOpen, setAccManualOpen] = useState<boolean>(true);
+  const [accEspecificacionesOpen, setAccEspecificacionesOpen] = useState<boolean>(false);
   const [accPiezasOpen, setAccPiezasOpen] = useState<boolean>(() => draft.piezas.length > 0);
   const [accTramosOpen, setAccTramosOpen] = useState<boolean>(false);
   const [selectedCutIds, setSelectedCutIds] = useState<string[]>(() =>
@@ -1952,173 +1953,259 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 </button>
               </div>
 
-              <label>Línea de perfil (México: Nacional, Española, Europea, Estructural)</label>
-              <div className="lev-chip-group" role="group" aria-label="Línea de perfil">
-                {LEV_LINEA_PERFIL_OPTS.map((opt) => {
-                  const active = form.lineaPerfil === opt.label;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`lev-chip${active ? ' on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => {
-                        setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
-                        if (opt.id === 'otra') setShowMexicoLines(true);
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              {/* Acordeón colapsable de Especificaciones (cerrado por defecto para ver medidas y piezas directo) */}
+              <div
+                id="acc-lev-especificaciones"
+                data-open={accEspecificacionesOpen ? 'true' : 'false'}
+                style={{
+                  marginTop: '10px',
+                  borderRadius: '14px',
+                  border: '1px solid #2A364B',
+                  background: '#111827',
+                  overflow: 'hidden',
+                }}
+              >
                 <button
                   type="button"
-                  id="lv-btn-mexico-lines"
-                  className={`lev-chip${showMexicoLines ? ' on' : ''}`}
-                  aria-expanded={showMexicoLines}
-                  onClick={() => setShowMexicoLines((prev) => !prev)}
-                >
-                  {showMexicoLines ? '▲ Ocultar líneas MX' : '🇲🇽 Más líneas MX'}
-                </button>
-              </div>
-
-              {form.lineaPerfil &&
-                !LEV_LINEA_PERFIL_OPTS.some((o) => o.label === form.lineaPerfil) && (
-                  <div
-                    style={{
-                      marginTop: '6px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: '#38bdf8',
-                    }}
-                  >
-                    Línea seleccionada: {form.lineaPerfil}
-                  </div>
-                )}
-
-              {showMexicoLines && (
-                <div
-                  id="lv-mexico-lines-panel"
+                  id="btn-acc-lev-especificaciones"
+                  aria-expanded={accEspecificacionesOpen}
+                  onClick={() => setAccEspecificacionesOpen((prev) => !prev)}
                   style={{
-                    marginTop: '8px',
-                    padding: '10px',
-                    borderRadius: '12px',
-                    background: '#161B22',
-                    border: '1px solid #2A3241',
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '11px 13px',
+                    background: 'transparent',
+                    border: 0,
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    color: '#F8FAFC',
                   }}
                 >
-                  <div className="lev-chip-group" style={{ marginBottom: '8px' }}>
-                    {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        className={`lev-chip${mexicoLineCat === cat.id ? ' on' : ''}`}
-                        onClick={() => setMexicoLineCat(cat.id)}
-                      >
-                        {cat.id === 'nacional'
-                          ? 'Nacional (90°)'
-                          : cat.id === 'espanola'
-                            ? 'Española (45°)'
-                            : cat.id === 'europea'
-                              ? 'Europea (45°)'
-                              : 'Estructural / Ind.'}
-                      </button>
-                    ))}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        color: '#E2E8F0',
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      ⚙️ Especificaciones (Línea · Color · Vidrio · Mosquitero)
+                    </div>
+                    <div
+                      id="lev-especificaciones-summary"
+                      style={{
+                        marginTop: '3px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        color: '#7DD3FC',
+                        lineHeight: 1.3,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {[form.lineaPerfil, form.colorAluminio, form.colorVidrio, form.mosquitero]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
                   </div>
-                  <div className="lev-chip-group">
-                    {MEXICO_ALUMINUM_SYSTEMS.filter((s) => s.categoria === mexicoLineCat).map((sys) => {
-                      const active = form.lineaPerfil === sys.quickLabel;
-                      return (
-                        <button
-                          key={sys.id}
-                          type="button"
-                          className={`lev-chip${active ? ' on' : ''}`}
-                          title={`${sys.nombre} · ${sys.tipoCorte} · ${sys.cristalRecomendado}`}
-                          onClick={() => {
-                            setForm((prev) => ({ ...prev, lineaPerfil: sys.quickLabel }));
-                            setCustomLineaText('');
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: '#94A3B8',
+                      flexShrink: 0,
+                      transform: accEspecificacionesOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 160ms ease',
+                    }}
+                  >
+                    ▼
+                  </span>
+                </button>
+
+                {accEspecificacionesOpen && (
+                  <div
+                    id="acc-lev-especificaciones-body"
+                    style={{
+                      padding: '4px 12px 12px',
+                      borderTop: '1px solid #1E293B',
+                    }}
+                  >
+                    <label>Línea de perfil (México: Nacional, Española, Europea, Estructural)</label>
+                    <div className="lev-chip-group" role="group" aria-label="Línea de perfil">
+                      {LEV_LINEA_PERFIL_OPTS.map((opt) => {
+                        const active = form.lineaPerfil === opt.label;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
+                              if (opt.id === 'otra') setShowMexicoLines(true);
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        id="lv-btn-mexico-lines"
+                        className={`lev-chip${showMexicoLines ? ' on' : ''}`}
+                        aria-expanded={showMexicoLines}
+                        onClick={() => setShowMexicoLines((prev) => !prev)}
+                      >
+                        {showMexicoLines ? '▲ Ocultar líneas MX' : '🇲🇽 Más líneas MX'}
+                      </button>
+                    </div>
+
+                    {form.lineaPerfil &&
+                      !LEV_LINEA_PERFIL_OPTS.some((o) => o.label === form.lineaPerfil) && (
+                        <div
+                          style={{
+                            marginTop: '6px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            color: '#38bdf8',
                           }}
                         >
-                          {sys.quickLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <input
-                    id="lv-custom-linea"
-                    type="text"
-                    value={customLineaText}
-                    onChange={(e) => {
-                      setCustomLineaText(e.target.value);
-                      if (e.target.value.trim()) {
-                        setForm((prev) => ({ ...prev, lineaPerfil: e.target.value.trim() }));
-                      }
-                    }}
-                    placeholder="O escribe otra línea/serie (ej. Española 4600, Eurovent 100 mm, PTR 2x1)..."
-                    style={{ marginTop: '8px' }}
-                  />
-                </div>
-              )}
-
-              <label>Color de aluminio</label>
-              <div className="lev-chip-group" role="group" aria-label="Color de aluminio">
-                {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
-                  const active = form.colorAluminio === opt.label;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`lev-chip${active ? ' on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => setForm((prev) => ({ ...prev, colorAluminio: opt.label }))}
-                    >
-                      {opt.hex && (
-                        <span
-                          className="lev-swatch"
-                          style={{ backgroundColor: opt.hex }}
-                          aria-hidden="true"
-                        />
+                          Línea seleccionada: {form.lineaPerfil}
+                        </div>
                       )}
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
 
-              <label>Vidrio</label>
-              <div className="lev-chip-group" role="group" aria-label="Vidrio">
-                {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
-                  const active = form.colorVidrio === opt.label;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`lev-chip${active ? ' on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => setForm((prev) => ({ ...prev, colorVidrio: opt.label }))}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+                    {showMexicoLines && (
+                      <div
+                        id="lv-mexico-lines-panel"
+                        style={{
+                          marginTop: '8px',
+                          padding: '10px',
+                          borderRadius: '12px',
+                          background: '#161B22',
+                          border: '1px solid #2A3241',
+                        }}
+                      >
+                        <div className="lev-chip-group" style={{ marginBottom: '8px' }}>
+                          {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              className={`lev-chip${mexicoLineCat === cat.id ? ' on' : ''}`}
+                              onClick={() => setMexicoLineCat(cat.id)}
+                            >
+                              {cat.id === 'nacional'
+                                ? 'Nacional (90°)'
+                                : cat.id === 'espanola'
+                                  ? 'Española (45°)'
+                                  : cat.id === 'europea'
+                                    ? 'Europea (45°)'
+                                    : 'Estructural / Ind.'}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="lev-chip-group">
+                          {MEXICO_ALUMINUM_SYSTEMS.filter((s) => s.categoria === mexicoLineCat).map((sys) => {
+                            const active = form.lineaPerfil === sys.quickLabel;
+                            return (
+                              <button
+                                key={sys.id}
+                                type="button"
+                                className={`lev-chip${active ? ' on' : ''}`}
+                                title={`${sys.nombre} · ${sys.tipoCorte} · ${sys.cristalRecomendado}`}
+                                onClick={() => {
+                                  setForm((prev) => ({ ...prev, lineaPerfil: sys.quickLabel }));
+                                  setCustomLineaText('');
+                                }}
+                              >
+                                {sys.quickLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          id="lv-custom-linea"
+                          type="text"
+                          value={customLineaText}
+                          onChange={(e) => {
+                            setCustomLineaText(e.target.value);
+                            if (e.target.value.trim()) {
+                              setForm((prev) => ({ ...prev, lineaPerfil: e.target.value.trim() }));
+                            }
+                          }}
+                          placeholder="O escribe otra línea/serie (ej. Española 4600, Eurovent 100 mm, PTR 2x1)..."
+                          style={{ marginTop: '8px' }}
+                        />
+                      </div>
+                    )}
 
-              <label>Mosquitero</label>
-              <div className="lev-chip-group" role="group" aria-label="Mosquitero">
-                {LEV_MOSQUITERO_OPTS.map((opt) => {
-                  const active = form.mosquitero === opt.label;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`lev-chip${active ? ' on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => setForm((prev) => ({ ...prev, mosquitero: opt.label }))}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+                    <label>Color de aluminio</label>
+                    <div className="lev-chip-group" role="group" aria-label="Color de aluminio">
+                      {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
+                        const active = form.colorAluminio === opt.label;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => setForm((prev) => ({ ...prev, colorAluminio: opt.label }))}
+                          >
+                            {opt.hex && (
+                              <span
+                                className="lev-swatch"
+                                style={{ backgroundColor: opt.hex }}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label>Vidrio</label>
+                    <div className="lev-chip-group" role="group" aria-label="Vidrio">
+                      {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
+                        const active = form.colorVidrio === opt.label;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => setForm((prev) => ({ ...prev, colorVidrio: opt.label }))}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label>Mosquitero</label>
+                    <div className="lev-chip-group" role="group" aria-label="Mosquitero">
+                      {LEV_MOSQUITERO_OPTS.map((opt) => {
+                        const active = form.mosquitero === opt.label;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => setForm((prev) => ({ ...prev, mosquitero: opt.label }))}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <label htmlFor="lv-nt">Notas (detalle adicional)</label>

@@ -447,7 +447,7 @@ export const VideoTutorialesView: React.FC<VideoTutorialesViewProps> = ({ onShow
   };
 
   return (
-    <section id="view-videos" className="screen-animate pb-28 sm:pb-14">
+    <section id="view-videos" className="screen-animate pb-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-white flex items-center gap-2">
