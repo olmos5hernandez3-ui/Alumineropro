@@ -2,6 +2,8 @@
 // Claves reales oficiales de Panorama/Cuprum, Perfiletto, Indalum/EuroAlum,
 // Extrusiones Metálicas y Herralum (tramo estándar 6.10 m salvo indicación).
 
+import { EXTRUSIONES_METALICAS_NACIONAL_ITEMS } from './extrusionesNacionalData';
+
 export type OfficialBrandId =
   | 'panorama-cuprum'
   | 'perfiletto'
@@ -13,8 +15,11 @@ export type OfficialItemTipo = 'perfil' | 'herraje' | 'cancel';
 
 export type OfficialSvgArchetype =
   | 'bolsa'
+  | 'bolsa-lisa'
+  | 'bolsa-corta'
   | 'escalonado'
   | 'tapa'
+  | 'tapa-lisa'
   | 'junquillo'
   | 'esquinero'
   | 'union'
@@ -24,13 +29,27 @@ export type OfficialSvgArchetype =
   | 'cerco'
   | 'traslape'
   | 'zoclo'
+  | 'zoclo-herculite'
   | 'hoja-euro'
   | 'marco-batiente'
   | 'louver'
+  | 'celosia'
   | 'fachada'
+  | 'fachada-macho'
+  | 'fachada-hembra'
   | 'bano'
   | 'mosquitero'
   | 'goteron'
+  | 'portavidrio'
+  | 'angulo'
+  | 'solera'
+  | 'tee'
+  | 'duela'
+  | 'moldura'
+  | 'tubo-redondo'
+  | 'tubo-cuadrado'
+  | 'tubo-rectangular'
+  | 'pasamanos-oval'
   | 'carretilla'
   | 'chapa'
   | 'cierre-embutido'
@@ -39,6 +58,28 @@ export type OfficialSvgArchetype =
   | 'bisagra'
   | 'manilla'
   | 'cancel-bano';
+
+export interface OfficialProfileDimensions {
+  anchoIn?: string;
+  anchoMm?: string;
+  altoIn?: string;
+  altoMm?: string;
+  diametroIn?: string;
+  diametroMm?: string;
+  notaCota?: string;
+}
+
+export function formatOfficialDimensionsLabel(dim?: OfficialProfileDimensions): string | null {
+  if (!dim) return null;
+  if (dim.diametroIn && dim.diametroMm) {
+    return `Ø ${dim.diametroIn} ${dim.diametroMm}`;
+  }
+  if (dim.anchoIn && dim.anchoMm && dim.altoIn && dim.altoMm) {
+    const base = `${dim.anchoIn} ${dim.anchoMm} × ${dim.altoIn} ${dim.altoMm}`;
+    return dim.notaCota ? `${base} (${dim.notaCota})` : base;
+  }
+  return null;
+}
 
 export interface OfficialCatalogItem {
   id: string;
@@ -52,6 +93,7 @@ export interface OfficialCatalogItem {
   largoUnidad: string;
   uso: string;
   svgArchetype: OfficialSvgArchetype;
+  dimensions?: OfficialProfileDimensions;
 }
 
 export interface OfficialBrandMeta {
@@ -86,7 +128,8 @@ export const OFFICIAL_BRANDS_2026: OfficialBrandMeta[] = [
   {
     id: 'extrusiones-metalicas',
     nombre: 'Extrusiones Metálicas',
-    subtitulo: 'Línea Nacional 1 1/2" a 3" + Línea Española Series 3500, 4600, 6000, LE 8500 y 10000',
+    subtitulo:
+      'Línea Nacional completa (Bolsa 1 1/2" a 3", Corredizas 1 3/8" a 3", Baños, Puerta, Sifón, Ángulos, Duelas, Tubos, Fachada y Unitizada 350) + Línea Española',
     accentClass: 'from-amber-600 to-orange-700',
   },
   {
@@ -546,66 +589,9 @@ export const OFFICIAL_CATALOG_2026: OfficialCatalogItem[] = [
   ),
 
   // =========================================================================
-  // 4. EXTRUSIONES METÁLICAS (Línea Nacional + Línea Española)
+  // 4. EXTRUSIONES METÁLICAS (Línea Nacional completa + Línea Española)
   // =========================================================================
-  ...buildEntries('extrusiones-metalicas', 'Extrusiones Metálicas', 'Nacional 1 1/2"', 'Línea Nacional', [
-    ['9073', 'Bolsa 1 1/2" (9073)', 'bolsa', 'Marco bolsa 1 1/2" Extrusiones Metálicas'],
-    ['9074', 'Escalonado 1 1/2" (9074)', 'escalonado', 'Marco escalonado 1 1/2"'],
-    ['9076', 'Bolsa Lisa 1 1/2" (9076)', 'bolsa', 'Poste bolsa lisa 1 1/2"'],
-    ['9075', 'Tapa Bolsa 1 1/2" (9075)', 'tapa', 'Tapa bolsa 1 1/2"'],
-    ['6370', 'Junquillo 1 1/2" (6370)', 'junquillo', 'Junquillo clip 1 1/2"'],
-    ['11068', 'Cabezal 1 1/2" (11068)', 'cabezal', 'Marco superior corrediza 1 1/2"'],
-    ['11037', 'Riel 1 1/2" (11037)', 'riel', 'Riel inferior corrediza 1 1/2"'],
-    ['11044', 'Zoclo / Cabecero (11044)', 'zoclo', 'Horizontal de hoja corrediza'],
-    ['11041', 'Cerco 1 1/2" (11041)', 'cerco', 'Cerco lateral de hoja corrediza 1 1/2"'],
-  ]),
-  ...buildEntries('extrusiones-metalicas', 'Extrusiones Metálicas', 'Nacional 2"', 'Línea Nacional', [
-    ['9083', 'Bolsa 2" (9083)', 'bolsa', 'Bolsa perimetral Fijo 2" Extrusiones Metálicas'],
-    ['9084', 'Escalonado 2" (9084)', 'escalonado', 'Escalonado Fijo 2"'],
-    ['8591', 'Bolsa Lisa 2" (8591)', 'bolsa', 'Bolsa lisa Fijo 2"'],
-    ['4051', 'Tapa Lisa 2" (4051)', 'tapa', 'Tapa lisa Fijo 2"'],
-    ['9085', 'Tapa Bolsa 2" (9085)', 'tapa', 'Tapa bolsa Fijo 2"'],
-    ['7792', 'Unión 2" (7792)', 'union', 'Perfil de unión 2"'],
-    ['9088', 'Junquillo 2" (9088)', 'junquillo', 'Junquillo clip Fijo 2"'],
-    ['7518', 'Cabezal / Jamba 2" (7518)', 'cabezal', 'Marco superior y jambas corrediza 2"'],
-    ['9953', 'Riel Doble 2" (9953)', 'riel', 'Riel doble vía corrediza 2"'],
-    ['9955', 'Traslape Puerta 2" (9955)', 'traslape', 'Traslape puerta 2"'],
-    ['7821', 'Cerco Puerta 2" (7821)', 'cerco', 'Cerco lateral puerta 2"'],
-    ['9954', 'Traslape Ventana 2" (9954)', 'traslape', 'Traslape ventana 2"'],
-    ['8320', 'Cerco Ventana 2" (8320)', 'cerco', 'Cerco lateral ventana 2"'],
-    ['7825', 'Zoclo Puerta 2" (7825)', 'zoclo', 'Zoclo reforzado puerta 2"'],
-    ['11044', 'Cabezal / Zoclo Ventana 2" (11044)', 'zoclo', 'Horizontal hoja ventana 2"'],
-  ]),
-  ...buildEntries('extrusiones-metalicas', 'Extrusiones Metálicas', 'Nacional 3"', 'Línea Nacional', [
-    ['9135', 'Bolsa 3" (9135)', 'bolsa', 'Marco bolsa Fijo 3" Extrusiones Metálicas'],
-    ['9136', 'Escalonado 3" (9136)', 'escalonado', 'Marco escalonado Fijo 3"'],
-    ['9112', 'Junquillo 3" (9112)', 'junquillo', 'Junquillo clip Fijo 3"'],
-    ['9114', 'Bolsa Lisa 3" (9114)', 'bolsa', 'Poste bolsa lisa Fijo 3"'],
-    ['7315', 'Tapa Bolsa 3" (7315)', 'tapa', 'Tapa bolsa Fijo 3"'],
-    ['7316', 'Tapa Lisa 3" (7316)', 'tapa', 'Tapa lisa Fijo 3"'],
-    ['7826', 'Cabezal / Jamba 3" (7826)', 'cabezal', 'Marco superior y jambas corrediza 3"'],
-    ['9957', 'Riel Doble 3" (9957)', 'riel', 'Riel inferior doble vía 3"'],
-    ['7844', 'Traslape Ventana 3" (7844)', 'traslape', 'Traslape central ventana 3"'],
-    ['7843', 'Cerco Ventana 3" (7843)', 'cerco', 'Cerco lateral ventana 3"'],
-    ['7848', 'Traslape Puerta 3" (7848)', 'traslape', 'Traslape reforzado puerta 3"'],
-    ['7847', 'Cerco Chapa Puerta 3" (7847)', 'cerco', 'Cerco chapa puerta 3"'],
-    ['7835', 'Zoclo Ventana 3" (7835)', 'zoclo', 'Horizontal hoja ventana 3"'],
-    ['7836', 'Cabezal Ventana 3" (7836)', 'zoclo', 'Horizontal superior hoja 3"'],
-    ['7842', 'Zoclo Puerta 2 Venas 3" (7842)', 'zoclo', 'Zoclo inferior reforzado puerta 3"'],
-  ]),
-  ...buildEntries('extrusiones-metalicas', 'Extrusiones Metálicas', 'Puerta 1 3/4" y Sifón', 'Línea Nacional', [
-    ['9204', 'Cerco Curvo Puerta 1 3/4" (9204)', 'cerco', 'Larguero vertical puerta batiente 1 3/4"'],
-    ['9207', 'Cabezal Hoja Puerta 1 3/4" (9207)', 'zoclo', 'Horizontal superior puerta 1 3/4"'],
-    ['9187', 'Zoclo Puerta 1 3/4" (9187)', 'zoclo', 'Zoclo inferior puerta 1 3/4"'],
-    ['6370', 'Junquillo Puerta 1 3/4" (6370)', 'junquillo', 'Junquillo acristalamiento puerta 1 3/4"'],
-    ['9183', 'Peinazo Intermedio (9183)', 'union', 'Divisor intermedio puerta 1 3/4"'],
-    ['9184', 'Tope / Batiente Puerta (9184)', 'marco-batiente', 'Perfil batiente con canal de felpa'],
-    ['10465', 'Marco Sifón (10465)', 'louver', 'Marco perimetral sifón Extrusiones Metálicas'],
-    ['10466', 'Hoja Sifón (10466)', 'louver', 'Bastidor inclinable sifón'],
-    ['10554', 'Tableta Sifón (10554)', 'louver', 'Tableta de ventilación sifón'],
-    ['10697', 'Intermedio Sifón (10697)', 'louver', 'Travesaño intermedio sifón'],
-    ['10467', 'Remate Sifón (10467)', 'goteron', 'Vierteaguas / remate inferior sifón'],
-  ]),
+  ...EXTRUSIONES_METALICAS_NACIONAL_ITEMS,
   ...buildEntries('extrusiones-metalicas', 'Extrusiones Metálicas', 'Línea Española Serie 3500', 'Línea Española', [
     ['3501', 'Marco Serie 3500 (3501)', 'marco-batiente', 'Cerco / marco perimetral Línea Española Serie 3500'],
     ['3502', 'Hoja Serie 3500 (3502)', 'hoja-euro', 'Hoja perimetral corte 45° Serie 3500'],
@@ -857,6 +843,7 @@ export function filterOfficialCatalog(
     if (linea !== 'all' && item.linea !== linea) return false;
     if (!q) return true;
     const normalizedQ = q.replace('perfileto', 'perfiletto');
+    const dimText = (formatOfficialDimensionsLabel(item.dimensions) ?? '').toLowerCase();
     return (
       item.clave.toLowerCase().includes(q) ||
       item.nombre.toLowerCase().includes(q) ||
@@ -864,7 +851,8 @@ export function filterOfficialCatalog(
       item.subcategoria.toLowerCase().includes(q) ||
       item.brandLabel.toLowerCase().includes(q) ||
       item.brandLabel.toLowerCase().includes(normalizedQ) ||
-      item.uso.toLowerCase().includes(q)
+      item.uso.toLowerCase().includes(q) ||
+      dimText.includes(q)
     );
   });
 }

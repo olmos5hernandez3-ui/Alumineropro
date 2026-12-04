@@ -29,6 +29,7 @@ import { getCatalogProfilePlaceholder } from './catalogProfilePlaceholders';
 import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
   filterOfficialCatalog,
+  formatOfficialDimensionsLabel,
   OFFICIAL_BRANDS_2026,
   OFFICIAL_CATALOG_2026,
   OFFICIAL_EUROALUM_CUT_TABLES,
@@ -879,7 +880,12 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                   onClick={() => setZoomOfficialItem(item)}
                   className="p-3 rounded-[14px] border border-slate-300 bg-slate-50/70 hover:bg-white hover:border-blue-500 hover:shadow-md text-left text-[#1E293B] flex items-center gap-3 min-w-0 cursor-pointer transition-all"
                 >
-                  <OfficialProfileSvg archetype={item.svgArchetype} clave={item.clave} size={68} />
+                  <OfficialProfileSvg
+                    archetype={item.svgArchetype}
+                    clave={item.clave}
+                    dimensions={item.dimensions}
+                    size={68}
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-1.5 py-0.5 rounded bg-[#0B2545] text-white text-[10px] font-extrabold uppercase tracking-wide">
@@ -1171,36 +1177,62 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                 id="official-catalog-grid"
                 className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[640px] overflow-y-auto pr-1"
               >
-                {officialFiltered.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setZoomOfficialItem(item)}
-                    className="p-3 rounded-[14px] border border-slate-300 bg-white hover:border-blue-500 hover:shadow-md text-left text-[#1E293B] flex items-center gap-3 min-w-0 cursor-pointer transition-all"
-                  >
-                    <OfficialProfileSvg archetype={item.svgArchetype} clave={item.clave} size={74} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="mono text-[11.5px] font-black px-2 py-0.5 rounded-md bg-[#0B2545] text-white">
-                          {item.clave}
-                        </span>
-                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800">
-                          {item.linea}
-                        </span>
+                {officialFiltered.map((item) => {
+                  const dimLabel = formatOfficialDimensionsLabel(item.dimensions);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setZoomOfficialItem(item)}
+                      className={`p-3 rounded-[14px] border border-slate-300 bg-white hover:border-blue-500 hover:shadow-md text-left text-[#1E293B] min-w-0 cursor-pointer transition-all ${
+                        item.dimensions ? 'flex flex-col gap-2.5' : 'flex items-center gap-3'
+                      }`}
+                    >
+                      {item.dimensions ? (
+                        <div className="w-full flex items-center justify-center">
+                          <OfficialProfileSvg
+                            archetype={item.svgArchetype}
+                            clave={item.clave}
+                            dimensions={item.dimensions}
+                            size={212}
+                            className="w-full h-auto max-w-[260px]"
+                          />
+                        </div>
+                      ) : (
+                        <OfficialProfileSvg
+                          archetype={item.svgArchetype}
+                          clave={item.clave}
+                          size={74}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 w-full">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="mono text-[11.5px] font-black px-2 py-0.5 rounded-md bg-[#0B2545] text-white">
+                            {item.clave}
+                          </span>
+                          <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800">
+                            {item.linea}
+                          </span>
+                        </div>
+                        <strong className="block text-[13px] font-extrabold text-slate-900 mt-1 leading-snug break-words">
+                          {item.nombre}
+                        </strong>
+                        {dimLabel && (
+                          <div className="mono text-[11px] font-bold text-slate-800 mt-0.5 leading-snug break-words">
+                            {dimLabel}
+                          </div>
+                        )}
+                        <p className="m-0 text-[11px] text-slate-600 mt-0.5 leading-snug break-words line-clamp-2">
+                          {item.uso}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 mt-1.5 text-[10.5px] font-bold text-slate-500">
+                          <span>{item.brandLabel}</span>
+                          <span className="mono text-emerald-700">{item.largoUnidad}</span>
+                        </div>
                       </div>
-                      <strong className="block text-[13px] font-extrabold text-slate-900 mt-1 leading-snug break-words">
-                        {item.nombre}
-                      </strong>
-                      <p className="m-0 text-[11px] text-slate-600 mt-0.5 leading-snug break-words line-clamp-2">
-                        {item.uso}
-                      </p>
-                      <div className="flex items-center justify-between gap-2 mt-1 text-[10.5px] font-bold text-slate-500">
-                        <span>{item.brandLabel}</span>
-                        <span className="mono text-emerald-700">{item.largoUnidad}</span>
-                      </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1812,13 +1844,60 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                 </button>
               </div>
 
-              <div className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 flex items-center justify-center">
+              <div className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 flex items-center justify-center">
                 <OfficialProfileSvg
                   archetype={zoomOfficialItem.svgArchetype}
                   clave={zoomOfficialItem.clave}
-                  size={210}
+                  dimensions={zoomOfficialItem.dimensions}
+                  size={zoomOfficialItem.dimensions ? 380 : 210}
+                  className={zoomOfficialItem.dimensions ? 'w-full max-w-[380px] h-auto' : ''}
                 />
               </div>
+
+              {zoomOfficialItem.dimensions && (
+                <div
+                  id="official-zoom-dimensions"
+                  className="p-3 rounded-xl bg-white border border-slate-200 text-[12px] text-slate-800"
+                >
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 mb-1.5">
+                    Acotación oficial de sección (Pulgadas / mm)
+                  </div>
+                  {zoomOfficialItem.dimensions.diametroIn ? (
+                    <div className="flex items-baseline justify-between gap-2 mono">
+                      <span className="font-bold text-slate-600">Diámetro exterior:</span>
+                      <span className="font-extrabold text-slate-900">
+                        Ø {zoomOfficialItem.dimensions.diametroIn} {zoomOfficialItem.dimensions.diametroMm}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="block text-[10px] font-bold uppercase text-slate-500">Ancho</span>
+                        <span className="block mono text-[13px] font-extrabold text-slate-900">
+                          {zoomOfficialItem.dimensions.anchoIn}
+                        </span>
+                        <span className="block mono text-[11px] font-bold text-slate-600">
+                          {zoomOfficialItem.dimensions.anchoMm}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="block text-[10px] font-bold uppercase text-slate-500">Alto</span>
+                        <span className="block mono text-[13px] font-extrabold text-slate-900">
+                          {zoomOfficialItem.dimensions.altoIn}
+                        </span>
+                        <span className="block mono text-[11px] font-bold text-slate-600">
+                          {zoomOfficialItem.dimensions.altoMm}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {zoomOfficialItem.dimensions.notaCota && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-200 mono text-[11px] font-bold text-blue-800">
+                      Cota adicional: {zoomOfficialItem.dimensions.notaCota}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[12.5px] text-slate-700 leading-relaxed">
                 <strong className="block text-slate-900 mb-0.5">Aplicación oficial:</strong>
