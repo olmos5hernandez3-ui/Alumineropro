@@ -27,6 +27,25 @@ import {
   inferEstadoFromUbicacion,
   normalizeEstadoMexico,
 } from './mexicoStates';
+import {
+  normalizeAdminKeysList,
+  normalizeContratoCliente,
+  normalizeCotizacionesGuardadasList,
+  normalizeFormulasList,
+  normalizeHistorialList,
+  normalizeHojaState,
+  normalizeHojasVidrioList,
+  normalizeLicenciaState,
+  normalizeNotasList,
+  normalizeNumberRecord,
+  normalizeObrasAprobadasList,
+  normalizePerfilFotosMap,
+  normalizeSobrantesList,
+  normalizeTallerTarifasBase,
+  safeNumber,
+  safeRecord,
+  safeString,
+} from './safeHydration';
 
 export { DEFAULT_CATALOG_VIGENCIA_LABEL };
 
@@ -368,14 +387,38 @@ export function getPerfilFotoUrl(
 export function safeJsonParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
   try {
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || parsed === undefined) {
+      return fallback;
+    }
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) {
+      return fallback;
+    }
+    if (
+      fallback !== null &&
+      typeof fallback === 'object' &&
+      !Array.isArray(fallback) &&
+      (typeof parsed !== 'object' || Array.isArray(parsed))
+    ) {
+      return fallback;
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }
 }
 
+function safeStorageGet(key: string): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function getOrCreateDeviceId(): string {
-  const existing = typeof localStorage !== 'undefined' ? localStorage.getItem(KEYS.DEVICE_ID) : null;
+  const existing = safeStorageGet(KEYS.DEVICE_ID);
   if (existing) return existing;
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let suffix = '';
@@ -384,20 +427,34 @@ export function getOrCreateDeviceId(): string {
   }
   const id = `ALM-${suffix}`;
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(KEYS.DEVICE_ID, id);
+    try {
+      localStorage.setItem(KEYS.DEVICE_ID, id);
+    } catch {
+      // ignore storage errors
+    }
   }
   return id;
 }
 
 export function loadLicencia(): LicenciaState | null {
-  return safeJsonParse<LicenciaState | null>(localStorage.getItem(KEYS.LICENCIA), null);
+  try {
+    const parsed = safeJsonParse<unknown>(safeStorageGet(KEYS.LICENCIA), null);
+    return normalizeLicenciaState(parsed);
+  } catch {
+    return null;
+  }
 }
 
 export function saveLicencia(lic: LicenciaState | null): void {
-  if (!lic) {
-    localStorage.removeItem(KEYS.LICENCIA);
-  } else {
-    localStorage.setItem(KEYS.LICENCIA, JSON.stringify(lic));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!lic) {
+      localStorage.removeItem(KEYS.LICENCIA);
+    } else {
+      localStorage.setItem(KEYS.LICENCIA, JSON.stringify(lic));
+    }
+  } catch {
+    // ignore storage quota errors
   }
 }
 
@@ -488,39 +545,76 @@ export const DEFAULT_TALLER: TallerConfig = {
 };
 
 export function loadTaller(): TallerConfig {
-  const saved = safeJsonParse<Partial<TallerConfig>>(localStorage.getItem(KEYS.TALLER), {});
-  const resolvedStockMin = sanitizeInventoryMinThreshold(
-    saved.stockMinimoPerfiles ?? loadInventoryMinThreshold()
-  );
-  const resolvedAlertas = sanitizeInventarioAlertasMap(
-    saved.inventarioAlertas ?? loadInventarioAlertas()
-  );
-  const resolvedEstado =
-    normalizeEstadoMexico(saved.estado) || inferEstadoFromUbicacion(saved.ubicacion);
-  const resolvedMunicipio = String(saved.municipio || '').trim();
-  const resolvedUbicacion =
-    String(saved.ubicacion || '').trim() ||
-    formatEstadoMunicipio(resolvedEstado, resolvedMunicipio);
-  return {
-    ...DEFAULT_TALLER,
-    ...saved,
-    estado: resolvedEstado,
-    municipio: resolvedMunicipio,
-    ubicacion: resolvedUbicacion,
-    banco: String(saved.banco || '').trim().slice(0, 80),
-    titularCuenta: String(saved.titularCuenta || '').trim().slice(0, 140),
-    clabeTarjeta: String(saved.clabeTarjeta || '').trim().slice(0, 32),
-    toleranciasPorLinea:
-      saved.toleranciasPorLinea && typeof saved.toleranciasPorLinea === 'object'
-        ? saved.toleranciasPorLinea
-        : {},
-    stockMinimoPerfiles: resolvedStockMin,
-    inventarioAlertas: resolvedAlertas,
-    pdfHeader: {
-      ...DEFAULT_PDF_HEADER,
-      ...(saved.pdfHeader && typeof saved.pdfHeader === 'object' ? saved.pdfHeader : {}),
-    },
-  };
+  try {
+    const rawSaved = safeJsonParse<unknown>(safeStorageGet(KEYS.TALLER), {});
+    const saved = safeRecord(rawSaved) as Partial<TallerConfig>;
+    const resolvedStockMin = sanitizeInventoryMinThreshold(
+      saved.stockMinimoPerfiles ?? loadInventoryMinThreshold()
+    );
+    const resolvedAlertas = sanitizeInventarioAlertasMap(
+      saved.inventarioAlertas ?? loadInventarioAlertas()
+    );
+    const resolvedEstado =
+      normalizeEstadoMexico(typeof saved.estado === 'string' ? saved.estado : '') ||
+      inferEstadoFromUbicacion(typeof saved.ubicacion === 'string' ? saved.ubicacion : '');
+    const resolvedMunicipio = safeString(saved.municipio, '').trim();
+    const resolvedUbicacion =
+      safeString(saved.ubicacion, '').trim() ||
+      formatEstadoMunicipio(resolvedEstado, resolvedMunicipio);
+    return {
+      ...DEFAULT_TALLER,
+      ...saved,
+      nombre: safeString(saved.nombre, ''),
+      responsable: safeString(saved.responsable, ''),
+      correo: typeof saved.correo === 'string' ? saved.correo : '',
+      tel: safeString(saved.tel, ''),
+      estado: resolvedEstado,
+      municipio: resolvedMunicipio,
+      ubicacion: resolvedUbicacion,
+      clienteDefault: safeString(saved.clienteDefault, ''),
+      logoDataUrl: safeString(saved.logoDataUrl, '', 500_000),
+      descDistribuidorPct: safeNumber(saved.descDistribuidorPct, DEFAULT_TALLER.descDistribuidorPct),
+      precioListaTramo: safeNumber(saved.precioListaTramo, DEFAULT_TALLER.precioListaTramo),
+      utilidadManoObraPct:
+        saved.utilidadManoObraPct !== undefined
+          ? safeNumber(saved.utilidadManoObraPct, 0)
+          : undefined,
+      tarifasBase: normalizeTallerTarifasBase(saved.tarifasBase),
+      rellenoPreciosM2: normalizeNumberRecord(saved.rellenoPreciosM2),
+      herrajesPrecios: normalizeNumberRecord(saved.herrajesPrecios),
+      preciosPorAcabado: normalizeNumberRecord(saved.preciosPorAcabado),
+      inventarioPreciosUnitarios: normalizeNumberRecord(saved.inventarioPreciosUnitarios),
+      ajusteDescuentos: safeRecord(saved.ajusteDescuentos) as TallerConfig['ajusteDescuentos'],
+      toleranciasPorLinea: safeRecord(saved.toleranciasPorLinea) as TallerConfig['toleranciasPorLinea'],
+      optimizador: safeRecord(saved.optimizador) as TallerConfig['optimizador'],
+      banco: safeString(saved.banco, '').trim().slice(0, 80),
+      titularCuenta: safeString(saved.titularCuenta, '').trim().slice(0, 140),
+      clabeTarjeta: safeString(saved.clabeTarjeta, '').trim().slice(0, 32),
+      stockMinimoPerfiles: resolvedStockMin,
+      inventarioAlertas: resolvedAlertas,
+      ivaPorDefecto: Boolean(saved.ivaPorDefecto),
+      termsAcceptedAt:
+        typeof saved.termsAcceptedAt === 'number' && Number.isFinite(saved.termsAcceptedAt)
+          ? saved.termsAcceptedAt
+          : null,
+      pdfHeader: {
+        ...DEFAULT_PDF_HEADER,
+        ...safeRecord(saved.pdfHeader),
+      },
+    };
+  } catch {
+    return {
+      ...DEFAULT_TALLER,
+      tarifasBase: {},
+      rellenoPreciosM2: {},
+      herrajesPrecios: {},
+      ajusteDescuentos: {},
+      toleranciasPorLinea: {},
+      optimizador: {},
+      inventarioAlertas: {},
+      pdfHeader: { ...DEFAULT_PDF_HEADER },
+    };
+  }
 }
 
 export function saveTaller(t: TallerConfig): void {
@@ -559,64 +653,89 @@ export const DEFAULT_HOJA_CONDITIONS = {
 };
 
 export function loadHoja(): HojaState {
-  const saved = safeJsonParse<Partial<HojaState>>(localStorage.getItem(KEYS.HOJA), {});
-  return {
-    proyecto: typeof saved.proyecto === 'string' ? saved.proyecto : '',
-    clienteTel: typeof saved.clienteTel === 'string' ? saved.clienteTel : '',
-    clienteDir: typeof saved.clienteDir === 'string' ? saved.clienteDir : '',
-    partidas: Array.isArray(saved.partidas) ? (saved.partidas as PartidaObraExtended[]) : [],
-    descuentoPct: Number.isFinite(Number(saved.descuentoPct)) ? Number(saved.descuentoPct) : 0,
-    incluirIva: Boolean(saved.incluirIva),
-    vigenciaDias:
-      typeof saved.vigenciaDias === 'number' && Number.isFinite(saved.vigenciaDias)
-        ? saved.vigenciaDias
-        : DEFAULT_HOJA_CONDITIONS.vigenciaDias,
-    anticipoPct:
-      typeof saved.anticipoPct === 'number' && Number.isFinite(saved.anticipoPct)
-        ? saved.anticipoPct
-        : DEFAULT_HOJA_CONDITIONS.anticipoPct,
-    tiempoEntrega:
-      typeof saved.tiempoEntrega === 'string' && saved.tiempoEntrega.trim()
-        ? saved.tiempoEntrega
-        : DEFAULT_HOJA_CONDITIONS.tiempoEntrega,
-    incluirFotosPdf: Boolean(saved.incluirFotosPdf),
-  };
+  try {
+    const saved = safeJsonParse<unknown>(safeStorageGet(KEYS.HOJA), {});
+    return normalizeHojaState(saved, DEFAULT_HOJA_CONDITIONS);
+  } catch {
+    return normalizeHojaState({}, DEFAULT_HOJA_CONDITIONS);
+  }
 }
 
 export function saveHoja(h: HojaState): void {
-  localStorage.setItem(KEYS.HOJA, JSON.stringify(h));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.HOJA, JSON.stringify(h));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function loadInventario(): Record<string, number> {
-  return safeJsonParse<Record<string, number>>(localStorage.getItem(KEYS.INVENTARIO), {});
+  try {
+    return normalizeNumberRecord(safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO), {}));
+  } catch {
+    return {};
+  }
 }
 
 export function saveInventario(inv: Record<string, number>): void {
-  localStorage.setItem(KEYS.INVENTARIO, JSON.stringify(inv));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.INVENTARIO, JSON.stringify(inv));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadInventarioHerrajes(): Record<string, number> {
-  return safeJsonParse<Record<string, number>>(localStorage.getItem(KEYS.INVENTARIO_HERRAJES), {});
+  try {
+    return normalizeNumberRecord(safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_HERRAJES), {}));
+  } catch {
+    return {};
+  }
 }
 
 export function saveInventarioHerrajes(inv: Record<string, number>): void {
-  localStorage.setItem(KEYS.INVENTARIO_HERRAJES, JSON.stringify(inv));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.INVENTARIO_HERRAJES, JSON.stringify(inv));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadSobrantes(): SobranteItem[] {
-  return safeJsonParse<SobranteItem[]>(localStorage.getItem(KEYS.INVENTARIO_SOBRANTES), []);
+  try {
+    return normalizeSobrantesList(safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_SOBRANTES), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveSobrantes(list: SobranteItem[]): void {
-  localStorage.setItem(KEYS.INVENTARIO_SOBRANTES, JSON.stringify(list));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.INVENTARIO_SOBRANTES, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadHojasVidrio(): HojaVidrioItem[] {
-  return safeJsonParse<HojaVidrioItem[]>(localStorage.getItem(KEYS.INVENTARIO_VIDRIOS), []);
+  try {
+    return normalizeHojasVidrioList(safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_VIDRIOS), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveHojasVidrio(list: HojaVidrioItem[]): void {
-  localStorage.setItem(KEYS.INVENTARIO_VIDRIOS, JSON.stringify(list));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.INVENTARIO_VIDRIOS, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 export const DEFAULT_CONTRATO_CLAUSES = {
@@ -645,20 +764,21 @@ export const DEFAULT_CONTRATO_CLIENTE: ContratoClienteInfo = {
 };
 
 export function loadContratoCliente(): ContratoClienteInfo {
-  const saved = safeJsonParse<Partial<ContratoClienteInfo>>(localStorage.getItem(KEYS.CONTRATO_CLIENTE), {});
-  return {
-    ...DEFAULT_CONTRATO_CLIENTE,
-    ...saved,
-    clausulaAnticipo: saved.clausulaAnticipo?.trim() || DEFAULT_CONTRATO_CLAUSES.anticipo,
-    clausulaEntrega: saved.clausulaEntrega?.trim() || DEFAULT_CONTRATO_CLAUSES.entrega,
-    clausulaCondicionesVano:
-      saved.clausulaCondicionesVano?.trim() || DEFAULT_CONTRATO_CLAUSES.condicionesVano,
-    clausulaGarantia: saved.clausulaGarantia?.trim() || DEFAULT_CONTRATO_CLAUSES.garantia,
-  };
+  try {
+    const saved = safeJsonParse<unknown>(safeStorageGet(KEYS.CONTRATO_CLIENTE), {});
+    return normalizeContratoCliente(saved, DEFAULT_CONTRATO_CLIENTE);
+  } catch {
+    return { ...DEFAULT_CONTRATO_CLIENTE };
+  }
 }
 
 export function saveContratoCliente(info: ContratoClienteInfo): void {
-  localStorage.setItem(KEYS.CONTRATO_CLIENTE, JSON.stringify(info));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.CONTRATO_CLIENTE, JSON.stringify(info));
+  } catch {
+    // ignore
+  }
 }
 
 export function formatContratoFolio(seq: number, year: number = new Date().getFullYear()): string {
@@ -848,12 +968,12 @@ export function loadCotizacionesGuardadas(
   storage: Pick<Storage, 'getItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
 ): CotizacionGuardada[] {
   if (!storage) return [];
-  const raw = safeJsonParse<unknown>(storage.getItem(KEYS.COTIZACIONES_HISTORIAL), []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (c): c is CotizacionGuardada =>
-      Boolean(c) && typeof c === 'object' && typeof (c as CotizacionGuardada).folio === 'string'
-  );
+  try {
+    const raw = safeJsonParse<unknown>(storage.getItem(KEYS.COTIZACIONES_HISTORIAL), []);
+    return normalizeCotizacionesGuardadasList(raw);
+  } catch {
+    return [];
+  }
 }
 
 export function saveCotizacionesGuardadas(
@@ -963,41 +1083,72 @@ export function filterCotizacionesByEstado(
 }
 
 export function loadObrasAprobadas(): ObraAprobadaApartado[] {
-  return safeJsonParse<ObraAprobadaApartado[]>(localStorage.getItem(KEYS.OBRAS_APROBADAS), []);
+  try {
+    return normalizeObrasAprobadasList(safeJsonParse<unknown>(safeStorageGet(KEYS.OBRAS_APROBADAS), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveObrasAprobadas(list: ObraAprobadaApartado[]): void {
-  localStorage.setItem(KEYS.OBRAS_APROBADAS, JSON.stringify(list));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.OBRAS_APROBADAS, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadNotas(): NotaObra[] {
-  return safeJsonParse<NotaObra[]>(localStorage.getItem(KEYS.NOTAS), []);
+  try {
+    return normalizeNotasList(safeJsonParse<unknown>(safeStorageGet(KEYS.NOTAS), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveNotas(notas: NotaObra[]): void {
-  localStorage.setItem(KEYS.NOTAS, JSON.stringify(notas));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.NOTAS, JSON.stringify(notas));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadHistorial(): HistorialItem[] {
-  return safeJsonParse<HistorialItem[]>(localStorage.getItem(KEYS.HISTORIAL), []);
+  try {
+    return normalizeHistorialList(safeJsonParse<unknown>(safeStorageGet(KEYS.HISTORIAL), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveHistorial(hist: HistorialItem[]): void {
-  localStorage.setItem(KEYS.HISTORIAL, JSON.stringify(hist));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.HISTORIAL, JSON.stringify(hist));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadCotizacionReminders(): CotizacionReminder[] {
   if (typeof localStorage === 'undefined') return [];
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.RECORDATORIOS), []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (item): item is CotizacionReminder =>
-      Boolean(item) &&
-      typeof item === 'object' &&
-      typeof (item as CotizacionReminder).id === 'string' &&
-      typeof (item as CotizacionReminder).proyecto === 'string' &&
-      Number.isFinite(Number((item as CotizacionReminder).dueAt))
-  );
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.RECORDATORIOS), []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (item): item is CotizacionReminder =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CotizacionReminder).id === 'string' &&
+        typeof (item as CotizacionReminder).proyecto === 'string' &&
+        Number.isFinite(Number((item as CotizacionReminder).dueAt))
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function saveCotizacionReminders(list: CotizacionReminder[]): void {
@@ -1010,27 +1161,54 @@ export function saveCotizacionReminders(list: CotizacionReminder[]): void {
 }
 
 export function loadFormulas(): FormulaPersonalizada[] {
-  return safeJsonParse<FormulaPersonalizada[]>(localStorage.getItem(KEYS.FORMULAS), []);
+  try {
+    return normalizeFormulasList(safeJsonParse<unknown>(safeStorageGet(KEYS.FORMULAS), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveFormulas(list: FormulaPersonalizada[]): void {
-  localStorage.setItem(KEYS.FORMULAS, JSON.stringify(list));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.FORMULAS, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadPerfilFotos(): PerfilFotosMap {
-  return safeJsonParse<PerfilFotosMap>(localStorage.getItem(KEYS.PERFIL_FOTOS), {});
+  try {
+    return normalizePerfilFotosMap(safeJsonParse<unknown>(safeStorageGet(KEYS.PERFIL_FOTOS), {}));
+  } catch {
+    return {};
+  }
 }
 
 export function savePerfilFotos(fotos: PerfilFotosMap): void {
-  localStorage.setItem(KEYS.PERFIL_FOTOS, JSON.stringify(fotos));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.PERFIL_FOTOS, JSON.stringify(fotos));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadAdminKeys(): AdminKeyRecord[] {
-  return safeJsonParse<AdminKeyRecord[]>(localStorage.getItem(KEYS.ADMIN_KEYS), []);
+  try {
+    return normalizeAdminKeysList(safeJsonParse<unknown>(safeStorageGet(KEYS.ADMIN_KEYS), []));
+  } catch {
+    return [];
+  }
 }
 
 export function saveAdminKeys(list: AdminKeyRecord[]): void {
-  localStorage.setItem(KEYS.ADMIN_KEYS, JSON.stringify(list.slice(0, 60)));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.ADMIN_KEYS, JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // ignore
+  }
 }
 
 export function buildAdminKeySignature(rec: Pick<AdminKeyRecord, 'deviceId' | 'key'>): string {
@@ -1093,16 +1271,36 @@ export function saveRevokedDevicesMap(map: Record<string, number>): void {
 }
 
 export function loadCloudAccountSession(): CloudAccountSession | null {
-  const raw = safeJsonParse<CloudAccountSession | null>(localStorage.getItem(KEYS.CLOUD_ACCOUNT), null);
-  if (!raw || typeof raw !== 'object' || !raw.email || !raw.sessionToken) return null;
-  return raw;
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.CLOUD_ACCOUNT), null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Partial<CloudAccountSession>;
+    if (typeof obj.email !== 'string' || !obj.email.trim()) return null;
+    if (typeof obj.sessionToken !== 'string' || !obj.sessionToken.trim()) return null;
+    return {
+      email: obj.email.trim(),
+      sessionToken: obj.sessionToken.trim(),
+      linkedDeviceId: typeof obj.linkedDeviceId === 'string' ? obj.linkedDeviceId : '',
+      lastBackedUpAt:
+        typeof obj.lastBackedUpAt === 'number' && Number.isFinite(obj.lastBackedUpAt)
+          ? obj.lastBackedUpAt
+          : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function saveCloudAccountSession(session: CloudAccountSession | null): void {
-  if (!session) {
-    localStorage.removeItem(KEYS.CLOUD_ACCOUNT);
-  } else {
-    localStorage.setItem(KEYS.CLOUD_ACCOUNT, JSON.stringify(session));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!session) {
+      localStorage.removeItem(KEYS.CLOUD_ACCOUNT);
+    } else {
+      localStorage.setItem(KEYS.CLOUD_ACCOUNT, JSON.stringify(session));
+    }
+  } catch {
+    // ignore
   }
 }
 

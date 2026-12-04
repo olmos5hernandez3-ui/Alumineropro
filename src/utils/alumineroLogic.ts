@@ -177,7 +177,7 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.39';
+export const APP_VERSION = '1.0.40';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export const TRAMO_STD_CM = 610;
@@ -7364,14 +7364,17 @@ export function analyzeFrequentHistorialMaterials(
     buckets.set(item.key, { ...item, count: delta });
   };
 
-  for (const h of historial || []) {
-    if (!h || !h.linea) continue;
+  const safeHistorial = Array.isArray(historial) ? historial : [];
+  const safeCotizaciones = Array.isArray(cotizacionesGuardadas) ? cotizacionesGuardadas : [];
+
+  for (const h of safeHistorial) {
+    if (!h || typeof h !== 'object' || !h.linea) continue;
     const normLinea = normalizeLineaId(String(h.linea));
     const lineaCfg = LINEAS_CONFIG[normLinea];
     if (!lineaCfg) continue;
     const qty = Math.max(1, Math.round(Number(h.cantidad) || 1));
     const colorId =
-      h.color && Object.prototype.hasOwnProperty.call(COLORES_CONFIG, h.color)
+      typeof h.color === 'string' && Object.prototype.hasOwnProperty.call(COLORES_CONFIG, h.color)
         ? (h.color as ColorId)
         : undefined;
     const colorNombre = colorId ? COLORES_CONFIG[colorId].nombre : '';
@@ -7395,7 +7398,7 @@ export function analyzeFrequentHistorialMaterials(
       qty
     );
 
-    const refText = (h.referencia || '').trim();
+    const refText = typeof h.referencia === 'string' ? h.referencia.trim() : '';
     if (refText && GLASS_KEYWORD_RE.test(refText)) {
       const glassMatch = refText.match(
         /((?:vidrio|cristal|templado|espejo|filtrasol|tintex|sat[eé]n|reflecta|laminado|acr[ií]lico|policarbonato)[^,;·|-]{0,26})/i
@@ -7423,13 +7426,16 @@ export function analyzeFrequentHistorialMaterials(
     }
   }
 
-  for (const cot of cotizacionesGuardadas || []) {
-    for (const mat of cot.materiales || []) {
-      const name = (mat.nombre || '').trim();
+  for (const cot of safeCotizaciones) {
+    if (!cot || typeof cot !== 'object') continue;
+    const safeMats = Array.isArray(cot.materiales) ? cot.materiales : [];
+    for (const mat of safeMats) {
+      if (!mat || typeof mat !== 'object') continue;
+      const name = typeof mat.nombre === 'string' ? mat.nombre.trim() : '';
       if (!name) continue;
       const qty = Math.max(1, Math.round(Number(mat.cantidad) || 1));
       const isGlass = GLASS_KEYWORD_RE.test(name);
-      const normLinea = mat.linea ? normalizeLineaId(mat.linea) : '3';
+      const normLinea = typeof mat.linea === 'string' && mat.linea.trim() ? normalizeLineaId(mat.linea) : '3';
       const lineaCfg = LINEAS_CONFIG[normLinea] || LINEAS_CONFIG['3'];
       const cleanTitle = name.length > 34 ? `${name.slice(0, 32)}…` : name;
       if (isGlass) {

@@ -394,13 +394,17 @@ export function subscribeProveedores(
   const unsubFirestore = onSnapshot(
     colRef,
     (snap) => {
-      const remote = snap.docs.map((d) => ({
-        ...(d.data() as ProveedorRegistro),
-        id: d.id,
-      }));
-      const merged = mergeById(loadProveedoresLocal(), remote);
-      saveProveedoresLocal(merged, false);
-      onUpdate(merged);
+      try {
+        const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
+          ...(d.data() as ProveedorRegistro),
+          id: d.id,
+        }));
+        const merged = mergeById(loadProveedoresLocal(), remote);
+        saveProveedoresLocal(merged, false);
+        onUpdate(merged);
+      } catch (err) {
+        console.warn('[proveedoresService] Error procesando snapshot de proveedores:', err);
+      }
     },
     (error) => {
       if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
@@ -539,17 +543,21 @@ export function subscribePedidosByProveedor(
   const unsubFirestore = onSnapshot(
     q,
     (snap) => {
-      const remote = snap.docs.map((d) => ({
-        ...(d.data() as PedidoProveedor),
-        id: d.id,
-      }));
-      const mergedAll = mergeById(loadPedidosLocal(), remote);
-      savePedidosLocal(mergedAll, false);
-      onUpdate(
-        mergedAll
-          .filter((p) => p.proveedorId === proveedorId)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      );
+      try {
+        const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
+          ...(d.data() as PedidoProveedor),
+          id: d.id,
+        }));
+        const mergedAll = mergeById(loadPedidosLocal(), remote);
+        savePedidosLocal(mergedAll, false);
+        onUpdate(
+          mergedAll
+            .filter((p) => p.proveedorId === proveedorId)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        );
+      } catch (err) {
+        console.warn('[proveedoresService] Error procesando snapshot de pedidos proveedor:', err);
+      }
     },
     (error) => {
       if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
@@ -604,17 +612,21 @@ export function subscribePedidosByCliente(
   const unsubFirestore = onSnapshot(
     q,
     (snap) => {
-      const remote = snap.docs.map((d) => ({
-        ...(d.data() as PedidoProveedor),
-        id: d.id,
-      }));
-      const mergedAll = mergeById(loadPedidosLocal(), remote);
-      savePedidosLocal(mergedAll, false);
-      onUpdate(
-        mergedAll
-          .filter(matchesClient)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      );
+      try {
+        const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
+          ...(d.data() as PedidoProveedor),
+          id: d.id,
+        }));
+        const mergedAll = mergeById(loadPedidosLocal(), remote);
+        savePedidosLocal(mergedAll, false);
+        onUpdate(
+          mergedAll
+            .filter(matchesClient)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        );
+      } catch (err) {
+        console.warn('[proveedoresService] Error procesando snapshot de pedidos cliente:', err);
+      }
     },
     (error) => {
       if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {

@@ -10,7 +10,7 @@ declare global {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary title="Aluminero Pro encontró un error inesperado">
+  <ErrorBoundary isRoot title="Aluminero Pro encontró un error inesperado">
     <App />
   </ErrorBoundary>
 );

@@ -61,6 +61,7 @@ import {
   type TutorialVideoCategory,
   type TutorialVideoItem,
 } from './storageHelpers';
+import { safeArray, toFiniteTimestamp } from './safeHydration';
 import type { PresupuestoInteractivoDoc } from './presupuestoInteractivo';
 import { upsertLocalDeviceRegistryEntry } from './adminDevicesLogic';
 import {
@@ -418,22 +419,32 @@ function buildNormalizedSnapshot(params: {
   device?: CloudDeviceRecord | null;
 }): CloudSyncSnapshot {
   const now = params.now ?? Date.now();
+  const safeRevokedList = safeArray<unknown>(params.revokedKeysList);
+  const safeRawAdminKeys = safeArray<AdminKeyRecord>(params.rawAdminKeys);
+  const safeRawDevices = safeArray<CloudDeviceRecord>(params.rawDevices);
+
   const revokedKeysSet = new Set(
-    params.revokedKeysList.map((k) => k.trim().toUpperCase()).filter(Boolean)
+    safeRevokedList
+      .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
+      .filter(Boolean)
   );
-  for (const k of params.rawAdminKeys) {
-    if (k.revoked && k.key) {
+  for (const k of safeRawAdminKeys) {
+    if (k && typeof k === 'object' && k.revoked && typeof k.key === 'string' && k.key.trim()) {
       revokedKeysSet.add(k.key.trim().toUpperCase());
     }
   }
 
   const devicesMap = new Map<string, CloudDeviceRecord>();
-  for (const d of params.rawDevices) {
-    if (!d || !d.deviceId) continue;
+  for (const d of safeRawDevices) {
+    if (!d || typeof d !== 'object' || typeof d.deviceId !== 'string' || !d.deviceId.trim()) continue;
     const normId = toSafeDocId(normalizeDeviceIdInput(d.deviceId));
+    const normExpiresAt =
+      d.expiresAt === null || d.expiresAt === undefined ? null : toFiniteTimestamp(d.expiresAt);
+    const normLastSeenAt = toFiniteTimestamp(d.lastSeenAt) ?? toFiniteTimestamp(d.updatedAt) ?? now;
+    const normUpdatedAt = toFiniteTimestamp(d.updatedAt) ?? normLastSeenAt;
     const isBlocked = Boolean(d.blocked || d.planCode === 'BLOCKED' || params.blockedDeviceIds.has(normId));
     const unassignedTrial = !isBlocked && !d.revoked && isUnassignedAutoTrialDevice(d);
-    const expired = Boolean(d.proActive && d.expiresAt !== null && d.expiresAt !== undefined && d.expiresAt <= now);
+    const expired = Boolean(d.proActive && normExpiresAt !== null && normExpiresAt <= now);
     const lastKeyUpper = String(d.lastKey || '').trim().toUpperCase();
     const keyIsRevoked = Boolean(lastKeyUpper && revokedKeysSet.has(lastKeyUpper));
     const isRevoked = Boolean(d.revoked || d.planCode === 'REVOKED' || keyIsRevoked);
@@ -450,6 +461,10 @@ function buildNormalizedSnapshot(params: {
     const normalized: CloudDeviceRecord = {
       ...d,
       deviceId: normId,
+      activeDays: safeArray<unknown>(d.activeDays).filter((x): x is string => typeof x === 'string'),
+      lastSeenAt: normLastSeenAt,
+      updatedAt: normUpdatedAt,
+      expiresAt: normExpiresAt,
       blocked: isBlocked,
       revoked: isBlocked || isRevoked,
       status: isBlocked ? 'blocked' : effectivePro ? 'pro' : 'free',
@@ -477,10 +492,10 @@ function buildNormalizedSnapshot(params: {
     devicesMap.set(normId, normalized);
   }
 
-  const devices = Array.from(devicesMap.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+  const devices = Array.from(devicesMap.values()).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
 
-  const adminKeys = params.rawAdminKeys
-    .filter((k) => k && k.deviceId)
+  const adminKeys = safeRawAdminKeys
+    .filter((k): k is AdminKeyRecord => Boolean(k && typeof k === 'object' && typeof k.deviceId === 'string' && k.deviceId.trim()))
     .map((k) => {
       const normDev = toSafeDocId(normalizeDeviceIdInput(k.deviceId));
       const devRec = devicesMap.get(normDev);
@@ -489,11 +504,14 @@ function buildNormalizedSnapshot(params: {
       return {
         ...k,
         deviceId: normDev,
+        key: nk,
+        createdAt: toFiniteTimestamp(k.createdAt) ?? now,
+        expiresAt: k.expiresAt === null || k.expiresAt === undefined ? null : toFiniteTimestamp(k.expiresAt),
         revoked: mergedRevoked,
         ...(devRec?.linkedEmail && !k.linkedEmail ? { linkedEmail: devRec.linkedEmail } : {}),
       };
     })
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
     .slice(0, 100);
 
   const stats = computeUsageStats30d(devices, now);
@@ -2267,16 +2285,20 @@ export function subscribeCloudDevices(
       if (emitTimer !== null) window.clearTimeout(emitTimer);
       emitTimer = window.setTimeout(() => {
         if (closed) return;
-        onStatusChange?.(true);
-        onSync(
-          buildNormalizedSnapshot({
-            rawDevices,
-            rawAdminKeys,
-            revokedKeysList,
-            blockedDeviceIds,
-            now: Date.now(),
-          })
-        );
+        try {
+          onStatusChange?.(true);
+          onSync(
+            buildNormalizedSnapshot({
+              rawDevices,
+              rawAdminKeys,
+              revokedKeysList,
+              blockedDeviceIds,
+              now: Date.now(),
+            })
+          );
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error procesando snapshot de nube:', err);
+        }
       }, 60);
     };
 
@@ -2285,14 +2307,21 @@ export function subscribeCloudDevices(
       if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
         return;
       }
-      handleFirestoreError(error, OperationType.LIST, path);
+      console.warn(`[Aluminero Pro] Listener Firestore (${path}) en respaldo seguro:`, error);
     };
 
     const unsubDevices = onSnapshot(
       query(collection(db, 'devices'), limit(500)),
       (snap) => {
-        rawDevices = snap.docs.map((d) => d.data() as CloudDeviceRecord);
-        scheduleEmit();
+        try {
+          rawDevices = snap.docs.map((d) => ({
+            ...(d.data() as CloudDeviceRecord),
+            deviceId: String((d.data() as CloudDeviceRecord)?.deviceId || d.id || ''),
+          }));
+          scheduleEmit();
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error hidratando devices:', err);
+        }
       },
       (error) => handleListenerError(error, 'devices')
     );
@@ -2300,8 +2329,12 @@ export function subscribeCloudDevices(
     const unsubKeys = onSnapshot(
       query(collection(db, 'adminKeys'), limit(500)),
       (snap) => {
-        rawAdminKeys = snap.docs.map((d) => d.data() as AdminKeyRecord);
-        scheduleEmit();
+        try {
+          rawAdminKeys = snap.docs.map((d) => d.data() as AdminKeyRecord);
+          scheduleEmit();
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error hidratando adminKeys:', err);
+        }
       },
       (error) => handleListenerError(error, 'adminKeys')
     );
@@ -2309,10 +2342,14 @@ export function subscribeCloudDevices(
     const unsubRevoked = onSnapshot(
       query(collection(db, 'revokedKeys'), limit(500)),
       (snap) => {
-        revokedKeysList = snap.docs
-          .map((d) => String((d.data() as { key?: string }).key || d.id || '').trim().toUpperCase())
-          .filter(Boolean);
-        scheduleEmit();
+        try {
+          revokedKeysList = snap.docs
+            .map((d) => String((d.data() as { key?: string })?.key || d.id || '').trim().toUpperCase())
+            .filter(Boolean);
+          scheduleEmit();
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error hidratando revokedKeys:', err);
+        }
       },
       (error) => handleListenerError(error, 'revokedKeys')
     );
@@ -2320,21 +2357,29 @@ export function subscribeCloudDevices(
     const unsubBlocked = onSnapshot(
       query(collection(db, 'blockedDevices'), limit(500)),
       (snap) => {
-        blockedDeviceIds = new Set(
-          snap.docs
-            .map((d) => toSafeDocId(String((d.data() as { deviceId?: string }).deviceId || d.id || '')))
-            .filter(Boolean)
-        );
-        scheduleEmit();
+        try {
+          blockedDeviceIds = new Set(
+            snap.docs
+              .map((d) => toSafeDocId(String((d.data() as { deviceId?: string })?.deviceId || d.id || '')))
+              .filter(Boolean)
+          );
+          scheduleEmit();
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error hidratando blockedDevices:', err);
+        }
       },
       (error) => handleListenerError(error, 'blockedDevices')
     );
 
     detachListeners = () => {
-      unsubDevices();
-      unsubKeys();
-      unsubRevoked();
-      unsubBlocked();
+      try {
+        unsubDevices();
+        unsubKeys();
+        unsubRevoked();
+        unsubBlocked();
+      } catch {
+        // ignore unsubscribe errors
+      }
     };
   });
 
@@ -3314,12 +3359,17 @@ export function subscribeTutorialVideos(
     unsubSnap = onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs
-          .map((d) => normalizeTutorialVideoDoc(d.data() as Partial<TutorialVideoItem>, d.id))
-          .filter((v) => v.url.length >= 8)
-          .sort((a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt);
-        saveTutorialVideosCache(list);
-        onUpdate(list);
+        try {
+          const list = snap.docs
+            .map((d) => normalizeTutorialVideoDoc((d.data() || {}) as Partial<TutorialVideoItem>, d.id))
+            .filter((v) => v.url.length >= 8)
+            .sort((a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt);
+          saveTutorialVideosCache(list);
+          onUpdate(list);
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error procesando tutorial_videos:', err);
+          onUpdate(loadTutorialVideosCache());
+        }
       },
       (err) => {
         if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
@@ -3503,11 +3553,17 @@ export function subscribeReferencePrices(
     unsubSnap = onSnapshot(
       ref,
       (snap) => {
-        if (snap.exists()) {
-          const normalized = normalizeReferencePricesDoc(snap.data() as Partial<ReferencePricesDoc>);
-          saveReferencePricesCache(normalized);
-          onUpdate(normalized);
-        } else {
+        try {
+          if (snap.exists()) {
+            const normalized = normalizeReferencePricesDoc(snap.data() as Partial<ReferencePricesDoc>);
+            saveReferencePricesCache(normalized);
+            onUpdate(normalized);
+          } else {
+            const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
+            onUpdate(fallback);
+          }
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error procesando reference_prices:', err);
           const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
           onUpdate(fallback);
         }
@@ -3650,12 +3706,17 @@ export function subscribeAdminMessages(
     unsubSnap = onSnapshot(
       q,
       (snap) => {
-        const list = snap.docs
-          .map((d) => normalizeAdminMessage(d.data() as Partial<AdminMessageItem>, d.id))
-          .filter((m) => m.cuerpo.length > 0)
-          .sort((a, b) => b.createdAt - a.createdAt);
-        saveAdminMessagesCache(list);
-        onUpdate(list);
+        try {
+          const list = snap.docs
+            .map((d) => normalizeAdminMessage((d.data() || {}) as Partial<AdminMessageItem>, d.id))
+            .filter((m) => m.cuerpo.length > 0)
+            .sort((a, b) => b.createdAt - a.createdAt);
+          saveAdminMessagesCache(list);
+          onUpdate(list);
+        } catch (err) {
+          console.warn('[Aluminero Pro] Error procesando admin_messages:', err);
+          onUpdate(loadAdminMessagesCache());
+        }
       },
       (err) => {
         if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {

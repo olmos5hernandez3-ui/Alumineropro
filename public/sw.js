@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.39';
+const APP_VERSION = '1.0.40';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -86,16 +86,17 @@ function normalizePushPayload(raw) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        APP_SHELL_ASSETS.map((asset) =>
-          cache.add(new Request(asset, { cache: 'reload' })).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          APP_SHELL_ASSETS.map((asset) =>
+            cache.add(new Request(asset, { cache: 'reload' })).catch(() => {})
+          )
         )
       )
-    )
+      .then(() => self.skipWaiting())
   );
-  // NO llamar self.skipWaiting() aquí: el nuevo Service Worker debe permanecer en estado "waiting"
-  // hasta que el usuario confirme "Actualizar ahora" enviando { type: 'SKIP_WAITING' }.
 });
 
 self.addEventListener('activate', (event) => {

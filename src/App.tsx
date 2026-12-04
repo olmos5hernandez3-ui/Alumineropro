@@ -106,6 +106,7 @@ import {
   CloudAccountSession,
   compressImageToDataUrl,
   ContratoClienteInfo,
+  DEFAULT_CONTRATO_CLIENTE,
   FormulaPersonalizada,
   getOrCreateDeviceId,
   getPerfilFotoUrl,
@@ -355,6 +356,13 @@ import {
 } from './utils/levantamientoLogic';
 
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  normalizeCloudBackupPayload,
+  normalizeLicenciaState,
+  safeArray,
+  safeRecord,
+  sanitizeTallerPartial,
+} from './utils/safeHydration';
 import { AntesDespuesModal } from './components/AntesDespuesModal';
 import { CatalogoView, NotasView } from './components/NotasAndCatalogoViews';
 import { AvisoPrivacidadView, TerminosCondicionesView } from './components/LegalViews';
@@ -386,7 +394,7 @@ function createInitialParams(
   };
 }
 
-export default function App() {
+function AppContent() {
   const [deviceId] = useState<string>(() => getOrCreateDeviceId());
   const [trialRevoked, setTrialRevoked] = useState<boolean>(() => loadTrialRevoked());
   const [accessBlocked, setAccessBlocked] = useState<boolean>(() => loadAccessBlocked());
@@ -394,15 +402,19 @@ export default function App() {
     loadRevokedDevicesMap()
   );
   const [licencia, setLicencia] = useState<LicenciaState | null>(() => {
-    clearTrialStart();
-    const loaded = loadLicencia();
-    if (!loaded || !loaded.active) return null;
-    const hasAuthorization = Boolean(loaded.activatedKey?.trim() || loaded.adminAssigned);
-    if (!hasAuthorization || !isProActive(loaded)) {
-      saveLicencia(null);
+    try {
+      clearTrialStart();
+      const loaded = normalizeLicenciaState(loadLicencia());
+      if (!loaded || !loaded.active) return null;
+      const hasAuthorization = Boolean(loaded.activatedKey?.trim() || loaded.adminAssigned);
+      if (!hasAuthorization || !isProActive(loaded)) {
+        saveLicencia(null);
+        return null;
+      }
+      return loaded;
+    } catch {
       return null;
     }
-    return loaded;
   });
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
 
@@ -681,7 +693,7 @@ export default function App() {
   // Cotización controls in TrabajoView
   const [modoPrecio, setModoPrecio] = useState<'m2' | 'base' | 'perfiles'>('m2');
   const [precioInput, setPrecioInput] = useState<number>(
-    () => taller.tarifasBase['3'] ?? LINEAS_CONFIG['3'].tarifaBaseDefault
+    () => (taller.tarifasBase && taller.tarifasBase['3']) ?? LINEAS_CONFIG['3'].tarifaBaseDefault
   );
   const [cobrarMinM2, setCobrarMinM2] = useState(false);
   const [incluirIva, setIncluirIva] = useState<boolean>(() => Boolean(taller.ivaPorDefecto));
@@ -827,14 +839,23 @@ export default function App() {
   );
 
   const unreadAdminMessages = useMemo(() => {
-    const normDev = deviceId.trim().toUpperCase();
-    return adminMessages.filter((m) => {
-      if (readAdminMessageIds.includes(m.id)) return false;
-      if (m.targetMode === 'individual') {
-        return Boolean(m.targetDeviceId && m.targetDeviceId.trim().toUpperCase() === normDev);
-      }
-      return true;
-    });
+    try {
+      const normDev = String(deviceId || '').trim().toUpperCase();
+      const safeMsgs = safeArray<AdminMessageItem>(adminMessages);
+      const safeReadIds = safeArray<string>(readAdminMessageIds);
+      return safeMsgs.filter((m) => {
+        if (!m || typeof m !== 'object' || typeof m.id !== 'string') return false;
+        if (safeReadIds.includes(m.id)) return false;
+        if (m.targetMode === 'individual') {
+          return Boolean(
+            typeof m.targetDeviceId === 'string' && m.targetDeviceId.trim().toUpperCase() === normDev
+          );
+        }
+        return true;
+      });
+    } catch {
+      return [];
+    }
   }, [adminMessages, readAdminMessageIds, deviceId]);
 
   const handleMarkAdminMessageRead = useCallback((id: string) => {
@@ -1154,195 +1175,228 @@ export default function App() {
   };
 
   const applyCloudSnapshot = (snap: CloudSyncSnapshot | null) => {
-    if (!snap) return;
-    setCloudDevices(snap.devices || []);
-    setCloudStats(snap.stats || computeUsageStats30d(snap.devices || []));
-    setCloudLastSyncAt(snap.serverTime || Date.now());
+    if (!snap || typeof snap !== 'object') return;
+    try {
+      const safeDevices = safeArray<CloudDeviceRecord>(snap.devices).filter(
+        (d) => Boolean(d && typeof d === 'object' && typeof d.deviceId === 'string')
+      );
+      setCloudDevices(safeDevices);
+      setCloudStats(
+        snap.stats && typeof snap.stats === 'object'
+          ? snap.stats
+          : computeUsageStats30d(safeDevices)
+      );
+      setCloudLastSyncAt(
+        typeof snap.serverTime === 'number' && Number.isFinite(snap.serverTime)
+          ? snap.serverTime
+          : Date.now()
+      );
 
-    if (Array.isArray(snap.revokedKeys)) {
-      const normalizedKeys = snap.revokedKeys.map((k) => k.trim().toUpperCase()).filter(Boolean);
-      revokedKeysRef.current = new Set(normalizedKeys);
-      setRevokedKeys(normalizedKeys);
-    }
+      if (Array.isArray(snap.revokedKeys)) {
+        const normalizedKeys = snap.revokedKeys
+          .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
+          .filter(Boolean);
+        revokedKeysRef.current = new Set(normalizedKeys);
+        setRevokedKeys(normalizedKeys);
+      }
 
-    if (Array.isArray(snap.adminKeys)) {
-      const deletedSigs = deletedAdminKeySigsRef.current;
-      const nowMs = Date.now();
-      setAdminKeys((prev) => {
-        const prevBySig = new Map(prev.map((p) => [buildAdminKeySignature(p), p]));
-        const bySig = new Map<string, AdminKeyRecord>();
-        for (const k of snap.adminKeys) {
-          const sig = buildAdminKeySignature(k);
-          if (!deletedSigs.has(sig)) {
-            const localRec = prevBySig.get(sig);
-            const mergedRevoked = Boolean(
-              k.revoked ||
-              revokedKeysRef.current.has(k.key.trim().toUpperCase()) ||
-              (localRec?.revoked && (localRec.revokedAt ?? 0) >= k.createdAt)
-            );
-            bySig.set(sig, {
-              ...k,
-              revoked: mergedRevoked,
-              revokedAt: k.revokedAt ?? localRec?.revokedAt ?? null,
+      if (Array.isArray(snap.adminKeys)) {
+        const deletedSigs = deletedAdminKeySigsRef.current;
+        const nowMs = Date.now();
+        setAdminKeys((prev) => {
+          const safePrev = safeArray<AdminKeyRecord>(prev);
+          const prevBySig = new Map(safePrev.map((p) => [buildAdminKeySignature(p), p]));
+          const bySig = new Map<string, AdminKeyRecord>();
+          for (const k of snap.adminKeys) {
+            if (!k || typeof k !== 'object') continue;
+            const safeKeyStr = typeof k.key === 'string' ? k.key.trim().toUpperCase() : '';
+            const safeCreatedAt = typeof k.createdAt === 'number' && Number.isFinite(k.createdAt) ? k.createdAt : nowMs;
+            const sig = buildAdminKeySignature(k);
+            if (!deletedSigs.has(sig)) {
+              const localRec = prevBySig.get(sig);
+              const mergedRevoked = Boolean(
+                k.revoked ||
+                (safeKeyStr && revokedKeysRef.current.has(safeKeyStr)) ||
+                (localRec?.revoked && (localRec.revokedAt ?? 0) >= safeCreatedAt)
+              );
+              bySig.set(sig, {
+                ...k,
+                key: safeKeyStr,
+                createdAt: safeCreatedAt,
+                revoked: mergedRevoked,
+                revokedAt: k.revokedAt ?? localRec?.revokedAt ?? null,
+              });
+            }
+          }
+          for (const k of safePrev) {
+            const sig = buildAdminKeySignature(k);
+            if (!deletedSigs.has(sig) && !bySig.has(sig) && nowMs - (k.createdAt || 0) < 10_000) {
+              bySig.set(sig, k);
+            }
+          }
+          const next = Array.from(bySig.values())
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            .slice(0, 80);
+          saveAdminKeys(next);
+          return next;
+        });
+      }
+
+      const localLicBefore = licenciaRef.current;
+      const localKeyUpper = String(localLicBefore?.activatedKey || '').trim().toUpperCase();
+      if (localKeyUpper && revokedKeysRef.current.has(localKeyUpper)) {
+        revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
+        return;
+      }
+
+      const normSelfId = String(deviceId || '').trim().toUpperCase();
+      const myCloudRec = safeDevices.find(
+        (d) => String(d.deviceId || '').trim().toUpperCase() === normSelfId
+      );
+      if (myCloudRec) {
+        // Sincroniza la bandera permanente promo_colega_usada desde Firestore hacia el respaldo local
+        if (myCloudRec.promo_colega_usada === true) {
+          const savedUsage = savePromoColegaUsage(
+            deviceId,
+            true,
+            myCloudRec.fecha_activacion_colega ?? myCloudRec.updatedAt ?? Date.now()
+          );
+          setPromoColegaUsage(savedUsage);
+        } else if (
+          myCloudRec.promo_colega_usada === false &&
+          myCloudRec.fecha_activacion_colega === null
+        ) {
+          const resetUsage = savePromoColegaUsage(deviceId, false, null);
+          setPromoColegaUsage(resetUsage);
+        }
+        const localLic = licenciaRef.current;
+        const now = Date.now();
+        const isSessionMoved = myCloudRec.planCode === 'SESSION_MOVED';
+        const isCloudBlocked = Boolean(myCloudRec.blocked || myCloudRec.planCode === 'BLOCKED');
+        const isCloudRevoked = Boolean(myCloudRec.revoked || myCloudRec.planCode === 'REVOKED');
+        const isPlainLocalTrial = isUnassignedAutoTrialDevice(myCloudRec);
+        const hasCloudAssignment = Boolean(
+          myCloudRec.adminAssigned || String(myCloudRec.lastKey || '').trim()
+        );
+        const cloudProValid =
+          !isCloudBlocked &&
+          !isSessionMoved &&
+          !isCloudRevoked &&
+          !isPlainLocalTrial &&
+          hasCloudAssignment &&
+          myCloudRec.planCode !== 'FREE' &&
+          myCloudRec.proActive &&
+          (myCloudRec.expiresAt === null || myCloudRec.expiresAt > now);
+
+        if (isCloudBlocked) {
+          setAccessBlockedSync(true);
+          revokeLocalProAccess({ showMessage: false, markTrialRevoked: true });
+        } else {
+          if (accessBlockedRef.current) setAccessBlockedSync(false);
+          if (isSessionMoved) {
+            if (cloudAccountSessionRef.current || localLic?.active) {
+              handleRemoteSessionClosed();
+            }
+          } else if (isCloudRevoked) {
+            revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
+          } else if (cloudProValid) {
+            const needsSync =
+              !localLic?.active ||
+              localLic.planCode !== myCloudRec.planCode ||
+              localLic.expiresAt !== myCloudRec.expiresAt ||
+              (Boolean(myCloudRec.lastKey) && localLic.activatedKey !== myCloudRec.lastKey);
+            if (needsSync) {
+              const syncedLic = normalizeLicenciaState({
+                active: true,
+                planCode: myCloudRec.planCode,
+                planLabel: myCloudRec.planLabel,
+                expiresAt: myCloudRec.expiresAt,
+                activatedAt: myCloudRec.updatedAt || now,
+                ...(myCloudRec.lastKey ? { activatedKey: myCloudRec.lastKey } : {}),
+                ...(myCloudRec.adminAssigned ? { adminAssigned: true } : {}),
+              });
+              if (syncedLic) {
+                trialRevokedRef.current = false;
+                licenciaRef.current = syncedLic;
+                saveTrialRevoked(false);
+                setTrialRevoked(false);
+                saveLicencia(syncedLic);
+                setLicencia(syncedLic);
+              }
+            }
+          } else if (!cloudProValid && localLic?.active) {
+            revokeLocalProAccess({
+              showMessage: true,
+              markTrialRevoked: false,
+              customMsg: 'Tu licencia PRO no está activa en la nube. Regresaste a la Versión Gratuita.',
             });
           }
         }
-        for (const k of prev) {
-          const sig = buildAdminKeySignature(k);
-          if (!deletedSigs.has(sig) && !bySig.has(sig) && nowMs - k.createdAt < 10_000) {
-            bySig.set(sig, k);
-          }
-        }
-        const next = Array.from(bySig.values())
-          .sort((a, b) => b.createdAt - a.createdAt)
-          .slice(0, 80);
-        saveAdminKeys(next);
-        return next;
-      });
-    }
-
-    const localLicBefore = licenciaRef.current;
-    const localKeyUpper = (localLicBefore?.activatedKey || '').trim().toUpperCase();
-    if (localKeyUpper && revokedKeysRef.current.has(localKeyUpper)) {
-      revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
-      return;
-    }
-
-    const normSelfId = deviceId.trim().toUpperCase();
-    const myCloudRec = (snap.devices || []).find((d) => d.deviceId.trim().toUpperCase() === normSelfId);
-    if (myCloudRec) {
-      // Sincroniza la bandera permanente promo_colega_usada desde Firestore hacia el respaldo local
-      if (myCloudRec.promo_colega_usada === true) {
-        const savedUsage = savePromoColegaUsage(
-          deviceId,
-          true,
-          myCloudRec.fecha_activacion_colega ?? myCloudRec.updatedAt ?? Date.now()
-        );
-        setPromoColegaUsage(savedUsage);
-      } else if (
-        myCloudRec.promo_colega_usada === false &&
-        myCloudRec.fecha_activacion_colega === null
-      ) {
-        const resetUsage = savePromoColegaUsage(deviceId, false, null);
-        setPromoColegaUsage(resetUsage);
       }
-      const localLic = licenciaRef.current;
-      const now = Date.now();
-      const isSessionMoved = myCloudRec.planCode === 'SESSION_MOVED';
-      const isCloudBlocked = Boolean(myCloudRec.blocked || myCloudRec.planCode === 'BLOCKED');
-      const isCloudRevoked = Boolean(myCloudRec.revoked || myCloudRec.planCode === 'REVOKED');
-      const isPlainLocalTrial = isUnassignedAutoTrialDevice(myCloudRec);
-      const hasCloudAssignment = Boolean(
-        myCloudRec.adminAssigned || String(myCloudRec.lastKey || '').trim()
-      );
-      const cloudProValid =
-        !isCloudBlocked &&
-        !isSessionMoved &&
-        !isCloudRevoked &&
-        !isPlainLocalTrial &&
-        hasCloudAssignment &&
-        myCloudRec.planCode !== 'FREE' &&
-        myCloudRec.proActive &&
-        (myCloudRec.expiresAt === null || myCloudRec.expiresAt > now);
-
-      if (isCloudBlocked) {
-        setAccessBlockedSync(true);
-        revokeLocalProAccess({ showMessage: false, markTrialRevoked: true });
-      } else {
-        if (accessBlockedRef.current) setAccessBlockedSync(false);
-        if (isSessionMoved) {
-          if (cloudAccountSessionRef.current || localLic?.active) {
-            handleRemoteSessionClosed();
-          }
-        } else if (isCloudRevoked) {
-          revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
-        } else if (cloudProValid) {
-          const needsSync =
-            !localLic?.active ||
-            localLic.planCode !== myCloudRec.planCode ||
-            localLic.expiresAt !== myCloudRec.expiresAt ||
-            (Boolean(myCloudRec.lastKey) && localLic.activatedKey !== myCloudRec.lastKey);
-          if (needsSync) {
-            const syncedLic: LicenciaState = {
-              active: true,
-              planCode: myCloudRec.planCode,
-              planLabel: myCloudRec.planLabel,
-              expiresAt: myCloudRec.expiresAt,
-              activatedAt: myCloudRec.updatedAt || now,
-              ...(myCloudRec.lastKey ? { activatedKey: myCloudRec.lastKey } : {}),
-              ...(myCloudRec.adminAssigned ? { adminAssigned: true } : {}),
-            };
-            trialRevokedRef.current = false;
-            licenciaRef.current = syncedLic;
-            saveTrialRevoked(false);
-            setTrialRevoked(false);
-            saveLicencia(syncedLic);
-            setLicencia(syncedLic);
-          }
-        } else if (!cloudProValid && localLic?.active) {
-          revokeLocalProAccess({
-            showMessage: true,
-            markTrialRevoked: false,
-            customMsg: 'Tu licencia PRO no está activa en la nube. Regresaste a la Versión Gratuita.',
-          });
-        }
-      }
+    } catch (err) {
+      console.warn('[Aluminero Pro] Error controlado al hidratar snapshot de nube:', err);
     }
   };
 
   const verifyAndSyncClientStatus = async () => {
-    const res = await verifyDeviceStatusInCloud({
-      deviceId,
-      activatedKey: licenciaRef.current?.activatedKey,
-    });
-    if (!res.ok || res.offline) return;
-    clearTrialStart();
+    try {
+      const res = await verifyDeviceStatusInCloud({
+        deviceId,
+        activatedKey: licenciaRef.current?.activatedKey,
+      });
+      if (!res || !res.ok || res.offline) return;
+      clearTrialStart();
 
-    if (Array.isArray(res.revokedKeys)) {
-      const normalizedKeys = res.revokedKeys.map((k) => k.trim().toUpperCase()).filter(Boolean);
-      revokedKeysRef.current = new Set(normalizedKeys);
-      setRevokedKeys(normalizedKeys);
-    }
+      if (Array.isArray(res.revokedKeys)) {
+        const normalizedKeys = res.revokedKeys
+          .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
+          .filter(Boolean);
+        revokedKeysRef.current = new Set(normalizedKeys);
+        setRevokedKeys(normalizedKeys);
+      }
 
-    if (res.blocked) {
-      setAccessBlockedSync(true);
-      revokeLocalProAccess({ showMessage: false, markTrialRevoked: true });
-    } else {
-      if (accessBlockedRef.current) setAccessBlockedSync(false);
-      if (res.sessionMoved) {
-        handleRemoteSessionClosed();
-      } else if (res.revoked || res.keyRevoked) {
-        revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
-      } else if (res.existsInCloud === false || res.hasValidAssignment === false) {
-        if (licenciaRef.current?.active) {
-          revokeLocalProAccess({
-            showMessage: true,
-            markTrialRevoked: false,
-            customMsg: 'Tu licencia no está registrada en la nube. Regresaste a la Versión Gratuita.',
-          });
-        }
-      } else if (!res.proActive) {
-        if (licenciaRef.current?.active) {
-          revokeLocalProAccess({
-            showMessage: true,
-            markTrialRevoked: false,
-            customMsg: res.expired
-              ? 'Tu licencia o promoción expiró. Regresaste a la Versión Gratuita.'
-              : 'Tu licencia PRO no está activa en la nube. Regresaste a la Versión Gratuita.',
-          });
+      if (res.blocked) {
+        setAccessBlockedSync(true);
+        revokeLocalProAccess({ showMessage: false, markTrialRevoked: true });
+      } else {
+        if (accessBlockedRef.current) setAccessBlockedSync(false);
+        if (res.sessionMoved) {
+          handleRemoteSessionClosed();
+        } else if (res.revoked || res.keyRevoked) {
+          revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
+        } else if (res.existsInCloud === false || res.hasValidAssignment === false) {
+          if (licenciaRef.current?.active) {
+            revokeLocalProAccess({
+              showMessage: true,
+              markTrialRevoked: false,
+              customMsg: 'Tu licencia no está registrada en la nube. Regresaste a la Versión Gratuita.',
+            });
+          }
+        } else if (!res.proActive) {
+          if (licenciaRef.current?.active) {
+            revokeLocalProAccess({
+              showMessage: true,
+              markTrialRevoked: false,
+              customMsg: res.expired
+                ? 'Tu licencia o promoción expiró. Regresaste a la Versión Gratuita.'
+                : 'Tu licencia PRO no está activa en la nube. Regresaste a la Versión Gratuita.',
+            });
+          }
         }
       }
-    }
 
-    if (res.devices && res.stats) {
-      applyCloudSnapshot({
-        devices: res.devices,
-        adminKeys: res.adminKeys || [],
-        revokedKeys: res.revokedKeys,
-        stats: res.stats,
-        serverTime: res.serverTime || Date.now(),
-        device: res.device,
-      });
+      if (res.devices && res.stats) {
+        applyCloudSnapshot({
+          devices: res.devices,
+          adminKeys: res.adminKeys || [],
+          revokedKeys: res.revokedKeys,
+          stats: res.stats,
+          serverTime: res.serverTime || Date.now(),
+          device: res.device,
+        });
+      }
+    } catch (err) {
+      console.warn('[Aluminero Pro] Error controlado en verifyAndSyncClientStatus:', err);
     }
   };
 
@@ -1384,26 +1438,30 @@ export default function App() {
     const label = detectDeviceLabel();
 
     void (async () => {
-      await verifyAndSyncClientStatus();
-      if (!active) return;
-      const snap = await syncDeviceToCloud({
-        deviceId,
-        cliente: hoja.proyecto.trim() || taller.nombre || '',
-        tallerNombre: taller.nombre || '',
-        tallerResponsable: taller.responsable || '',
-        tallerWhatsapp: taller.tel || '',
-        ubicacion: taller.ubicacion || '',
-        deviceLabel: label,
-        eventType: 'open',
-        minutesDelta: 1,
-        trialActive: Boolean(licenciaRef.current?.active && licenciaRef.current.planCode === 'G'),
-        trialExpiresAt:
-          licenciaRef.current?.active && licenciaRef.current.planCode === 'G'
-            ? licenciaRef.current.expiresAt
-            : null,
-        licencia: licenciaRef.current,
-      });
-      if (active) applyCloudSnapshot(snap);
+      try {
+        await verifyAndSyncClientStatus();
+        if (!active) return;
+        const snap = await syncDeviceToCloud({
+          deviceId,
+          cliente: String(hoja.proyecto || '').trim() || taller.nombre || '',
+          tallerNombre: taller.nombre || '',
+          tallerResponsable: taller.responsable || '',
+          tallerWhatsapp: taller.tel || '',
+          ubicacion: taller.ubicacion || '',
+          deviceLabel: label,
+          eventType: 'open',
+          minutesDelta: 1,
+          trialActive: Boolean(licenciaRef.current?.active && licenciaRef.current.planCode === 'G'),
+          trialExpiresAt:
+            licenciaRef.current?.active && licenciaRef.current.planCode === 'G'
+              ? licenciaRef.current.expiresAt
+              : null,
+          licencia: licenciaRef.current,
+        });
+        if (active) applyCloudSnapshot(snap);
+      } catch (err) {
+        console.warn('[Aluminero Pro] Error controlado en sincronización inicial:', err);
+      }
     })();
 
     const heartbeatId = window.setInterval(() => {
@@ -1411,7 +1469,7 @@ export default function App() {
       void verifyAndSyncClientStatus();
       enqueueDeviceAnalyticsHeartbeat({
         deviceId,
-        cliente: hoja.proyecto.trim() || taller.nombre || '',
+        cliente: String(hoja.proyecto || '').trim() || taller.nombre || '',
         tallerNombre: taller.nombre || '',
         tallerWhatsapp: taller.tel || '',
         ubicacion: taller.ubicacion || '',
@@ -1449,16 +1507,25 @@ export default function App() {
   // Lectura ligera una sola vez al iniciar (sin listeners onSnapshot activos fuera del Panel Admin)
   useEffect(() => {
     let active = true;
-    void fetchReferencePricesOnce().then((doc) => {
-      if (!active || !doc) return;
-      setReferencePrices(doc);
-      saveReferencePricesCache(doc);
-    });
-    void fetchAdminMessagesOnce().then((items) => {
-      if (!active) return;
-      setAdminMessages(items);
-      saveAdminMessagesCache(items);
-    });
+    void fetchReferencePricesOnce()
+      .then((doc) => {
+        if (!active || !doc || typeof doc !== 'object') return;
+        setReferencePrices(doc);
+        saveReferencePricesCache(doc);
+      })
+      .catch((err) => {
+        console.warn('[Aluminero Pro] Error controlado al cargar precios de referencia:', err);
+      });
+    void fetchAdminMessagesOnce()
+      .then((items) => {
+        if (!active) return;
+        const safeItems = safeArray<AdminMessageItem>(items);
+        setAdminMessages(safeItems);
+        saveAdminMessagesCache(safeItems);
+      })
+      .catch((err) => {
+        console.warn('[Aluminero Pro] Error controlado al cargar mensajes admin:', err);
+      });
     return () => {
       active = false;
     };
@@ -1477,14 +1544,15 @@ export default function App() {
       }
     );
     const unsubPrices = subscribeReferencePrices((doc) => {
-      if (!active || !doc) return;
+      if (!active || !doc || typeof doc !== 'object') return;
       setReferencePrices(doc);
       saveReferencePricesCache(doc);
     });
     const unsubMsgs = subscribeAdminMessages((items) => {
       if (!active) return;
-      setAdminMessages(items);
-      saveAdminMessagesCache(items);
+      const safeItems = safeArray<AdminMessageItem>(items);
+      setAdminMessages(safeItems);
+      saveAdminMessagesCache(safeItems);
     });
     return () => {
       active = false;
@@ -1568,27 +1636,32 @@ export default function App() {
   useEffect(() => {
     if (!firebaseUser?.uid) return;
     let cancelled = false;
-    void fetchTallerProfileFromCloud().then((remote) => {
-      if (cancelled || !remote) return;
-      setTaller((prev) => {
-        const nextBanco = prev.banco || remote.banco || '';
-        const nextTitular = prev.titularCuenta || remote.titularCuenta || '';
-        const nextClabe = prev.clabeTarjeta || remote.clabeTarjeta || '';
-        if (
-          nextBanco === (prev.banco || '') &&
-          nextTitular === (prev.titularCuenta || '') &&
-          nextClabe === (prev.clabeTarjeta || '')
-        ) {
-          return prev;
-        }
-        return {
-          ...prev,
-          banco: nextBanco,
-          titularCuenta: nextTitular,
-          clabeTarjeta: nextClabe,
-        };
+    void fetchTallerProfileFromCloud()
+      .then((rawRemote) => {
+        if (cancelled || !rawRemote) return;
+        const remote = sanitizeTallerPartial(rawRemote);
+        setTaller((prev) => {
+          const nextBanco = prev.banco || remote.banco || '';
+          const nextTitular = prev.titularCuenta || remote.titularCuenta || '';
+          const nextClabe = prev.clabeTarjeta || remote.clabeTarjeta || '';
+          if (
+            nextBanco === (prev.banco || '') &&
+            nextTitular === (prev.titularCuenta || '') &&
+            nextClabe === (prev.clabeTarjeta || '')
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            banco: nextBanco,
+            titularCuenta: nextTitular,
+            clabeTarjeta: nextClabe,
+          };
+        });
+      })
+      .catch((err) => {
+        console.warn('[Aluminero Pro] Error controlado al hidratar taller desde Firestore:', err);
       });
-    });
     return () => {
       cancelled = true;
     };
@@ -2559,10 +2632,17 @@ export default function App() {
     requestActiveToolAccess('hoja', 'Hoja de Cotización');
   };
 
-  const frequentHistorialMaterials = useMemo(
-    () => analyzeFrequentHistorialMaterials(historial, loadCotizacionesGuardadas(), 3),
-    [historial, cotizacionesCount]
-  );
+  const frequentHistorialMaterials = useMemo(() => {
+    try {
+      return analyzeFrequentHistorialMaterials(
+        safeArray(historial),
+        safeArray(loadCotizacionesGuardadas()),
+        3
+      );
+    } catch {
+      return [];
+    }
+  }, [historial, cotizacionesCount]);
 
   const registeredReferralsCount = useMemo(
     () => countRegisteredReferralsForDevice(deviceId, referralHistory, cloudDevices),
@@ -3301,44 +3381,52 @@ export default function App() {
   // Sincronización reactiva del estado de autenticación con Google (incluyendo retorno de signInWithRedirect)
   useEffect(() => {
     const unsub = subscribeFirebaseAuth((user) => {
-      setFirebaseUser(user);
-      if (user) {
-        setGoogleAuthError(null);
-      }
-    });
-    void consumeGoogleRedirectResult().then((result) => {
-      if (!result) return;
-      if (result.status === 'signed_in') {
-        setFirebaseUser(result.user);
-        setGoogleAuthError(null);
-        completeGoogleUserRef.current(result.user);
-        showToast(
-          `Conectado en Nube${result.user.email ? `: ${result.user.email}` : ''}`,
-          true
-        );
-        try {
-          const pendingTool = window.sessionStorage.getItem('ap_pending_google_tool') as
-            | 'levantamiento'
-            | 'hoja'
-            | 'modulacion'
-            | 'vidrio'
-            | 'trabajo-ventanas'
-            | 'trabajo-puertas'
-            | null;
-          if (pendingTool) {
-            window.sessionStorage.removeItem('ap_pending_google_tool');
-            setUnifiedGateTarget(null);
-            executeActiveToolRef.current(pendingTool);
-          }
-        } catch {
-          // ignore
+      try {
+        setFirebaseUser(user);
+        if (user) {
+          setGoogleAuthError(null);
         }
-      } else if (result.status === 'error') {
-        const detailed = result.code ? `[${result.code}] ${result.message}` : result.message;
-        setGoogleAuthError(detailed);
-        showToast(detailed);
+      } catch (err) {
+        console.warn('[Aluminero Pro] Error controlado en listener Firebase Auth:', err);
       }
     });
+    void consumeGoogleRedirectResult()
+      .then((result) => {
+        if (!result) return;
+        if (result.status === 'signed_in') {
+          setFirebaseUser(result.user);
+          setGoogleAuthError(null);
+          completeGoogleUserRef.current(result.user);
+          showToast(
+            `Conectado en Nube${result.user.email ? `: ${result.user.email}` : ''}`,
+            true
+          );
+          try {
+            const pendingTool = window.sessionStorage.getItem('ap_pending_google_tool') as
+              | 'levantamiento'
+              | 'hoja'
+              | 'modulacion'
+              | 'vidrio'
+              | 'trabajo-ventanas'
+              | 'trabajo-puertas'
+              | null;
+            if (pendingTool) {
+              window.sessionStorage.removeItem('ap_pending_google_tool');
+              setUnifiedGateTarget(null);
+              executeActiveToolRef.current(pendingTool);
+            }
+          } catch {
+            // ignore
+          }
+        } else if (result.status === 'error') {
+          const detailed = result.code ? `[${result.code}] ${result.message}` : result.message;
+          setGoogleAuthError(detailed);
+          showToast(detailed);
+        }
+      })
+      .catch((err) => {
+        console.warn('[Aluminero Pro] Error controlado en consumeGoogleRedirectResult:', err);
+      });
     return () => unsub();
   }, []);
 
@@ -3855,19 +3943,26 @@ export default function App() {
     };
   }, []);
 
-  const hojaPiezasCount = hoja.partidas.reduce((acc, p) => acc + p.cantidad, 0);
+  const safeHojaPartidas = safeArray<PartidaObraExtended>(hoja?.partidas);
+  const hojaPiezasCount = safeHojaPartidas.reduce(
+    (acc, p) => acc + (p && Number.isFinite(Number(p.cantidad)) ? Number(p.cantidad) : 0),
+    0
+  );
   const hojaTotalAprox = useMemo(() => {
-    const sub = hoja.partidas.reduce((a, p) => a + p.totalLinea, 0);
-    const desc = sub * ((hoja.descuentoPct || 0) / 100);
+    const sub = safeHojaPartidas.reduce(
+      (a, p) => a + (p && Number.isFinite(Number(p.totalLinea)) ? Number(p.totalLinea) : 0),
+      0
+    );
+    const desc = sub * ((Number(hoja?.descuentoPct) || 0) / 100);
     const base = sub - desc;
-    return hoja.incluirIva ? base * 1.16 : base;
-  }, [hoja]);
+    return hoja?.incluirIva ? base * 1.16 : base;
+  }, [hoja, safeHojaPartidas]);
 
   const inventarioTramosTotal = round2(
-    Object.values(inventario).reduce((acc, v) => acc + (Number(v) || 0), 0)
+    Object.values(safeRecord(inventario)).reduce<number>((acc, v) => acc + (Number(v) || 0), 0)
   );
-  const hojasVidrioTotalCount = hojasVidrio.reduce(
-    (acc, h) => acc + Math.max(0, Number(h.cantidad) || 0),
+  const hojasVidrioTotalCount = safeArray<HojaVidrioItem>(hojasVidrio).reduce(
+    (acc, h) => acc + (h ? Math.max(0, Number(h.cantidad) || 0) : 0),
     0
   );
 
@@ -4176,7 +4271,7 @@ export default function App() {
 
   const screenTitleMap: Record<ScreenId, string> = {
     menu: 'Aluminero Pro',
-    trabajo: LINEAS_CONFIG[params.linea].nombre,
+    trabajo: (LINEAS_CONFIG[params.linea] || LINEAS_CONFIG['3']).nombre,
     hoja: 'Hoja de Cotización',
     cotizaciones: 'Historial de Cotizaciones',
     taller: 'Mi Taller y Precios',
@@ -6370,49 +6465,58 @@ export default function App() {
           });
 
           if (res.licencia) {
-            const restoredLic: LicenciaState = { ...res.licencia, adminAssigned: true };
-            saveLicencia(restoredLic);
-            setLicencia(restoredLic);
+            const restoredLic = normalizeLicenciaState({ ...res.licencia, adminAssigned: true });
+            if (restoredLic) {
+              saveLicencia(restoredLic);
+              setLicencia(restoredLic);
+            }
           }
 
           if (res.backup) {
-            if (res.backup.hoja && typeof res.backup.hoja === 'object') {
-              setHoja(res.backup.hoja);
-            }
-            if (Array.isArray(res.backup.historial)) {
-              setHistorial(res.backup.historial);
-            }
-            if (Array.isArray(res.backup.cotizacionesGuardadas)) {
-              saveCotizacionesGuardadas(res.backup.cotizacionesGuardadas);
-              setCotizacionesCount(res.backup.cotizacionesGuardadas.length);
-              window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
-            }
-            if (res.backup.contratoCliente && typeof res.backup.contratoCliente === 'object') {
-              setContratoCliente(res.backup.contratoCliente);
-            }
-            if (res.backup.inventario && typeof res.backup.inventario === 'object') {
-              setInventario(res.backup.inventario);
-            }
-            if (res.backup.inventarioHerrajes && typeof res.backup.inventarioHerrajes === 'object') {
-              setInventarioHerrajes(res.backup.inventarioHerrajes);
-            }
-            if (Array.isArray(res.backup.sobrantes)) {
-              setSobrantes(res.backup.sobrantes);
-            }
-            if (Array.isArray(res.backup.hojasVidrio)) {
-              setHojasVidrio(res.backup.hojasVidrio);
-            }
-            if (Array.isArray(res.backup.obrasAprobadas)) {
-              setObrasAprobadas(res.backup.obrasAprobadas);
-            }
-            if (Array.isArray(res.backup.notas)) {
-              setNotas(res.backup.notas);
-            }
-            if (Array.isArray(res.backup.formulas)) {
-              setFormulas(res.backup.formulas);
-            }
-            if (res.backup.homeMenuLayout) {
-              setHomeMenuLayout(saveHomeMenuLayout(normalizeHomeMenuLayout(res.backup.homeMenuLayout)));
+            try {
+              const safeBackup = normalizeCloudBackupPayload(res.backup, DEFAULT_CONTRATO_CLIENTE);
+              if (safeBackup) {
+                if (safeBackup.hoja) {
+                  setHoja(safeBackup.hoja);
+                }
+                if (Array.isArray(safeBackup.historial)) {
+                  setHistorial(safeBackup.historial);
+                }
+                if (Array.isArray(safeBackup.cotizacionesGuardadas)) {
+                  saveCotizacionesGuardadas(safeBackup.cotizacionesGuardadas);
+                  setCotizacionesCount(safeBackup.cotizacionesGuardadas.length);
+                  window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                }
+                if (safeBackup.contratoCliente) {
+                  setContratoCliente(safeBackup.contratoCliente);
+                }
+                if (safeBackup.inventario) {
+                  setInventario(safeBackup.inventario);
+                }
+                if (safeBackup.inventarioHerrajes) {
+                  setInventarioHerrajes(safeBackup.inventarioHerrajes);
+                }
+                if (Array.isArray(safeBackup.sobrantes)) {
+                  setSobrantes(safeBackup.sobrantes);
+                }
+                if (Array.isArray(safeBackup.hojasVidrio)) {
+                  setHojasVidrio(safeBackup.hojasVidrio);
+                }
+                if (Array.isArray(safeBackup.obrasAprobadas)) {
+                  setObrasAprobadas(safeBackup.obrasAprobadas);
+                }
+                if (Array.isArray(safeBackup.notas)) {
+                  setNotas(safeBackup.notas);
+                }
+                if (Array.isArray(safeBackup.formulas)) {
+                  setFormulas(safeBackup.formulas);
+                }
+                if (safeBackup.homeMenuLayout) {
+                  setHomeMenuLayout(saveHomeMenuLayout(normalizeHomeMenuLayout(safeBackup.homeMenuLayout)));
+                }
+              }
+            } catch (backupErr) {
+              console.warn('[Aluminero Pro] Error controlado al restaurar respaldo de nube:', backupErr);
             }
           }
 
@@ -6840,5 +6944,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary isRoot title="Aluminero Pro detectó un error al cargar">
+      <AppContent />
+    </ErrorBoundary>
   );
 }
