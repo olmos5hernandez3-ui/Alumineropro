@@ -4438,6 +4438,7 @@ interface PerfilModalProps {
   onClose: () => void;
   onUploadFoto: (id: PerfilCatalogoId, file: File) => void;
   onRemoveFoto: (id: PerfilCatalogoId) => void;
+  onCropExistingFoto?: (id: PerfilCatalogoId) => void;
 }
 
 export const PerfilModal: React.FC<PerfilModalProps> = ({
@@ -4446,6 +4447,7 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({
   onClose,
   onUploadFoto,
   onRemoveFoto,
+  onCropExistingFoto,
 }) => {
   if (!perfilId) return null;
   const perfil = CATALOGO_PERFILES.find((p) => p.id === perfilId);
@@ -4495,7 +4497,7 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({
                 src={fotoRealUrl}
                 alt={`Foto real de ${perfil.nombre}`}
                 referrerPolicy="no-referrer"
-                className="w-[110px] h-[110px] object-contain rounded-lg border border-slate-200 bg-white"
+                className="w-full max-w-[160px] h-[116px] object-contain rounded-lg border border-slate-200 bg-white p-1"
               />
             ) : (() => {
               const ph = getCatalogProfilePlaceholder(perfil.familia);
@@ -4521,6 +4523,16 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({
           <PhotoPickerButtons
             onSelectFile={(file) => onUploadFoto(perfil.id, file)}
           />
+          {fotoRealUrl && onCropExistingFoto && (
+            <button
+              type="button"
+              id="btn-perfil-modal-crop"
+              onClick={() => onCropExistingFoto(perfil.id)}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold text-[12.5px] cursor-pointer"
+            >
+              ✂️ Recortar / Ajustar foto actual
+            </button>
+          )}
           {fotoRealUrl && (
             <button
               type="button"

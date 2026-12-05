@@ -1862,10 +1862,12 @@ async function startServer(): Promise<void> {
           ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
             'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
             'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
-            'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm].'
+            'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 (donde 0 es el borde superior/izquierdo y 1000 es el borde inferior/derecho de la página). ' +
+            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear completamente el dibujo técnico de la sección transversal INCLUYENDO sus cotas en Pulg [mm] y flechas de acotación.'
           : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
             'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
-            'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente la foto o diagrama limpio del producto.';
+            'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
+            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
       const responseSchema =
         mode === 'perfiles'
@@ -1888,10 +1890,12 @@ async function startServer(): Promise<void> {
                       altoMm: { type: Type.NUMBER },
                       box_2d: {
                         type: Type.ARRAY,
+                        description:
+                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando el dibujo técnico del perfil y sus cotas en Pulg [mm].',
                         items: { type: Type.NUMBER },
                       },
                     },
-                    required: ['clave', 'nombre'],
+                    required: ['clave', 'nombre', 'box_2d'],
                   },
                 },
               },
@@ -1915,10 +1919,12 @@ async function startServer(): Promise<void> {
                       aplicacion: { type: Type.STRING },
                       box_2d: {
                         type: Type.ARRAY,
+                        description:
+                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando la foto o diagrama del producto.',
                         items: { type: Type.NUMBER },
                       },
                     },
-                    required: ['clave', 'nombre', 'categoria'],
+                    required: ['clave', 'nombre', 'categoria', 'box_2d'],
                   },
                 },
               },
@@ -1950,7 +1956,12 @@ async function startServer(): Promise<void> {
                   },
                 },
                 {
-                  text: `Marca / Proveedor: ${marca}. Página ${pageNumber}. Extrae en JSON estricto todos los elementos técnicos de esta página o indica skipPage=true si es portada/índice/vacía.`,
+                  text:
+                    `Marca / Proveedor: ${marca}. Página ${pageNumber}. ` +
+                    'Extrae en JSON estricto todos los elementos de esta página o indica skipPage=true si es portada/índice/vacía. ' +
+                    (mode === 'perfiles'
+                      ? 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA perfil rodeando su dibujo técnico completo con sus cotas en Pulg [mm].'
+                      : 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA producto rodeando su foto o diagrama limpio.'),
                 },
               ],
             },

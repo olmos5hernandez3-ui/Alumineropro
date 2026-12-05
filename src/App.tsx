@@ -10,6 +10,7 @@ import {
   calcularCotizacion,
   calcularDespiece,
   canShowFreeReferral3DaysPromo,
+  CATALOGO_PERFILES,
   CategoriaTrabajo,
   CloudDeviceRecord,
   computeUsageStats30d,
@@ -298,6 +299,7 @@ import { AdminGateModal } from './components/AdminGateModal';
 import { InteractiveTutorialModal } from './components/InteractiveTutorialModal';
 import { OnboardingQuizModal } from './components/OnboardingQuizModal';
 import { UnifiedWorkshopGateModal } from './components/UnifiedWorkshopGateModal';
+import { ImageCropModal, type ImageCropResult } from './components/ImageCropModal';
 import {
   loadOnboardingQuizDone,
   saveOnboardingQuizDone,
@@ -3253,18 +3255,64 @@ function AppContent() {
     showToast(`Nota convertida: ${cfg.nombre} (${parsed.apertura})`, true);
   };
 
+  const [perfilCropTarget, setPerfilCropTarget] = useState<{
+    perfilId: PerfilCatalogoId;
+    nombre: string;
+    codigoRef?: string;
+    imageSrc: string;
+  } | null>(null);
+
   const handleUploadPerfilFoto = async (id: PerfilCatalogoId, file: File) => {
     try {
-      const compressed = await compressImageToDataUrl(file, 600, 0.78);
-      setPerfilFotos((prev) => ({
-        ...prev,
-        [id]: compressed,
-        [`${params.linea}__${id}`]: compressed,
-      }));
-      showToast('Foto real del perfil guardada (máx. 600 px WebP)', true);
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('No se pudo leer la foto'));
+        };
+        reader.onerror = () => reject(new Error('No se pudo leer la foto'));
+        reader.readAsDataURL(file);
+      });
+      const perfil = CATALOGO_PERFILES.find((p) => p.id === id);
+      setPerfilCropTarget({
+        perfilId: id,
+        nombre: perfil?.nombre || id,
+        codigoRef: perfil?.codigoRef,
+        imageSrc: rawDataUrl,
+      });
     } catch {
-      showToast('Error al comprimir o guardar la imagen');
+      showToast('Error al cargar la imagen para recortar');
     }
+  };
+
+  const handleOpenPerfilCrop = (id: PerfilCatalogoId) => {
+    const existingUrl = getPerfilFotoUrl(perfilFotos, id, params.linea);
+    if (!existingUrl) {
+      showToast('Primero sube una foto real para recortar o ajustar');
+      return;
+    }
+    const perfil = CATALOGO_PERFILES.find((p) => p.id === id);
+    setPerfilCropTarget({
+      perfilId: id,
+      nombre: perfil?.nombre || id,
+      codigoRef: perfil?.codigoRef,
+      imageSrc: existingUrl,
+    });
+  };
+
+  const handleConfirmPerfilCrop = (result: ImageCropResult) => {
+    if (!perfilCropTarget) return;
+    const targetId = perfilCropTarget.perfilId;
+    setPerfilFotos((prev) => ({
+      ...prev,
+      [targetId]: result.dataUrl,
+      [`${params.linea}__${targetId}`]: result.dataUrl,
+    }));
+    setPerfilCropTarget(null);
+    showToast(
+      `Foto recortada (${result.aspect} · ${result.width}×${result.height} px) guardada para catálogo y cotización`,
+      true
+    );
   };
 
   const handleRemovePerfilFoto = (id: PerfilCatalogoId) => {
@@ -5420,6 +5468,7 @@ function AppContent() {
             onOpenPerfilModal={openPerfilModal}
             onUploadPerfilFoto={handleUploadPerfilFoto}
             onRemovePerfilFoto={handleRemovePerfilFoto}
+            onCropPerfilFoto={handleOpenPerfilCrop}
             onOpenSugerencias={() => openGlobalModal('sugerencias')}
           />
         )}
@@ -6892,6 +6941,29 @@ function AppContent() {
         onClose={requestBack}
         onUploadFoto={handleUploadPerfilFoto}
         onRemoveFoto={handleRemovePerfilFoto}
+        onCropExistingFoto={handleOpenPerfilCrop}
+      />
+
+      <ImageCropModal
+        open={Boolean(perfilCropTarget)}
+        imageSrc={perfilCropTarget?.imageSrc ?? null}
+        title={
+          perfilCropTarget
+            ? `Recortar foto: ${perfilCropTarget.nombre}`
+            : 'Recortar foto de perfil'
+        }
+        subtitle={
+          perfilCropTarget?.codigoRef
+            ? `${perfilCropTarget.codigoRef} · Ajusta a 1:1 o 4:3 para tarjetas del Catálogo y Cotización`
+            : 'Ajusta a 1:1 o 4:3 para tarjetas del Catálogo y Cotización'
+        }
+        defaultAspect="1:1"
+        defaultFilter="none"
+        maxWidth={320}
+        quality={0.82}
+        allowPhotoReplace={true}
+        onCancel={() => setPerfilCropTarget(null)}
+        onConfirm={handleConfirmPerfilCrop}
       />
 
       <RemindersModal

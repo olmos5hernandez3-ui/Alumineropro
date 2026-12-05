@@ -6,30 +6,37 @@ import {
   ChevronDown,
   ChevronUp,
   FileUp,
+  FolderOpen,
   Loader2,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Save,
+  Scissors,
   Trash2,
 } from 'lucide-react';
 import {
   applyCleanWhiteBgFilter,
-  applyHighContrastLineFilter,
+  applySoftTechnicalContrastFilter,
   buildCatalogDocId,
+  CATALOG_CROP_EXPORT_QUALITY,
+  CATALOG_CROP_MAX_WIDTH,
+  CATALOG_CROP_PADDING_PX,
   CATALOG_MAX_CONSECUTIVE_FAILURES,
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
   CATALOG_PDF_RENDER_SCALE,
   CATALOG_RATE_LIMIT_RETRY_MS,
   clearCatalogImportSession,
+  computeCompressedCropDimensions,
   computeFileFingerprint,
   computeImportMergeSummary,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
+  exportCompressedCanvasDataUrl,
   findDuplicateCatalogImport,
   getPdfWorkerCdnUrl,
   isPermanentAuthOrConfigError,
@@ -37,6 +44,7 @@ import {
   loadCatalogImportSession,
   normalizeBox2dToPixels,
   normalizeHerrajeCategoria,
+  parseRawBox2d,
   saveCatalogImportSession,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
@@ -47,10 +55,16 @@ import {
 import {
   deleteCatalogImportHistoryRecord,
   fetchCatalogImportHistory,
+  fetchCatalogItemsForEdit,
   fetchExistingCatalogIds,
   recordCatalogImportHistory,
   saveCatalogItemsMerge,
 } from '../utils/catalogCloudService';
+import {
+  ImageCropModal,
+  type CropSourceOption,
+  type ImageCropResult,
+} from './ImageCropModal';
 
 interface Props {
   onShowToast: (msg: string, topSuccess?: boolean) => void;
@@ -84,13 +98,20 @@ function cropCleanItemImageFromCanvas(
   box2d: [number, number, number, number] | undefined,
   mode: CatalogImporterMode
 ): string | undefined {
-  const rect = normalizeBox2dToPixels(box2d, sourceCanvas.width, sourceCanvas.height, 0.015);
+  const rect = normalizeBox2dToPixels(
+    box2d,
+    sourceCanvas.width,
+    sourceCanvas.height,
+    CATALOG_CROP_PADDING_PX
+  );
   if (!rect) return undefined;
 
-  const maxDim = 420;
-  const scale = Math.min(1, maxDim / Math.max(rect.sw, rect.sh));
-  const outW = Math.max(24, Math.round(rect.sw * scale));
-  const outH = Math.max(24, Math.round(rect.sh * scale));
+  const { outW, outH } = computeCompressedCropDimensions(
+    rect.sw,
+    rect.sh,
+    CATALOG_CROP_MAX_WIDTH,
+    360
+  );
 
   const cropCanvas = document.createElement('canvas');
   cropCanvas.width = outW;
@@ -100,19 +121,19 @@ function cropCleanItemImageFromCanvas(
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, outW, outH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(sourceCanvas, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, outW, outH);
 
   const imgData = ctx.getImageData(0, 0, outW, outH);
   const filtered =
     mode === 'perfiles'
-      ? applyHighContrastLineFilter(imgData.data, 168)
+      ? applySoftTechnicalContrastFilter(imgData.data, 224, 70)
       : applyCleanWhiteBgFilter(imgData.data);
   const outData = new ImageData(new Uint8ClampedArray(filtered), outW, outH);
   ctx.putImageData(outData, 0, 0);
 
-  return mode === 'perfiles'
-    ? cropCanvas.toDataURL('image/png')
-    : cropCanvas.toDataURL('image/jpeg', 0.84);
+  return exportCompressedCanvasDataUrl(cropCanvas, CATALOG_CROP_EXPORT_QUALITY);
 }
 
 async function loadImageFileToCanvas(file: File): Promise<HTMLCanvasElement> {
@@ -298,9 +319,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [importHistory, setImportHistory] = useState<CatalogImportHistoryRecord[]>([]);
   const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
 
-  // Refs for pause / resume loop control
+  // Manual Crop Modal & cloud items editing state
+  const [cropTargetTempId, setCropTargetTempId] = useState<string | null>(null);
+  const [loadingCloudItems, setLoadingCloudItems] = useState<boolean>(false);
+
+  // Refs for pause / resume loop control & bounded PDF page previews for manual re-cropping
   const pauseRequestedRef = useRef<boolean>(false);
   const pdfDocRef = useRef<any>(null);
+  const pagePreviewMapRef = useRef<Map<number, string>>(new Map());
   const itemsRef = useRef<ExtractedCatalogItem[]>([]);
   const skippedRef = useRef<number[]>([]);
   const failedRef = useRef<number[]>([]);
@@ -406,6 +432,15 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             return { skipPage: true, items: [] };
           }
 
+          // Cache rendered page preview (bounded to 80 pages) so admin can fine-tune crops manually
+          if (pagePreviewMapRef.current.size >= 80 && !pagePreviewMapRef.current.has(pageNum)) {
+            const oldestKey = pagePreviewMapRef.current.keys().next().value;
+            if (typeof oldestKey === 'number') {
+              pagePreviewMapRef.current.delete(oldestKey);
+            }
+          }
+          pagePreviewMapRef.current.set(pageNum, dataUrl);
+
           const mapped: ExtractedCatalogItem[] = json.items
             .map((raw, idx): ExtractedCatalogItem | null => {
               const clave = String(raw.clave || '').trim();
@@ -413,10 +448,11 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               if (!clave && !nombre) return null;
               const safeClave = clave || `P${pageNum}-${idx + 1}`;
               const safeNombre = nombre || `Pieza ${safeClave}`;
-              const boxRaw =
-                Array.isArray(raw.box_2d) && raw.box_2d.length === 4
-                  ? (raw.box_2d.map((n) => Number(n)) as [number, number, number, number])
-                  : undefined;
+              let boxRaw = parseRawBox2d(raw.box_2d);
+              // Single-item page fallback so a full-page photo/drawing never falls back to "Sin img"
+              if (!boxRaw && json.items.length === 1) {
+                boxRaw = [40, 40, 960, 960];
+              }
               const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, activeMode);
               const docId = buildCatalogDocId(activeMarca, safeClave);
 
@@ -803,6 +839,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       }
 
       // Not a duplicate -> start automatically from page 1
+      pagePreviewMapRef.current.clear();
       setItems([]);
       setSkippedPages([]);
       setFailedPages([]);
@@ -928,6 +965,91 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             sourcePage: Math.max(1, currentPage || 1),
           };
     setItems((prev) => [newItem, ...prev]);
+  };
+
+  const handleLoadCloudItemsForEdit = async () => {
+    setLoadingCloudItems(true);
+    try {
+      const cloudItems = await fetchCatalogItemsForEdit(mode);
+      if (cloudItems.length === 0) {
+        onShowToast(
+          `No hay piezas guardadas en la nube para ${mode === 'perfiles' ? 'Perfiles' : 'Herrajes/Insumos'}.`
+        );
+        return;
+      }
+      setItems(cloudItems);
+      if (!marca.trim() && cloudItems[0]?.marca) {
+        setMarca(cloudItems[0].marca);
+      }
+      onShowToast(
+        `📂 ${cloudItems.length} pieza(s) cargadas de la nube. Toca "✂️ Recortar / Ajustar" en cualquier fila y guarda sin duplicar.`,
+        true
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'AUTH_REQUIRED'
+          ? 'Inicia sesión como Administrador en Firebase para cargar piezas existentes de la nube.'
+          : err instanceof Error
+            ? err.message
+            : 'No se pudieron cargar las piezas existentes de la nube.';
+      onShowToast(msg);
+    } finally {
+      setLoadingCloudItems(false);
+    }
+  };
+
+  const cropTargetItem = useMemo(
+    () => (cropTargetTempId ? items.find((it) => it.tempId === cropTargetTempId) ?? null : null),
+    [cropTargetTempId, items]
+  );
+
+  const cropModalSources = useMemo((): {
+    primarySrc: string | null;
+    initialBox2d?: [number, number, number, number];
+    alternateSources: CropSourceOption[];
+  } => {
+    if (!cropTargetItem) {
+      return { primarySrc: null, alternateSources: [] };
+    }
+    const pagePreview = pagePreviewMapRef.current.get(cropTargetItem.sourcePage);
+    const sources: CropSourceOption[] = [];
+    if (pagePreview) {
+      sources.push({
+        id: 'pdf-page',
+        label: `Página ${cropTargetItem.sourcePage} del PDF`,
+        src: pagePreview,
+        initialBox2d: cropTargetItem.box_2d,
+      });
+    }
+    if (cropTargetItem.imagenDataUrl) {
+      sources.push({
+        id: 'current-crop',
+        label: 'Imagen actual',
+        src: cropTargetItem.imagenDataUrl,
+      });
+    }
+    const primary = sources[0] ?? null;
+    return {
+      primarySrc: primary ? primary.src : null,
+      initialBox2d: primary?.initialBox2d,
+      alternateSources: sources,
+    };
+  }, [cropTargetItem]);
+
+  const handleConfirmManualCrop = (result: ImageCropResult) => {
+    if (!cropTargetTempId) return;
+    setItems((prev) =>
+      prev.map((it) =>
+        it.tempId === cropTargetTempId
+          ? { ...it, imagenDataUrl: result.dataUrl }
+          : it
+      )
+    );
+    setCropTargetTempId(null);
+    onShowToast(
+      `✅ Recorte aplicado (${result.aspect} · ${result.width}×${result.height} px). Guarda para actualizar sin duplicar.`,
+      true
+    );
   };
 
   const handleSaveCatalogMerge = async () => {
@@ -1378,6 +1500,21 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             </span>
             <button
               type="button"
+              id="btn-importer-load-cloud"
+              disabled={isProcessing || loadingCloudItems}
+              onClick={() => void handleLoadCloudItemsForEdit()}
+              className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-sky-200 border border-sky-500/40 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {loadingCloudItems ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FolderOpen className="w-3.5 h-3.5" />
+              )}
+              <span>Cargar existentes de nube</span>
+            </button>
+            <button
+              type="button"
+              id="btn-importer-add-row"
               onClick={handleAddManualRow}
               className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
@@ -1446,17 +1583,35 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                       className="border-b border-slate-800 hover:bg-slate-800/40"
                     >
                       <td className="p-2">
-                        {item.imagenDataUrl ? (
-                          <img
-                            src={item.imagenDataUrl}
-                            alt={item.nombre}
-                            className="w-12 h-12 object-contain rounded-lg bg-white border border-slate-600 p-0.5"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] text-slate-400">
-                            Sin img
-                          </div>
-                        )}
+                        <div className="flex flex-col items-start gap-1.5 min-w-[106px]">
+                          <button
+                            type="button"
+                            onClick={() => setCropTargetTempId(item.tempId)}
+                            title="Abrir recortador manual / vista previa"
+                            className="p-0 border-0 bg-transparent cursor-pointer group"
+                          >
+                            {item.imagenDataUrl ? (
+                              <img
+                                src={item.imagenDataUrl}
+                                alt={item.nombre}
+                                className="w-16 h-14 object-contain rounded-lg bg-white border border-slate-500 group-hover:border-sky-400 p-0.5 transition-colors"
+                              />
+                            ) : (
+                              <div className="w-16 h-14 rounded-lg bg-slate-800 border border-dashed border-slate-600 group-hover:border-sky-400 flex flex-col items-center justify-center text-[10px] text-slate-400 group-hover:text-sky-300 transition-colors">
+                                <Scissors className="w-3.5 h-3.5 mb-0.5" aria-hidden="true" />
+                                <span>Sin img</span>
+                              </div>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            data-crop-row-btn={item.clave}
+                            onClick={() => setCropTargetTempId(item.tempId)}
+                            className="px-2 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer"
+                          >
+                            ✂️ Recortar / Ajustar
+                          </button>
+                        </div>
                       </td>
                       <td className="p-2">
                         <span
@@ -1761,6 +1916,31 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         )}
       </div>
+
+      {/* Modal Recortador Manual en Vista Previa para ajuste fino o foto real */}
+      <ImageCropModal
+        open={Boolean(cropTargetItem)}
+        imageSrc={cropModalSources.primarySrc}
+        alternateSources={cropModalSources.alternateSources}
+        initialBox2d={cropModalSources.initialBox2d}
+        title={
+          cropTargetItem
+            ? `Recortar / Ajustar: ${cropTargetItem.clave} · ${cropTargetItem.nombre}`
+            : 'Recortar y ajustar imagen'
+        }
+        subtitle={
+          cropTargetItem
+            ? `ID de fusión: ${buildCatalogDocId(cropTargetItem.marca, cropTargetItem.clave)} · Salida optimizada 320px (1:1 o 4:3) para catálogo y cotización`
+            : undefined
+        }
+        defaultAspect={mode === 'perfiles' ? '1:1' : '4:3'}
+        defaultFilter={mode === 'perfiles' ? 'technical-lines' : 'clean-white'}
+        maxWidth={CATALOG_CROP_MAX_WIDTH}
+        quality={CATALOG_CROP_EXPORT_QUALITY}
+        allowPhotoReplace={true}
+        onCancel={() => setCropTargetTempId(null)}
+        onConfirm={handleConfirmManualCrop}
+      />
     </div>
   );
 };

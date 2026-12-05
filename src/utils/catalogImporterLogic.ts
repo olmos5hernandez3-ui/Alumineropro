@@ -70,6 +70,9 @@ export const CATALOG_PDF_MAX_CANVAS_EDGE = 2400;
 export const CATALOG_PAGE_DELAY_MS = 1500;
 export const CATALOG_RATE_LIMIT_RETRY_MS = 5000;
 export const CATALOG_MAX_CONSECUTIVE_FAILURES = 3;
+export const CATALOG_CROP_PADDING_PX = 12;
+export const CATALOG_CROP_MAX_WIDTH = 320;
+export const CATALOG_CROP_EXPORT_QUALITY = 0.82;
 
 export function getPdfWorkerCdnUrl(pdfjsVersion?: string): string {
   const cleanVersion = String(pdfjsVersion || '6.5.438')
@@ -348,34 +351,141 @@ export function buildCatalogMergePayload(
   return base;
 }
 
+/**
+ * Parses a raw `box_2d` value returned by Gemini Vision.
+ * Supports standard 4-element arrays `[ymin, xmin, ymax, xmax]`, numeric strings,
+ * or object forms (`{ ymin, xmin, ymax, xmax }`).
+ */
+export function parseRawBox2d(raw: unknown): [number, number, number, number] | undefined {
+  if (Array.isArray(raw) && raw.length === 4) {
+    const nums = raw.map((v) => Number(v));
+    if (nums.every((v) => Number.isFinite(v))) {
+      return [nums[0], nums[1], nums[2], nums[3]];
+    }
+    return undefined;
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    const ymin = Number(obj.ymin ?? obj.yMin ?? obj.top ?? obj.y1);
+    const xmin = Number(obj.xmin ?? obj.xMin ?? obj.left ?? obj.x1);
+    const ymax = Number(obj.ymax ?? obj.yMax ?? obj.bottom ?? obj.y2);
+    const xmax = Number(obj.xmax ?? obj.xMax ?? obj.right ?? obj.x2);
+    if ([ymin, xmin, ymax, xmax].every((v) => Number.isFinite(v))) {
+      return [ymin, xmin, ymax, xmax];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes a Gemini `box_2d: [ymin, xmin, ymax, xmax]` into integer pixel coordinates
+ * on the target `<canvas>`, auto-detecting `0–1` vs `0–1000` (and pixel fallback) scales
+ * and applying `12px` default padding so technical dimensions (Pulg [mm]) and fine lines
+ * are never clipped.
+ *
+ * `paddingPxOrRatio`:
+ * - `0` => no padding
+ * - `(0, 1)` => fractional ratio of canvas dimensions (legacy compatibility)
+ * - `>= 1` => exact pixel padding on all 4 sides (default `12px`)
+ */
 export function normalizeBox2dToPixels(
   box2d: [number, number, number, number] | undefined,
   canvasWidth: number,
   canvasHeight: number,
-  paddingRatio: number = 0.015
+  paddingPxOrRatio: number = CATALOG_CROP_PADDING_PX
 ): { sx: number; sy: number; sw: number; sh: number } | null {
   if (!Array.isArray(box2d) || box2d.length !== 4) return null;
+  if (!Number.isFinite(canvasWidth) || !Number.isFinite(canvasHeight) || canvasWidth < 2 || canvasHeight < 2) {
+    return null;
+  }
+
   const [rawYmin, rawXmin, rawYmax, rawXmax] = box2d.map((v) => Number(v));
   if ([rawYmin, rawXmin, rawYmax, rawXmax].some((v) => !Number.isFinite(v))) return null;
 
-  const ymin = Math.max(0, Math.min(1000, Math.min(rawYmin, rawYmax)));
-  const ymax = Math.max(0, Math.min(1000, Math.max(rawYmin, rawYmax)));
-  const xmin = Math.max(0, Math.min(1000, Math.min(rawXmin, rawXmax)));
-  const xmax = Math.max(0, Math.min(1000, Math.max(rawXmin, rawXmax)));
+  const minYRaw = Math.min(rawYmin, rawYmax);
+  const maxYRaw = Math.max(rawYmin, rawYmax);
+  const minXRaw = Math.min(rawXmin, rawXmax);
+  const maxXRaw = Math.max(rawXmin, rawXmax);
 
-  if (ymax - ymin < 10 || xmax - xmin < 10) return null;
+  const maxCoord = Math.max(Math.abs(minYRaw), Math.abs(maxYRaw), Math.abs(minXRaw), Math.abs(maxXRaw));
+  if (maxCoord <= 0) return null;
 
-  const padX = Math.round(canvasWidth * paddingRatio);
-  const padY = Math.round(canvasHeight * paddingRatio);
+  let rawSx: number;
+  let rawSy: number;
+  let rawEx: number;
+  let rawEy: number;
 
-  const sx = Math.max(0, Math.floor((xmin / 1000) * canvasWidth) - padX);
-  const sy = Math.max(0, Math.floor((ymin / 1000) * canvasHeight) - padY);
-  const ex = Math.min(canvasWidth, Math.ceil((xmax / 1000) * canvasWidth) + padX);
-  const ey = Math.min(canvasHeight, Math.ceil((ymax / 1000) * canvasHeight) + padY);
+  if (maxCoord <= 1.001) {
+    // Scale 0–1 normalized coordinates
+    const ymin = Math.max(0, Math.min(1, minYRaw));
+    const ymax = Math.max(0, Math.min(1, maxYRaw));
+    const xmin = Math.max(0, Math.min(1, minXRaw));
+    const xmax = Math.max(0, Math.min(1, maxXRaw));
+    rawSx = Math.floor(xmin * canvasWidth);
+    rawSy = Math.floor(ymin * canvasHeight);
+    rawEx = Math.ceil(xmax * canvasWidth);
+    rawEy = Math.ceil(ymax * canvasHeight);
+  } else if (maxCoord <= 1005) {
+    // Standard Gemini 0–1000 normalized coordinates
+    const ymin = Math.max(0, Math.min(1000, minYRaw));
+    const ymax = Math.max(0, Math.min(1000, maxYRaw));
+    const xmin = Math.max(0, Math.min(1000, minXRaw));
+    const xmax = Math.max(0, Math.min(1000, maxXRaw));
+    rawSx = Math.floor((xmin / 1000) * canvasWidth);
+    rawSy = Math.floor((ymin / 1000) * canvasHeight);
+    rawEx = Math.ceil((xmax / 1000) * canvasWidth);
+    rawEy = Math.ceil((ymax / 1000) * canvasHeight);
+  } else {
+    // Raw pixel coordinates fallback
+    rawSx = Math.max(0, Math.min(canvasWidth, Math.floor(minXRaw)));
+    rawSy = Math.max(0, Math.min(canvasHeight, Math.floor(minYRaw)));
+    rawEx = Math.max(0, Math.min(canvasWidth, Math.ceil(maxXRaw)));
+    rawEy = Math.max(0, Math.min(canvasHeight, Math.ceil(maxYRaw)));
+  }
+
+  if (rawEx - rawSx < 6 || rawEy - rawSy < 6) return null;
+
+  let padX = 0;
+  let padY = 0;
+  if (Number.isFinite(paddingPxOrRatio) && paddingPxOrRatio > 0) {
+    if (paddingPxOrRatio < 1) {
+      padX = Math.round(canvasWidth * paddingPxOrRatio);
+      padY = Math.round(canvasHeight * paddingPxOrRatio);
+    } else {
+      padX = Math.round(paddingPxOrRatio);
+      padY = Math.round(paddingPxOrRatio);
+    }
+  }
+
+  const sx = Math.max(0, rawSx - padX);
+  const sy = Math.max(0, rawSy - padY);
+  const ex = Math.min(canvasWidth, rawEx + padX);
+  const ey = Math.min(canvasHeight, rawEy + padY);
 
   const sw = Math.max(1, ex - sx);
   const sh = Math.max(1, ey - sy);
   return { sx, sy, sw, sh };
+}
+
+/**
+ * Computes final export dimensions capping width to `maxWidth` (default 320px)
+ * and height to `maxHeight` (default 320px) without deforming aspect ratio.
+ */
+export function computeCompressedCropDimensions(
+  sourceWidth: number,
+  sourceHeight: number,
+  maxWidth: number = CATALOG_CROP_MAX_WIDTH,
+  maxHeight: number = 360
+): { outW: number; outH: number } {
+  const sw = Math.max(1, Number(sourceWidth) || 1);
+  const sh = Math.max(1, Number(sourceHeight) || 1);
+  const scaleW = maxWidth / sw;
+  const scaleH = maxHeight / sh;
+  const scale = Math.min(1, scaleW, scaleH);
+  return {
+    outW: Math.max(24, Math.min(maxWidth, Math.round(sw * scale))),
+    outH: Math.max(24, Math.min(maxHeight, Math.round(sh * scale))),
+  };
 }
 
 /**
@@ -412,25 +522,41 @@ export function detectBlankPageFromRgba(
 }
 
 /**
- * High-contrast technical line threshold filter (Mode A: Perfiles).
- * Strips gray watermarks and faint background textures while keeping crisp black technical lines & dimensions.
+ * Soft technical contrast cleanup filter (Mode A: Perfiles de Aluminio).
+ * Cleans paper tint and faint gray backgrounds to pure white (#FFFFFF) while preserving
+ * crisp black CAD lines, fine anti-aliased strokes, and dimension numerals (Pulg [mm]).
  */
-export function applyHighContrastLineFilter(
+export function applySoftTechnicalContrastFilter(
   rgbaData: Uint8ClampedArray,
-  threshold: number = 165
+  whitePoint: number = 224,
+  blackPoint: number = 70
 ): Uint8ClampedArray {
   const out = new Uint8ClampedArray(rgbaData.length);
+  const safeWhite = Math.max(140, Math.min(250, whitePoint));
+  const safeBlack = Math.max(10, Math.min(safeWhite - 30, blackPoint));
+  const span = safeWhite - safeBlack;
+
   for (let i = 0; i < rgbaData.length; i += 4) {
-    const lum = 0.299 * rgbaData[i] + 0.587 * rgbaData[i + 1] + 0.114 * rgbaData[i + 2];
-    if (lum >= threshold) {
-      // Pure white background (erases light-gray watermarks)
+    const r = rgbaData[i];
+    const g = rgbaData[i + 1];
+    const b = rgbaData[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    if (lum >= safeWhite) {
       out[i] = 255;
       out[i + 1] = 255;
       out[i + 2] = 255;
       out[i + 3] = 255;
+    } else if (lum <= safeBlack) {
+      out[i] = 16;
+      out[i + 1] = 16;
+      out[i + 2] = 16;
+      out[i + 3] = 255;
     } else {
-      // Crisp dark ink preserving slight anti-aliasing on fine dimension text
-      const v = lum < 95 ? 18 : Math.min(90, Math.round((lum / threshold) * 100));
+      // Smooth contrast ramp preserving fine anti-aliased CAD strokes & dimension text
+      const t = (lum - safeBlack) / span;
+      const eased = Math.pow(t, 1.3);
+      const v = Math.max(16, Math.min(255, Math.round(16 + eased * (255 - 16))));
       out[i] = v;
       out[i + 1] = v;
       out[i + 2] = v;
@@ -441,8 +567,20 @@ export function applyHighContrastLineFilter(
 }
 
 /**
+ * Legacy alias preserved for compatibility: applies soft/high-contrast technical cleanup
+ * onto pure #FFFFFF white background.
+ */
+export function applyHighContrastLineFilter(
+  rgbaData: Uint8ClampedArray,
+  threshold: number = 195
+): Uint8ClampedArray {
+  return applySoftTechnicalContrastFilter(rgbaData, threshold, 68);
+}
+
+/**
  * Clean white background filter (Mode B: Herrajes / Selladores / Insumos).
- * Removes faint gray/yellow scan cast while preserving photo colors and visual details.
+ * Removes faint gray/yellow scan cast onto pure white (#FFFFFF) while preserving
+ * full original product colors and scale.
  */
 export function applyCleanWhiteBgFilter(rgbaData: Uint8ClampedArray): Uint8ClampedArray {
   const out = new Uint8ClampedArray(rgbaData.length);
@@ -453,7 +591,7 @@ export function applyCleanWhiteBgFilter(rgbaData: Uint8ClampedArray): Uint8Clamp
     const maxC = Math.max(r, g, b);
     const minC = Math.min(r, g, b);
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const isNearNeutralBg = lum > 228 && maxC - minC < 18;
+    const isNearNeutralBg = lum > 230 && maxC - minC < 18;
     if (isNearNeutralBg) {
       out[i] = 255;
       out[i + 1] = 255;
@@ -467,6 +605,26 @@ export function applyCleanWhiteBgFilter(rgbaData: Uint8ClampedArray): Uint8Clamp
     }
   }
   return out;
+}
+
+/**
+ * Exports a `<canvas>` as compressed `image/webp` (quality 0.82), automatically
+ * falling back to `image/jpeg` (quality 0.82) if WebP encoding is unavailable.
+ */
+export function exportCompressedCanvasDataUrl(
+  canvas: HTMLCanvasElement,
+  quality: number = CATALOG_CROP_EXPORT_QUALITY
+): string {
+  const q = Math.max(0.5, Math.min(0.95, quality));
+  try {
+    const webp = canvas.toDataURL('image/webp', q);
+    if (webp && webp.startsWith('data:image/webp')) {
+      return webp;
+    }
+  } catch {
+    // Fallback to JPEG below
+  }
+  return canvas.toDataURL('image/jpeg', q);
 }
 
 export function saveCatalogImportSession(session: CatalogImportSessionState): boolean {

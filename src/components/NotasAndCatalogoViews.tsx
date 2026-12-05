@@ -485,6 +485,7 @@ interface CatalogoProps {
   onOpenPerfilModal: (id: PerfilCatalogoId) => void;
   onUploadPerfilFoto: (id: PerfilCatalogoId, file: File) => void;
   onRemovePerfilFoto: (id: PerfilCatalogoId) => void;
+  onCropPerfilFoto?: (id: PerfilCatalogoId) => void;
   onOpenSugerencias: () => void;
   catalogoTab?: 'perfiles' | 'herrajes';
   onChangeCatalogoTab?: (tab: 'perfiles' | 'herrajes') => void;
@@ -522,6 +523,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   onOpenPerfilModal,
   onUploadPerfilFoto,
   onRemovePerfilFoto,
+  onCropPerfilFoto,
   onOpenSugerencias,
   catalogoTab: controlledCatalogoTab,
   onChangeCatalogoTab,
@@ -1618,8 +1620,13 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                           className="relative w-full h-[142px] rounded-[11px] bg-white border border-slate-300 flex items-center justify-center mb-2.5 overflow-hidden"
                         >
                           {tieneFoto ? (
-                            <div className="p-2 w-full h-full flex items-center justify-center">
-                              <PerfilSectionSvg perfilId={p.id} fotoRealUrl={fotoUrl} size={112} />
+                            <div className="p-2 w-full h-full flex items-center justify-center bg-white">
+                              <img
+                                src={fotoUrl}
+                                alt={`Foto real de ${p.nombre}`}
+                                referrerPolicy="no-referrer"
+                                className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg bg-white"
+                              />
                             </div>
                           ) : (
                             <>
@@ -1698,16 +1705,31 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                           </button>
                         </div>
                         {tieneFoto && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRemovePerfilFoto(p.id);
-                            }}
-                            className="w-full min-h-[34px] px-2.5 py-1 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11.5px] font-bold cursor-pointer"
-                          >
-                            Quitar foto
-                          </button>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {onCropPerfilFoto && (
+                              <button
+                                type="button"
+                                data-crop-perfil-btn={p.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCropPerfilFoto(p.id);
+                                }}
+                                className="w-full min-h-[36px] px-2 py-1 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900 text-[11px] font-extrabold cursor-pointer"
+                              >
+                                ✂️ Recortar / Ajustar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemovePerfilFoto(p.id);
+                              }}
+                              className={`${onCropPerfilFoto ? '' : 'col-span-2 '}w-full min-h-[36px] px-2 py-1 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold cursor-pointer`}
+                            >
+                              Quitar foto
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>

@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import {
   applyCleanWhiteBgFilter,
   applyHighContrastLineFilter,
+  applySoftTechnicalContrastFilter,
   buildCatalogDocId,
   buildCatalogMergePayload,
+  CATALOG_CROP_EXPORT_QUALITY,
+  CATALOG_CROP_MAX_WIDTH,
+  CATALOG_CROP_PADDING_PX,
   CATALOG_MAX_CONSECUTIVE_FAILURES,
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
   CATALOG_PDF_RENDER_SCALE,
   CATALOG_RATE_LIMIT_RETRY_MS,
+  computeCompressedCropDimensions,
   computeFileFingerprintFallback,
   computeImportMergeSummary,
   computeRetryDelayMs,
@@ -23,6 +28,7 @@ import {
   isRateLimitError,
   normalizeBox2dToPixels,
   normalizeHerrajeCategoria,
+  parseRawBox2d,
   partitionCatalogImportHistory,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
@@ -177,11 +183,11 @@ test('blank page detection, box_2d cropping, and high-contrast / clean-white ima
   assert.equal(detectBlankPageFromRgba(blank, 1).isBlank, true);
 
   // Pixel 0: light-gray watermark (200,200,200) -> pure white (255)
-  // Pixel 1: dark technical line (30,30,30) -> dark ink (18)
+  // Pixel 1: dark technical line (30,30,30) -> crisp dark ink (16)
   const sample = new Uint8ClampedArray([200, 200, 200, 255, 30, 30, 30, 255]);
   const lineFiltered = applyHighContrastLineFilter(sample, 165);
   assert.equal(lineFiltered[0], 255);
-  assert.equal(lineFiltered[4], 18);
+  assert.equal(lineFiltered[4], 16);
 
   // Pixel 0: near-white scan background (240,238,236) -> pure white (255)
   // Pixel 1: red silicone tube detail (200,40,40) -> preserved
@@ -194,3 +200,94 @@ test('blank page detection, box_2d cropping, and high-contrast / clean-white ima
   const crop = normalizeBox2dToPixels([100, 200, 500, 800], 1000, 1000, 0);
   assert.deepEqual(crop, { sx: 200, sy: 100, sw: 600, sh: 400 });
 });
+
+test('box_2d normalization auto-detects 0-1 and 0-1000 scales with 12px padding and edge clamping', () => {
+  assert.equal(CATALOG_CROP_PADDING_PX, 12);
+  assert.equal(CATALOG_CROP_MAX_WIDTH, 320);
+  assert.equal(CATALOG_CROP_EXPORT_QUALITY, 0.82);
+
+  // 0-1000 scale with default 12px padding
+  const crop1000 = normalizeBox2dToPixels([100, 200, 500, 800], 1000, 1000);
+  assert.deepEqual(crop1000, { sx: 188, sy: 88, sw: 624, sh: 424 });
+
+  // 0-1 scale (previously rejected!) with default 12px padding
+  const crop01 = normalizeBox2dToPixels([0.1, 0.2, 0.5, 0.8], 1000, 1000);
+  assert.deepEqual(crop01, { sx: 188, sy: 88, sw: 624, sh: 424 });
+
+  // Clamping at canvas edge
+  const edgeCrop = normalizeBox2dToPixels([0, 0, 100, 100], 1000, 1000, 12);
+  assert.deepEqual(edgeCrop, { sx: 0, sy: 0, sw: 112, sh: 112 });
+
+  // parseRawBox2d handles string arrays and object forms
+  assert.deepEqual(parseRawBox2d(['10', '20', '300', '400']), [10, 20, 300, 400]);
+  assert.deepEqual(parseRawBox2d({ ymin: 0.1, xmin: 0.2, ymax: 0.6, xmax: 0.9 }), [
+    0.1,
+    0.2,
+    0.6,
+    0.9,
+  ]);
+  assert.equal(parseRawBox2d(undefined), undefined);
+
+  // Compressed output caps width at 320px preserving aspect ratio
+  assert.deepEqual(computeCompressedCropDimensions(640, 480, 320, 360), { outW: 320, outH: 240 });
+  assert.deepEqual(computeCompressedCropDimensions(200, 150, 320, 360), { outW: 200, outH: 150 });
+});
+
+test('soft technical contrast filter preserves pure white bg, crisp dark ink, and midtone anti-aliased strokes', () => {
+  // Pixel 0: paper background (232,232,232) -> #FFFFFF (255)
+  // Pixel 1: fine anti-aliased cota stroke (130,130,130) -> preserved mid-dark gray (not erased!)
+  // Pixel 2: black technical line (25,25,25) -> deep black ink (18)
+  const sample = new Uint8ClampedArray([
+    232, 232, 232, 255,
+    130, 130, 130, 255,
+    25, 25, 25, 255,
+  ]);
+  const out = applySoftTechnicalContrastFilter(sample, 224, 70);
+  assert.equal(out[0], 255);
+  assert.equal(out[1], 255);
+  assert.equal(out[2], 255);
+  assert.ok(out[4] > 16 && out[4] < 200, `expected preserved midtone stroke, got ${out[4]}`);
+  assert.equal(out[8], 16);
+});
+
+test('smart merge updates existing pieces (9073, 9075) filling imagenDataUrl without duplicates or overwriting prices', () => {
+  const existing = new Set<string>([
+    buildCatalogDocId('Extrusiones Metálicas', '9073'),
+    buildCatalogDocId('Extrusiones Metálicas', '9075'),
+  ]);
+  const items: ExtractedCatalogItem[] = [
+    {
+      tempId: 'r1',
+      docId: buildCatalogDocId('Extrusiones Metálicas', '9073'),
+      mode: 'perfiles',
+      marca: 'Extrusiones Metálicas',
+      clave: '9073',
+      nombre: 'Cabezal Serie 3"',
+      serie: '3"',
+      imagenDataUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+      sourcePage: 2,
+    },
+    {
+      tempId: 'r2',
+      docId: buildCatalogDocId('Extrusiones Metálicas', '9075'),
+      mode: 'perfiles',
+      marca: 'Extrusiones Metálicas',
+      clave: '9075',
+      nombre: 'Zoclo Serie 3"',
+      serie: '3"',
+      imagenDataUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+      sourcePage: 2,
+    },
+  ];
+
+  const summary = computeImportMergeSummary(items, existing);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.actualizar, 2);
+  assert.equal(summary.nuevos, 0);
+
+  const p9073 = buildCatalogMergePayload(items[0], 1700000000000, 'catalogo_em.pdf');
+  assert.equal(p9073.docId, 'extrusiones-metalicas_9073');
+  assert.equal(p9073.imagenDataUrl, 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4');
+  assert.equal('precio' in p9073, false);
+});
+
