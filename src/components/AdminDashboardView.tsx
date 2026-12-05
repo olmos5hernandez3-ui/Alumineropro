@@ -62,6 +62,7 @@ import {
 } from '../firebase';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { AdminProveedoresTab } from './AdminProveedoresTab';
+import { AdminCatalogImporterTab } from './AdminCatalogImporterTab';
 import {
   extractFirebaseAuthCode,
   formatAdminAuthDiagnostic,
@@ -236,7 +237,7 @@ export interface AdminDashboardViewProps {
 
 const ADMIN_COUNTERS_RESET_KEY = 'aluminero_admin_counters_reset_at_v2';
 
-type AdminTabId = 'dashboard' | 'graficas' | 'claves' | 'referidos' | 'precios' | 'mensajes' | 'herramientas' | 'videos' | 'proveedores';
+type AdminTabId = 'dashboard' | 'graficas' | 'claves' | 'referidos' | 'precios' | 'mensajes' | 'herramientas' | 'videos' | 'proveedores' | 'importador';
 type PlanFilterId = 'todos' | 'gratis' | 'colega3d' | '30d' | '90d' | '365d' | 'bloqueados';
 type ChartGranularity = 'week' | 'month';
 type RegisteredDevicesFilterId = 'todos' | 'gratis' | 'prueba3d' | 'pro';
@@ -2281,7 +2282,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <div
             role="tablist"
             aria-label="Páginas secundarias de administración"
-            className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2"
           >
             {(
               [
@@ -2289,6 +2290,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 { id: 'graficas', label: 'Gráficas', icon: BarChart3 },
                 { id: 'precios', label: 'Precios Ref.', icon: DollarSign },
                 { id: 'proveedores', label: 'Proveedores', icon: Store },
+                { id: 'importador', label: '📥 Catálogos', icon: Upload },
                 { id: 'mensajes', label: `Avisos (${adminMessages.length})`, icon: Bell },
                 { id: 'referidos', label: `Referidos (${activeReferralHistory.length})`, icon: Gift },
                 { id: 'herramientas', label: 'Respaldos', icon: Settings },
@@ -5544,6 +5546,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* ==================== TAB: PROVEEDORES (CÓDIGOS ÚNICOS) ==================== */}
       {activeTab === 'proveedores' && (
         <AdminProveedoresTab onShowToast={onShowToast} />
+      )}
+
+      {activeTab === 'importador' && (
+        <AdminCatalogImporterTab onShowToast={onShowToast} />
       )}
 
       {/* ==================== TAB: MENSAJES / AVISOS ==================== */}

@@ -801,6 +801,93 @@
         "createdAt": { "type": "number" },
         "lastSeenAt": { "type": "number" }
       }
+    },
+    "CatalogoPerfil": {
+      "title": "CatalogoPerfil",
+      "description": "Perfil técnico de aluminio importado en la nube mediante fusión inteligente (ID único marca_clave), preservando precios o márgenes personalizados previos.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "marca": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clave": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "serie": { "type": "string", "maxLength": 120 },
+        "anchoPulg": { "type": "string", "maxLength": 40 },
+        "anchoMm": { "type": "number" },
+        "altoPulg": { "type": "string", "maxLength": 40 },
+        "altoMm": { "type": "number" },
+        "imagenDataUrl": { "type": "string", "maxLength": 260000 },
+        "sourcePage": { "type": "number" },
+        "sourceFile": { "type": "string", "maxLength": 200 },
+        "precio": { "type": "number" },
+        "precioLista": { "type": "number" },
+        "precioUnitario": { "type": "number" },
+        "margen": { "type": "number" },
+        "margenPct": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["docId", "marca", "clave", "nombre", "updatedAt"]
+    },
+    "CatalogoHerraje": {
+      "title": "CatalogoHerraje",
+      "description": "Herraje, sellador, silicón, vinil, malla mosquitera o insumo importado en la nube mediante fusión inteligente (ID único marca_clave), preservando precios o márgenes personalizados.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "marca": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clave": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "categoria": {
+          "type": "string",
+          "enum": ["herrajes", "selladores", "silicones", "viniles", "malla_mosquitera", "accesorios"]
+        },
+        "presentacion": { "type": "string", "maxLength": 120 },
+        "acabadosColores": { "type": "string", "maxLength": 200 },
+        "aplicacion": { "type": "string", "maxLength": 240 },
+        "imagenDataUrl": { "type": "string", "maxLength": 260000 },
+        "sourcePage": { "type": "number" },
+        "sourceFile": { "type": "string", "maxLength": 200 },
+        "precio": { "type": "number" },
+        "precioLista": { "type": "number" },
+        "precioUnitario": { "type": "number" },
+        "margen": { "type": "number" },
+        "margenPct": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["docId", "marca", "clave", "nombre", "categoria", "updatedAt"]
+    },
+    "HistorialImportacionCatalogo": {
+      "title": "HistorialImportacionCatalogo",
+      "description": "Registro de catálogos PDF o imágenes importados en la nube con huella anti-duplicado para control administrativo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileSizeBytes": { "type": "number" },
+        "totalPages": { "type": "number" },
+        "fileFingerprint": { "type": "string", "minLength": 4, "maxLength": 200 },
+        "marca": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["perfiles", "herrajes"] },
+        "piezasRegistradas": { "type": "number" },
+        "nuevosCount": { "type": "number" },
+        "actualizadosCount": { "type": "number" },
+        "uploadedAt": { "type": "number" },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedByEmail": { "type": "string", "maxLength": 160 }
+      },
+      "required": [
+        "id",
+        "fileName",
+        "fileSizeBytes",
+        "totalPages",
+        "fileFingerprint",
+        "marca",
+        "mode",
+        "piezasRegistradas",
+        "uploadedAt"
+      ]
     }
   },
   "firestore": {
@@ -891,6 +978,18 @@
     "/activity/{docId}": {
       "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
       "description": "Colección histórica de actividad de usuarios (lectura exclusiva de administrador)."
+    },
+    "/catalogo_perfiles/{docId}": {
+      "schema": { "$ref": "#/entities/CatalogoPerfil" },
+      "description": "Catálogo en la nube de perfiles de aluminio importados por marca_clave (lectura autenticada, escritura solo admin con merge)."
+    },
+    "/catalogo_herrajes/{docId}": {
+      "schema": { "$ref": "#/entities/CatalogoHerraje" },
+      "description": "Catálogo en la nube de herrajes, selladores, silicones, viniles y malla mosquitera por marca_clave (lectura autenticada, escritura solo admin con merge)."
+    },
+    "/historial_importaciones_catalogo/{importId}": {
+      "schema": { "$ref": "#/entities/HistorialImportacionCatalogo" },
+      "description": "Historial de catálogos PDF subidos y sus huellas SHA-256 para evitar duplicados (acceso exclusivo de administrador)."
     }
   }
 }

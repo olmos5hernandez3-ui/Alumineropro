@@ -1049,5 +1049,122 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow write: if false;
     }
+
+    // =========================================================================
+    // 6. SMART CATALOG IMPORTER (PERFILES, HERRAJES/INSUMOS & IMPORT HISTORY)
+    // =========================================================================
+    function isValidOptNonNegNumber(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || ((data[field] is int || data[field] is float) && data[field] >= 0);
+    }
+
+    function isValidCatalogoPerfilDoc(data, docId) {
+      return data.keys().hasOnly([
+          'docId', 'marca', 'clave', 'nombre', 'serie',
+          'anchoPulg', 'anchoMm', 'altoPulg', 'altoMm',
+          'imagenDataUrl', 'sourcePage', 'sourceFile',
+          'precio', 'precioLista', 'precioUnitario', 'margen', 'margenPct',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidReqString(data, 'docId', 3, 128)
+        && data.docId == docId
+        && isValidReqString(data, 'marca', 1, 120)
+        && isValidReqString(data, 'clave', 1, 80)
+        && isValidReqString(data, 'nombre', 1, 200)
+        && isValidOptString(data, 'serie', 120)
+        && isValidOptString(data, 'anchoPulg', 40)
+        && isValidOptNonNegNumber(data, 'anchoMm')
+        && isValidOptString(data, 'altoPulg', 40)
+        && isValidOptNonNegNumber(data, 'altoMm')
+        && isValidOptString(data, 'imagenDataUrl', 260000)
+        && isValidOptNonNegNumber(data, 'sourcePage')
+        && isValidOptString(data, 'sourceFile', 200)
+        && isValidOptNonNegNumber(data, 'precio')
+        && isValidOptNonNegNumber(data, 'precioLista')
+        && isValidOptNonNegNumber(data, 'precioUnitario')
+        && isValidOptNonNegNumber(data, 'margen')
+        && isValidOptNonNegNumber(data, 'margenPct')
+        && isValidOptionalTimestampMs(data, 'createdAt')
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidCatalogoHerrajeDoc(data, docId) {
+      return data.keys().hasOnly([
+          'docId', 'marca', 'clave', 'nombre', 'categoria',
+          'presentacion', 'acabadosColores', 'aplicacion',
+          'imagenDataUrl', 'sourcePage', 'sourceFile',
+          'precio', 'precioLista', 'precioUnitario', 'margen', 'margenPct',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidReqString(data, 'docId', 3, 128)
+        && data.docId == docId
+        && isValidReqString(data, 'marca', 1, 120)
+        && isValidReqString(data, 'clave', 1, 80)
+        && isValidReqString(data, 'nombre', 1, 200)
+        && data.categoria in ['herrajes', 'selladores', 'silicones', 'viniles', 'malla_mosquitera', 'accesorios']
+        && isValidOptString(data, 'presentacion', 120)
+        && isValidOptString(data, 'acabadosColores', 200)
+        && isValidOptString(data, 'aplicacion', 240)
+        && isValidOptString(data, 'imagenDataUrl', 260000)
+        && isValidOptNonNegNumber(data, 'sourcePage')
+        && isValidOptString(data, 'sourceFile', 200)
+        && isValidOptNonNegNumber(data, 'precio')
+        && isValidOptNonNegNumber(data, 'precioLista')
+        && isValidOptNonNegNumber(data, 'precioUnitario')
+        && isValidOptNonNegNumber(data, 'margen')
+        && isValidOptNonNegNumber(data, 'margenPct')
+        && isValidOptionalTimestampMs(data, 'createdAt')
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidHistorialImportacionDoc(data, importId) {
+      return data.keys().hasOnly([
+          'id', 'fileName', 'fileSizeBytes', 'totalPages', 'fileFingerprint',
+          'marca', 'mode', 'piezasRegistradas', 'nuevosCount', 'actualizadosCount',
+          'uploadedAt', 'uploadedByUid', 'uploadedByEmail'
+        ])
+        && isValidReqString(data, 'id', 3, 128)
+        && data.id == importId
+        && isValidReqString(data, 'fileName', 1, 200)
+        && data.fileSizeBytes is int && data.fileSizeBytes >= 0
+        && data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 5000
+        && isValidReqString(data, 'fileFingerprint', 4, 200)
+        && isValidReqString(data, 'marca', 1, 120)
+        && data.mode in ['perfiles', 'herrajes']
+        && data.piezasRegistradas is int && data.piezasRegistradas >= 0
+        && isValidNullableInt(data, 'nuevosCount')
+        && isValidNullableInt(data, 'actualizadosCount')
+        && isValidTimestampMs(data.uploadedAt)
+        && isValidOptString(data, 'uploadedByUid', 128)
+        && isValidOptString(data, 'uploadedByEmail', 160);
+    }
+
+    match /catalogo_perfiles/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(docId) && isAdmin() && isValidCatalogoPerfilDoc(incoming(), docId);
+      allow update: if isValidId(docId) && isAdmin() && isValidCatalogoPerfilDoc(incoming(), docId)
+        && incoming().docId == existing().docId;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /catalogo_herrajes/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(docId) && isAdmin() && isValidCatalogoHerrajeDoc(incoming(), docId);
+      allow update: if isValidId(docId) && isAdmin() && isValidCatalogoHerrajeDoc(incoming(), docId)
+        && incoming().docId == existing().docId;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /historial_importaciones_catalogo/{importId} {
+      allow get: if isValidId(importId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(importId) && isAdmin() && isValidHistorialImportacionDoc(incoming(), importId);
+      allow update: if isValidId(importId) && isAdmin() && isValidHistorialImportacionDoc(incoming(), importId)
+        && incoming().id == existing().id;
+      allow delete: if isValidId(importId) && isAdmin();
+    }
   }
 }

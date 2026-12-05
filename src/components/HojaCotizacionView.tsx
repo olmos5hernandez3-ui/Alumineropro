@@ -26,6 +26,7 @@ import type { CotizacionPdfBlobResult } from '../utils/pdfExport';
 import {
   ClienteGuardado,
   ContratoClienteInfo,
+  CotizacionGuardada,
   DEFAULT_HOJA_CONDITIONS,
   formatMXN,
   getPerfilFotoUrl,
@@ -38,9 +39,15 @@ import {
   PerfilFotosMap,
   recordCotizacionGuardada,
   SobranteItem,
+  SobranteVidrioItem,
   TallerConfig,
   upsertCliente,
 } from '../utils/storageHelpers';
+import {
+  computeQuoteMaterialPlan,
+  type DeduccionResumen,
+  type QuoteMaterialPlan,
+} from '../utils/sobrantesWorkflow';
 import {
   buildInteractiveQuoteShareUrl,
   buildPresupuestoInteractivoFromHoja,
@@ -88,6 +95,7 @@ interface Props {
   inventario: Record<string, number>;
   inventarioHerrajes?: Record<string, number>;
   sobrantes?: SobranteItem[];
+  sobrantesVidrio?: SobranteVidrioItem[];
   obrasAprobadas: ObraAprobadaApartado[];
   perfilFotos: PerfilFotosMap;
   onUpdateHoja: (patch: Partial<HojaState>) => void;
@@ -100,6 +108,26 @@ interface Props {
   onApartarStockObra: (rows: ReturnType<typeof consolidarMaterialesObra>) => void;
   onDescontarInventarioObra: (rows: ReturnType<typeof consolidarMaterialesObra>) => void;
   onAddSobrante?: (item: Omit<SobranteItem, 'id' | 'fecha'>) => void;
+  onEmitirCotizacionConReserva?: (params: {
+    folio: string;
+    fecha: string;
+    cliente: string;
+    telefono?: string;
+    direccion?: string;
+    total: number;
+    plan: QuoteMaterialPlan;
+    materiales: Array<{
+      id?: string;
+      nombre: string;
+      codigo?: string;
+      linea?: string;
+      cantidad: number;
+      unidad?: string;
+    }>;
+    presupuestoInteractivoId?: string;
+  }) => CotizacionGuardada;
+  onAprobarCotizacionActual?: (cotizacion: CotizacionGuardada) => DeduccionResumen | null;
+  onIrAHistorialCotizaciones?: () => void;
   onOpenGlassOptimizer?: () => void;
   onPushSubModal?: (sub: 'contrato') => void;
   onRequestBack?: () => void;
@@ -129,6 +157,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   inventario,
   inventarioHerrajes = {},
   sobrantes = [],
+  sobrantesVidrio = [],
   obrasAprobadas,
   perfilFotos,
   onUpdateHoja,
@@ -141,6 +170,9 @@ export const HojaCotizacionView: React.FC<Props> = ({
   onApartarStockObra,
   onDescontarInventarioObra,
   onAddSobrante,
+  onEmitirCotizacionConReserva,
+  onAprobarCotizacionActual,
+  onIrAHistorialCotizaciones,
   onPushSubModal,
   onRequestBack,
   onRegisterCloseSubModal,
@@ -163,6 +195,10 @@ export const HojaCotizacionView: React.FC<Props> = ({
 }) => {
   const [costSavingLoading, setCostSavingLoading] = useState(false);
   const [costSavingError, setCostSavingError] = useState<string | null>(null);
+  const [cotizacionAprobadaDirecta, setCotizacionAprobadaDirecta] = useState<{
+    folio: string;
+    resumen?: DeduccionResumen | null;
+  } | null>(null);
   const [costSavingResult, setCostSavingResult] = useState<CostSavingAdvisorResponse | null>(null);
   const [showDespieceObra, setShowDespieceObra] = useState(false);
   const [accClienteOpen, setAccClienteOpen] = useState(false);
@@ -240,16 +276,37 @@ export const HojaCotizacionView: React.FC<Props> = ({
       deviceId,
     });
     saveLocalPresupuestoInteractivo(doc);
-    recordCotizacionGuardada({
-      folio: doc.folio,
-      fecha: doc.fechaLabel,
-      cliente: doc.clienteNombre,
-      telefono: doc.clienteTel,
-      direccion: doc.clienteDir,
-      total: doc.total,
-      piezasCount: hoja.partidas.length,
-      presupuestoInteractivoId: doc.id,
-    });
+    if (onEmitirCotizacionConReserva) {
+      onEmitirCotizacionConReserva({
+        folio: doc.folio,
+        fecha: doc.fechaLabel,
+        cliente: doc.clienteNombre,
+        telefono: doc.clienteTel,
+        direccion: doc.clienteDir,
+        total: doc.total,
+        plan: quoteMaterialPlan,
+        materiales: consolidado.map((row) => ({
+          id: `${row.perfilId}__${row.linea}`,
+          nombre: row.perfilNombre,
+          codigo: row.perfilId,
+          linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
+          cantidad: row.tramosRequeridos || 1,
+          unidad: 'tramos',
+        })),
+        presupuestoInteractivoId: doc.id,
+      });
+    } else {
+      recordCotizacionGuardada({
+        folio: doc.folio,
+        fecha: doc.fechaLabel,
+        cliente: doc.clienteNombre,
+        telefono: doc.clienteTel,
+        direccion: doc.clienteDir,
+        total: doc.total,
+        piezasCount: hoja.partidas.length,
+        presupuestoInteractivoId: doc.id,
+      });
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
     }
@@ -286,6 +343,19 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const consolidado = useMemo(
     () => consolidarMaterialesObra(hoja.partidas, inventario, comprometidosMap, sobrantes),
     [hoja.partidas, inventario, comprometidosMap, sobrantes]
+  );
+
+  const quoteMaterialPlan = useMemo(
+    () =>
+      computeQuoteMaterialPlan({
+        partidas: hoja.partidas,
+        inventario,
+        sobrantesPerfil: sobrantes,
+        sobrantesVidrio,
+        obrasAprobadas,
+        currentQuoteFolio: currentFolio,
+      }),
+    [hoja.partidas, inventario, sobrantes, sobrantesVidrio, obrasAprobadas, currentFolio]
   );
 
   const kitMostrador = useMemo(
@@ -970,7 +1040,173 @@ export const HojaCotizacionView: React.FC<Props> = ({
               clientPrice={grandTotal}
             />
 
+            {/* Alerta de materiales/sobrantes ya comprometidos en otra cotización */}
+            {hoja.partidas.length > 0 && quoteMaterialPlan.conflictos.length > 0 && (
+              <div
+                id="hoja-conflictos-inventario-alert"
+                role="alert"
+                className="mb-3 p-3.5 rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950"
+              >
+                <div className="text-[13px] font-extrabold">
+                  ⚠️ Advertencia: hay material apartado en otra cotización en espera
+                </div>
+                <ul className="m-0 mt-1.5 pl-4 text-[12px] font-semibold space-y-1">
+                  {quoteMaterialPlan.conflictos.map((c, i) => (
+                    <li key={`${c.etiqueta}-${i}`}>
+                      <strong>{c.etiqueta}</strong> ({c.descripcion}) —{' '}
+                      <span className="font-extrabold text-amber-900">
+                        🔒 Comprometido en Cotización #{c.folioConflictivo}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Banner inmediato cuando se aprueba la cotización -> Generar Contrato */}
+            {cotizacionAprobadaDirecta && (
+              <div
+                id="hoja-aprobada-contrato-banner"
+                role="status"
+                className="mb-3 p-3.5 rounded-2xl border-2 border-emerald-500 bg-emerald-50 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div>
+                  <div className="text-[13.5px] font-extrabold text-emerald-900">
+                    🟢 Cotización #{cotizacionAprobadaDirecta.folio} aprobada · Inventario descontado automáticamente
+                  </div>
+                  <div className="text-[12px] font-semibold text-emerald-800 mt-0.5">
+                    Lista para convertir en Contrato formal y pasar a Taller.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  id="btn-hoja-banner-generar-contrato"
+                  onClick={() => {
+                    setContratoOpen(true);
+                    onPushSubModal?.('contrato');
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12.5px] cursor-pointer shrink-0 shadow"
+                >
+                  📝 Generar Contrato
+                </button>
+              </div>
+            )}
+
             <div id="hoja-main-actions" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                id="btn-hoja-guardar-espera"
+                onClick={() => {
+                  if (hoja.partidas.length === 0) {
+                    onShowToast('Agrega al menos una partida para guardar la cotización');
+                    return;
+                  }
+                  const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
+                  if (clienteNombre !== 'Cliente General') {
+                    const updatedClients = upsertCliente({
+                      nombre: clienteNombre,
+                      telefono: hoja.clienteTel || contratoCliente.telefono,
+                      direccion: hoja.clienteDir || contratoCliente.direccion,
+                    });
+                    setClientesGuardados(updatedClients);
+                  }
+                  const issuedFolio = issueNextCotizacionFolio();
+                  const materialesResumen = consolidado.map((row) => ({
+                    id: `${row.perfilId}__${row.linea}`,
+                    nombre: row.perfilNombre,
+                    codigo: row.perfilId,
+                    linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
+                    cantidad: row.tramosRequeridos || 1,
+                    unidad: 'tramos',
+                  }));
+                  if (onEmitirCotizacionConReserva) {
+                    onEmitirCotizacionConReserva({
+                      folio: issuedFolio,
+                      fecha: todayLabel,
+                      cliente: clienteNombre,
+                      telefono: hoja.clienteTel || contratoCliente.telefono,
+                      direccion: hoja.clienteDir || contratoCliente.direccion,
+                      total: grandTotal,
+                      plan: quoteMaterialPlan,
+                      materiales: materialesResumen,
+                    });
+                  } else {
+                    recordCotizacionGuardada({
+                      folio: issuedFolio,
+                      fecha: todayLabel,
+                      cliente: clienteNombre,
+                      telefono: hoja.clienteTel || contratoCliente.telefono,
+                      direccion: hoja.clienteDir || contratoCliente.direccion,
+                      total: grandTotal,
+                      piezasCount: hoja.partidas.length,
+                      materiales: materialesResumen,
+                      estado: 'enviada',
+                    });
+                    onShowToast(`🟡 Cotización #${issuedFolio} guardada en espera`, true);
+                  }
+                  window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                  setCurrentFolio(peekNextCotizacionFolio());
+                }}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border-2 border-amber-400 font-extrabold text-[13px] cursor-pointer shadow-sm"
+              >
+                🟡 Guardar Cotización (En espera · Apartar stock)
+              </button>
+
+              <button
+                type="button"
+                id="btn-hoja-aprobar-cotizacion"
+                onClick={() => {
+                  if (hoja.partidas.length === 0) {
+                    onShowToast('Agrega al menos una partida para aprobar la cotización');
+                    return;
+                  }
+                  const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
+                  const issuedFolio = issueNextCotizacionFolio();
+                  const materialesResumen = consolidado.map((row) => ({
+                    id: `${row.perfilId}__${row.linea}`,
+                    nombre: row.perfilNombre,
+                    codigo: row.perfilId,
+                    linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
+                    cantidad: row.tramosRequeridos || 1,
+                    unidad: 'tramos',
+                  }));
+                  let savedEntry: CotizacionGuardada | null = null;
+                  if (onEmitirCotizacionConReserva) {
+                    savedEntry = onEmitirCotizacionConReserva({
+                      folio: issuedFolio,
+                      fecha: todayLabel,
+                      cliente: clienteNombre,
+                      telefono: hoja.clienteTel || contratoCliente.telefono,
+                      direccion: hoja.clienteDir || contratoCliente.direccion,
+                      total: grandTotal,
+                      plan: quoteMaterialPlan,
+                      materiales: materialesResumen,
+                    });
+                  } else {
+                    const list = recordCotizacionGuardada({
+                      folio: issuedFolio,
+                      fecha: todayLabel,
+                      cliente: clienteNombre,
+                      total: grandTotal,
+                      piezasCount: hoja.partidas.length,
+                      materiales: materialesResumen,
+                      estado: 'aprobada',
+                    });
+                    savedEntry = list.find((c) => c.folio === issuedFolio) || null;
+                  }
+                  let resumen: DeduccionResumen | null = null;
+                  if (savedEntry && onAprobarCotizacionActual) {
+                    resumen = onAprobarCotizacionActual(savedEntry);
+                  }
+                  window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                  setCurrentFolio(peekNextCotizacionFolio());
+                  setCotizacionAprobadaDirecta({ folio: issuedFolio, resumen });
+                }}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500 font-black text-[13.5px] cursor-pointer shadow-lg"
+              >
+                ✅ Aprobar Cotización (Descontar y Contrato)
+              </button>
+
               <button
                 type="button"
                 id="btn-generar-pdf-cliente"
@@ -1008,9 +1244,21 @@ export const HojaCotizacionView: React.FC<Props> = ({
                 }}
                 className="w-full min-h-[48px] px-4 rounded-xl bg-[#0B2545] hover:bg-[#133866] text-white border border-sky-400/35 font-extrabold text-[13.5px] cursor-pointer shadow-md"
               >
-                📝 Convertir en Contrato
+                📝 Generar Contrato
               </button>
             </div>
+            {onIrAHistorialCotizaciones && (
+              <div className="mt-2.5 flex justify-end">
+                <button
+                  type="button"
+                  id="btn-hoja-ver-historial"
+                  onClick={onIrAHistorialCotizaciones}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-[12px] font-extrabold cursor-pointer"
+                >
+                  📋 Ver Historial de Cotizaciones por Estatus →
+                </button>
+              </div>
+            )}
           </CollapsibleAccordion>
 
                     {hoja.partidas.length > 0 && wasteAnalysis.grupos.length > 0 && (
@@ -1601,17 +1849,27 @@ export const HojaCotizacionView: React.FC<Props> = ({
                 cantidad: row.tramosRequeridos || 1,
                 unidad: 'tramos',
               }));
-              const savedList = recordCotizacionGuardada({
-                folio: res.folio,
-                fecha: res.dateLabel,
-                cliente: res.clienteNombre,
-                telefono: hoja.clienteTel || contratoCliente.telefono,
-                direccion: hoja.clienteDir || contratoCliente.direccion,
-                total: res.total,
-                piezasCount: hoja.partidas.length,
-                materiales: materialesResumen,
-              });
-              const createdEntry = savedList.find((item) => item.folio === res.folio) || savedList[0];
+              const createdEntry = onEmitirCotizacionConReserva
+                ? onEmitirCotizacionConReserva({
+                    folio: res.folio,
+                    fecha: res.dateLabel,
+                    cliente: res.clienteNombre,
+                    telefono: hoja.clienteTel || contratoCliente.telefono,
+                    direccion: hoja.clienteDir || contratoCliente.direccion,
+                    total: res.total,
+                    plan: quoteMaterialPlan,
+                    materiales: materialesResumen,
+                  })
+                : recordCotizacionGuardada({
+                    folio: res.folio,
+                    fecha: res.dateLabel,
+                    cliente: res.clienteNombre,
+                    telefono: hoja.clienteTel || contratoCliente.telefono,
+                    direccion: hoja.clienteDir || contratoCliente.direccion,
+                    total: res.total,
+                    piezasCount: hoja.partidas.length,
+                    materiales: materialesResumen,
+                  }).find((item) => item.folio === res.folio);
               if (typeof navigator !== 'undefined' && !navigator.onLine) {
                 enqueueOfflineCotizacion({
                   key: `cotizacion:${res.folio}`,

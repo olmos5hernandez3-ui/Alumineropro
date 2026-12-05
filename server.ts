@@ -1807,6 +1807,200 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, label: finalLabel });
   });
 
+  // =========================================================================
+  // IMPORTADOR INTELIGENTE DE CATÁLOGOS (GEMINI VISION SERVER-SIDE)
+  // =========================================================================
+  app.post('/api/admin/extract-catalog-page', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        imageBase64?: string;
+        mimeType?: string;
+        mode?: 'perfiles' | 'herrajes';
+        marca?: string;
+        pageNumber?: number;
+      };
+
+      const mode = body.mode === 'herrajes' ? 'herrajes' : 'perfiles';
+      const marca = String(body.marca || '').trim().slice(0, 120) || 'Proveedor General';
+      const pageNumber = Math.max(1, Math.round(Number(body.pageNumber) || 1));
+      const rawBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
+      const mimeType =
+        typeof body.mimeType === 'string' && body.mimeType.startsWith('image/')
+          ? body.mimeType
+          : 'image/jpeg';
+
+      if (!cleanBase64 || cleanBase64.length < 100) {
+        res.status(400).json({ ok: false, error: 'Imagen de página inválida o vacía.' });
+        return;
+      }
+      if (cleanBase64.length > 14_000_000) {
+        res.status(413).json({ ok: false, error: 'La imagen de la página supera el tamaño máximo permitido.' });
+        return;
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          errorCode: 'MISSING_API_KEY',
+          error: 'GEMINI_API_KEY no está configurada en el servidor.',
+        });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const systemInstruction =
+        mode === 'perfiles'
+          ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
+            'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
+            'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
+            'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm].'
+          : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
+            'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
+            'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente la foto o diagrama limpio del producto.';
+
+      const responseSchema =
+        mode === 'perfiles'
+          ? {
+              type: Type.OBJECT,
+              properties: {
+                skipPage: { type: Type.BOOLEAN },
+                skipReason: { type: Type.STRING },
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      clave: { type: Type.STRING },
+                      nombre: { type: Type.STRING },
+                      serie: { type: Type.STRING },
+                      anchoPulg: { type: Type.STRING },
+                      anchoMm: { type: Type.NUMBER },
+                      altoPulg: { type: Type.STRING },
+                      altoMm: { type: Type.NUMBER },
+                      box_2d: {
+                        type: Type.ARRAY,
+                        items: { type: Type.NUMBER },
+                      },
+                    },
+                    required: ['clave', 'nombre'],
+                  },
+                },
+              },
+              required: ['skipPage', 'items'],
+            }
+          : {
+              type: Type.OBJECT,
+              properties: {
+                skipPage: { type: Type.BOOLEAN },
+                skipReason: { type: Type.STRING },
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      clave: { type: Type.STRING },
+                      nombre: { type: Type.STRING },
+                      categoria: { type: Type.STRING },
+                      presentacion: { type: Type.STRING },
+                      acabadosColores: { type: Type.STRING },
+                      aplicacion: { type: Type.STRING },
+                      box_2d: {
+                        type: Type.ARRAY,
+                        items: { type: Type.NUMBER },
+                      },
+                    },
+                    required: ['clave', 'nombre', 'categoria'],
+                  },
+                },
+              },
+              required: ['skipPage', 'items'],
+            };
+
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      let parsed: { skipPage?: boolean; skipReason?: string; items?: unknown[] } | null = null;
+      let lastErr: unknown = null;
+
+      for (const modelName of candidateModels) {
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Marca / Proveedor: ${marca}. Página ${pageNumber}. Extrae en JSON estricto todos los elementos técnicos de esta página o indica skipPage=true si es portada/índice/vacía.`,
+                  },
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: cleanBase64,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+              ...(modelName === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+
+          const rawText = (response.text || '').trim();
+          if (rawText) {
+            parsed = JSON.parse(rawText) as {
+              skipPage?: boolean;
+              skipReason?: string;
+              items?: unknown[];
+            };
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[extract-catalog-page] Modelo ${modelName} falló en pág ${pageNumber}:`, err);
+        }
+      }
+
+      if (!parsed) {
+        res.status(502).json({
+          ok: false,
+          error:
+            lastErr instanceof Error
+              ? `Error al analizar la página ${pageNumber}: ${lastErr.message}`
+              : `No se pudo analizar la página ${pageNumber} con Gemini Vision.`,
+        });
+        return;
+      }
+
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      res.json({
+        ok: true,
+        pageNumber,
+        skipPage: Boolean(parsed.skipPage) || items.length === 0,
+        skipReason: typeof parsed.skipReason === 'string' ? parsed.skipReason : undefined,
+        items,
+      });
+    } catch (err) {
+      console.error('[extract-catalog-page] Error inesperado:', err);
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Error interno procesando la página del catálogo.',
+      });
+    }
+  });
+
   for (const zipName of [
     'aluminero-pro-v2.zip',
     'aluminero-pro-netlify-cloudflare-v4.zip',

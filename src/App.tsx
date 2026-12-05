@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   AdminMessageItem,
@@ -106,6 +106,7 @@ import {
   CloudAccountSession,
   compressImageToDataUrl,
   ContratoClienteInfo,
+  CotizacionGuardada,
   DEFAULT_CONTRATO_CLIENTE,
   FormulaPersonalizada,
   getOrCreateDeviceId,
@@ -136,6 +137,7 @@ import {
   loadRevokedDevicesMap,
   loadSavedColleagueReferral,
   loadSobrantes,
+  loadSobrantesVidrio,
   loadSugerenciasWhatsapp,
   loadTaller,
   loadTrabajosAntesDespues,
@@ -197,7 +199,9 @@ import {
   saveRevokedDevicesMap,
   saveSkin,
   saveSkinVariant,
+  recordCotizacionGuardada,
   saveSobrantes,
+  saveSobrantesVidrio,
   saveSugerenciasWhatsapp,
   saveTaller,
   saveTermsAcceptedAt,
@@ -212,12 +216,29 @@ import {
   saveCatalogVigenciaLabel,
   loadTheme,
   SobranteItem,
+  SobranteVidrioItem,
   TallerConfig,
   TrabajoAntesDespuesItem,
   upsertCliente,
 } from './utils/storageHelpers';
+import {
+  approveQuoteAndDeductInventory,
+  buildSobranteAddedAlert,
+  ensureSobrantePerfilFolios,
+  ensureSobranteVidrioFolios,
+  getNextSobrantePerfilFolio,
+  getNextSobranteVidrioFolio,
+  releaseQuoteCommitments,
+  reserveQuoteMaterials,
+  type DeduccionResumen,
+  type QuoteMaterialPlan,
+} from './utils/sobrantesWorkflow';
 import { consumeTopHistoryOverlay } from './utils/historyOverlayStack';
 import { isRunningInIframe } from './utils/iframeEnv';
+
+const LazyHistorialContratoModal = lazy(() =>
+  import('./components/ContratoModal').then((m) => ({ default: m.ContratoModal }))
+);
 import {
   computeReminderDueAt,
   CotizacionReminder,
@@ -470,7 +491,7 @@ function AppContent() {
     depth: number;
     view: ScreenId;
     workTab: 'descuentos' | 'cotizacion';
-    invTab: 'existencias' | 'perfiles' | 'vidrios' | 'herrajes';
+    invTab: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes';
     catalogoTab: 'perfiles' | 'herrajes';
     modStep: 1 | 2 | 3 | 4 | 5;
     modPaso5Tab: 'cortes' | 'tramos';
@@ -550,7 +571,7 @@ function AppContent() {
     recordLocalSectionVisit(currentView);
   }, [currentView]);
   const [workTab, setWorkTab] = useState<'descuentos' | 'cotizacion'>('descuentos');
-  const [invTab, setInvTab] = useState<'existencias' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
+  const [invTab, setInvTab] = useState<'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
   const [catalogoTab, setCatalogoTab] = useState<'perfiles' | 'herrajes'>('perfiles');
   const [unifiedGateTarget, setUnifiedGateTarget] = useState<null | {
     tool:
@@ -676,7 +697,17 @@ function AppContent() {
   const [inventarioHerrajes, setInventarioHerrajes] = useState<Record<string, number>>(() =>
     loadInventarioHerrajes()
   );
-  const [sobrantes, setSobrantes] = useState<SobranteItem[]>(() => loadSobrantes());
+  const [sobrantes, setSobrantes] = useState<SobranteItem[]>(() =>
+    ensureSobrantePerfilFolios(loadSobrantes())
+  );
+  const [sobrantesVidrio, setSobrantesVidrio] = useState<SobranteVidrioItem[]>(() =>
+    ensureSobranteVidrioFolios(loadSobrantesVidrio())
+  );
+  const [contratoDesdeHistorial, setContratoDesdeHistorial] = useState<{
+    hoja: HojaState;
+    cliente: ContratoClienteInfo;
+    cotizacionFolio: string;
+  } | null>(null);
   const [hojasVidrio, setHojasVidrio] = useState<HojaVidrioItem[]>(() => loadHojasVidrio());
   const [vidrioPiezasDraft, setVidrioPiezasDraft] = useState<PiezaVidrioInput[]>([]);
   const [obrasAprobadas, setObrasAprobadas] = useState<ObraAprobadaApartado[]>(() =>
@@ -1723,6 +1754,10 @@ function AppContent() {
   useEffect(() => {
     saveSobrantes(sobrantes);
   }, [sobrantes]);
+
+  useEffect(() => {
+    saveSobrantesVidrio(sobrantesVidrio);
+  }, [sobrantesVidrio]);
 
   useEffect(() => {
     saveHojasVidrio(hojasVidrio);
@@ -2902,9 +2937,192 @@ function AppContent() {
     taller.ubicacion,
   ]);
 
-  const handleEntrarInventario = (tab?: 'existencias' | 'perfiles' | 'vidrios' | 'herrajes') => {
+  const handleEntrarInventario = (
+    tab?: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'
+  ) => {
     navigateTo('inventario', tab ? { invTab: tab } : undefined);
   };
+
+  const handleEmitirCotizacionConReserva = useCallback(
+    (input: {
+      folio: string;
+      fecha: string;
+      cliente: string;
+      telefono?: string;
+      direccion?: string;
+      total: number;
+      plan: QuoteMaterialPlan;
+      materiales: Array<{
+        id?: string;
+        nombre: string;
+        codigo?: string;
+        linea?: string;
+        cantidad: number;
+        unidad?: string;
+      }>;
+      presupuestoInteractivoId?: string;
+    }): CotizacionGuardada => {
+      const reserved = reserveQuoteMaterials({
+        folio: input.folio,
+        cliente: input.cliente,
+        plan: input.plan,
+        sobrantesPerfil: sobrantes,
+        sobrantesVidrio,
+        obrasAprobadas,
+      });
+      setSobrantes(reserved.nextSobrantesPerfil);
+      setSobrantesVidrio(reserved.nextSobrantesVidrio);
+      setObrasAprobadas(reserved.nextObrasAprobadas);
+
+      const savedList = recordCotizacionGuardada({
+        folio: input.folio,
+        fecha: input.fecha,
+        cliente: input.cliente,
+        telefono: input.telefono,
+        direccion: input.direccion,
+        total: input.total,
+        piezasCount: hoja.partidas.length,
+        materiales: input.materiales,
+        partidas: hoja.partidas,
+        descuentoPct: hoja.descuentoPct,
+        incluirIva: hoja.incluirIva,
+        anticipoPct: hoja.anticipoPct,
+        vigenciaDias: hoja.vigenciaDias,
+        tiempoEntrega: hoja.tiempoEntrega,
+        compromisosTramos: input.plan.compromisosTramos,
+        compromisosSobrantesPerfil: input.plan.compromisosSobrantesPerfil,
+        compromisosSobrantesVidrio: input.plan.compromisosSobrantesVidrio,
+        inventarioDescontado: false,
+        presupuestoInteractivoId: input.presupuestoInteractivoId,
+        estado: 'enviada',
+      });
+      setCotizacionesCount(savedList.length);
+      const created =
+        savedList.find((c) => c.folio === input.folio) || savedList[0];
+      const totalApartados =
+        input.plan.compromisosTramos.length +
+        input.plan.compromisosSobrantesPerfil.length +
+        input.plan.compromisosSobrantesVidrio.length;
+      showToast(
+        totalApartados > 0
+          ? `🟡 Cotización #${input.folio} en espera · 🔒 ${totalApartados} material(es)/sobrante(s) comprometidos`
+          : `🟡 Cotización #${input.folio} guardada en espera`,
+        true
+      );
+      return created;
+    },
+    [sobrantes, sobrantesVidrio, obrasAprobadas, hoja, showToast]
+  );
+
+  const handleAprobarCotizacionConDescuento = useCallback(
+    (cotizacion: CotizacionGuardada): DeduccionResumen | null => {
+      const result = approveQuoteAndDeductInventory({
+        cotizacion,
+        inventario,
+        sobrantesPerfil: sobrantes,
+        sobrantesVidrio,
+        obrasAprobadas,
+      });
+
+      setInventario(result.nextInventario);
+      setSobrantes(result.nextSobrantesPerfil);
+      setSobrantesVidrio(result.nextSobrantesVidrio);
+      setObrasAprobadas(result.nextObrasAprobadas);
+
+      const now = Date.now();
+      const updatedList = loadCotizacionesGuardadas().map((c) =>
+        c.id === cotizacion.id || c.folio === cotizacion.folio
+          ? {
+              ...c,
+              estado: 'aprobada' as const,
+              inventarioDescontado: true,
+              aprobadaAt: now,
+            }
+          : c
+      );
+      saveCotizacionesGuardadas(updatedList);
+      setCotizacionesCount(updatedList.length);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+      }
+
+      const { resumen } = result;
+      showToast(
+        resumen.alreadyDeducted
+          ? `🟢 Cotización #${cotizacion.folio} aprobada · Lista para generar Contrato`
+          : `🟢 Cotización #${cotizacion.folio} aprobada · Descontados ${resumen.tramosDescontados} tramo(s) y sobrantes comprometidos`,
+        true
+      );
+      return resumen;
+    },
+    [inventario, sobrantes, sobrantesVidrio, obrasAprobadas, showToast]
+  );
+
+  const handleRechazarCotizacionYLiberar = useCallback(
+    (cotizacion: CotizacionGuardada) => {
+      const released = releaseQuoteCommitments({
+        folio: cotizacion.folio,
+        sobrantesPerfil: sobrantes,
+        sobrantesVidrio,
+        obrasAprobadas,
+      });
+      setSobrantes(released.nextSobrantesPerfil);
+      setSobrantesVidrio(released.nextSobrantesVidrio);
+      setObrasAprobadas(released.nextObrasAprobadas);
+
+      const now = Date.now();
+      const updatedList = loadCotizacionesGuardadas().map((c) =>
+        c.id === cotizacion.id || c.folio === cotizacion.folio
+          ? {
+              ...c,
+              estado: 'rechazada' as const,
+              canceladaAt: now,
+            }
+          : c
+      );
+      saveCotizacionesGuardadas(updatedList);
+      setCotizacionesCount(updatedList.length);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+      }
+      showToast(
+        `🔴 Cotización #${cotizacion.folio} cancelada · Perfiles y sobrantes liberados al inventario`
+      );
+    },
+    [sobrantes, sobrantesVidrio, obrasAprobadas, showToast]
+  );
+
+  const handleGenerarContratoDesdeCotizacion = useCallback(
+    (cotizacion: CotizacionGuardada) => {
+      const partidasParaContrato =
+        Array.isArray(cotizacion.partidas) && cotizacion.partidas.length > 0
+          ? cotizacion.partidas
+          : hoja.partidas;
+      const hojaSnapshot: HojaState = {
+        proyecto: cotizacion.cliente || hoja.proyecto || 'Cliente General',
+        clienteTel: cotizacion.telefono || hoja.clienteTel || contratoCliente.telefono,
+        clienteDir: cotizacion.direccion || hoja.clienteDir || contratoCliente.direccion,
+        partidas: partidasParaContrato,
+        descuentoPct: cotizacion.descuentoPct ?? hoja.descuentoPct ?? 0,
+        incluirIva: cotizacion.incluirIva ?? hoja.incluirIva ?? false,
+        anticipoPct: cotizacion.anticipoPct ?? hoja.anticipoPct ?? contratoCliente.anticipoPct,
+        vigenciaDias: cotizacion.vigenciaDias ?? hoja.vigenciaDias ?? contratoCliente.vigenciaDias,
+        tiempoEntrega: cotizacion.tiempoEntrega ?? hoja.tiempoEntrega,
+      };
+      const clienteSnapshot: ContratoClienteInfo = {
+        ...contratoCliente,
+        nombre: cotizacion.cliente || contratoCliente.nombre,
+        telefono: cotizacion.telefono || contratoCliente.telefono,
+        direccion: cotizacion.direccion || contratoCliente.direccion,
+      };
+      setContratoDesdeHistorial({
+        hoja: hojaSnapshot,
+        cliente: clienteSnapshot,
+        cotizacionFolio: cotizacion.folio,
+      });
+    },
+    [hoja, contratoCliente]
+  );
 
   const handleAgregarObra = () => {
     const dimCheck = validatePiezaDimensiones(params.anchoCm, params.altoCm);
@@ -4740,6 +4958,7 @@ function AppContent() {
             inventario={inventario}
             inventarioHerrajes={inventarioHerrajes}
             sobrantes={sobrantes}
+            sobrantesVidrio={sobrantesVidrio}
             obrasAprobadas={obrasAprobadas}
             perfilFotos={perfilFotos}
             proActive={proActive}
@@ -4796,16 +5015,21 @@ function AppContent() {
               showToast('Material descontado de tu inventario', true);
             }}
             onAddSobrante={(item) => {
+              const folio = item.folioEtiqueta || getNextSobrantePerfilFolio(sobrantes);
               setSobrantes((prev) => [
                 {
                   ...item,
+                  folioEtiqueta: folio,
                   id: `sob-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                   fecha: new Date().toLocaleDateString('es-MX'),
                 },
                 ...prev,
               ]);
-              showToast(`Sobrante de ${item.largoM.toFixed(2)} m guardado en Mi Inventario`, true);
+              showToast(buildSobranteAddedAlert(folio, item.ubicacionTaller), true);
             }}
+            onEmitirCotizacionConReserva={handleEmitirCotizacionConReserva}
+            onAprobarCotizacionActual={handleAprobarCotizacionConDescuento}
+            onIrAHistorialCotizaciones={() => navigateTo('cotizaciones')}
             onOpenGlassOptimizer={() => {
               const imported: PiezaVidrioInput[] = [];
               for (const part of hoja.partidas) {
@@ -4913,6 +5137,9 @@ function AppContent() {
             isOnline={isOnline}
             onSyncPendingQueue={() => void handleFlushOfflineCotizacionesQueue({ manual: true })}
             onGoHoja={handleEntrarHoja}
+            onAprobarCotizacion={handleAprobarCotizacionConDescuento}
+            onRechazarCotizacion={handleRechazarCotizacionYLiberar}
+            onGenerarContrato={handleGenerarContratoDesdeCotizacion}
             onShowToast={showToast}
           />
         )}
@@ -4922,6 +5149,7 @@ function AppContent() {
               inventario={inventario}
               inventarioHerrajes={inventarioHerrajes}
               sobrantes={sobrantes}
+              sobrantesVidrio={sobrantesVidrio}
               hojasVidrio={hojasVidrio}
               obrasAprobadas={obrasAprobadas}
               hojaCount={hojaPiezasCount}
@@ -4946,15 +5174,17 @@ function AppContent() {
                 setInventarioHerrajes((prev) => ({ ...prev, [id]: qty }))
               }
               onAddSobrante={(item) => {
+                const folio = item.folioEtiqueta || getNextSobrantePerfilFolio(sobrantes);
                 setSobrantes((prev) => [
                   {
                     ...item,
+                    folioEtiqueta: folio,
                     id: `sob-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     fecha: new Date().toLocaleDateString('es-MX'),
                   },
                   ...prev,
                 ]);
-                showToast(`Sobrante de ${item.largoM.toFixed(2)} m agregado`, true);
+                showToast(buildSobranteAddedAlert(folio, item.ubicacionTaller), true);
               }}
               onUpdateSobranteQty={(id, cantidad) =>
                 setSobrantes((prev) =>
@@ -4963,7 +5193,29 @@ function AppContent() {
               }
               onDeleteSobrante={(id) => {
                 setSobrantes((prev) => prev.filter((s) => s.id !== id));
-                showToast('Sobrante eliminado');
+                showToast('Sobrante de perfil eliminado');
+              }}
+              onAddSobranteVidrio={(item) => {
+                const folio = item.folioEtiqueta || getNextSobranteVidrioFolio(sobrantesVidrio);
+                setSobrantesVidrio((prev) => [
+                  {
+                    ...item,
+                    folioEtiqueta: folio,
+                    id: `svid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    fecha: new Date().toLocaleDateString('es-MX'),
+                  },
+                  ...prev,
+                ]);
+                showToast(buildSobranteAddedAlert(folio, item.ubicacionTaller), true);
+              }}
+              onUpdateSobranteVidrioQty={(id, cantidad) =>
+                setSobrantesVidrio((prev) =>
+                  prev.map((v) => (v.id === id ? { ...v, cantidad: Math.max(1, cantidad) } : v))
+                )
+              }
+              onDeleteSobranteVidrio={(id) => {
+                setSobrantesVidrio((prev) => prev.filter((v) => v.id !== id));
+                showToast('Sobrante de vidrio eliminado');
               }}
               onAddHojaVidrio={(item) => {
                 setHojasVidrio((prev) => [
@@ -6929,6 +7181,50 @@ function AppContent() {
             </div>
           </div>
         </div>
+      )}
+
+      {contratoDesdeHistorial && (
+        <ErrorBoundary
+          resetKey={contratoDesdeHistorial.cotizacionFolio}
+          title="No se pudo abrir el editor de Contrato"
+          onGoHome={() => setContratoDesdeHistorial(null)}
+        >
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
+                <div className="rounded-2xl bg-white text-slate-900 px-5 py-4 text-[13px] font-extrabold shadow-xl">
+                  Cargando Contrato de Cotización #{contratoDesdeHistorial.cotizacionFolio}...
+                </div>
+              </div>
+            }
+          >
+            <LazyHistorialContratoModal
+              open={Boolean(contratoDesdeHistorial)}
+              hoja={contratoDesdeHistorial.hoja}
+              taller={taller}
+              cliente={contratoDesdeHistorial.cliente}
+              onUpdateCliente={(patch) => {
+                setContratoCliente((prev) => ({ ...prev, ...patch }));
+                setContratoDesdeHistorial((prev) =>
+                  prev ? { ...prev, cliente: { ...prev.cliente, ...patch } } : prev
+                );
+              }}
+              onUpdateProyecto={(proyecto) =>
+                setContratoDesdeHistorial((prev) =>
+                  prev ? { ...prev, hoja: { ...prev.hoja, proyecto } } : prev
+                )
+              }
+              onToggleIva={(incluirIva) =>
+                setContratoDesdeHistorial((prev) =>
+                  prev ? { ...prev, hoja: { ...prev.hoja, incluirIva } } : prev
+                )
+              }
+              onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
+              onClose={() => setContratoDesdeHistorial(null)}
+              onShowToast={showToast}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {toast && (

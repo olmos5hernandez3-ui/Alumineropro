@@ -41,6 +41,7 @@ import {
   normalizeObrasAprobadasList,
   normalizePerfilFotosMap,
   normalizeSobrantesList,
+  normalizeSobrantesVidrioList,
   normalizeTallerTarifasBase,
   safeNumber,
   safeRecord,
@@ -57,6 +58,7 @@ export const KEYS = {
   INVENTARIO: 'aluminero_inventario_v1',
   INVENTARIO_HERRAJES: 'aluminero_inv_herrajes_v1',
   INVENTARIO_SOBRANTES: 'aluminero_sobrantes_v1',
+  INVENTARIO_SOBRANTES_VIDRIO: 'aluminero_sobrantes_vidrio_v1',
   COMPROMETIDOS: 'aluminero_comprometidos_v1',
   OBRAS_APROBADAS: 'aluminero_obras_aprobadas_v1',
   NOTAS: 'aluminero_notas_v1',
@@ -151,6 +153,7 @@ export interface CloudAccountBackupPayload {
   inventario: Record<string, number>;
   inventarioHerrajes: Record<string, number>;
   sobrantes: SobranteItem[];
+  sobrantesVidrio?: SobranteVidrioItem[];
   hojasVidrio: HojaVidrioItem[];
   obrasAprobadas: ObraAprobadaApartado[];
   notas?: NotaObra[];
@@ -283,16 +286,44 @@ export interface ObraAprobadaApartado {
   color: ColorId;
   tramos: number;
   fecha: string;
+  cotizacionFolio?: string;
+  estado?: 'comprometido' | 'aprobado';
 }
 
 export interface SobranteItem {
   id: string;
+  folioEtiqueta?: string;
   marca?: string;
   linea: LineaId;
   perfilId: PerfilCatalogoId;
+  clavePerfil?: string;
+  perfilNombre?: string;
   color: ColorId;
   largoM: number;
+  unidadCaptura?: 'cm' | 'mm';
   cantidad: number;
+  ubicacionTaller?: string;
+  comprometidoFolio?: string;
+  comprometidoCliente?: string;
+  comprometidoAt?: number;
+  nota?: string;
+  fecha: string;
+}
+
+export interface SobranteVidrioItem {
+  id: string;
+  folioEtiqueta: string;
+  tipo: string;
+  espesorMm: number;
+  acabadoColor: string;
+  baseCm: number;
+  alturaCm: number;
+  unidadCaptura?: 'cm' | 'mm';
+  cantidad: number;
+  ubicacionTaller?: string;
+  comprometidoFolio?: string;
+  comprometidoCliente?: string;
+  comprometidoAt?: number;
   nota?: string;
   fecha: string;
 }
@@ -721,6 +752,25 @@ export function saveSobrantes(list: SobranteItem[]): void {
   }
 }
 
+export function loadSobrantesVidrio(): SobranteVidrioItem[] {
+  try {
+    return normalizeSobrantesVidrioList(
+      safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_SOBRANTES_VIDRIO), [])
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveSobrantesVidrio(list: SobranteVidrioItem[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.INVENTARIO_SOBRANTES_VIDRIO, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
 export function loadHojasVidrio(): HojaVidrioItem[] {
   try {
     return normalizeHojasVidrioList(safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_VIDRIOS), []));
@@ -947,6 +997,42 @@ export interface CotizacionMaterialResumen {
   unidad?: string;
 }
 
+export interface CotizacionCompromisoTramo {
+  linea: LineaId;
+  perfilId: PerfilCatalogoId;
+  color: ColorId;
+  perfilNombre: string;
+  tramos: number;
+  metrosNecesarios: number;
+}
+
+export interface CotizacionCompromisoSobrantePerfil {
+  sobranteId: string;
+  folioEtiqueta: string;
+  perfilNombre: string;
+  linea: LineaId;
+  perfilId: PerfilCatalogoId;
+  color: ColorId;
+  largoOriginalCm: number;
+  largoUsadoCm: number;
+  cantidadUsada: number;
+  ubicacionTaller?: string;
+}
+
+export interface CotizacionCompromisoSobranteVidrio {
+  sobranteId: string;
+  folioEtiqueta: string;
+  tipo: string;
+  espesorMm: number;
+  acabadoColor: string;
+  baseOriginalCm: number;
+  alturaOriginalCm: number;
+  baseUsadaCm: number;
+  alturaUsadaCm: number;
+  cantidadUsada: number;
+  ubicacionTaller?: string;
+}
+
 export interface CotizacionGuardada {
   id: string;
   folio: string;
@@ -957,6 +1043,19 @@ export interface CotizacionGuardada {
   total: number;
   piezasCount?: number;
   materiales?: CotizacionMaterialResumen[];
+  partidas?: PartidaObraExtended[];
+  descuentoPct?: number;
+  incluirIva?: boolean;
+  anticipoPct?: number;
+  vigenciaDias?: number;
+  tiempoEntrega?: string;
+  compromisosTramos?: CotizacionCompromisoTramo[];
+  compromisosSobrantesPerfil?: CotizacionCompromisoSobrantePerfil[];
+  compromisosSobrantesVidrio?: CotizacionCompromisoSobranteVidrio[];
+  inventarioDescontado?: boolean;
+  aprobadaAt?: number;
+  canceladaAt?: number;
+  contratoFolio?: string;
   estado: CotizacionEstado;
   aprobadaPorCliente?: boolean;
   aprobadaPorClienteAt?: number;
@@ -1008,6 +1107,24 @@ export function recordCotizacionGuardada(
       Array.isArray(entry.materiales) && entry.materiales.length > 0
         ? entry.materiales
         : existing?.materiales,
+    partidas:
+      Array.isArray(entry.partidas) && entry.partidas.length > 0
+        ? entry.partidas
+        : existing?.partidas,
+    descuentoPct: entry.descuentoPct ?? existing?.descuentoPct,
+    incluirIva: entry.incluirIva ?? existing?.incluirIva,
+    anticipoPct: entry.anticipoPct ?? existing?.anticipoPct,
+    vigenciaDias: entry.vigenciaDias ?? existing?.vigenciaDias,
+    tiempoEntrega: entry.tiempoEntrega ?? existing?.tiempoEntrega,
+    compromisosTramos: entry.compromisosTramos ?? existing?.compromisosTramos,
+    compromisosSobrantesPerfil:
+      entry.compromisosSobrantesPerfil ?? existing?.compromisosSobrantesPerfil,
+    compromisosSobrantesVidrio:
+      entry.compromisosSobrantesVidrio ?? existing?.compromisosSobrantesVidrio,
+    inventarioDescontado: entry.inventarioDescontado ?? existing?.inventarioDescontado,
+    aprobadaAt: entry.aprobadaAt ?? existing?.aprobadaAt,
+    canceladaAt: entry.canceladaAt ?? existing?.canceladaAt,
+    contratoFolio: entry.contratoFolio ?? existing?.contratoFolio,
     estado: entry.estado || (existing ? existing.estado : 'enviada'),
     aprobadaPorCliente: entry.aprobadaPorCliente ?? existing?.aprobadaPorCliente,
     aprobadaPorClienteAt: entry.aprobadaPorClienteAt ?? existing?.aprobadaPorClienteAt,

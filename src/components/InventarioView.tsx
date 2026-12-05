@@ -41,15 +41,18 @@ import {
   PerfilFotosMap,
   saveInventarioAlertas,
   SobranteItem,
+  SobranteVidrioItem,
 } from '../utils/storageHelpers';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
+import { MisSobrantesPanel } from './MisSobrantesPanel';
 
 interface Props {
   inventario: Record<string, number>;
   inventarioHerrajes: Record<string, number>;
   sobrantes: SobranteItem[];
+  sobrantesVidrio?: SobranteVidrioItem[];
   hojasVidrio: HojaVidrioItem[];
   obrasAprobadas: ObraAprobadaApartado[];
   hojaCount: number;
@@ -59,6 +62,9 @@ interface Props {
   onAddSobrante: (item: Omit<SobranteItem, 'id' | 'fecha'>) => void;
   onUpdateSobranteQty: (id: string, cantidad: number) => void;
   onDeleteSobrante: (id: string) => void;
+  onAddSobranteVidrio?: (item: Omit<SobranteVidrioItem, 'id' | 'fecha'>) => void;
+  onUpdateSobranteVidrioQty?: (id: string, cantidad: number) => void;
+  onDeleteSobranteVidrio?: (id: string) => void;
   onAddHojaVidrio: (item: Omit<HojaVidrioItem, 'id' | 'fecha'>) => void;
   onUpdateHojaVidrioQty: (id: string, cantidad: number) => void;
   onDeleteHojaVidrio: (id: string) => void;
@@ -69,8 +75,8 @@ interface Props {
   onGoHoja: () => void;
   onGoVidrioOptimizer: () => void;
   onOpenPerfilModal: (perfilId: PerfilCatalogoId) => void;
-  invTab?: 'existencias' | 'perfiles' | 'vidrios' | 'herrajes';
-  onChangeInvTab?: (tab: 'existencias' | 'perfiles' | 'vidrios' | 'herrajes') => void;
+  invTab?: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes';
+  onChangeInvTab?: (tab: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes') => void;
   onPushSubModal?: (sub: 'zoomPerfil') => void;
   onRequestBack?: () => void;
   onRegisterCloseSubModal?: (fn: (() => void) | null) => void;
@@ -183,6 +189,7 @@ export const InventarioView: React.FC<Props> = ({
   inventario,
   inventarioHerrajes,
   sobrantes,
+  sobrantesVidrio = [],
   hojasVidrio,
   obrasAprobadas,
   hojaCount,
@@ -192,6 +199,9 @@ export const InventarioView: React.FC<Props> = ({
   onAddSobrante,
   onUpdateSobranteQty,
   onDeleteSobrante,
+  onAddSobranteVidrio,
+  onUpdateSobranteVidrioQty,
+  onDeleteSobranteVidrio,
   onAddHojaVidrio,
   onUpdateHojaVidrioQty,
   onDeleteHojaVidrio,
@@ -218,15 +228,16 @@ export const InventarioView: React.FC<Props> = ({
   onQuickCreateFromFrequentMaterial,
   onShowToast,
 }) => {
-  const [localInvTab, setLocalInvTab] = useState<'existencias' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
+  const [localInvTab, setLocalInvTab] = useState<'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
   const invTab = controlledInvTab ?? localInvTab;
-  const setInvTab = (next: 'existencias' | 'perfiles' | 'vidrios' | 'herrajes') => {
+  const setInvTab = (next: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes') => {
     if (next === invTab) return;
     if (onChangeInvTab) onChangeInvTab(next);
     else setLocalInvTab(next);
   };
   const [expandedExistenciaId, setExpandedExistenciaId] = useState<string | null>(null);
   const [existenciasFiltroTipo, setExistenciasFiltroTipo] = useState<'todos' | 'perfil' | 'herraje' | 'vidrio'>('todos');
+  const [existenciasDisponibilidad, setExistenciasDisponibilidad] = useState<'todos' | 'disponibles' | 'comprometidos'>('todos');
   const [existenciasQuery, setExistenciasQuery] = useState('');
   const [quickPerfilQuery, setQuickPerfilQuery] = useState('');
   const [quickPerfilId, setQuickPerfilId] = useState<PerfilCatalogoId | null>(null);
@@ -899,24 +910,36 @@ export const InventarioView: React.FC<Props> = ({
       )}
 
       {/* Selector de pestañas de Inventario */}
-      <div className="inv-segmented-tabs grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30 mb-4">
+      <div className="inv-segmented-tabs grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30 mb-4">
         <button
           type="button"
           id="inv-tab-existencias"
           onClick={() => setInvTab('existencias')}
-          className={`min-h-[44px] rounded-[10px] text-[12.5px] font-extrabold cursor-pointer transition-colors px-2 ${
+          className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'existencias'
               ? 'bg-emerald-500 text-white shadow'
               : 'bg-transparent text-emerald-200 hover:bg-white/5'
           }`}
         >
-          En Inventario (Existencias) ({compactExistencias.length})
+          En Inventario ({compactExistencias.length})
+        </button>
+        <button
+          type="button"
+          id="inv-tab-sobrantes"
+          onClick={() => setInvTab('sobrantes')}
+          className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
+            invTab === 'sobrantes'
+              ? 'bg-amber-400 text-slate-950 shadow'
+              : 'bg-transparent text-amber-200 hover:bg-white/5'
+          }`}
+        >
+          ♻️ Mis Sobrantes ({sobrantes.length + sobrantesVidrio.length})
         </button>
         <button
           type="button"
           id="inv-tab-perfiles"
           onClick={() => setInvTab('perfiles')}
-          className={`min-h-[44px] rounded-[10px] text-[12.5px] font-extrabold cursor-pointer transition-colors px-2 ${
+          className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'perfiles' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
           }`}
         >
@@ -926,7 +949,7 @@ export const InventarioView: React.FC<Props> = ({
           type="button"
           id="inv-tab-vidrios"
           onClick={() => setInvTab('vidrios')}
-          className={`min-h-[44px] rounded-[10px] text-[12.5px] font-extrabold cursor-pointer transition-colors px-2 ${
+          className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'vidrios' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
           }`}
         >
@@ -936,7 +959,7 @@ export const InventarioView: React.FC<Props> = ({
           type="button"
           id="inv-tab-herrajes"
           onClick={() => setInvTab('herrajes')}
-          className={`min-h-[44px] rounded-[10px] text-[12.5px] font-extrabold cursor-pointer transition-colors px-2 ${
+          className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'herrajes' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
           }`}
         >
@@ -944,7 +967,19 @@ export const InventarioView: React.FC<Props> = ({
         </button>
       </div>
 
-      {invTab === 'existencias' ? (
+      {invTab === 'sobrantes' ? (
+        <MisSobrantesPanel
+          sobrantesPerfil={sobrantes}
+          sobrantesVidrio={sobrantesVidrio}
+          onAddSobrantePerfil={onAddSobrante}
+          onUpdateSobrantePerfilQty={onUpdateSobranteQty}
+          onDeleteSobrantePerfil={onDeleteSobrante}
+          onAddSobranteVidrio={(item) => onAddSobranteVidrio?.(item)}
+          onUpdateSobranteVidrioQty={(id, qty) => onUpdateSobranteVidrioQty?.(id, qty)}
+          onDeleteSobranteVidrio={(id) => onDeleteSobranteVidrio?.(id)}
+          onShowToast={onShowToast}
+        />
+      ) : invTab === 'existencias' ? (
         <div
           id="inv-existencias-compact-panel"
           className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 sm:p-5 shadow-xl"
@@ -1274,6 +1309,136 @@ export const InventarioView: React.FC<Props> = ({
               className="w-full sm:w-[260px] min-h-[36px] rounded-lg border border-slate-300 px-3 text-[12.5px] font-semibold bg-slate-50"
             />
           </div>
+
+          {/* Filtro Disponibles vs. Comprometidos (con su folio) */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar inventario por disponibilidad">
+              <span className="text-[11px] font-extrabold text-slate-600 uppercase mr-1">
+                Estado de material:
+              </span>
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'disponibles', label: '✅ Disponibles' },
+                  {
+                    id: 'comprometidos',
+                    label: `🔒 Comprometidos (${obrasAprobadas.length + sobrantes.filter((s) => s.comprometidoFolio).length + sobrantesVidrio.filter((v) => v.comprometidoFolio).length})`,
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  id={`btn-inv-disp-${opt.id}`}
+                  onClick={() => setExistenciasDisponibilidad(opt.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer ${
+                    existenciasDisponibilidad === opt.id
+                      ? opt.id === 'comprometidos'
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-[#0B2545] text-white border-[#0B2545]'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setInvTab('sobrantes')}
+              className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-extrabold cursor-pointer"
+            >
+              ♻️ Ver Mis Sobrantes (PR / VR) →
+            </button>
+          </div>
+
+          {existenciasDisponibilidad === 'comprometidos' && (
+            <div
+              id="inv-comprometidos-panel"
+              className="mb-4 p-3.5 rounded-2xl border border-amber-300 bg-amber-50/70"
+            >
+              <h3 className="m-0 text-[13.5px] font-extrabold text-amber-950 mb-2">
+                🔒 Materiales y Sobrantes Comprometidos por Folio
+              </h3>
+              {obrasAprobadas.length === 0 &&
+              sobrantes.filter((s) => s.comprometidoFolio).length === 0 &&
+              sobrantesVidrio.filter((v) => v.comprometidoFolio).length === 0 ? (
+                <p className="m-0 text-[12px] text-amber-900 font-semibold">
+                  No hay tramos ni sobrantes comprometidos actualmente. Al guardar o emitir una cotización en espera, sus materiales aparecerán apartados aquí con su folio.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {obrasAprobadas.map((ob) => {
+                    const pName = CATALOGO_PERFILES.find((p) => p.id === ob.perfilId)?.nombre || ob.perfilId;
+                    return (
+                      <div
+                        key={ob.id}
+                        className="p-2.5 rounded-xl bg-white border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                      >
+                        <div>
+                          <span className="font-extrabold text-slate-900">
+                            {pName} · {LINEAS_CONFIG[ob.linea]?.nombre || ob.linea} ({COLORES_CONFIG[ob.color]?.nombre || ob.color})
+                          </span>
+                          <span className="block text-[11.5px] font-bold text-amber-800">
+                            🔒 Comprometido en {ob.cotizacionFolio ? `Cotización #${ob.cotizacionFolio}` : ob.proyecto} · {ob.tramos} tramo(s)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onEliminarApartado(ob.id)}
+                          className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-extrabold cursor-pointer"
+                        >
+                          Liberar
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {sobrantes
+                    .filter((s) => Boolean(s.comprometidoFolio))
+                    .map((s) => (
+                      <div
+                        key={s.id}
+                        className="p-2.5 rounded-xl bg-white border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                      >
+                        <div>
+                          <span className="mono px-2 py-0.5 rounded bg-[#0B2545] text-white text-[11px] font-extrabold mr-1.5">
+                            {s.folioEtiqueta || 'PR'}
+                          </span>
+                          <span className="font-extrabold text-slate-900">
+                            {s.perfilNombre || s.perfilId} ({round2(s.largoM * 100)} cm)
+                          </span>
+                          <span className="block text-[11.5px] font-bold text-amber-800 mt-0.5">
+                            🔒 Comprometido en Cotización #{s.comprometidoFolio}
+                            {s.ubicacionTaller ? ` · 📍 ${s.ubicacionTaller}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  {sobrantesVidrio
+                    .filter((v) => Boolean(v.comprometidoFolio))
+                    .map((v) => (
+                      <div
+                        key={v.id}
+                        className="p-2.5 rounded-xl bg-white border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                      >
+                        <div>
+                          <span className="mono px-2 py-0.5 rounded bg-cyan-700 text-white text-[11px] font-extrabold mr-1.5">
+                            {v.folioEtiqueta}
+                          </span>
+                          <span className="font-extrabold text-slate-900">
+                            {v.tipo} {v.espesorMm}mm ({v.baseCm}×{v.alturaCm} cm)
+                          </span>
+                          <span className="block text-[11.5px] font-bold text-amber-800 mt-0.5">
+                            🔒 Comprometido en Cotización #{v.comprometidoFolio}
+                            {v.ubicacionTaller ? ` · 📍 ${v.ubicacionTaller}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Herramienta de ajuste masivo de precio (%) por proveedor (acordeón cerrado por defecto) */}
           {compactExistencias.length > 0 && (

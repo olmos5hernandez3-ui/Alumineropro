@@ -15,38 +15,49 @@ import {
   OFFLINE_SYNC_QUEUE_EVENT,
   type OfflineCotizacionQueueItem,
 } from '../utils/offlineSyncQueue';
+import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
   isOnline?: boolean;
   onSyncPendingQueue?: () => void;
   onGoHoja: () => void;
+  onAprobarCotizacion?: (cotizacion: CotizacionGuardada) => DeduccionResumen | null;
+  onRechazarCotizacion?: (cotizacion: CotizacionGuardada) => void;
+  onGenerarContrato?: (cotizacion: CotizacionGuardada) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
 const ESTADO_LABELS: Record<CotizacionEstado, string> = {
-  enviada: 'Enviada',
-  aprobada: 'Aprobada',
-  rechazada: 'Rechazada',
+  enviada: '🟡 En espera',
+  aprobada: '🟢 Aprobada',
+  rechazada: '🔴 Rechazada / Cancelada',
 };
 
 const ESTADO_BADGE_CLASSES: Record<CotizacionEstado, string> = {
-  enviada: 'bg-sky-50 text-sky-700 border-sky-200',
-  aprobada: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  rechazada: 'bg-rose-50 text-rose-700 border-rose-200',
+  enviada: 'bg-amber-50 text-amber-800 border-amber-300',
+  aprobada: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  rechazada: 'bg-rose-50 text-rose-800 border-rose-300',
 };
 
 export const HistorialCotizacionesView: React.FC<Props> = ({
   isOnline = true,
   onSyncPendingQueue,
   onGoHoja,
+  onAprobarCotizacion,
+  onRechazarCotizacion,
+  onGenerarContrato,
   onShowToast,
 }) => {
   const [items, setItems] = useState<CotizacionGuardada[]>(() => loadCotizacionesGuardadas());
   const [pendingQueue, setPendingQueue] = useState<OfflineCotizacionQueueItem[]>(() =>
     loadOfflineCotizacionesQueue()
   );
-  const [filtroEstado, setFiltroEstado] = useState<'todas' | CotizacionEstado>('todas');
+  const [filtroEstado, setFiltroEstado] = useState<'todas' | CotizacionEstado>('enviada');
   const [busqueda, setBusqueda] = useState('');
+  const [recienAprobada, setRecienAprobada] = useState<{
+    cotizacion: CotizacionGuardada;
+    resumen?: DeduccionResumen | null;
+  } | null>(null);
 
   useEffect(() => {
     const sync = () => {
@@ -82,7 +93,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   }, [filteredByStatus, busqueda]);
 
   const stats = useMemo(() => {
-    let enviadas = 0;
+    let enEspera = 0;
     let aprobadas = 0;
     let rechazadas = 0;
     let montoAprobado = 0;
@@ -93,35 +104,57 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       } else if (c.estado === 'rechazada') {
         rechazadas += 1;
       } else {
-        enviadas += 1;
+        enEspera += 1;
       }
     }
-    return { total: items.length, enviadas, aprobadas, rechazadas, montoAprobado };
+    return { total: items.length, enEspera, aprobadas, rechazadas, montoAprobado };
   }, [items]);
 
-  const handleChangeEstado = (id: string, estado: CotizacionEstado) => {
-    const next = updateCotizacionEstado(id, estado);
-    setItems(next);
-    const updatedItem = next.find((c) => c.id === id);
+  const queueOfflineStateChange = (updatedItem: CotizacionGuardada, estado: CotizacionEstado) => {
     const offlineNow = !isOnline || (typeof navigator !== 'undefined' && !navigator.onLine);
-    if (offlineNow && updatedItem) {
-      const nextQueue = enqueueOfflineCotizacion({
-        key: `cotizacion:${updatedItem.folio || updatedItem.id}`,
-        action: 'update_estado',
-        cotizacionId: updatedItem.id,
-        folio: updatedItem.folio,
-        cliente: updatedItem.cliente,
-        total: updatedItem.total,
-        estado,
-      });
-      setPendingQueue(nextQueue);
-      onShowToast(
-        `Cotización marcada como ${ESTADO_LABELS[estado]} · En cola para sincronizar al volver la conexión`,
-        estado === 'aprobada'
-      );
-      return;
+    if (!offlineNow) return false;
+    const nextQueue = enqueueOfflineCotizacion({
+      key: `cotizacion:${updatedItem.folio || updatedItem.id}`,
+      action: 'update_estado',
+      cotizacionId: updatedItem.id,
+      folio: updatedItem.folio,
+      cliente: updatedItem.cliente,
+      total: updatedItem.total,
+      estado,
+    });
+    setPendingQueue(nextQueue);
+    return true;
+  };
+
+  const handleApprove = (cot: CotizacionGuardada) => {
+    let resumen: DeduccionResumen | null = null;
+    if (onAprobarCotizacion) {
+      resumen = onAprobarCotizacion(cot);
+    } else {
+      updateCotizacionEstado(cot.id, 'aprobada');
     }
-    onShowToast(`Cotización marcada como ${ESTADO_LABELS[estado]}`, estado === 'aprobada');
+    const refreshed = loadCotizacionesGuardadas();
+    setItems(refreshed);
+    const updated = refreshed.find((c) => c.id === cot.id) || { ...cot, estado: 'aprobada' as const };
+    queueOfflineStateChange(updated, 'aprobada');
+    setRecienAprobada({ cotizacion: updated, resumen });
+    setFiltroEstado('aprobada');
+  };
+
+  const handleReject = (cot: CotizacionGuardada) => {
+    if (onRechazarCotizacion) {
+      onRechazarCotizacion(cot);
+    } else {
+      updateCotizacionEstado(cot.id, 'rechazada');
+      onShowToast(`Cotización ${cot.folio} rechazada / cancelada`);
+    }
+    const refreshed = loadCotizacionesGuardadas();
+    setItems(refreshed);
+    const updated = refreshed.find((c) => c.id === cot.id) || { ...cot, estado: 'rechazada' as const };
+    queueOfflineStateChange(updated, 'rechazada');
+    if (recienAprobada?.cotizacion.id === cot.id) {
+      setRecienAprobada(null);
+    }
   };
 
   return (
@@ -129,10 +162,10 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-white">
-            Historial de Cotizaciones
+            Historial de Cotizaciones por Estatus
           </h1>
           <p className="m-0 text-[12.5px] text-slate-300 mt-0.5">
-            Folios descargados o enviados desde Hoja de Cotización y su estado actual
+            Conectado a tu Inventario y Sobrantes: aparta al emitir, libera al cancelar, descuenta y genera Contrato al aprobar.
           </p>
         </div>
         <button
@@ -144,6 +177,55 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
           📄 Ir a Hoja de Cotización
         </button>
       </div>
+
+      {/* Aviso directo tras aprobar cotización -> Generar Contrato */}
+      {recienAprobada && (
+        <div
+          id="cotizacion-aprobada-contrato-banner"
+          role="status"
+          className="mb-4 p-4 rounded-2xl border-2 border-emerald-400 bg-emerald-950/90 text-white shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div>
+            <div className="text-[14.5px] font-extrabold text-emerald-300">
+              🟢 Cotización #{recienAprobada.cotizacion.folio} aprobada e inventario actualizado
+            </div>
+            <p className="m-0 mt-1 text-[12px] text-emerald-100">
+              {recienAprobada.resumen && !recienAprobada.resumen.alreadyDeducted
+                ? `Descontados: ${recienAprobada.resumen.tramosDescontados} tramo(s), ${recienAprobada.resumen.sobrantesPerfilConsumidos + recienAprobada.resumen.sobrantesPerfilActualizados.length} sobrante(s) PR y ${recienAprobada.resumen.sobrantesVidrioConsumidos + recienAprobada.resumen.sobrantesVidrioActualizados.length} sobrante(s) VR.`
+                : 'Materiales y retazos comprometidos procesados en tu inventario.'}{' '}
+              Ya puedes convertir esta cotización en Contrato listo para firmar y pasar a Taller.
+            </p>
+            {recienAprobada.resumen?.sobrantesPerfilActualizados &&
+              recienAprobada.resumen.sobrantesPerfilActualizados.length > 0 && (
+                <div className="mt-1.5 text-[11.5px] font-bold text-amber-200">
+                  ♻️ Sobrantes actualizados conservando etiqueta:{' '}
+                  {recienAprobada.resumen.sobrantesPerfilActualizados
+                    .map((u) => `${u.folioEtiqueta} → ${u.largoRestanteCm} cm restantes`)
+                    .join(' · ')}
+                </div>
+              )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onGenerarContrato && (
+              <button
+                type="button"
+                id="btn-banner-generar-contrato"
+                onClick={() => onGenerarContrato(recienAprobada.cotizacion)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[13px] cursor-pointer shadow"
+              >
+                📝 Generar Contrato
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRecienAprobada(null)}
+              className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11.5px] font-bold cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
       {pendingQueue.length > 0 && (
         <div
@@ -174,19 +256,33 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
         <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-slate-500">Total</span>
-          <strong className="mono text-[18px] font-extrabold text-slate-900">{stats.total}</strong>
+          <span className="block text-[10.5px] uppercase font-extrabold text-amber-600">
+            🟡 En espera
+          </span>
+          <strong className="mono text-[18px] font-extrabold text-amber-700">
+            {stats.enEspera}
+          </strong>
         </div>
         <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-sky-600">Enviadas</span>
-          <strong className="mono text-[18px] font-extrabold text-sky-700">{stats.enviadas}</strong>
+          <span className="block text-[10.5px] uppercase font-extrabold text-emerald-600">
+            🟢 Aprobadas
+          </span>
+          <strong className="mono text-[18px] font-extrabold text-emerald-700">
+            {stats.aprobadas}
+          </strong>
         </div>
         <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-emerald-600">Aprobadas</span>
-          <strong className="mono text-[18px] font-extrabold text-emerald-700">{stats.aprobadas}</strong>
+          <span className="block text-[10.5px] uppercase font-extrabold text-rose-600">
+            🔴 Rechazadas
+          </span>
+          <strong className="mono text-[18px] font-extrabold text-rose-700">
+            {stats.rechazadas}
+          </strong>
         </div>
         <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-emerald-700">Monto aprobado</span>
+          <span className="block text-[10.5px] uppercase font-extrabold text-emerald-700">
+            Monto aprobado
+          </span>
           <strong className="mono text-[15px] sm:text-[16px] font-extrabold text-emerald-800">
             {formatMXN(stats.montoAprobado)}
           </strong>
@@ -196,30 +292,30 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filtrar cotizaciones por estado">
-            {(['todas', 'enviada', 'aprobada', 'rechazada'] as const).map((tab) => {
-              const active = filtroEstado === tab;
-              const label =
-                tab === 'todas'
-                  ? `Todas (${stats.total})`
-                  : tab === 'enviada'
-                    ? `Enviadas (${stats.enviadas})`
-                    : tab === 'aprobada'
-                      ? `Aprobadas (${stats.aprobadas})`
-                      : `Rechazadas (${stats.rechazadas})`;
+            {(
+              [
+                { id: 'enviada', label: `🟡 En espera (${stats.enEspera})` },
+                { id: 'aprobada', label: `🟢 Aprobadas (${stats.aprobadas})` },
+                { id: 'rechazada', label: `🔴 Rechazadas / Canceladas (${stats.rechazadas})` },
+                { id: 'todas', label: `Todas (${stats.total})` },
+              ] as const
+            ).map((tab) => {
+              const active = filtroEstado === tab.id;
               return (
                 <button
-                  key={tab}
+                  key={tab.id}
+                  id={`btn-historial-tab-${tab.id}`}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setFiltroEstado(tab)}
+                  onClick={() => setFiltroEstado(tab.id)}
                   className={`min-h-[36px] px-3 py-1.5 rounded-xl text-[12px] font-extrabold cursor-pointer border transition-colors ${
                     active
-                      ? 'bg-blue-600 text-white border-blue-600'
+                      ? 'bg-[#0B2545] text-white border-[#0B2545]'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  {label}
+                  {tab.label}
                 </button>
               );
             })}
@@ -241,87 +337,169 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
             <p className="m-0 text-[13.5px] font-bold text-slate-700">
               {items.length === 0
                 ? 'Aún no hay cotizaciones emitidas'
-                : 'No hay cotizaciones con ese filtro'}
+                : 'No hay cotizaciones en esta pestaña'}
             </p>
             <p className="m-0 mt-1 text-[12px] text-slate-500">
-              Cuando descargues o envíes un PDF final desde Vista Previa en Hoja de Cotización, su folio quedará registrado aquí.
+              Al guardar, emitir PDF o enviar una cotización desde Hoja de Cotización quedará en 🟡 En espera y apartará automáticamente el material asignado.
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-2.5">
-            {visibleItems.map((c) => (
-              <article
-                key={c.id}
-                data-cotizacion-id={c.id}
-                className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="mono px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-extrabold">
-                      {c.folio}
-                    </span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${ESTADO_BADGE_CLASSES[c.estado]}`}
-                    >
-                      {c.aprobadaPorCliente && c.estado === 'aprobada'
-                        ? '✅ Aprobada por el cliente'
-                        : ESTADO_LABELS[c.estado]}
-                    </span>
-                    {isCotizacionPendingSync(pendingQueue, c) && (
-                      <span
-                        data-pending-sync="true"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-[10.5px] font-extrabold"
-                      >
-                        <CloudUpload className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span>En cola offline</span>
-                      </span>
-                    )}
-                    <span className="text-[11.5px] text-slate-500 font-semibold">{c.fecha}</span>
-                  </div>
-                  <div className="mt-1.5 text-[14.5px] font-extrabold text-slate-900 truncate">
-                    {c.cliente}
-                  </div>
-                  {(c.telefono || c.direccion) && (
-                    <div className="text-[11.5px] text-slate-600 mt-0.5 truncate">
-                      {[c.telefono ? `Tel: ${c.telefono}` : '', c.direccion || '']
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </div>
-                  )}
-                  <div className="mt-1 text-[12px] text-slate-600 font-semibold">
-                    {c.piezasCount} pieza(s) · Total:{' '}
-                    <strong className="mono text-blue-700 font-extrabold">
-                      {formatMXN(c.total)}
-                    </strong>
-                  </div>
-                </div>
+          <div className="flex flex-col gap-3">
+            {visibleItems.map((c) => {
+              const tramosCount = (c.compromisosTramos || []).reduce((acc, t) => acc + t.tramos, 0);
+              const prTags = (c.compromisosSobrantesPerfil || []).map((s) => s.folioEtiqueta);
+              const vrTags = (c.compromisosSobrantesVidrio || []).map((s) => s.folioEtiqueta);
+              const hasCompromisos = tramosCount > 0 || prTags.length > 0 || vrTags.length > 0;
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {(['enviada', 'aprobada', 'rechazada'] as CotizacionEstado[]).map((est) => {
-                    const isCurrent = c.estado === est;
-                    return (
-                      <button
-                        key={est}
-                        type="button"
-                        onClick={() => handleChangeEstado(c.id, est)}
-                        aria-pressed={isCurrent}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-all ${
-                          isCurrent
-                            ? est === 'aprobada'
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : est === 'rechazada'
-                                ? 'bg-rose-600 text-white border-rose-600'
-                                : 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                        }`}
-                      >
-                        {ESTADO_LABELS[est]}
-                      </button>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
+              return (
+                <article
+                  key={c.id}
+                  data-cotizacion-id={c.id}
+                  data-cotizacion-folio={c.folio}
+                  className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 sm:p-4 flex flex-col gap-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="mono px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-extrabold">
+                          {c.folio}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${ESTADO_BADGE_CLASSES[c.estado]}`}
+                        >
+                          {c.aprobadaPorCliente && c.estado === 'aprobada'
+                            ? '🟢 Aprobada por el cliente'
+                            : ESTADO_LABELS[c.estado]}
+                        </span>
+                        {c.inventarioDescontado && c.estado === 'aprobada' && (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10.5px] font-extrabold">
+                            ✓ Inventario descontado
+                          </span>
+                        )}
+                        {isCotizacionPendingSync(pendingQueue, c) && (
+                          <span
+                            data-pending-sync="true"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-[10.5px] font-extrabold"
+                          >
+                            <CloudUpload className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>En cola offline</span>
+                          </span>
+                        )}
+                        <span className="text-[11.5px] text-slate-500 font-semibold">{c.fecha}</span>
+                      </div>
+
+                      <div className="mt-1.5 text-[15px] font-extrabold text-slate-900 truncate">
+                        {c.cliente}
+                      </div>
+
+                      {(c.telefono || c.direccion) && (
+                        <div className="text-[11.5px] text-slate-600 mt-0.5 truncate">
+                          {[c.telefono ? `Tel: ${c.telefono}` : '', c.direccion || '']
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
+
+                      <div className="mt-1.5 text-[12.5px] text-slate-700 font-semibold">
+                        {c.piezasCount ?? c.partidas?.length ?? 0} partida(s) · Total:{' '}
+                        <strong className="mono text-blue-700 font-extrabold">
+                          {formatMXN(c.total)}
+                        </strong>
+                      </div>
+
+                      {/* Detalle de compromisos / sobrantes ligados a este folio */}
+                      {hasCompromisos && (
+                        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                          {c.estado === 'enviada' && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-950">
+                              🔒 Comprometido en Cotización #{c.folio}
+                            </span>
+                          )}
+                          {tramosCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-300 text-slate-700">
+                              Tramos: {tramosCount}
+                            </span>
+                          )}
+                          {prTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="mono px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                          {vrTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="mono px-2 py-0.5 rounded-md bg-cyan-50 border border-cyan-200 text-cyan-900"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Acciones por estatus */}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {c.estado === 'enviada' && (
+                        <>
+                          <button
+                            type="button"
+                            data-action="aprobar-cotizacion"
+                            onClick={() => handleApprove(c)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-extrabold cursor-pointer shadow-sm"
+                          >
+                            ✅ Aprobar Cotización
+                          </button>
+                          <button
+                            type="button"
+                            data-action="rechazar-cotizacion"
+                            onClick={() => handleReject(c)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-[12px] font-extrabold cursor-pointer"
+                          >
+                            ❌ Rechazar / Cancelar
+                          </button>
+                        </>
+                      )}
+
+                      {c.estado === 'aprobada' && (
+                        <>
+                          {onGenerarContrato && (
+                            <button
+                              type="button"
+                              data-action="generar-contrato"
+                              onClick={() => onGenerarContrato(c)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0B2545] hover:bg-blue-900 text-white text-[12px] font-extrabold cursor-pointer shadow-sm"
+                            >
+                              📝 Generar Contrato
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-action="rechazar-cotizacion"
+                            onClick={() => handleReject(c)}
+                            className="min-h-[36px] px-2.5 py-1 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11.5px] font-bold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </>
+                      )}
+
+                      {c.estado === 'rechazada' && (
+                        <button
+                          type="button"
+                          onClick={() => handleApprove(c)}
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-[11.5px] font-extrabold cursor-pointer"
+                        >
+                          Reactivar y Aprobar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>

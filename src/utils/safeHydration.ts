@@ -30,6 +30,7 @@ import type {
   PartidaObraExtended,
   PerfilFotosMap,
   SobranteItem,
+  SobranteVidrioItem,
   TallerConfig,
 } from './storageHelpers';
 
@@ -472,6 +473,23 @@ export function normalizeCotizacionesGuardadasList(raw: unknown): CotizacionGuar
       total: Math.max(0, safeNumber(obj.total, 0)),
       ...(Number.isFinite(Number(obj.piezasCount)) ? { piezasCount: Math.max(0, Math.round(Number(obj.piezasCount))) } : {}),
       materiales,
+      ...(Array.isArray(obj.partidas) ? { partidas: obj.partidas as PartidaObraExtended[] } : {}),
+      ...(Number.isFinite(Number(obj.descuentoPct)) ? { descuentoPct: Math.max(0, Math.min(100, Number(obj.descuentoPct))) } : {}),
+      ...(typeof obj.incluirIva === 'boolean' ? { incluirIva: obj.incluirIva } : {}),
+      ...(Number.isFinite(Number(obj.anticipoPct)) ? { anticipoPct: Math.max(0, Math.min(100, Number(obj.anticipoPct))) } : {}),
+      ...(Number.isFinite(Number(obj.vigenciaDias)) ? { vigenciaDias: Math.max(1, Math.round(Number(obj.vigenciaDias))) } : {}),
+      ...(typeof obj.tiempoEntrega === 'string' && obj.tiempoEntrega.trim() ? { tiempoEntrega: obj.tiempoEntrega.trim() } : {}),
+      ...(Array.isArray(obj.compromisosTramos) ? { compromisosTramos: obj.compromisosTramos as CotizacionGuardada['compromisosTramos'] } : {}),
+      ...(Array.isArray(obj.compromisosSobrantesPerfil)
+        ? { compromisosSobrantesPerfil: obj.compromisosSobrantesPerfil as CotizacionGuardada['compromisosSobrantesPerfil'] }
+        : {}),
+      ...(Array.isArray(obj.compromisosSobrantesVidrio)
+        ? { compromisosSobrantesVidrio: obj.compromisosSobrantesVidrio as CotizacionGuardada['compromisosSobrantesVidrio'] }
+        : {}),
+      ...(typeof obj.inventarioDescontado === 'boolean' ? { inventarioDescontado: obj.inventarioDescontado } : {}),
+      ...(toFiniteTimestamp(obj.aprobadaAt) ? { aprobadaAt: toFiniteTimestamp(obj.aprobadaAt)! } : {}),
+      ...(toFiniteTimestamp(obj.canceladaAt) ? { canceladaAt: toFiniteTimestamp(obj.canceladaAt)! } : {}),
+      ...(typeof obj.contratoFolio === 'string' && obj.contratoFolio.trim() ? { contratoFolio: obj.contratoFolio.trim() } : {}),
       estado,
       ...(obj.aprobadaPorCliente !== undefined ? { aprobadaPorCliente: Boolean(obj.aprobadaPorCliente) } : {}),
       ...(toFiniteTimestamp(obj.aprobadaPorClienteAt) ? { aprobadaPorClienteAt: toFiniteTimestamp(obj.aprobadaPorClienteAt)! } : {}),
@@ -489,12 +507,59 @@ export function normalizeSobrantesList(raw: unknown): SobranteItem[] {
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
     .map((obj, idx) => ({
       id: safeString(obj.id, `sob-${idx}`),
+      ...(typeof obj.folioEtiqueta === 'string' && obj.folioEtiqueta.trim()
+        ? { folioEtiqueta: obj.folioEtiqueta.trim().toUpperCase() }
+        : {}),
       ...(typeof obj.marca === 'string' ? { marca: obj.marca } : {}),
       linea: normalizeLineaId(safeString(obj.linea, '3')),
       perfilId: (safeString(obj.perfilId, 'cabezal') || 'cabezal') as PerfilCatalogoId,
+      ...(typeof obj.clavePerfil === 'string' && obj.clavePerfil.trim() ? { clavePerfil: obj.clavePerfil.trim() } : {}),
+      ...(typeof obj.perfilNombre === 'string' && obj.perfilNombre.trim() ? { perfilNombre: obj.perfilNombre.trim() } : {}),
       color: safeColorId(obj.color),
-      largoM: Math.max(0.01, safeNumber(obj.largoM, 1)),
+      largoM: Math.max(0.001, safeNumber(obj.largoM, 1)),
+      ...(obj.unidadCaptura === 'cm' || obj.unidadCaptura === 'mm' ? { unidadCaptura: obj.unidadCaptura } : {}),
       cantidad: Math.max(1, Math.round(safeNumber(obj.cantidad, 1))),
+      ...(typeof obj.ubicacionTaller === 'string' && obj.ubicacionTaller.trim()
+        ? { ubicacionTaller: obj.ubicacionTaller.trim() }
+        : {}),
+      ...(typeof obj.comprometidoFolio === 'string' && obj.comprometidoFolio.trim()
+        ? { comprometidoFolio: obj.comprometidoFolio.trim() }
+        : {}),
+      ...(typeof obj.comprometidoCliente === 'string' && obj.comprometidoCliente.trim()
+        ? { comprometidoCliente: obj.comprometidoCliente.trim() }
+        : {}),
+      ...(toFiniteTimestamp(obj.comprometidoAt) ? { comprometidoAt: toFiniteTimestamp(obj.comprometidoAt)! } : {}),
+      ...(typeof obj.nota === 'string' ? { nota: obj.nota } : {}),
+      fecha: safeString(obj.fecha, ''),
+    }));
+}
+
+export function normalizeSobrantesVidrioList(raw: unknown): SobranteVidrioItem[] {
+  return safeArray(raw)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((obj, idx) => ({
+      id: safeString(obj.id, `svid-${idx}`),
+      folioEtiqueta:
+        typeof obj.folioEtiqueta === 'string' && obj.folioEtiqueta.trim()
+          ? obj.folioEtiqueta.trim().toUpperCase()
+          : `VR-${idx + 1}`,
+      tipo: safeString(obj.tipo, 'Claro'),
+      espesorMm: Math.max(1, safeNumber(obj.espesorMm, 6)),
+      acabadoColor: safeString(obj.acabadoColor, 'Transparente'),
+      baseCm: Math.max(0.1, safeNumber(obj.baseCm, 30)),
+      alturaCm: Math.max(0.1, safeNumber(obj.alturaCm, 30)),
+      ...(obj.unidadCaptura === 'cm' || obj.unidadCaptura === 'mm' ? { unidadCaptura: obj.unidadCaptura } : {}),
+      cantidad: Math.max(1, Math.round(safeNumber(obj.cantidad, 1))),
+      ...(typeof obj.ubicacionTaller === 'string' && obj.ubicacionTaller.trim()
+        ? { ubicacionTaller: obj.ubicacionTaller.trim() }
+        : {}),
+      ...(typeof obj.comprometidoFolio === 'string' && obj.comprometidoFolio.trim()
+        ? { comprometidoFolio: obj.comprometidoFolio.trim() }
+        : {}),
+      ...(typeof obj.comprometidoCliente === 'string' && obj.comprometidoCliente.trim()
+        ? { comprometidoCliente: obj.comprometidoCliente.trim() }
+        : {}),
+      ...(toFiniteTimestamp(obj.comprometidoAt) ? { comprometidoAt: toFiniteTimestamp(obj.comprometidoAt)! } : {}),
       ...(typeof obj.nota === 'string' ? { nota: obj.nota } : {}),
       fecha: safeString(obj.fecha, ''),
     }));
@@ -534,6 +599,10 @@ export function normalizeObrasAprobadasList(raw: unknown): ObraAprobadaApartado[
       color: safeColorId(obj.color),
       tramos: Math.max(0, safeNumber(obj.tramos, 0)),
       fecha: safeString(obj.fecha, ''),
+      ...(typeof obj.cotizacionFolio === 'string' && obj.cotizacionFolio.trim()
+        ? { cotizacionFolio: obj.cotizacionFolio.trim() }
+        : {}),
+      ...(obj.estado === 'comprometido' || obj.estado === 'aprobado' ? { estado: obj.estado } : {}),
     }));
 }
 
@@ -653,6 +722,9 @@ export function normalizeCloudBackupPayload(
       ? { inventarioHerrajes: normalizeNumberRecord(obj.inventarioHerrajes) }
       : {}),
     ...(obj.sobrantes !== undefined ? { sobrantes: normalizeSobrantesList(obj.sobrantes) } : {}),
+    ...(obj.sobrantesVidrio !== undefined
+      ? { sobrantesVidrio: normalizeSobrantesVidrioList(obj.sobrantesVidrio) }
+      : {}),
     ...(obj.hojasVidrio !== undefined ? { hojasVidrio: normalizeHojasVidrioList(obj.hojasVidrio) } : {}),
     ...(obj.obrasAprobadas !== undefined
       ? { obrasAprobadas: normalizeObrasAprobadasList(obj.obrasAprobadas) }
