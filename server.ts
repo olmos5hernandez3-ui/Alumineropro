@@ -15,6 +15,10 @@ import {
   type CloudDeviceRecord,
 } from './src/utils/alumineroLogic.ts';
 import { normalizeScannedSketchResult } from './src/utils/levantamientoLogic.ts';
+import {
+  normalizeExtractedCatalogItem,
+  parseRawBox2d,
+} from './src/utils/catalogImporterLogic.ts';
 
 interface AdminKeyCloudRecord {
   id: string;
@@ -1862,11 +1866,18 @@ async function startServer(): Promise<void> {
           ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
             'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
             'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
-            'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 (donde 0 es el borde superior/izquierdo y 1000 es el borde inferior/derecho de la página). ' +
-            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear completamente el dibujo técnico de la sección transversal INCLUYENDO sus cotas en Pulg [mm] y flechas de acotación.'
+            'Para cada perfil extrae: ' +
+            'clave (código exacto, ej. "9073", "9075"), ' +
+            'nombre (nombre limpio con mayúscula inicial impreso debajo o junto al dibujo, ej. "Bolsa", "Tapa Bolsa", "Escalonado", "Junquillo", "Riel Superior", "Jamba", "Zoclo"), ' +
+            'etiqueta (texto exacto impreso debajo del dibujo si aparece combinado, ej. "9073 BOLSA"), ' +
+            'serie (línea o serie visible en el encabezado de la página o ficha, ej. 3", 2", Serie 1400, Eurovent, Cancel), ' +
+            'medidas (cadena combinada en formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm], ej. 3" [76.2 mm] x 1 1/2" [38.1 mm]), ' +
+            'anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
+            'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA" o "9075 TAPA BOLSA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" (o clave: "9075" y nombre: "Tapa Bolsa"), sin repetir la clave dentro del nombre. ' +
+            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear limpiamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm] y flechas de acotación, excluyendo cuando sea posible el texto de la etiqueta inferior ("9073 BOLSA") para que el recorte quede limpio.'
           : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
             'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
-            'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
+            'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre (nombre descriptivo limpio, nunca vacío), etiqueta (texto inferior si combina clave y nombre), serie (línea o familia del catálogo si aparece), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), medidas (dimensiones en Pulg [mm] o presentación), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
             'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
       const responseSchema =
@@ -1883,7 +1894,9 @@ async function startServer(): Promise<void> {
                     properties: {
                       clave: { type: Type.STRING },
                       nombre: { type: Type.STRING },
+                      etiqueta: { type: Type.STRING },
                       serie: { type: Type.STRING },
+                      medidas: { type: Type.STRING },
                       anchoPulg: { type: Type.STRING },
                       anchoMm: { type: Type.NUMBER },
                       altoPulg: { type: Type.STRING },
@@ -1891,7 +1904,7 @@ async function startServer(): Promise<void> {
                       box_2d: {
                         type: Type.ARRAY,
                         description:
-                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando el dibujo técnico del perfil y sus cotas en Pulg [mm].',
+                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando el dibujo técnico del perfil y sus cotas en Pulg [mm], dejando limpio el recorte sin texto sobrante debajo.',
                         items: { type: Type.NUMBER },
                       },
                     },
@@ -1913,7 +1926,10 @@ async function startServer(): Promise<void> {
                     properties: {
                       clave: { type: Type.STRING },
                       nombre: { type: Type.STRING },
+                      etiqueta: { type: Type.STRING },
+                      serie: { type: Type.STRING },
                       categoria: { type: Type.STRING },
+                      medidas: { type: Type.STRING },
                       presentacion: { type: Type.STRING },
                       acabadosColores: { type: Type.STRING },
                       aplicacion: { type: Type.STRING },
@@ -1960,8 +1976,8 @@ async function startServer(): Promise<void> {
                     `Marca / Proveedor: ${marca}. Página ${pageNumber}. ` +
                     'Extrae en JSON estricto todos los elementos de esta página o indica skipPage=true si es portada/índice/vacía. ' +
                     (mode === 'perfiles'
-                      ? 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA perfil rodeando su dibujo técnico completo con sus cotas en Pulg [mm].'
-                      : 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA producto rodeando su foto o diagrama limpio.'),
+                      ? 'Lee el texto impreso debajo de cada dibujo (ej. "9073 BOLSA", "9075 TAPA BOLSA", "ESCALONADO", "JUNQUILLO") y separa SIEMPRE clave ("9073") y nombre ("Bolsa") sin dejar ninguno vacío. Incluye serie, medidas en Pulg [mm] y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando limpiamente el dibujo técnico y sus cotas.'
+                      : 'Lee el código y nombre de cada artículo sin dejar campos vacíos. Incluye serie/categoría, medidas/presentación y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando su foto o diagrama limpio.'),
                 },
               ],
             },
@@ -2058,7 +2074,44 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      const items = rawItems
+        .map((entry, idx) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const rawObj = entry as Record<string, unknown>;
+          const box2d = parseRawBox2d(rawObj.box_2d);
+          const normalized = normalizeExtractedCatalogItem(rawObj, {
+            mode,
+            marca,
+            pageNumber,
+            index: idx,
+            box_2d: box2d,
+          });
+          if (!normalized) return null;
+          return {
+            ...rawObj,
+            clave: normalized.clave,
+            nombre: normalized.nombre,
+            serie: normalized.serie || '',
+            medidas: normalized.medidas || '',
+            ...(mode === 'perfiles'
+              ? {
+                  anchoPulg: normalized.anchoPulg || '',
+                  anchoMm: normalized.anchoMm ?? null,
+                  altoPulg: normalized.altoPulg || '',
+                  altoMm: normalized.altoMm ?? null,
+                }
+              : {
+                  categoria: normalized.categoria || 'herrajes',
+                  presentacion: normalized.presentacion || '',
+                  acabadosColores: normalized.acabadosColores || '',
+                  aplicacion: normalized.aplicacion || '',
+                }),
+            ...(box2d ? { box_2d: box2d } : {}),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
       res.json({
         ok: true,
         pageNumber,

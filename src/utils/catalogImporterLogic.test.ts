@@ -291,3 +291,124 @@ test('smart merge updates existing pieces (9073, 9075) filling imagenDataUrl wit
   assert.equal('precio' in p9073, false);
 });
 
+test('Gemini Vision field variant normalization maps codigo/code/id, name/descripcion/titulo, linea/categoria, and medidas', async () => {
+  const {
+    formatCatalogMedidas,
+    formatCatalogProfileName,
+    normalizeExtractedCatalogItem,
+    parseMedidasToDimensions,
+    splitProfileCodeAndName,
+  } = await import('./catalogImporterLogic');
+
+  // 1. All-caps profile names normalize cleanly to Spanish Title Case
+  assert.equal(formatCatalogProfileName('BOLSA'), 'Bolsa');
+  assert.equal(formatCatalogProfileName('TAPA BOLSA'), 'Tapa Bolsa');
+  assert.equal(formatCatalogProfileName('ESCALONADO'), 'Escalonado');
+  assert.equal(formatCatalogProfileName('JUNQUILLO'), 'Junquillo');
+  assert.equal(formatCatalogProfileName('RIEL SUPERIOR DE 3"'), 'Riel Superior de 3"');
+  assert.equal(formatCatalogProfileName('Cabezal Serie 3"'), 'Cabezal Serie 3"');
+
+  // 2. Combined code + name splitting (e.g. "9073 BOLSA")
+  assert.deepEqual(splitProfileCodeAndName('9073 BOLSA'), { clave: '9073', nombre: 'Bolsa' });
+  assert.deepEqual(splitProfileCodeAndName('9075 TAPA BOLSA'), {
+    clave: '9075',
+    nombre: 'Tapa Bolsa',
+  });
+  assert.deepEqual(splitProfileCodeAndName('EM-9076 - ESCALONADO'), {
+    clave: 'EM-9076',
+    nombre: 'Escalonado',
+  });
+  assert.equal(splitProfileCodeAndName('3" BOLSA'), null);
+
+  // 3. Variant keys from Gemini Vision never leave fields empty
+  const fromVariants = normalizeExtractedCatalogItem(
+    {
+      codigo: '9075',
+      descripcion: 'TAPA BOLSA',
+      linea: '3"',
+      anchoPulg: '3',
+      anchoMm: 76.2,
+      altoPulg: '1 1/2',
+      altoMm: 38.1,
+    },
+    { mode: 'perfiles', marca: 'Extrusiones Metálicas', pageNumber: 3, index: 0 }
+  );
+  assert.ok(fromVariants);
+  assert.equal(fromVariants.clave, '9075');
+  assert.equal(fromVariants.nombre, 'Tapa Bolsa');
+  assert.equal(fromVariants.serie, '3"');
+  assert.equal(fromVariants.medidas, '3" [76.2 mm] x 1 1/2" [38.1 mm]');
+
+  // 4. Empty nombre with bottom label "9073 BOLSA" extracts clave "9073" and nombre "Bolsa"
+  const fromBottomLabel = normalizeExtractedCatalogItem(
+    {
+      clave: '9073',
+      nombre: '',
+      etiqueta: '9073 BOLSA',
+      categoria: 'Serie 3"',
+      anchoPulg: '1 3/4"',
+      anchoMm: 44.5,
+      altoPulg: '1"',
+      altoMm: 25.4,
+    },
+    { mode: 'perfiles', marca: 'Extrusiones Metálicas', pageNumber: 2, index: 1 }
+  );
+  assert.ok(fromBottomLabel);
+  assert.equal(fromBottomLabel.clave, '9073');
+  assert.equal(fromBottomLabel.nombre, 'Bolsa');
+  assert.equal(fromBottomLabel.serie, 'Serie 3"');
+  assert.equal(fromBottomLabel.medidas, '1 3/4" [44.5 mm] x 1" [25.4 mm]');
+
+  // 5. Combined string in clave or titulo strips redundant code cleanly
+  const fromCombinedClave = normalizeExtractedCatalogItem(
+    {
+      code: '9073 BOLSA',
+      name: '',
+      medidas: '3" [76.2 mm] x 1 1/4" [31.8 mm]',
+    },
+    { mode: 'perfiles', marca: 'Indalum', pageNumber: 5, index: 0 }
+  );
+  assert.ok(fromCombinedClave);
+  assert.equal(fromCombinedClave.clave, '9073');
+  assert.equal(fromCombinedClave.nombre, 'Bolsa');
+  assert.equal(fromCombinedClave.anchoPulg, '3"');
+  assert.equal(fromCombinedClave.anchoMm, 76.2);
+  assert.equal(fromCombinedClave.altoPulg, '1 1/4"');
+  assert.equal(fromCombinedClave.altoMm, 31.8);
+
+  const fromIdAndTitulo = normalizeExtractedCatalogItem(
+    {
+      id: '9080',
+      titulo: '9080 JUNQUILLO',
+      serie: '2"',
+    },
+    { mode: 'perfiles', marca: 'Cuprum', pageNumber: 6, index: 2 }
+  );
+  assert.ok(fromIdAndTitulo);
+  assert.equal(fromIdAndTitulo.clave, '9080');
+  assert.equal(fromIdAndTitulo.nombre, 'Junquillo');
+
+  // 6. medidas <-> Firestore payload sync without emitting non-whitelisted keys
+  const edited = { ...fromBottomLabel, medidas: '2 1/2" [63.5 mm] x 1" [25.4 mm]' };
+  const parsed = parseMedidasToDimensions(edited.medidas);
+  assert.deepEqual(parsed, {
+    anchoPulg: '2 1/2"',
+    anchoMm: 63.5,
+    altoPulg: '1"',
+    altoMm: 25.4,
+  });
+  const payload = buildCatalogMergePayload(edited, 1700000000000, 'catalogo.pdf');
+  assert.equal('medidas' in payload, false);
+  assert.equal(payload.anchoPulg, '2 1/2"');
+  assert.equal(payload.anchoMm, 63.5);
+  assert.equal(payload.altoPulg, '1"');
+  assert.equal(payload.altoMm, 25.4);
+
+  // 7. formatCatalogMedidas avoids double quotes when anchoPulg already includes "
+  assert.equal(
+    formatCatalogMedidas({ anchoPulg: '3"', anchoMm: 76.2, altoPulg: '1 1/2"', altoMm: 38.1 }),
+    '3" [76.2 mm] x 1 1/2" [38.1 mm]'
+  );
+});
+
+

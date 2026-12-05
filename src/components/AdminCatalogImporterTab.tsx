@@ -38,12 +38,14 @@ import {
   evaluateConsecutiveFailureState,
   exportCompressedCanvasDataUrl,
   findDuplicateCatalogImport,
+  formatCatalogMedidas,
   getPdfWorkerCdnUrl,
   isPermanentAuthOrConfigError,
   isRateLimitError,
   loadCatalogImportSession,
   normalizeBox2dToPixels,
-  normalizeHerrajeCategoria,
+  normalizeExtractedCatalogItem,
+  parseMedidasToDimensions,
   parseRawBox2d,
   saveCatalogImportSession,
   type CatalogImporterMode,
@@ -443,59 +445,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
           const mapped: ExtractedCatalogItem[] = json.items
             .map((raw, idx): ExtractedCatalogItem | null => {
-              const clave = String(raw.clave || '').trim();
-              const nombre = String(raw.nombre || '').trim();
-              if (!clave && !nombre) return null;
-              const safeClave = clave || `P${pageNum}-${idx + 1}`;
-              const safeNombre = nombre || `Pieza ${safeClave}`;
               let boxRaw = parseRawBox2d(raw.box_2d);
               // Single-item page fallback so a full-page photo/drawing never falls back to "Sin img"
               if (!boxRaw && json.items.length === 1) {
                 boxRaw = [40, 40, 960, 960];
               }
               const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, activeMode);
-              const docId = buildCatalogDocId(activeMarca, safeClave);
-
-              if (activeMode === 'perfiles') {
-                return {
-                  tempId: `p${pageNum}_${idx}_${Date.now()}`,
-                  docId,
-                  mode: 'perfiles',
-                  marca: activeMarca,
-                  clave: safeClave,
-                  nombre: safeNombre,
-                  serie: String(raw.serie || '').trim(),
-                  anchoPulg: String(raw.anchoPulg || '').trim(),
-                  anchoMm:
-                    typeof raw.anchoMm === 'number' && Number.isFinite(raw.anchoMm)
-                      ? raw.anchoMm
-                      : null,
-                  altoPulg: String(raw.altoPulg || '').trim(),
-                  altoMm:
-                    typeof raw.altoMm === 'number' && Number.isFinite(raw.altoMm)
-                      ? raw.altoMm
-                      : null,
-                  box_2d: boxRaw,
-                  imagenDataUrl: cropped,
-                  sourcePage: pageNum,
-                };
-              }
-
-              return {
-                tempId: `p${pageNum}_${idx}_${Date.now()}`,
-                docId,
-                mode: 'herrajes',
+              return normalizeExtractedCatalogItem(raw, {
+                mode: activeMode,
                 marca: activeMarca,
-                clave: safeClave,
-                nombre: safeNombre,
-                categoria: normalizeHerrajeCategoria(String(raw.categoria || '')),
-                presentacion: String(raw.presentacion || '').trim(),
-                acabadosColores: String(raw.acabadosColores || '').trim(),
-                aplicacion: String(raw.aplicacion || '').trim(),
+                pageNumber: pageNum,
+                index: idx,
                 box_2d: boxRaw,
                 imagenDataUrl: cropped,
-                sourcePage: pageNum,
-              };
+              });
             })
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
 
@@ -902,13 +865,26 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     setCurrentPage(savedSession.currentPage);
     setSkippedPages(savedSession.skippedPages || []);
     setFailedPages(savedSession.failedPages || []);
-    setItems(savedSession.items || []);
+    const restoredItems = (savedSession.items || [])
+      .map((it, idx) =>
+        normalizeExtractedCatalogItem(it as unknown as Record<string, unknown>, {
+          mode: it.mode || savedSession.mode,
+          marca: it.marca || savedSession.marca || 'Proveedor',
+          pageNumber: Math.max(1, Number(it.sourcePage) || 1),
+          index: idx,
+          tempId: it.tempId || `restored_${idx}_${Date.now()}`,
+          box_2d: it.box_2d,
+          imagenDataUrl: it.imagenDataUrl,
+        })
+      )
+      .filter((x): x is ExtractedCatalogItem => Boolean(x));
+    setItems(restoredItems);
     setIsPaused(savedSession.currentPage < savedSession.totalPages);
     setStatusMessage(
-      `Sesión recuperada: página ${savedSession.currentPage} de ${savedSession.totalPages} (${savedSession.items.length} piezas).`
+      `Sesión recuperada: página ${savedSession.currentPage} de ${savedSession.totalPages} (${restoredItems.length} piezas).`
     );
     onShowToast(
-      `Sesión recuperada con ${savedSession.items.length} pieza(s). Puedes guardar o reanudar.`,
+      `Sesión recuperada con ${restoredItems.length} pieza(s). Puedes guardar o reanudar.`,
       true
     );
   };
@@ -921,7 +897,19 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     setItems((prev) =>
       prev.map((it) => {
         if (it.tempId !== tempId) return it;
-        const next = { ...it, [field]: value };
+        const next: ExtractedCatalogItem = { ...it, [field]: value };
+        if (field === 'medidas') {
+          const textVal = String(value ?? '');
+          if (next.mode === 'perfiles') {
+            const parsedDims = parseMedidasToDimensions(textVal);
+            next.anchoPulg = parsedDims.anchoPulg;
+            next.anchoMm = parsedDims.anchoMm;
+            next.altoPulg = parsedDims.altoPulg;
+            next.altoMm = parsedDims.altoMm;
+          } else {
+            next.presentacion = textVal;
+          }
+        }
         next.docId = buildCatalogDocId(next.marca, next.clave);
         return next;
       })
@@ -945,6 +933,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             clave,
             nombre: 'Nuevo perfil',
             serie: '3"',
+            medidas: '',
             anchoPulg: '',
             anchoMm: null,
             altoPulg: '',
@@ -958,6 +947,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             marca: activeMarca,
             clave,
             nombre: 'Nuevo herraje / insumo',
+            serie: '',
+            medidas: 'pieza',
             categoria: 'herrajes',
             presentacion: 'pieza',
             acabadosColores: 'natural',
@@ -1547,249 +1538,254 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             Sube un catálogo PDF o imágenes para ver aquí las piezas extraídas, editar sus campos y guardar con fusión inteligente (<code>merge: true</code>).
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-700">
-            <table className="w-full border-collapse text-[12px] text-slate-200 min-w-[760px]">
-              <thead>
-                <tr className="bg-slate-800/90 text-slate-300 border-b border-slate-700 text-left">
-                  <th className="p-2.5">Vista</th>
-                  <th className="p-2.5">Acción / ID</th>
-                  <th className="p-2.5">Clave</th>
-                  <th className="p-2.5">Nombre</th>
-                  {mode === 'perfiles' ? (
-                    <>
-                      <th className="p-2.5">Serie</th>
-                      <th className="p-2.5">Ancho (Pulg / mm)</th>
-                      <th className="p-2.5">Alto (Pulg / mm)</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className="p-2.5">Categoría</th>
-                      <th className="p-2.5">Presentación</th>
-                      <th className="p-2.5">Acabados / Colores</th>
-                      <th className="p-2.5">Aplicación</th>
-                    </>
-                  )}
-                  <th className="p-2.5 text-center">Pág</th>
-                  <th className="p-2.5 text-right">Quitar</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => {
-                  const docId = buildCatalogDocId(item.marca, item.clave);
-                  const isUpdate = existingIds.has(docId);
-                  return (
-                    <tr
-                      key={item.tempId}
-                      className="border-b border-slate-800 hover:bg-slate-800/40"
+          <div
+            id="catalog-importer-review-cards"
+            data-testid="catalog-importer-review-cards"
+            className="grid grid-cols-1 lg:grid-cols-2 gap-3"
+          >
+            {items.map((item) => {
+              const docId = buildCatalogDocId(item.marca, item.clave);
+              const isUpdate = existingIds.has(docId);
+              const displayMedidas =
+                item.medidas !== undefined
+                  ? item.medidas
+                  : item.mode === 'perfiles'
+                    ? formatCatalogMedidas(item)
+                    : item.presentacion || '';
+
+              const claveInputId = `imp-clave-${item.tempId}`;
+              const nombreInputId = `imp-nombre-${item.tempId}`;
+              const serieInputId = `imp-serie-${item.tempId}`;
+              const medidasInputId = `imp-medidas-${item.tempId}`;
+              const categoriaInputId = `imp-cat-${item.tempId}`;
+              const acabadosInputId = `imp-acabados-${item.tempId}`;
+              const aplicacionInputId = `imp-aplicacion-${item.tempId}`;
+
+              return (
+                <article
+                  key={item.tempId}
+                  data-review-card={item.clave}
+                  className="rounded-xl border border-slate-700/90 bg-slate-950/75 p-3 flex flex-col gap-3 shadow-md"
+                >
+                  {/* Fila superior: Dibujo recortado + Recortar / Ajustar + Nuevo / Actualizar + Eliminar */}
+                  <div className="flex items-start gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setCropTargetTempId(item.tempId)}
+                      aria-label={`Recortar o ajustar imagen de ${item.clave || 'pieza'}`}
+                      title="Abrir recortador manual / vista previa"
+                      className="p-0 border-0 bg-transparent cursor-pointer group shrink-0"
                     >
-                      <td className="p-2">
-                        <div className="flex flex-col items-start gap-1.5 min-w-[106px]">
-                          <button
-                            type="button"
-                            onClick={() => setCropTargetTempId(item.tempId)}
-                            title="Abrir recortador manual / vista previa"
-                            className="p-0 border-0 bg-transparent cursor-pointer group"
-                          >
-                            {item.imagenDataUrl ? (
-                              <img
-                                src={item.imagenDataUrl}
-                                alt={item.nombre}
-                                className="w-16 h-14 object-contain rounded-lg bg-white border border-slate-500 group-hover:border-sky-400 p-0.5 transition-colors"
-                              />
-                            ) : (
-                              <div className="w-16 h-14 rounded-lg bg-slate-800 border border-dashed border-slate-600 group-hover:border-sky-400 flex flex-col items-center justify-center text-[10px] text-slate-400 group-hover:text-sky-300 transition-colors">
-                                <Scissors className="w-3.5 h-3.5 mb-0.5" aria-hidden="true" />
-                                <span>Sin img</span>
-                              </div>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            data-crop-row-btn={item.clave}
-                            onClick={() => setCropTargetTempId(item.tempId)}
-                            className="px-2 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer"
-                          >
-                            ✂️ Recortar / Ajustar
-                          </button>
-                        </div>
-                      </td>
-                      <td className="p-2">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10.5px] font-extrabold ${
-                            isUpdate
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                          }`}
-                        >
-                          {isUpdate ? 'Actualizar' : 'Nuevo'}
-                        </span>
-                        <div className="mono text-[10px] text-slate-400 mt-0.5 truncate max-w-[140px]">
-                          {docId}
-                        </div>
-                      </td>
-                      <td className="p-2">
-                        <input
-                          type="text"
-                          value={item.clave}
-                          onChange={(e) =>
-                            handleUpdateItemField(item.tempId, 'clave', e.target.value)
-                          }
-                          className="w-24 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 mono text-[11.5px] font-bold text-white"
+                      {item.imagenDataUrl ? (
+                        <img
+                          src={item.imagenDataUrl}
+                          alt={item.nombre || item.clave}
+                          className="w-20 h-20 object-contain rounded-lg bg-white border border-slate-500 group-hover:border-sky-400 p-1 transition-colors"
                         />
-                      </td>
-                      <td className="p-2">
-                        <input
-                          type="text"
-                          value={item.nombre}
-                          onChange={(e) =>
-                            handleUpdateItemField(item.tempId, 'nombre', e.target.value)
-                          }
-                          className="w-44 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[12px] font-semibold text-white"
-                        />
-                      </td>
-                      {mode === 'perfiles' ? (
-                        <>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.serie || ''}
-                              onChange={(e) =>
-                                handleUpdateItemField(item.tempId, 'serie', e.target.value)
-                              }
-                              className="w-24 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[11.5px] text-white"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <div className="flex gap-1">
-                              <input
-                                type="text"
-                                value={item.anchoPulg || ''}
-                                onChange={(e) =>
-                                  handleUpdateItemField(item.tempId, 'anchoPulg', e.target.value)
-                                }
-                                placeholder='Pulg'
-                                className="w-16 rounded-lg border border-slate-600 bg-slate-950 px-1.5 py-1 text-[11px] text-white"
-                              />
-                              <input
-                                type="number"
-                                step="0.1"
-                                value={item.anchoMm ?? ''}
-                                onChange={(e) =>
-                                  handleUpdateItemField(
-                                    item.tempId,
-                                    'anchoMm',
-                                    e.target.value === '' ? null : Number(e.target.value)
-                                  )
-                                }
-                                placeholder="mm"
-                                className="w-16 rounded-lg border border-slate-600 bg-slate-950 px-1.5 py-1 mono text-[11px] text-white"
-                              />
-                            </div>
-                          </td>
-                          <td className="p-2">
-                            <div className="flex gap-1">
-                              <input
-                                type="text"
-                                value={item.altoPulg || ''}
-                                onChange={(e) =>
-                                  handleUpdateItemField(item.tempId, 'altoPulg', e.target.value)
-                                }
-                                placeholder='Pulg'
-                                className="w-16 rounded-lg border border-slate-600 bg-slate-950 px-1.5 py-1 text-[11px] text-white"
-                              />
-                              <input
-                                type="number"
-                                step="0.1"
-                                value={item.altoMm ?? ''}
-                                onChange={(e) =>
-                                  handleUpdateItemField(
-                                    item.tempId,
-                                    'altoMm',
-                                    e.target.value === '' ? null : Number(e.target.value)
-                                  )
-                                }
-                                placeholder="mm"
-                                className="w-16 rounded-lg border border-slate-600 bg-slate-950 px-1.5 py-1 mono text-[11px] text-white"
-                              />
-                            </div>
-                          </td>
-                        </>
                       ) : (
-                        <>
-                          <td className="p-2">
-                            <select
-                              value={item.categoria || 'herrajes'}
-                              onChange={(e) =>
-                                handleUpdateItemField(
-                                  item.tempId,
-                                  'categoria',
-                                  e.target.value as HerrajeCategoria
-                                )
-                              }
-                              className="rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[11.5px] text-white"
-                            >
-                              {HERRAJE_CATEGORIAS.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.label}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.presentacion || ''}
-                              onChange={(e) =>
-                                handleUpdateItemField(item.tempId, 'presentacion', e.target.value)
-                              }
-                              placeholder="Ej. cartucho 300 ml"
-                              className="w-28 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[11.5px] text-white"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.acabadosColores || ''}
-                              onChange={(e) =>
-                                handleUpdateItemField(
-                                  item.tempId,
-                                  'acabadosColores',
-                                  e.target.value
-                                )
-                              }
-                              placeholder="blanco, negro..."
-                              className="w-28 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[11.5px] text-white"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.aplicacion || ''}
-                              onChange={(e) =>
-                                handleUpdateItemField(item.tempId, 'aplicacion', e.target.value)
-                              }
-                              placeholder="Aplicación..."
-                              className="w-32 rounded-lg border border-slate-600 bg-slate-950 px-2 py-1 text-[11.5px] text-white"
-                            />
-                          </td>
-                        </>
+                        <div className="w-20 h-20 rounded-lg bg-slate-900 border border-dashed border-slate-600 group-hover:border-sky-400 flex flex-col items-center justify-center text-[10.5px] text-slate-400 group-hover:text-sky-300 transition-colors">
+                          <Scissors className="w-4 h-4 mb-1" aria-hidden="true" />
+                          <span>Sin img</span>
+                        </div>
                       )}
-                      <td className="p-2 text-center mono text-slate-400">{item.sourcePage}</td>
-                      <td className="p-2 text-right">
+                    </button>
+
+                    <div className="flex-1 min-w-0 flex flex-col gap-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-extrabold ${
+                              isUpdate
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                            }`}
+                          >
+                            {isUpdate ? 'Actualizar' : 'Nuevo'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 mono text-[10.5px] font-bold">
+                            Pág. {item.sourcePage}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => handleDeleteItemRow(item.tempId)}
-                          className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                          aria-label="Eliminar fila"
+                          className="min-h-[34px] min-w-[34px] p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 inline-flex items-center justify-center cursor-pointer shrink-0"
+                          aria-label={`Eliminar fila ${item.clave || item.nombre}`}
+                          title="Eliminar fila"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </div>
+
+                      <div className="mono text-[10.5px] text-slate-400 truncate" title={docId}>
+                        ID: {docId}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-crop-row-btn={item.clave}
+                        onClick={() => setCropTargetTempId(item.tempId)}
+                        className="w-full sm:w-auto self-start min-h-[34px] px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-200 text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        ✂️ Recortar / Ajustar
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Campos editables visibles a todo lo ancho */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800">
+                    <div>
+                      <label
+                        htmlFor={claveInputId}
+                        className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                      >
+                        Clave
+                      </label>
+                      <input
+                        id={claveInputId}
+                        type="text"
+                        value={item.clave}
+                        onChange={(e) =>
+                          handleUpdateItemField(item.tempId, 'clave', e.target.value)
+                        }
+                        placeholder="Ej. 9073"
+                        className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 mono text-[13px] font-bold text-white placeholder:text-slate-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={serieInputId}
+                        className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                      >
+                        Serie / Línea
+                      </label>
+                      <input
+                        id={serieInputId}
+                        type="text"
+                        value={item.serie || ''}
+                        onChange={(e) =>
+                          handleUpdateItemField(item.tempId, 'serie', e.target.value)
+                        }
+                        placeholder='Ej. 3", 2", Serie 1400...'
+                        className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] font-semibold text-white placeholder:text-slate-500"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor={nombreInputId}
+                        className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                      >
+                        Nombre del perfil / herraje
+                      </label>
+                      <input
+                        id={nombreInputId}
+                        type="text"
+                        value={item.nombre}
+                        onChange={(e) =>
+                          handleUpdateItemField(item.tempId, 'nombre', e.target.value)
+                        }
+                        placeholder="Ej. Bolsa, Tapa Bolsa, Escalonado, Junquillo..."
+                        className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[13px] font-bold text-white placeholder:text-slate-500"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor={medidasInputId}
+                        className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                      >
+                        Medidas (Pulg [mm])
+                      </label>
+                      <input
+                        id={medidasInputId}
+                        type="text"
+                        value={displayMedidas}
+                        onChange={(e) =>
+                          handleUpdateItemField(item.tempId, 'medidas', e.target.value)
+                        }
+                        placeholder='Ej. 3" [76.2 mm] x 1 1/2" [38.1 mm]'
+                        className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 mono text-[12.5px] text-white placeholder:text-slate-500"
+                      />
+                    </div>
+
+                    {mode === 'herrajes' && (
+                      <>
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor={categoriaInputId}
+                            className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                          >
+                            Categoría de herraje / insumo
+                          </label>
+                          <select
+                            id={categoriaInputId}
+                            value={item.categoria || 'herrajes'}
+                            onChange={(e) =>
+                              handleUpdateItemField(
+                                item.tempId,
+                                'categoria',
+                                e.target.value as HerrajeCategoria
+                              )
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] text-white"
+                          >
+                            {HERRAJE_CATEGORIAS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={acabadosInputId}
+                            className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                          >
+                            Acabados / Colores
+                          </label>
+                          <input
+                            id={acabadosInputId}
+                            type="text"
+                            value={item.acabadosColores || ''}
+                            onChange={(e) =>
+                              handleUpdateItemField(
+                                item.tempId,
+                                'acabadosColores',
+                                e.target.value
+                              )
+                            }
+                            placeholder="blanco, negro, natural..."
+                            className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] text-white placeholder:text-slate-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={aplicacionInputId}
+                            className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
+                          >
+                            Aplicación
+                          </label>
+                          <input
+                            id={aplicacionInputId}
+                            type="text"
+                            value={item.aplicacion || ''}
+                            onChange={(e) =>
+                              handleUpdateItemField(item.tempId, 'aplicacion', e.target.value)
+                            }
+                            placeholder="Uso recomendado..."
+                            className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] text-white placeholder:text-slate-500"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>

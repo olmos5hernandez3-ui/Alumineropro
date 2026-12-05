@@ -12,7 +12,9 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   buildCatalogDocId,
   buildCatalogMergePayload,
+  formatCatalogMedidas,
   isFailedZeroPiecesHistoryRecord,
+  normalizeExtractedCatalogItem,
   partitionCatalogImportHistory,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
@@ -59,53 +61,36 @@ export async function fetchCatalogItemsForEdit(
     const q = query(collection(db, colName), orderBy('updatedAt', 'desc'), limit(500));
     const snap = await getDocs(q);
     const items: ExtractedCatalogItem[] = [];
+    let idx = 0;
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
       const marca = String(data.marca || 'Proveedor').trim();
-      const clave = String(data.clave || d.id).trim();
-      const nombre = String(data.nombre || `Pieza ${clave}`).trim();
-      const docId = d.id || buildCatalogDocId(marca, clave);
+      const docId = d.id || buildCatalogDocId(marca, String(data.clave || d.id));
       const img =
         typeof data.imagenDataUrl === 'string' && data.imagenDataUrl.startsWith('data:image/')
           ? data.imagenDataUrl
           : undefined;
-      if (mode === 'perfiles') {
+      const normalized = normalizeExtractedCatalogItem(data, {
+        mode,
+        marca,
+        pageNumber: Math.max(1, Number(data.sourcePage) || 1),
+        index: idx,
+        tempId: `cloud_${docId}`,
+        imagenDataUrl: img,
+      });
+      idx += 1;
+      if (normalized) {
         items.push({
-          tempId: `cloud_${docId}`,
+          ...normalized,
           docId,
-          mode: 'perfiles',
-          marca,
-          clave,
-          nombre,
-          serie: typeof data.serie === 'string' ? data.serie : '',
-          anchoPulg: typeof data.anchoPulg === 'string' ? data.anchoPulg : '',
-          anchoMm:
-            typeof data.anchoMm === 'number' && Number.isFinite(data.anchoMm)
-              ? data.anchoMm
-              : null,
-          altoPulg: typeof data.altoPulg === 'string' ? data.altoPulg : '',
-          altoMm:
-            typeof data.altoMm === 'number' && Number.isFinite(data.altoMm) ? data.altoMm : null,
-          imagenDataUrl: img,
-          sourcePage: Math.max(1, Number(data.sourcePage) || 1),
-        });
-      } else {
-        items.push({
-          tempId: `cloud_${docId}`,
-          docId,
-          mode: 'herrajes',
-          marca,
-          clave,
-          nombre,
-          categoria:
-            typeof data.categoria === 'string'
-              ? (data.categoria as ExtractedCatalogItem['categoria'])
-              : 'herrajes',
-          presentacion: typeof data.presentacion === 'string' ? data.presentacion : '',
-          acabadosColores: typeof data.acabadosColores === 'string' ? data.acabadosColores : '',
-          aplicacion: typeof data.aplicacion === 'string' ? data.aplicacion : '',
-          imagenDataUrl: img,
-          sourcePage: Math.max(1, Number(data.sourcePage) || 1),
+          medidas:
+            normalized.medidas ||
+            formatCatalogMedidas({
+              anchoPulg: normalized.anchoPulg,
+              anchoMm: normalized.anchoMm,
+              altoPulg: normalized.altoPulg,
+              altoMm: normalized.altoMm,
+            }),
         });
       }
     });

@@ -492,11 +492,12 @@ async function extractCatalogPageDirectWithGemini(params: {
       ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
         'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
         'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
-        'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 (donde 0 es el borde superior/izquierdo y 1000 es el borde inferior/derecho de la página). ' +
-        'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear completamente el dibujo técnico de la sección transversal INCLUYENDO sus cotas en Pulg [mm] y flechas de acotación.'
+        'Para cada perfil extrae: clave (código exacto, ej. "9073"), nombre (nombre limpio con mayúscula inicial impreso debajo o junto al dibujo, ej. "Bolsa", "Tapa Bolsa", "Escalonado", "Junquillo"), etiqueta (texto exacto debajo del dibujo si viene combinado, ej. "9073 BOLSA"), serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), medidas (formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm]), anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
+        'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" sin repetir la clave dentro del nombre. ' +
+        'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear limpiamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm] y flechas de acotación, excluyendo cuando sea posible la etiqueta inferior de texto ("9073 BOLSA") para que el recorte visual quede limpio.'
       : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
         'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
-        'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
+        'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre (nombre descriptivo limpio, nunca vacío), etiqueta (texto inferior si combina clave y nombre), serie (línea o familia si aparece), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), medidas (dimensiones o presentación), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
         'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
   const responseSchema =
@@ -513,7 +514,9 @@ async function extractCatalogPageDirectWithGemini(params: {
                 properties: {
                   clave: { type: Type.STRING },
                   nombre: { type: Type.STRING },
+                  etiqueta: { type: Type.STRING },
                   serie: { type: Type.STRING },
+                  medidas: { type: Type.STRING },
                   anchoPulg: { type: Type.STRING },
                   anchoMm: { type: Type.NUMBER },
                   altoPulg: { type: Type.STRING },
@@ -521,7 +524,7 @@ async function extractCatalogPageDirectWithGemini(params: {
                   box_2d: {
                     type: Type.ARRAY,
                     description:
-                      'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando el dibujo técnico del perfil y sus cotas en Pulg [mm].',
+                      'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando limpiamente el dibujo técnico del perfil y sus cotas en Pulg [mm].',
                     items: { type: Type.NUMBER },
                   },
                 },
@@ -543,7 +546,10 @@ async function extractCatalogPageDirectWithGemini(params: {
                 properties: {
                   clave: { type: Type.STRING },
                   nombre: { type: Type.STRING },
+                  etiqueta: { type: Type.STRING },
+                  serie: { type: Type.STRING },
                   categoria: { type: Type.STRING },
+                  medidas: { type: Type.STRING },
                   presentacion: { type: Type.STRING },
                   acabadosColores: { type: Type.STRING },
                   aplicacion: { type: Type.STRING },
@@ -582,8 +588,8 @@ async function extractCatalogPageDirectWithGemini(params: {
                   `Marca / Proveedor: ${marca}. Página ${pageNumber}. ` +
                   'Extrae en JSON estricto todos los elementos de esta página o indica skipPage=true si es portada/índice/vacía. ' +
                   (mode === 'perfiles'
-                    ? 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA perfil rodeando su dibujo técnico completo con sus cotas en Pulg [mm].'
-                    : 'OBLIGATORIO: incluye box_2d: [ymin, xmin, ymax, xmax] en escala 0 a 1000 para CADA producto rodeando su foto o diagrama limpio.'),
+                    ? 'Lee el texto impreso debajo de cada dibujo (ej. "9073 BOLSA", "9075 TAPA BOLSA", "ESCALONADO", "JUNQUILLO") y separa SIEMPRE clave ("9073") y nombre ("Bolsa") sin dejar ninguno vacío. Incluye serie, medidas en Pulg [mm] y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando limpiamente el dibujo técnico y sus cotas.'
+                    : 'Lee el código y nombre de cada artículo sin dejar campos vacíos. Incluye serie/categoría, medidas/presentación y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando su foto o diagrama limpio.'),
               },
             ],
           },

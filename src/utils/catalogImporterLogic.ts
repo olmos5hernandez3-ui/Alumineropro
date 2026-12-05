@@ -17,6 +17,7 @@ export interface ExtractedCatalogItem {
   nombre: string;
   // Mode A: Perfiles de Aluminio
   serie?: string;
+  medidas?: string;
   anchoPulg?: string;
   anchoMm?: number | null;
   altoPulg?: string;
@@ -198,6 +199,413 @@ export function normalizeHerrajeCategoria(raw?: string): HerrajeCategoria {
   return 'herrajes';
 }
 
+const SPANISH_LOWER_CONNECTORS = new Set([
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'y',
+  'e',
+  'en',
+  'con',
+  'sin',
+  'para',
+  'por',
+  'a',
+  'al',
+  'o',
+]);
+
+const PRESERVED_UPPER_ACRONYMS = new Set([
+  'PVC',
+  'HD',
+  'UV',
+  'LED',
+  'CAD',
+  'CNC',
+  'T5',
+  'T6',
+  'EPDM',
+  'ABS',
+  'AC',
+  'DC',
+]);
+
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const v of values) {
+    if (typeof v === 'string') {
+      const trimmed = v.trim();
+      if (trimmed) return trimmed;
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      return String(v);
+    }
+  }
+  return '';
+}
+
+function parseOptionalMmNumber(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.round(raw * 100) / 100;
+  }
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().replace(',', '.');
+    if (!cleaned) return null;
+    const match = cleaned.match(/(\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return Math.round(parsed * 100) / 100;
+    }
+  }
+  return null;
+}
+
+function cleanInchToken(raw: unknown): string {
+  const str = firstNonEmptyString(raw)
+    .replace(/[”″]/g, '"')
+    .replace(/\b(?:pulgadas?|pulg\.?|in\.?)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/"+$/g, '')
+    .trim();
+  return str;
+}
+
+/**
+ * Formats catalog profile/hardware names cleanly:
+ * - Converts ALL-CAPS catalog labels ("BOLSA", "TAPA BOLSA", "ESCALONADO", "JUNQUILLO")
+ *   into clean Spanish Title Case ("Bolsa", "Tapa Bolsa", "Escalonado", "Junquillo").
+ * - Preserves already mixed-case names ("Cabezal Serie 3\"", "Jamba Lateral").
+ */
+export function formatCatalogProfileName(raw: string): string {
+  const clean = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+
+  const letters = clean.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  const isAllUpper =
+    letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  if (!isAllUpper) {
+    return clean;
+  }
+
+  return clean
+    .split(' ')
+    .map((token, idx) => {
+      const upper = token.toUpperCase();
+      if (PRESERVED_UPPER_ACRONYMS.has(upper)) return upper;
+      const lower = token.toLowerCase();
+      if (idx > 0 && SPANISH_LOWER_CONNECTORS.has(lower)) {
+        return lower;
+      }
+      return lower.replace(/[a-záéíóúüñ]/, (ch) => ch.toUpperCase());
+    })
+    .join(' ');
+}
+
+/**
+ * Splits a combined catalog label such as "9073 BOLSA", "9075 TAPA BOLSA",
+ * or "EM-9073 - ESCALONADO" into `{ clave, nombre }`.
+ */
+export function splitProfileCodeAndName(
+  raw: string
+): { clave: string; nombre: string } | null {
+  const clean = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return null;
+
+  const match = clean.match(
+    /^([A-Za-z]{0,5}[-_/]?\d{2,}[A-Za-z0-9./-]*)\s*(?:[-–:|]\s*|\s+)([A-Za-zÁÉÍÓÚÜÑáéíóúüñ].*)$/
+  );
+  if (!match) return null;
+
+  const code = match[1].trim();
+  const rest = match[2].trim();
+  if (!code || !rest) return null;
+  if (/["”″]$/.test(code)) return null;
+  if (/^(?:mm|cm|m|ml|kg|g|pulg|in)\b/i.test(rest)) return null;
+
+  return {
+    clave: code,
+    nombre: formatCatalogProfileName(rest),
+  };
+}
+
+/**
+ * Formats dimensions into the standard editable `Pulg [mm]` display string:
+ * e.g. `3" [76.2 mm] x 1 1/2" [38.1 mm]`.
+ */
+export function formatCatalogMedidas(fields: {
+  medidas?: unknown;
+  dimensiones?: unknown;
+  cotas?: unknown;
+  anchoPulg?: unknown;
+  anchoMm?: unknown;
+  altoPulg?: unknown;
+  altoMm?: unknown;
+}): string {
+  const direct = firstNonEmptyString(fields.medidas, fields.dimensiones, fields.cotas);
+  if (direct) {
+    return direct.replace(/\s+/g, ' ').trim();
+  }
+
+  const buildSide = (pulgRaw: unknown, mmRaw: unknown): string => {
+    const pulg = cleanInchToken(pulgRaw);
+    const mm = parseOptionalMmNumber(mmRaw);
+    if (pulg && mm !== null && mm > 0) {
+      return `${pulg}" [${mm} mm]`;
+    }
+    if (pulg) {
+      return `${pulg}"`;
+    }
+    if (mm !== null && mm > 0) {
+      return `[${mm} mm]`;
+    }
+    return '';
+  };
+
+  const ancho = buildSide(fields.anchoPulg, fields.anchoMm);
+  const alto = buildSide(fields.altoPulg, fields.altoMm);
+  if (ancho && alto) return `${ancho} x ${alto}`;
+  return ancho || alto || '';
+}
+
+/**
+ * Parses an editable `medidas` string (e.g. `3" [76.2 mm] x 1 1/2" [38.1 mm]`)
+ * back into structured `anchoPulg`, `anchoMm`, `altoPulg`, `altoMm` values for
+ * Firestore persistence under strict schema rules.
+ */
+export function parseMedidasToDimensions(medidas: string): {
+  anchoPulg: string;
+  anchoMm: number | null;
+  altoPulg: string;
+  altoMm: number | null;
+} {
+  const clean = String(medidas || '')
+    .replace(/[”″]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) {
+    return { anchoPulg: '', anchoMm: null, altoPulg: '', altoMm: null };
+  }
+
+  const parts = clean
+    .split(/\s*[x×]\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const parseSide = (part?: string): { pulg: string; mm: number | null } => {
+    if (!part) return { pulg: '', mm: null };
+    let mm: number | null = null;
+    const bracketMm = part.match(/\[\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\]/i);
+    if (bracketMm) {
+      mm = parseOptionalMmNumber(bracketMm[1]);
+    } else {
+      const plainMm = part.match(/(\d+(?:[.,]\d+)?)\s*mm\b/i);
+      if (plainMm) {
+        mm = parseOptionalMmNumber(plainMm[1]);
+      }
+    }
+
+    const withoutMm = part
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/\d+(?:[.,]\d+)?\s*mm\b/gi, '')
+      .trim();
+    const pulgMatch = withoutMm.match(/(\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?)\s*"?/);
+    const pulg = pulgMatch ? `${pulgMatch[1].trim()}"` : '';
+
+    return { pulg, mm };
+  };
+
+  const first = parseSide(parts[0]);
+  const second = parseSide(parts[1]);
+
+  if (!first.pulg && first.mm === null && !second.pulg && second.mm === null) {
+    return {
+      anchoPulg: clean.slice(0, 40),
+      anchoMm: null,
+      altoPulg: '',
+      altoMm: null,
+    };
+  }
+
+  return {
+    anchoPulg: first.pulg,
+    anchoMm: first.mm,
+    altoPulg: second.pulg,
+    altoMm: second.mm,
+  };
+}
+
+function isGenericPlaceholderName(name: string, clave: string): boolean {
+  const n = name.trim().toLowerCase();
+  if (!n) return true;
+  if (clave && n === clave.trim().toLowerCase()) return true;
+  if (/^(?:pieza|perfil|articulo|artículo|herraje)\s+[a-z0-9._/-]+$/i.test(n)) return true;
+  return false;
+}
+
+/**
+ * Normalizes any raw Gemini Vision catalog item into a standard `ExtractedCatalogItem`:
+ * - Maps all field variants (`clave/codigo/code/id`, `nombre/name/descripcion/description/titulo`,
+ *   `serie/linea/categoria`, `medidas` or `anchoPulg`/`anchoMm`/`altoPulg`/`altoMm`).
+ * - Splits combined bottom-of-drawing labels like `9073 BOLSA` into `clave: "9073"`, `nombre: "Bolsa"`.
+ */
+export function normalizeExtractedCatalogItem(
+  raw: Record<string, unknown>,
+  context: {
+    mode: CatalogImporterMode;
+    marca: string;
+    pageNumber: number;
+    index: number;
+    tempId?: string;
+    box_2d?: [number, number, number, number];
+    imagenDataUrl?: string;
+  }
+): ExtractedCatalogItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  let clave = firstNonEmptyString(raw.clave, raw.codigo, raw.code, raw.id);
+  let nombre = firstNonEmptyString(
+    raw.nombre,
+    raw.name,
+    raw.descripcion,
+    raw.description,
+    raw.titulo
+  );
+  const etiqueta = firstNonEmptyString(
+    raw.etiqueta,
+    raw.label,
+    raw.textoInferior,
+    raw.texto_inferior,
+    raw.caption
+  );
+
+  // 1. If clave itself contains "9073 BOLSA", split it cleanly
+  if (clave) {
+    const splitFromClave = splitProfileCodeAndName(clave);
+    if (splitFromClave) {
+      clave = splitFromClave.clave;
+      if (isGenericPlaceholderName(nombre, clave)) {
+        nombre = splitFromClave.nombre;
+      }
+    }
+  }
+
+  // 2. If nombre contains "9073 BOLSA", extract missing clave or strip redundant leading clave
+  if (nombre) {
+    const splitFromNombre = splitProfileCodeAndName(nombre);
+    if (splitFromNombre) {
+      if (!clave) {
+        clave = splitFromNombre.clave;
+        nombre = splitFromNombre.nombre;
+      } else if (
+        slugifyCatalogToken(splitFromNombre.clave) === slugifyCatalogToken(clave)
+      ) {
+        nombre = splitFromNombre.nombre;
+      }
+    }
+  }
+
+  // 3. If clave or nombre is still missing/generic, inspect bottom label ("9073 BOLSA")
+  if (etiqueta && (!clave || isGenericPlaceholderName(nombre, clave))) {
+    const splitFromLabel = splitProfileCodeAndName(etiqueta);
+    if (splitFromLabel) {
+      if (!clave) clave = splitFromLabel.clave;
+      if (isGenericPlaceholderName(nombre, clave)) {
+        nombre = splitFromLabel.nombre;
+      }
+    } else if (!nombre) {
+      nombre = etiqueta;
+    }
+  }
+
+  if (nombre) {
+    nombre = formatCatalogProfileName(nombre);
+  }
+
+  if (!clave && !nombre) return null;
+
+  const safeClave = clave || `P${context.pageNumber}-${context.index + 1}`;
+  const safeNombre = nombre || `Pieza ${safeClave}`;
+  const docId = buildCatalogDocId(context.marca, safeClave);
+  const tempId = context.tempId || `p${context.pageNumber}_${context.index}_${Date.now()}`;
+
+  const serie = firstNonEmptyString(raw.serie, raw.linea, raw.categoria);
+
+  let anchoPulg = cleanInchToken(raw.anchoPulg ?? raw.ancho_pulg);
+  let altoPulg = cleanInchToken(raw.altoPulg ?? raw.alto_pulg);
+  if (anchoPulg) anchoPulg = `${anchoPulg}"`;
+  if (altoPulg) altoPulg = `${altoPulg}"`;
+
+  let anchoMm = parseOptionalMmNumber(raw.anchoMm ?? raw.ancho_mm);
+  let altoMm = parseOptionalMmNumber(raw.altoMm ?? raw.alto_mm);
+
+  const medidas = formatCatalogMedidas({
+    medidas: raw.medidas,
+    dimensiones: raw.dimensiones,
+    cotas: raw.cotas,
+    anchoPulg,
+    anchoMm,
+    altoPulg,
+    altoMm,
+  });
+
+  // Backfill structured dimensions when Gemini returned a combined `medidas` string
+  if (medidas && !anchoPulg && anchoMm === null && !altoPulg && altoMm === null) {
+    const parsedDims = parseMedidasToDimensions(medidas);
+    anchoPulg = parsedDims.anchoPulg;
+    anchoMm = parsedDims.anchoMm;
+    altoPulg = parsedDims.altoPulg;
+    altoMm = parsedDims.altoMm;
+  }
+
+  if (context.mode === 'perfiles') {
+    return {
+      tempId,
+      docId,
+      mode: 'perfiles',
+      marca: context.marca,
+      clave: safeClave,
+      nombre: safeNombre,
+      serie,
+      medidas,
+      anchoPulg,
+      anchoMm,
+      altoPulg,
+      altoMm,
+      box_2d: context.box_2d,
+      imagenDataUrl: context.imagenDataUrl,
+      sourcePage: context.pageNumber,
+    };
+  }
+
+  const presentacion = firstNonEmptyString(raw.presentacion, raw.presentation);
+  const medidasHerraje = medidas || presentacion;
+
+  return {
+    tempId,
+    docId,
+    mode: 'herrajes',
+    marca: context.marca,
+    clave: safeClave,
+    nombre: safeNombre,
+    serie,
+    medidas: medidasHerraje,
+    categoria: normalizeHerrajeCategoria(firstNonEmptyString(raw.categoria, raw.serie, raw.linea)),
+    presentacion: presentacion || medidas,
+    acabadosColores: firstNonEmptyString(raw.acabadosColores, raw.acabados, raw.colores),
+    aplicacion: firstNonEmptyString(raw.aplicacion, raw.uso),
+    box_2d: context.box_2d,
+    imagenDataUrl: context.imagenDataUrl,
+    sourcePage: context.pageNumber,
+  };
+}
+
 export function computeFileFingerprintFallback(
   fileName: string,
   sizeBytes: number,
@@ -307,7 +715,8 @@ export function computeImportMergeSummary(
 
 /**
  * Builds the Firestore merge payload WITHOUT any price or margin fields so that
- * `setDoc(ref, payload, { merge: true })` preserves any custom user/admin pricing.
+ * `setDoc(ref, payload, { merge: true })` preserves any custom user/admin pricing
+ * and strictly matches the whitelisted fields in `firestore.rules`.
  */
 export function buildCatalogMergePayload(
   item: ExtractedCatalogItem,
@@ -332,18 +741,43 @@ export function buildCatalogMergePayload(
   }
 
   if (item.mode === 'perfiles') {
+    const hasMedidas = typeof item.medidas === 'string' && item.medidas.trim().length > 0;
+    const parsedFromMedidas = hasMedidas ? parseMedidasToDimensions(item.medidas!) : null;
+    const anchoPulg = String(
+      (parsedFromMedidas ? parsedFromMedidas.anchoPulg : item.anchoPulg) || ''
+    )
+      .trim()
+      .slice(0, 40);
+    const altoPulg = String(
+      (parsedFromMedidas ? parsedFromMedidas.altoPulg : item.altoPulg) || ''
+    )
+      .trim()
+      .slice(0, 40);
+    const anchoMm =
+      parsedFromMedidas !== null
+        ? parsedFromMedidas.anchoMm
+        : typeof item.anchoMm === 'number' && Number.isFinite(item.anchoMm) && item.anchoMm >= 0
+          ? item.anchoMm
+          : null;
+    const altoMm =
+      parsedFromMedidas !== null
+        ? parsedFromMedidas.altoMm
+        : typeof item.altoMm === 'number' && Number.isFinite(item.altoMm) && item.altoMm >= 0
+          ? item.altoMm
+          : null;
+
     base.serie = String(item.serie || '').trim().slice(0, 120);
-    base.anchoPulg = String(item.anchoPulg || '').trim().slice(0, 40);
-    base.altoPulg = String(item.altoPulg || '').trim().slice(0, 40);
-    if (typeof item.anchoMm === 'number' && Number.isFinite(item.anchoMm) && item.anchoMm >= 0) {
-      base.anchoMm = Math.round(item.anchoMm * 100) / 100;
+    base.anchoPulg = anchoPulg;
+    base.altoPulg = altoPulg;
+    if (anchoMm !== null && Number.isFinite(anchoMm) && anchoMm >= 0) {
+      base.anchoMm = Math.round(anchoMm * 100) / 100;
     }
-    if (typeof item.altoMm === 'number' && Number.isFinite(item.altoMm) && item.altoMm >= 0) {
-      base.altoMm = Math.round(item.altoMm * 100) / 100;
+    if (altoMm !== null && Number.isFinite(altoMm) && altoMm >= 0) {
+      base.altoMm = Math.round(altoMm * 100) / 100;
     }
   } else {
-    base.categoria = normalizeHerrajeCategoria(item.categoria);
-    base.presentacion = String(item.presentacion || '').trim().slice(0, 120);
+    base.categoria = normalizeHerrajeCategoria(item.categoria || item.serie);
+    base.presentacion = String(item.presentacion || item.medidas || '').trim().slice(0, 120);
     base.acabadosColores = String(item.acabadosColores || '').trim().slice(0, 200);
     base.aplicacion = String(item.aplicacion || '').trim().slice(0, 240);
   }
