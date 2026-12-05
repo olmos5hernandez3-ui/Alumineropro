@@ -64,6 +64,110 @@ export interface CatalogImportSessionState {
 }
 
 export const CATALOG_IMPORT_SESSION_KEY = 'aluminero_admin_catalog_import_session_v1';
+export const CATALOG_PDF_RENDER_SCALE = 1.5;
+export const CATALOG_PDF_JPEG_QUALITY = 0.85;
+export const CATALOG_PDF_MAX_CANVAS_EDGE = 2400;
+export const CATALOG_PAGE_DELAY_MS = 1500;
+export const CATALOG_RATE_LIMIT_RETRY_MS = 5000;
+export const CATALOG_MAX_CONSECUTIVE_FAILURES = 3;
+
+export function getPdfWorkerCdnUrl(pdfjsVersion?: string): string {
+  const cleanVersion = String(pdfjsVersion || '6.5.438')
+    .trim()
+    .replace(/^[^0-9]+/, '');
+  const safeVersion = /^\d+\.\d+\.\d+/.test(cleanVersion) ? cleanVersion : '6.5.438';
+  return `https://cdn.jsdelivr.net/npm/pdfjs-dist@${safeVersion}/build/pdf.worker.min.mjs`;
+}
+
+export function computeSafePdfRenderScale(
+  baseWidth: number,
+  baseHeight: number,
+  targetScale: number = CATALOG_PDF_RENDER_SCALE,
+  maxEdge: number = CATALOG_PDF_MAX_CANVAS_EDGE
+): number {
+  const maxBase = Math.max(1, Number(baseWidth) || 1, Number(baseHeight) || 1);
+  const capped = maxEdge / maxBase;
+  return Math.max(0.5, Math.min(targetScale, capped));
+}
+
+export function extractErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const obj = err as { status?: unknown; code?: unknown; httpStatus?: unknown };
+  for (const candidate of [obj.status, obj.httpStatus, obj.code]) {
+    const num = Number(candidate);
+    if (Number.isInteger(num) && num >= 100 && num <= 599) {
+      return num;
+    }
+  }
+  return undefined;
+}
+
+export function isRateLimitError(err: unknown, httpStatus?: number): boolean {
+  const status = httpStatus ?? extractErrorStatus(err);
+  if (status === 429) return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /\b429\b|RESOURCE_EXHAUSTED|rate[\s_-]*limit|too many requests|quota/i.test(msg);
+}
+
+export function isPermanentAuthOrConfigError(err: unknown, httpStatus?: number): boolean {
+  const status = httpStatus ?? extractErrorStatus(err);
+  if (status === 401 || status === 403) return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /API_KEY_INVALID|MISSING_API_KEY|PERMISSION_DENIED|API key not valid|no está configurada la API Key/i.test(
+    msg
+  );
+}
+
+export function computeRetryDelayMs(
+  err: unknown,
+  attempt: number,
+  httpStatus?: number
+): number {
+  if (isRateLimitError(err, httpStatus)) {
+    return CATALOG_RATE_LIMIT_RETRY_MS;
+  }
+  return Math.max(1000, 1200 * Math.max(1, attempt));
+}
+
+export function evaluateConsecutiveFailureState(
+  currentConsecutive: number,
+  pageSucceeded: boolean,
+  maxConsecutive: number = CATALOG_MAX_CONSECUTIVE_FAILURES
+): { consecutiveFailures: number; shouldAbort: boolean } {
+  if (pageSucceeded) {
+    return { consecutiveFailures: 0, shouldAbort: false };
+  }
+  const next = Math.max(0, currentConsecutive) + 1;
+  return {
+    consecutiveFailures: next,
+    shouldAbort: next >= maxConsecutive,
+  };
+}
+
+export function isFailedZeroPiecesHistoryRecord(
+  rec: Pick<CatalogImportHistoryRecord, 'piezasRegistradas'>
+): boolean {
+  const count = Number(rec?.piezasRegistradas);
+  return !Number.isFinite(count) || count <= 0;
+}
+
+export function partitionCatalogImportHistory(
+  history: CatalogImportHistoryRecord[]
+): {
+  valid: CatalogImportHistoryRecord[];
+  failed: CatalogImportHistoryRecord[];
+} {
+  const valid: CatalogImportHistoryRecord[] = [];
+  const failed: CatalogImportHistoryRecord[] = [];
+  for (const rec of history || []) {
+    if (isFailedZeroPiecesHistoryRecord(rec)) {
+      failed.push(rec);
+    } else {
+      valid.push(rec);
+    }
+  }
+  return { valid, failed };
+}
 
 export function slugifyCatalogToken(raw: string): string {
   const cleaned = String(raw || '')
@@ -130,6 +234,10 @@ export function findDuplicateCatalogImport(
   const fallback = computeFileFingerprintFallback(fileName, fileSizeBytes, totalPages);
 
   for (const rec of history || []) {
+    // Never trigger duplicate warning for failed 0-piece attempts
+    if (isFailedZeroPiecesHistoryRecord(rec)) {
+      continue;
+    }
     if (fingerprint && rec.fileFingerprint && rec.fileFingerprint === fingerprint) {
       return rec;
     }
@@ -364,6 +472,10 @@ export function applyCleanWhiteBgFilter(rgbaData: Uint8ClampedArray): Uint8Clamp
 export function saveCatalogImportSession(session: CatalogImportSessionState): boolean {
   try {
     if (typeof localStorage === 'undefined') return false;
+    if (!Array.isArray(session.items) || session.items.length === 0) {
+      localStorage.removeItem(CATALOG_IMPORT_SESSION_KEY);
+      return false;
+    }
     // Strip oversized dataUrls only if JSON exceeds ~3.5MB so we never blow localStorage quota
     let serialized = JSON.stringify(session);
     if (serialized.length > 3_500_000) {
@@ -391,6 +503,10 @@ export function loadCatalogImportSession(): CatalogImportSessionState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CatalogImportSessionState;
     if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.items)) return null;
+    if (parsed.items.length === 0) {
+      localStorage.removeItem(CATALOG_IMPORT_SESSION_KEY);
+      return null;
+    }
     return parsed;
   } catch {
     return null;

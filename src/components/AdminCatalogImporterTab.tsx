@@ -18,11 +18,22 @@ import {
   applyCleanWhiteBgFilter,
   applyHighContrastLineFilter,
   buildCatalogDocId,
+  CATALOG_MAX_CONSECUTIVE_FAILURES,
+  CATALOG_PAGE_DELAY_MS,
+  CATALOG_PDF_JPEG_QUALITY,
+  CATALOG_PDF_RENDER_SCALE,
+  CATALOG_RATE_LIMIT_RETRY_MS,
   clearCatalogImportSession,
   computeFileFingerprint,
   computeImportMergeSummary,
+  computeRetryDelayMs,
+  computeSafePdfRenderScale,
   detectBlankPageFromRgba,
+  evaluateConsecutiveFailureState,
   findDuplicateCatalogImport,
+  getPdfWorkerCdnUrl,
+  isPermanentAuthOrConfigError,
+  isRateLimitError,
   loadCatalogImportSession,
   normalizeBox2dToPixels,
   normalizeHerrajeCategoria,
@@ -129,6 +140,114 @@ async function loadImageFileToCanvas(file: File): Promise<HTMLCanvasElement> {
   }
 }
 
+function isPdfFile(file: File | undefined): boolean {
+  if (!file) return false;
+  return (
+    file.type === 'application/pdf' ||
+    file.name.trim().toLowerCase().endsWith('.pdf')
+  );
+}
+
+async function interruptibleSleep(
+  ms: number,
+  shouldStop: () => boolean
+): Promise<boolean> {
+  const stepMs = 150;
+  let elapsed = 0;
+  while (elapsed < ms) {
+    if (shouldStop()) return false;
+    const wait = Math.min(stepMs, ms - elapsed);
+    await new Promise((r) => setTimeout(r, wait));
+    elapsed += wait;
+  }
+  return !shouldStop();
+}
+
+async function probeWorkerUrlReachable(url: string, timeoutMs = 4000): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, {
+      method: 'HEAD',
+      mode: 'cors',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+    return resp.ok && (!ct || ct.includes('javascript') || ct.includes('ecmascript'));
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Loads a PDF document reliably on both mobile and desktop browsers:
+ * 1. Configures `GlobalWorkerOptions.workerSrc` with a functional CDN URL matching
+ *    the installed `pdfjs-dist` version (verified reachable before pdf.js caches worker state).
+ * 2. Falls back to same-origin `/pdf.worker.min.mjs` if external CDN is blocked/offline.
+ * 3. Falls back to worker-less main-thread mode (`globalThis.pdfjsWorker`) if
+ *    external worker loading fails (offline, mobile WebView, CSP, single-file).
+ */
+async function registerMainThreadPdfWorker(): Promise<void> {
+  // @ts-expect-error pdfjs-dist ships minified worker bundle without a .d.ts declaration file
+  const workerMod = (await import('pdfjs-dist/build/pdf.worker.min.mjs')) as {
+    WorkerMessageHandler?: unknown;
+  };
+  if (workerMod?.WorkerMessageHandler) {
+    (globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker = {
+      WorkerMessageHandler: workerMod.WorkerMessageHandler,
+    };
+  }
+}
+
+async function loadPdfDocumentResilient(arrayBuf: ArrayBuffer): Promise<any> {
+  const pdfjsLib = await import('pdfjs-dist');
+  const cdnWorkerUrl = getPdfWorkerCdnUrl(pdfjsLib.version);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = cdnWorkerUrl;
+
+  const cdnReachable = await probeWorkerUrlReachable(cdnWorkerUrl);
+  if (!cdnReachable) {
+    const localUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? new URL('/pdf.worker.min.mjs', window.location.origin).href
+        : '/pdf.worker.min.mjs';
+    const localReachable = await probeWorkerUrlReachable(localUrl, 2500);
+    if (localReachable) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = localUrl;
+    } else {
+      // Worker-less fallback: register WorkerMessageHandler directly on main thread
+      await registerMainThreadPdfWorker();
+    }
+  }
+
+  try {
+    return await pdfjsLib.getDocument({
+      data: arrayBuf.slice(0),
+    }).promise;
+  } catch (firstErr) {
+    console.warn(
+      '[CatalogImporter] Falló carga de PDF con worker externo, activando modo sin worker:',
+      firstErr
+    );
+    await registerMainThreadPdfWorker();
+    try {
+      return await pdfjsLib.getDocument({
+        data: arrayBuf.slice(0),
+      }).promise;
+    } catch (finalErr) {
+      const msg =
+        finalErr instanceof Error
+          ? finalErr.message
+          : firstErr instanceof Error
+            ? firstErr.message
+            : 'No se pudo abrir el PDF en este navegador.';
+      throw new Error(`Error al abrir PDF con pdfjs-dist: ${msg}`);
+    }
+  }
+}
+
 export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [mode, setMode] = useState<CatalogImporterMode>('perfiles');
   const [marca, setMarca] = useState<string>('');
@@ -143,6 +262,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [skippedPages, setSkippedPages] = useState<number[]>([]);
   const [failedPages, setFailedPages] = useState<number[]>([]);
+  const [lastTechnicalError, setLastTechnicalError] = useState<{
+    page: number;
+    message: string;
+    consecutiveCount: number;
+    aborted: boolean;
+  } | null>(null);
   const [items, setItems] = useState<ExtractedCatalogItem[]>([]);
 
   // Existing IDs for Nuevos vs Actualizar summary
@@ -262,32 +387,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         }
       }
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const dataUrl = canvas.toDataURL('image/jpeg', CATALOG_PDF_JPEG_QUALITY);
+      const { extractCatalogPageWithGemini } = await import('../utils/geminiClient');
       const maxAttempts = 3;
       let lastError: Error | null = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          const resp = await fetch('/api/admin/extract-catalog-page', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              imageBase64: dataUrl,
-              mimeType: 'image/jpeg',
-              mode: activeMode,
-              marca: activeMarca,
-              pageNumber: pageNum,
-            }),
+          const json = await extractCatalogPageWithGemini({
+            imageBase64: dataUrl,
+            mimeType: 'image/jpeg',
+            mode: activeMode,
+            marca: activeMarca,
+            pageNumber: pageNum,
           });
-          const json = (await resp.json()) as {
-            ok?: boolean;
-            skipPage?: boolean;
-            items?: Array<Record<string, unknown>>;
-            error?: string;
-          };
-          if (!resp.ok || !json.ok) {
-            throw new Error(json.error || `HTTP ${resp.status}`);
-          }
 
           if (json.skipPage || !Array.isArray(json.items) || json.items.length === 0) {
             return { skipPage: true, items: [] };
@@ -300,9 +413,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               if (!clave && !nombre) return null;
               const safeClave = clave || `P${pageNum}-${idx + 1}`;
               const safeNombre = nombre || `Pieza ${safeClave}`;
-              const boxRaw = Array.isArray(raw.box_2d) && raw.box_2d.length === 4
-                ? (raw.box_2d.map((n) => Number(n)) as [number, number, number, number])
-                : undefined;
+              const boxRaw =
+                Array.isArray(raw.box_2d) && raw.box_2d.length === 4
+                  ? (raw.box_2d.map((n) => Number(n)) as [number, number, number, number])
+                  : undefined;
               const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, activeMode);
               const docId = buildCatalogDocId(activeMarca, safeClave);
 
@@ -352,11 +466,27 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           return { skipPage: mapped.length === 0, items: mapped };
         } catch (err) {
           lastError = err instanceof Error ? err : new Error(String(err));
-          if (attempt < maxAttempts) {
+          // Do not burn retries on permanent auth/API-key configuration errors
+          if (isPermanentAuthOrConfigError(err)) {
+            throw lastError;
+          }
+          if (attempt < maxAttempts && !pauseRequestedRef.current) {
+            const rateLimited = isRateLimitError(err);
+            const waitMs = rateLimited
+              ? CATALOG_RATE_LIMIT_RETRY_MS
+              : computeRetryDelayMs(err, attempt);
             setStatusMessage(
-              `Reintentando página ${pageNum} (intento ${attempt + 1}/${maxAttempts})...`
+              rateLimited
+                ? `Cuota 429 en página ${pageNum}: esperando ${Math.round(waitMs / 1000)} s antes de reintentar (intento ${attempt + 1}/${maxAttempts})...`
+                : `Reintentando página ${pageNum} (intento ${attempt + 1}/${maxAttempts})...`
             );
-            await new Promise((r) => setTimeout(r, 900 * attempt));
+            const keptRunning = await interruptibleSleep(
+              waitMs,
+              () => pauseRequestedRef.current
+            );
+            if (!keptRunning) {
+              throw lastError;
+            }
           }
         }
       }
@@ -391,22 +521,21 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       } = params;
 
       const primaryFile = files[0];
-      const isPdf = files.length === 1 && primaryFile.type === 'application/pdf';
+      const isPdf = files.length === 1 && isPdfFile(primaryFile);
 
       pauseRequestedRef.current = false;
       setIsProcessing(true);
       setIsPaused(false);
+      setLastTechnicalError(null);
       itemsRef.current = [...initialItems];
       skippedRef.current = [...initialSkipped];
       failedRef.current = [...initialFailed];
+      let consecutiveFailures = 0;
 
       try {
         if (isPdf && !pdfDocRef.current) {
-          const pdfjsLib = await import('pdfjs-dist');
-          const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-          pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
           const arrayBuf = await primaryFile.arrayBuffer();
-          pdfDocRef.current = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
+          pdfDocRef.current = await loadPdfDocumentResilient(arrayBuf);
         }
 
         for (let pageNum = startPage; pageNum <= totalPages; pageNum++) {
@@ -424,19 +553,27 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             `Procesando página ${pageNum} de ${totalPages}... (${itemsRef.current.length} piezas detectadas)`
           );
 
+          let pageSucceeded = false;
+          let canvas: HTMLCanvasElement | null = null;
+          let pdfPage: any = null;
           try {
-            let canvas: HTMLCanvasElement;
             if (isPdf) {
-              const page = await pdfDocRef.current.getPage(pageNum);
-              const viewport = page.getViewport({ scale: 1.8 });
+              pdfPage = await pdfDocRef.current.getPage(pageNum);
+              const baseViewport = pdfPage.getViewport({ scale: 1 });
+              const safeScale = computeSafePdfRenderScale(
+                baseViewport.width,
+                baseViewport.height,
+                CATALOG_PDF_RENDER_SCALE
+              );
+              const viewport = pdfPage.getViewport({ scale: safeScale });
               canvas = document.createElement('canvas');
-              canvas.width = Math.round(viewport.width);
-              canvas.height = Math.round(viewport.height);
+              canvas.width = Math.max(1, Math.round(viewport.width));
+              canvas.height = Math.max(1, Math.round(viewport.height));
               const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (!ctx) throw new Error('No se pudo inicializar canvas');
+              if (!ctx) throw new Error('No se pudo inicializar el canvas 2D para renderizar el PDF.');
               ctx.fillStyle = '#FFFFFF';
               ctx.fillRect(0, 0, canvas.width, canvas.height);
-              await page.render({ canvasContext: ctx, viewport }).promise;
+              await pdfPage.render({ canvas, canvasContext: ctx, viewport }).promise;
             } else {
               const imgFile = files[pageNum - 1];
               canvas = await loadImageFileToCanvas(imgFile);
@@ -449,6 +586,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               activeMarca
             );
 
+            pageSucceeded = true;
+            consecutiveFailures = evaluateConsecutiveFailureState(
+              consecutiveFailures,
+              true
+            ).consecutiveFailures;
+
             if (result.skipPage) {
               skippedRef.current = Array.from(new Set([...skippedRef.current, pageNum]));
               setSkippedPages([...skippedRef.current]);
@@ -457,38 +600,135 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               setItems([...itemsRef.current]);
             }
           } catch (pageErr) {
+            const exactMessage =
+              pageErr instanceof Error
+                ? pageErr.message
+                : String(pageErr || 'Error desconocido al procesar la página');
             console.warn(`[CatalogImporter] Falló página ${pageNum}:`, pageErr);
             failedRef.current = Array.from(new Set([...failedRef.current, pageNum]));
             setFailedPages([...failedRef.current]);
+
+            const failState = evaluateConsecutiveFailureState(
+              consecutiveFailures,
+              false,
+              CATALOG_MAX_CONSECUTIVE_FAILURES
+            );
+            consecutiveFailures = failState.consecutiveFailures;
+            setLastTechnicalError({
+              page: pageNum,
+              message: exactMessage,
+              consecutiveCount: consecutiveFailures,
+              aborted: failState.shouldAbort,
+            });
+
+            if (failState.shouldAbort) {
+              setIsProcessing(false);
+              setIsPaused(true);
+              setStatusMessage(
+                `Avance automático detenido tras ${CATALOG_MAX_CONSECUTIVE_FAILURES} fallos consecutivos (página ${pageNum}).`
+              );
+              if (itemsRef.current.length === 0) {
+                clearCatalogImportSession();
+                setSavedSession(null);
+              } else {
+                persistSessionSnapshot({
+                  mode: activeMode,
+                  marca: activeMarca,
+                  fileName: primaryFile.name,
+                  fileSizeBytes: files.reduce((a, f) => a + f.size, 0),
+                  fileFingerprint: fingerprint,
+                  totalPages,
+                  currentPage: pageNum,
+                  skippedPages: skippedRef.current,
+                  failedPages: failedRef.current,
+                  items: itemsRef.current,
+                });
+              }
+              onShowToast(
+                `⛔ Detenido tras ${CATALOG_MAX_CONSECUTIVE_FAILURES} fallos consecutivos: ${exactMessage}`
+              );
+              return;
+            }
+          } finally {
+            // Release mobile canvas & PDF page memory immediately after each page
+            if (pdfPage && typeof pdfPage.cleanup === 'function') {
+              try {
+                pdfPage.cleanup();
+              } catch {
+                // ignore cleanup failures
+              }
+            }
+            if (canvas) {
+              canvas.width = 0;
+              canvas.height = 0;
+            }
           }
 
-          persistSessionSnapshot({
-            mode: activeMode,
-            marca: activeMarca,
-            fileName: primaryFile.name,
-            fileSizeBytes: files.reduce((a, f) => a + f.size, 0),
-            fileFingerprint: fingerprint,
-            totalPages,
-            currentPage: pageNum,
-            skippedPages: skippedRef.current,
-            failedPages: failedRef.current,
-            items: itemsRef.current,
-          });
+          if (itemsRef.current.length > 0) {
+            persistSessionSnapshot({
+              mode: activeMode,
+              marca: activeMarca,
+              fileName: primaryFile.name,
+              fileSizeBytes: files.reduce((a, f) => a + f.size, 0),
+              fileFingerprint: fingerprint,
+              totalPages,
+              currentPage: pageNum,
+              skippedPages: skippedRef.current,
+              failedPages: failedRef.current,
+              items: itemsRef.current,
+            });
+          }
+
+          // Pace Gemini Vision calls with a 1.5s pause between pages to prevent 429 rate limits
+          if (pageNum < totalPages && !pauseRequestedRef.current) {
+            if (pageSucceeded) {
+              setStatusMessage(
+                `Página ${pageNum}/${totalPages} lista (${itemsRef.current.length} piezas). Pausa de ritmo 1.5 s...`
+              );
+            }
+            const keptRunning = await interruptibleSleep(
+              CATALOG_PAGE_DELAY_MS,
+              () => pauseRequestedRef.current
+            );
+            if (!keptRunning) {
+              setIsPaused(true);
+              setIsProcessing(false);
+              setStatusMessage(
+                `Pausado tras página ${pageNum} de ${totalPages}. Puedes reanudar donde se quedó.`
+              );
+              return;
+            }
+          }
         }
 
         setCurrentPage(totalPages);
         setIsProcessing(false);
         setIsPaused(false);
-        setStatusMessage(
-          `Lectura completada: ${totalPages} páginas revisadas · ${itemsRef.current.length} piezas detectadas.`
-        );
-        onShowToast(
-          `✅ Lectura lista: ${itemsRef.current.length} pieza(s) detectadas para revisar y guardar`,
-          true
-        );
+        if (itemsRef.current.length === 0) {
+          clearCatalogImportSession();
+          setSavedSession(null);
+          setStatusMessage(
+            `Lectura terminada sin piezas detectadas (${totalPages} páginas revisadas). No se guardó en el historial.`
+          );
+          onShowToast('⚠️ No se detectaron piezas en el archivo (no se registró en el historial).');
+        } else {
+          setStatusMessage(
+            `Lectura completada: ${totalPages} páginas revisadas · ${itemsRef.current.length} piezas detectadas.`
+          );
+          onShowToast(
+            `✅ Lectura lista: ${itemsRef.current.length} pieza(s) detectadas para revisar y guardar`,
+            true
+          );
+        }
       } catch (err) {
         setIsProcessing(false);
         const msg = err instanceof Error ? err.message : 'Error al leer el catálogo';
+        setLastTechnicalError({
+          page: Math.max(1, startPage),
+          message: msg,
+          consecutiveCount: CATALOG_MAX_CONSECUTIVE_FAILURES,
+          aborted: true,
+        });
         setStatusMessage(`Error: ${msg}`);
         onShowToast(msg);
       }
@@ -504,11 +744,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
 
     const primaryFile = files[0];
-    const isPdf = files.length === 1 && primaryFile.type === 'application/pdf';
+    const isPdf = files.length === 1 && isPdfFile(primaryFile);
     const totalSizeBytes = files.reduce((a, f) => a + f.size, 0);
 
     setSelectedFiles(files);
     pdfDocRef.current = null;
+    setLastTechnicalError(null);
     setStatusMessage('Calculando huella del archivo y verificando duplicados...');
 
     try {
@@ -517,10 +758,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
       if (isPdf) {
         bufForHash = await primaryFile.arrayBuffer();
-        const pdfjsLib = await import('pdfjs-dist');
-        const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-        pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
-        const pdfDoc = await pdfjsLib.getDocument({ data: bufForHash.slice(0) }).promise;
+        const pdfDoc = await loadPdfDocumentResilient(bufForHash);
         pdfDocRef.current = pdfDoc;
         totalPages = pdfDoc.numPages;
       } else {
@@ -536,7 +774,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       setFileFingerprint(fp);
       setFileTotalPages(totalPages);
 
-      // Refresh history from cloud if possible before anti-duplicate check
+      // Refresh history from cloud (automatically purges any 0-piece failed records first)
       let currentHistory = importHistory;
       try {
         currentHistory = await fetchCatalogImportHistory();
@@ -582,6 +820,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo leer el archivo seleccionado';
+      setLastTechnicalError({
+        page: 1,
+        message: msg,
+        consecutiveCount: 1,
+        aborted: true,
+      });
       setStatusMessage(`Error: ${msg}`);
       onShowToast(msg);
     }
@@ -704,27 +948,29 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
 
-      // Record import history in Firestore
-      const totalSizeBytes =
-        selectedFiles.reduce((a, f) => a + f.size, 0) || savedSession?.fileSizeBytes || 0;
-      const totalPages = Math.max(1, fileTotalPages || savedSession?.totalPages || 1);
-      const fp =
-        fileFingerprint ||
-        savedSession?.fileFingerprint ||
-        `manual:${sourceFileName}|${totalSizeBytes}|${totalPages}`;
+      // Record import history in Firestore ONLY when at least 1 piece was saved
+      if (result.totalSaved > 0) {
+        const totalSizeBytes =
+          selectedFiles.reduce((a, f) => a + f.size, 0) || savedSession?.fileSizeBytes || 0;
+        const totalPages = Math.max(1, fileTotalPages || savedSession?.totalPages || 1);
+        const fp =
+          fileFingerprint ||
+          savedSession?.fileFingerprint ||
+          `manual:${sourceFileName}|${totalSizeBytes}|${totalPages}`;
 
-      await recordCatalogImportHistory({
-        fileName: sourceFileName,
-        fileSizeBytes: totalSizeBytes,
-        totalPages,
-        fileFingerprint: fp,
-        marca: marca.trim() || items[0]?.marca || 'Proveedor',
-        mode,
-        piezasRegistradas: result.totalSaved,
-        nuevosCount: result.nuevos,
-        actualizadosCount: result.actualizados,
-        uploadedAt: Date.now(),
-      });
+        await recordCatalogImportHistory({
+          fileName: sourceFileName,
+          fileSizeBytes: totalSizeBytes,
+          totalPages,
+          fileFingerprint: fp,
+          marca: marca.trim() || items[0]?.marca || 'Proveedor',
+          mode,
+          piezasRegistradas: result.totalSaved,
+          nuevosCount: result.nuevos,
+          actualizadosCount: result.actualizados,
+          uploadedAt: Date.now(),
+        });
+      }
 
       clearCatalogImportSession();
       setSavedSession(null);
@@ -1010,6 +1256,31 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 {failedPages.length > 0 ? ` · Fallidas: ${failedPages.join(', ')}` : ''}
               </span>
             </div>
+
+            {lastTechnicalError && (
+              <div
+                id="catalog-importer-technical-error"
+                role="alert"
+                className="mt-1 rounded-xl border border-rose-500/70 bg-rose-950/75 p-3 text-rose-100"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-black text-rose-200">
+                      {lastTechnicalError.aborted
+                        ? `⛔ Avance automático detenido tras ${lastTechnicalError.consecutiveCount} fallos consecutivos (Pág. ${lastTechnicalError.page})`
+                        : `⚠️ Fallo técnico en página ${lastTechnicalError.page} (${lastTechnicalError.consecutiveCount}/${CATALOG_MAX_CONSECUTIVE_FAILURES} consecutivos)`}
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-rose-200/80">
+                      Detalle técnico exacto (<code>error.message</code>):
+                    </div>
+                    <pre className="mt-1 mb-0 p-2 rounded-lg bg-slate-950/90 border border-rose-500/40 text-[11.5px] font-mono text-rose-200 whitespace-pre-wrap break-words overflow-x-auto">
+                      {lastTechnicalError.message}
+                    </pre>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

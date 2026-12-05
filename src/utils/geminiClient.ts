@@ -451,3 +451,273 @@ export async function suggestCostSavingsWithGemini(payload: {
       : [],
   };
 }
+
+export const CATALOG_VISION_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
+] as const;
+
+export interface CatalogPageExtractionResult {
+  skipPage: boolean;
+  skipReason?: string;
+  items: Array<Record<string, unknown>>;
+  modelUsed?: string;
+}
+
+let catalogBackendApiUnavailable = false;
+
+function buildStatusError(message: string, status?: number): Error & { status?: number } {
+  const err = new Error(message) as Error & { status?: number };
+  if (typeof status === 'number' && Number.isFinite(status)) {
+    err.status = status;
+  }
+  return err;
+}
+
+async function extractCatalogPageDirectWithGemini(params: {
+  cleanBase64: string;
+  mimeType: string;
+  mode: 'perfiles' | 'herrajes';
+  marca: string;
+  pageNumber: number;
+}): Promise<CatalogPageExtractionResult> {
+  const { cleanBase64, mimeType, mode, marca, pageNumber } = params;
+  const ai = getDirectGeminiClient();
+
+  const systemInstruction =
+    mode === 'perfiles'
+      ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
+        'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
+        'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
+        'Para cada perfil extrae: clave (código exacto), nombre, serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), anchoPulg, anchoMm, altoPulg, altoMm y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm].'
+      : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
+        'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
+        'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre, categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y box_2d [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 encerrando ajustadamente la foto o diagrama limpio del producto.';
+
+  const responseSchema =
+    mode === 'perfiles'
+      ? {
+          type: Type.OBJECT,
+          properties: {
+            skipPage: { type: Type.BOOLEAN },
+            skipReason: { type: Type.STRING },
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  clave: { type: Type.STRING },
+                  nombre: { type: Type.STRING },
+                  serie: { type: Type.STRING },
+                  anchoPulg: { type: Type.STRING },
+                  anchoMm: { type: Type.NUMBER },
+                  altoPulg: { type: Type.STRING },
+                  altoMm: { type: Type.NUMBER },
+                  box_2d: {
+                    type: Type.ARRAY,
+                    items: { type: Type.NUMBER },
+                  },
+                },
+                required: ['clave', 'nombre'],
+              },
+            },
+          },
+          required: ['skipPage', 'items'],
+        }
+      : {
+          type: Type.OBJECT,
+          properties: {
+            skipPage: { type: Type.BOOLEAN },
+            skipReason: { type: Type.STRING },
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  clave: { type: Type.STRING },
+                  nombre: { type: Type.STRING },
+                  categoria: { type: Type.STRING },
+                  presentacion: { type: Type.STRING },
+                  acabadosColores: { type: Type.STRING },
+                  aplicacion: { type: Type.STRING },
+                  box_2d: {
+                    type: Type.ARRAY,
+                    items: { type: Type.NUMBER },
+                  },
+                },
+                required: ['clave', 'nombre', 'categoria'],
+              },
+            },
+          },
+          required: ['skipPage', 'items'],
+        };
+
+  let lastError: unknown = null;
+  for (let i = 0; i < CATALOG_VISION_MODELS.length; i++) {
+    const model = CATALOG_VISION_MODELS[i];
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: cleanBase64,
+                },
+              },
+              {
+                text: `Marca / Proveedor: ${marca}. Página ${pageNumber}. Extrae en JSON estricto todos los elementos técnicos de esta página o indica skipPage=true si es portada/índice/vacía.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema,
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        lastError = new Error(`Respuesta vacía de ${model} en página ${pageNumber}.`);
+        continue;
+      }
+      const parsed = JSON.parse(extractJsonText(rawText)) as {
+        skipPage?: boolean;
+        skipReason?: string;
+        items?: Array<Record<string, unknown>>;
+      };
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      return {
+        skipPage: Boolean(parsed.skipPage) || items.length === 0,
+        skipReason: typeof parsed.skipReason === 'string' ? parsed.skipReason : undefined,
+        items,
+        modelUsed: model,
+      };
+    } catch (err) {
+      lastError = err;
+      const hasNext = i < CATALOG_VISION_MODELS.length - 1;
+      if (hasNext && isModelNotFoundOrUnavailableError(err)) {
+        console.warn(
+          `[CatalogImporter] Modelo ${model} no disponible, probando respaldo ${CATALOG_VISION_MODELS[i + 1]}...`
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`No se pudo analizar la página ${pageNumber} con Gemini Vision.`);
+}
+
+export async function extractCatalogPageWithGemini(params: {
+  imageBase64: string;
+  mimeType?: string;
+  mode: 'perfiles' | 'herrajes';
+  marca: string;
+  pageNumber: number;
+}): Promise<CatalogPageExtractionResult> {
+  const mimeType = params.mimeType || 'image/jpeg';
+  const rawBase64 = String(params.imageBase64 || '').trim();
+  const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
+  if (!cleanBase64 || cleanBase64.length < 100) {
+    throw buildStatusError('La imagen renderizada de la página está vacía o corrupta.', 400);
+  }
+
+  // 1. Try server-side Express route first when available (keeps key server-side in full-stack deploys)
+  if (!catalogBackendApiUnavailable && typeof fetch === 'function') {
+    let shouldFallbackToDirect = false;
+    let backendFailureMessage = '';
+    try {
+      const resp = await fetch('/api/admin/extract-catalog-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: rawBase64,
+          mimeType,
+          mode: params.mode,
+          marca: params.marca,
+          pageNumber: params.pageNumber,
+        }),
+      });
+
+      const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        // Static hosting (e.g. Cloudflare Pages _redirects) returns HTML instead of JSON API
+        shouldFallbackToDirect = true;
+        backendFailureMessage = `El endpoint /api/admin/extract-catalog-page devolvió ${contentType || 'contenido no JSON'} (HTTP ${resp.status}).`;
+      } else {
+        const json = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          skipPage?: boolean;
+          skipReason?: string;
+          items?: Array<Record<string, unknown>>;
+          modelUsed?: string;
+          errorCode?: string;
+          status?: number;
+          error?: string;
+        };
+
+        if (resp.ok && json.ok) {
+          const items = Array.isArray(json.items) ? json.items : [];
+          return {
+            skipPage: Boolean(json.skipPage) || items.length === 0,
+            skipReason: typeof json.skipReason === 'string' ? json.skipReason : undefined,
+            items,
+            modelUsed: json.modelUsed,
+          };
+        }
+
+        if (
+          resp.status === 404 ||
+          resp.status === 405 ||
+          (resp.status === 503 && json.errorCode === 'MISSING_API_KEY')
+        ) {
+          shouldFallbackToDirect = true;
+          backendFailureMessage = json.error || `HTTP ${resp.status}`;
+        } else {
+          const status = Number(json.status || resp.status) || resp.status;
+          throw buildStatusError(json.error || `HTTP ${status}`, status);
+        }
+      }
+    } catch (err) {
+      if (err instanceof TypeError) {
+        shouldFallbackToDirect = true;
+        backendFailureMessage = err.message;
+      } else {
+        throw err;
+      }
+    }
+
+    if (shouldFallbackToDirect) {
+      const directKey = resolveGeminiApiKey();
+      if (directKey) {
+        catalogBackendApiUnavailable = true;
+      } else {
+        throw buildStatusError(
+          backendFailureMessage ||
+            'No hay backend /api/admin/extract-catalog-page disponible ni GEMINI_API_KEY configurada.',
+          503
+        );
+      }
+    }
+  }
+
+  // 2. Fallback to the same direct @google/genai client used by Escáner IA de Levantamiento Rápido
+  return extractCatalogPageDirectWithGemini({
+    cleanBase64,
+    mimeType,
+    mode: params.mode,
+    marca: params.marca,
+    pageNumber: params.pageNumber,
+  });
+}

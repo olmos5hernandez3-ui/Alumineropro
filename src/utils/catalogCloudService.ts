@@ -12,6 +12,8 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   buildCatalogDocId,
   buildCatalogMergePayload,
+  isFailedZeroPiecesHistoryRecord,
+  partitionCatalogImportHistory,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
@@ -39,6 +41,40 @@ export async function fetchExistingCatalogIds(mode: CatalogImporterMode): Promis
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, colName);
   }
+}
+
+/**
+ * Automatically purges failed 0-piece import history records (including failed
+ * attempts like `catalogo_nacional (1).pdf`) from `historial_importaciones_catalogo`
+ * so they never clutter the history or trigger false duplicate alerts.
+ */
+export async function purgeFailedCatalogImportHistoryRecords(
+  records: CatalogImportHistoryRecord[]
+): Promise<{
+  validRecords: CatalogImportHistoryRecord[];
+  purgedRecords: CatalogImportHistoryRecord[];
+}> {
+  const { valid, failed } = partitionCatalogImportHistory(records);
+  if (failed.length === 0) {
+    return { validRecords: valid, purgedRecords: [] };
+  }
+
+  const purgedRecords: CatalogImportHistoryRecord[] = [];
+  await Promise.allSettled(
+    failed.map(async (rec) => {
+      try {
+        await deleteDoc(doc(db, CATALOG_IMPORT_HISTORY_COLLECTION, rec.id));
+        purgedRecords.push(rec);
+      } catch (err) {
+        console.warn(
+          `[CatalogHistory] No se pudo auto-eliminar registro fallido "${rec.fileName}" (${rec.id}):`,
+          err
+        );
+      }
+    })
+  );
+
+  return { validRecords: valid, purgedRecords };
 }
 
 export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryRecord[]> {
@@ -71,7 +107,9 @@ export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryR
         uploadedByEmail: typeof data.uploadedByEmail === 'string' ? data.uploadedByEmail : undefined,
       });
     });
-    return records;
+
+    const { validRecords } = await purgeFailedCatalogImportHistoryRecords(records);
+    return validRecords;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, CATALOG_IMPORT_HISTORY_COLLECTION);
   }
@@ -132,7 +170,12 @@ export async function saveCatalogItemsMerge(params: {
 
 export async function recordCatalogImportHistory(
   record: Omit<CatalogImportHistoryRecord, 'id' | 'uploadedByUid' | 'uploadedByEmail'>
-): Promise<CatalogImportHistoryRecord> {
+): Promise<CatalogImportHistoryRecord | null> {
+  // Never persist failed 0-piece import attempts in Firestore history
+  if (isFailedZeroPiecesHistoryRecord(record)) {
+    return null;
+  }
+
   const now = record.uploadedAt || Date.now();
   const id = `imp_${now}_${Math.random().toString(36).slice(2, 8)}`;
   const currentUser = auth.currentUser;

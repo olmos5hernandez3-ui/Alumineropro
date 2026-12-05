@@ -1811,6 +1811,7 @@ async function startServer(): Promise<void> {
   // IMPORTADOR INTELIGENTE DE CATÁLOGOS (GEMINI VISION SERVER-SIDE)
   // =========================================================================
   app.post('/api/admin/extract-catalog-page', async (req: Request, res: Response) => {
+    setNoCacheHeaders(res);
     try {
       const body = (req.body || {}) as {
         imageBase64?: string;
@@ -1924,62 +1925,124 @@ async function startServer(): Promise<void> {
               required: ['skipPage', 'items'],
             };
 
-      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      const candidateModels = [
+        'gemini-2.5-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-4-hydrogen',
+        'gemini-2.5-flash-lite',
+      ];
       let parsed: { skipPage?: boolean; skipReason?: string; items?: unknown[] } | null = null;
+      let modelUsed = '';
       let lastErr: unknown = null;
 
-      for (const modelName of candidateModels) {
+      for (let i = 0; i < candidateModels.length; i++) {
+        const modelName = candidateModels[i];
         try {
           const response = await ai.models.generateContent({
             model: modelName,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: `Marca / Proveedor: ${marca}. Página ${pageNumber}. Extrae en JSON estricto todos los elementos técnicos de esta página o indica skipPage=true si es portada/índice/vacía.`,
+            contents: {
+              parts: [
+                {
+                  inlineData: {
+                    mimeType,
+                    data: cleanBase64,
                   },
-                  {
-                    inlineData: {
-                      mimeType,
-                      data: cleanBase64,
-                    },
-                  },
-                ],
-              },
-            ],
+                },
+                {
+                  text: `Marca / Proveedor: ${marca}. Página ${pageNumber}. Extrae en JSON estricto todos los elementos técnicos de esta página o indica skipPage=true si es portada/índice/vacía.`,
+                },
+              ],
+            },
             config: {
               systemInstruction,
               responseMimeType: 'application/json',
               responseSchema,
-              ...(modelName === 'gemini-4-hydrogen'
+              ...(modelName.startsWith('gemini-4')
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
             },
           });
 
-          const rawText = (response.text || '').trim();
+          const rawText = (response.text || '')
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
           if (rawText) {
             parsed = JSON.parse(rawText) as {
               skipPage?: boolean;
               skipReason?: string;
               items?: unknown[];
             };
+            modelUsed = modelName;
             break;
           }
+          lastErr = new Error(`Respuesta vacía de ${modelName} en página ${pageNumber}.`);
         } catch (err) {
           lastErr = err;
-          console.warn(`[extract-catalog-page] Modelo ${modelName} falló en pág ${pageNumber}:`, err);
+          const errMsg = err instanceof Error ? err.message : String(err || 'Error desconocido');
+          const errStatus = Number(
+            (err as { status?: number; code?: number } | null)?.status ??
+              (err as { status?: number; code?: number } | null)?.code
+          );
+          console.warn(
+            `[extract-catalog-page] Modelo ${modelName} falló en pág ${pageNumber} (${errStatus || 'err'}):`,
+            errMsg
+          );
+
+          const isRateLimit =
+            errStatus === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota|rate[\s_-]*limit/i.test(errMsg);
+          if (isRateLimit) {
+            res.status(429).json({
+              ok: false,
+              status: 429,
+              errorCode: '429',
+              error: errMsg,
+            });
+            return;
+          }
+
+          const isAuthError =
+            errStatus === 401 ||
+            errStatus === 403 ||
+            /API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(errMsg);
+          if (isAuthError) {
+            res.status(errStatus === 401 ? 401 : 403).json({
+              ok: false,
+              status: errStatus === 401 ? 401 : 403,
+              errorCode: String(errStatus || '403'),
+              error: errMsg,
+            });
+            return;
+          }
+
+          const isUnavailable =
+            errStatus === 404 ||
+            /NOT_FOUND|404|model.*not.*found|not.*supported|deprecated|unavailable/i.test(errMsg);
+          if (isUnavailable && i < candidateModels.length - 1) {
+            continue;
+          }
+          break;
         }
       }
 
       if (!parsed) {
-        res.status(502).json({
+        const errMsg =
+          lastErr instanceof Error
+            ? lastErr.message
+            : `No se pudo analizar la página ${pageNumber} con Gemini Vision.`;
+        const errStatus = Number(
+          (lastErr as { status?: number; code?: number } | null)?.status ??
+            (lastErr as { status?: number; code?: number } | null)?.code
+        );
+        const httpStatus =
+          errStatus === 429 ? 429 : errStatus === 401 || errStatus === 403 ? errStatus : 502;
+        res.status(httpStatus).json({
           ok: false,
-          error:
-            lastErr instanceof Error
-              ? `Error al analizar la página ${pageNumber}: ${lastErr.message}`
-              : `No se pudo analizar la página ${pageNumber} con Gemini Vision.`,
+          status: httpStatus,
+          errorCode: String(errStatus || httpStatus),
+          error: errMsg,
         });
         return;
       }
@@ -1988,15 +2051,19 @@ async function startServer(): Promise<void> {
       res.json({
         ok: true,
         pageNumber,
+        modelUsed,
         skipPage: Boolean(parsed.skipPage) || items.length === 0,
         skipReason: typeof parsed.skipReason === 'string' ? parsed.skipReason : undefined,
         items,
       });
     } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Error interno procesando la página del catálogo.';
       console.error('[extract-catalog-page] Error inesperado:', err);
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Error interno procesando la página del catálogo.',
+        status: 500,
+        error: errMsg,
       });
     }
   });

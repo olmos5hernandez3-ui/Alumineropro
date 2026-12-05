@@ -5,12 +5,25 @@ import {
   applyHighContrastLineFilter,
   buildCatalogDocId,
   buildCatalogMergePayload,
+  CATALOG_MAX_CONSECUTIVE_FAILURES,
+  CATALOG_PAGE_DELAY_MS,
+  CATALOG_PDF_JPEG_QUALITY,
+  CATALOG_PDF_RENDER_SCALE,
+  CATALOG_RATE_LIMIT_RETRY_MS,
   computeFileFingerprintFallback,
   computeImportMergeSummary,
+  computeRetryDelayMs,
+  computeSafePdfRenderScale,
   detectBlankPageFromRgba,
+  evaluateConsecutiveFailureState,
   findDuplicateCatalogImport,
+  getPdfWorkerCdnUrl,
+  isFailedZeroPiecesHistoryRecord,
+  isPermanentAuthOrConfigError,
+  isRateLimitError,
   normalizeBox2dToPixels,
   normalizeHerrajeCategoria,
+  partitionCatalogImportHistory,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
 } from './catalogImporterLogic';
@@ -64,8 +77,21 @@ test('merge classification counts Nuevos vs Actualizar and omits prices/margins 
   assert.equal('precioLista' in payload, false);
 });
 
-test('duplicate PDF detection via fingerprint or filename+size+pages', () => {
+test('duplicate PDF detection via fingerprint or filename+size+pages ignores failed 0-piece imports', () => {
   const history: CatalogImportHistoryRecord[] = [
+    {
+      id: 'imp-failed-nacional',
+      fileName: 'catalogo_nacional (1).pdf',
+      fileSizeBytes: 8_400_000,
+      totalPages: 51,
+      fileFingerprint: 'sha256:failed51',
+      marca: 'Nacional',
+      mode: 'perfiles',
+      piezasRegistradas: 0,
+      nuevosCount: 0,
+      actualizadosCount: 0,
+      uploadedAt: 1700000001000,
+    },
     {
       id: 'imp-1',
       fileName: 'Catalogo_Extrusiones_2026.pdf',
@@ -81,6 +107,25 @@ test('duplicate PDF detection via fingerprint or filename+size+pages', () => {
     },
   ];
 
+  // Failed 0-piece attempt for catalogo_nacional (1).pdf must NOT trigger duplicate alert
+  const failedDup = findDuplicateCatalogImport(
+    history,
+    'sha256:failed51',
+    'catalogo_nacional (1).pdf',
+    8_400_000,
+    51
+  );
+  assert.equal(failedDup, null);
+
+  // Partitioning flags failed 0-piece entries for automatic Firestore deletion
+  const partitioned = partitionCatalogImportHistory(history);
+  assert.equal(partitioned.failed.length, 1);
+  assert.equal(partitioned.failed[0].fileName, 'catalogo_nacional (1).pdf');
+  assert.equal(partitioned.valid.length, 1);
+  assert.equal(partitioned.valid[0].id, 'imp-1');
+  assert.equal(isFailedZeroPiecesHistoryRecord(history[0]), true);
+  assert.equal(isFailedZeroPiecesHistoryRecord(history[1]), false);
+
   const dupByHash = findDuplicateCatalogImport(history, 'sha256:abc123', 'otro.pdf', 100, 1);
   assert.equal(dupByHash?.id, 'imp-1');
 
@@ -95,6 +140,36 @@ test('duplicate PDF detection via fingerprint or filename+size+pages', () => {
 
   const notDup = findDuplicateCatalogImport(history, 'sha256:zzz', 'Herralum_2026.pdf', 120000, 12);
   assert.equal(notDup, null);
+});
+
+test('PDF worker CDN URL, mobile render scale/JPEG quality, rate limit 429 delay, and 3-consecutive-failure abort', () => {
+  assert.equal(CATALOG_PDF_RENDER_SCALE, 1.5);
+  assert.equal(CATALOG_PDF_JPEG_QUALITY, 0.85);
+  assert.equal(CATALOG_PAGE_DELAY_MS, 1500);
+  assert.equal(CATALOG_RATE_LIMIT_RETRY_MS, 5000);
+  assert.equal(CATALOG_MAX_CONSECUTIVE_FAILURES, 3);
+
+  assert.equal(
+    getPdfWorkerCdnUrl('6.5.438'),
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs'
+  );
+  assert.equal(computeSafePdfRenderScale(612, 792), 1.5);
+  assert.equal(computeSafePdfRenderScale(4000, 3000), 0.6);
+
+  const err429 = Object.assign(new Error('RESOURCE_EXHAUSTED: Quota exceeded'), { status: 429 });
+  assert.equal(isRateLimitError(err429), true);
+  assert.equal(computeRetryDelayMs(err429, 1), 5000);
+  assert.equal(isPermanentAuthOrConfigError(new Error('API_KEY_INVALID')), true);
+  assert.equal(isPermanentAuthOrConfigError(err429), false);
+
+  const f1 = evaluateConsecutiveFailureState(0, false);
+  assert.deepEqual(f1, { consecutiveFailures: 1, shouldAbort: false });
+  const f2 = evaluateConsecutiveFailureState(f1.consecutiveFailures, false);
+  assert.deepEqual(f2, { consecutiveFailures: 2, shouldAbort: false });
+  const reset = evaluateConsecutiveFailureState(f2.consecutiveFailures, true);
+  assert.deepEqual(reset, { consecutiveFailures: 0, shouldAbort: false });
+  const f3 = evaluateConsecutiveFailureState(2, false);
+  assert.deepEqual(f3, { consecutiveFailures: 3, shouldAbort: true });
 });
 
 test('blank page detection, box_2d cropping, and high-contrast / clean-white image filters', () => {
