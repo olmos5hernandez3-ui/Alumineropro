@@ -65,6 +65,13 @@ import { safeArray, toFiniteTimestamp } from './safeHydration';
 import type { PresupuestoInteractivoDoc } from './presupuestoInteractivo';
 import { upsertLocalDeviceRegistryEntry } from './adminDevicesLogic';
 import {
+  HISTORICAL_USER_COLLECTIONS,
+  mergeAndDeduplicateHistoricalRecords,
+  normalizeHistoricalFirestoreDoc,
+  type HistoricalCollectionName,
+  type NormalizedHistoricalRecord,
+} from './adminHistoricalSync';
+import {
   activateKeyRtdb,
   checkCloudAccountSessionRtdb,
   deleteAdminKeyRtdb,
@@ -535,7 +542,7 @@ async function fetchAllCollectionsSnapshot(
   const blockedDeviceIds = new Set<string>();
 
   try {
-    const snap = await getDocsFromServer(query(collection(db, 'devices'), limit(500)));
+    const snap = await getDocsFromServer(query(collection(db, 'devices'), limit(2000)));
     rawDevices = snap.docs.map((d) => d.data() as CloudDeviceRecord);
   } catch (err) {
     if (isFirestoreOfflineError(err)) throw err;
@@ -543,7 +550,7 @@ async function fetchAllCollectionsSnapshot(
   }
 
   try {
-    const snap = await getDocsFromServer(query(collection(db, 'adminKeys'), limit(500)));
+    const snap = await getDocsFromServer(query(collection(db, 'adminKeys'), limit(2000)));
     rawAdminKeys = snap.docs.map((d) => d.data() as AdminKeyRecord);
   } catch (err) {
     if (isFirestoreOfflineError(err)) throw err;
@@ -551,7 +558,7 @@ async function fetchAllCollectionsSnapshot(
   }
 
   try {
-    const snap = await getDocsFromServer(query(collection(db, 'revokedKeys'), limit(500)));
+    const snap = await getDocsFromServer(query(collection(db, 'revokedKeys'), limit(2000)));
     revokedKeysList = snap.docs
       .map((d) => String((d.data() as { key?: string }).key || d.id || '').trim().toUpperCase())
       .filter(Boolean);
@@ -561,7 +568,7 @@ async function fetchAllCollectionsSnapshot(
   }
 
   try {
-    const snap = await getDocsFromServer(query(collection(db, 'blockedDevices'), limit(500)));
+    const snap = await getDocsFromServer(query(collection(db, 'blockedDevices'), limit(2000)));
     for (const d of snap.docs) {
       const id = toSafeDocId(String((d.data() as { deviceId?: string }).deviceId || d.id || ''));
       if (id) blockedDeviceIds.add(id);
@@ -630,6 +637,115 @@ export async function fetchLiveCloudDevicesFromServer(): Promise<LiveCloudDevice
       isOffline: isFirestoreOfflineError(err),
     };
   }
+}
+
+export interface DeepHistoricalFirestoreScanResult {
+  ok: boolean;
+  totalUnique: number;
+  rawRecordsScanned: number;
+  mergedDuplicatesCount: number;
+  devices: CloudDeviceRecord[];
+  sourceCollectionsByDeviceId: Record<string, HistoricalCollectionName[]>;
+  perCollectionCounts: Record<string, number>;
+  collectionsWithData: HistoricalCollectionName[];
+  failedCollections: Array<{ collection: HistoricalCollectionName; code: string; message: string }>;
+  syncedAt: number;
+  allPermissionDenied?: boolean;
+  isOffline?: boolean;
+}
+
+/**
+ * Escanea en paralelo TODAS las colecciones históricas y actuales de Firestore
+ * (`devices`, `usuarios`, `users`, `talleres`, `accounts`, `equipos`, `subscribers`,
+ * `suscripciones`, `analytics`, `activity`, `adminKeys`, `blockedDevices`) sin modificar
+ * ni eliminar ningún usuario real, deduplicando por `deviceId`, `uid`, `id` y `email`.
+ */
+export async function fetchDeepHistoricalFirestoreRegistry(): Promise<DeepHistoricalFirestoreScanResult> {
+  const now = Date.now();
+  const perCollectionCounts: Record<string, number> = {};
+  const collectionsWithData: HistoricalCollectionName[] = [];
+  const failedCollections: Array<{
+    collection: HistoricalCollectionName;
+    code: string;
+    message: string;
+  }> = [];
+  const normalizedRecords: NormalizedHistoricalRecord[] = [];
+
+  const results = await Promise.allSettled(
+    HISTORICAL_USER_COLLECTIONS.map(async (colName) => {
+      const colQuery = query(collection(db, colName), limit(2000));
+      let snap;
+      try {
+        snap = await getDocsFromServer(colQuery);
+      } catch (serverErr) {
+        if (isFirestoreOfflineError(serverErr)) {
+          snap = await getDocs(colQuery);
+        } else {
+          throw serverErr;
+        }
+      }
+      const docs = snap.docs.map((docSnap) => ({
+        id: docSnap.id,
+        data: docSnap.data(),
+      }));
+      return { colName, docs };
+    })
+  );
+
+  let permissionDeniedCount = 0;
+  let offlineCount = 0;
+  let succeededCount = 0;
+
+  for (let i = 0; i < results.length; i++) {
+    const colName = HISTORICAL_USER_COLLECTIONS[i];
+    const settled = results[i];
+    if (settled.status === 'fulfilled') {
+      succeededCount++;
+      const docs = settled.value.docs;
+      perCollectionCounts[colName] = docs.length;
+      if (docs.length > 0) {
+        collectionsWithData.push(colName);
+      }
+      for (const item of docs) {
+        const norm = normalizeHistoricalFirestoreDoc(colName, item.id, item.data, now);
+        if (norm) {
+          normalizedRecords.push(norm);
+        }
+      }
+    } else {
+      const err = settled.reason;
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || 'unknown')
+          : 'unknown';
+      const message = err instanceof Error ? err.message : String(err || 'Error de lectura');
+      if (isFirestorePermissionDeniedError(err)) permissionDeniedCount++;
+      if (isFirestoreOfflineError(err)) offlineCount++;
+      failedCollections.push({
+        collection: colName,
+        code,
+        message,
+      });
+    }
+  }
+
+  const consolidated = mergeAndDeduplicateHistoricalRecords(normalizedRecords, now);
+
+  return {
+    ok: succeededCount > 0,
+    totalUnique: consolidated.devices.length,
+    rawRecordsScanned: consolidated.rawRecordsScanned,
+    mergedDuplicatesCount: consolidated.mergedDuplicatesCount,
+    devices: consolidated.devices,
+    sourceCollectionsByDeviceId: consolidated.sourceCollectionsByDeviceId,
+    perCollectionCounts,
+    collectionsWithData,
+    failedCollections,
+    syncedAt: now,
+    allPermissionDenied:
+      succeededCount === 0 && permissionDeniedCount > 0 && permissionDeniedCount === failedCollections.length,
+    isOffline: succeededCount === 0 && offlineCount > 0,
+  };
 }
 
 async function readServerDoc<T>(colName: string, docId: string): Promise<T | null> {

@@ -438,7 +438,8 @@ service cloud.firestore {
     // =========================================================================
 
     match /usuarios/{uid} {
-      allow read: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(uid)
         && isValidUsuarioDoc(incoming(), uid)
         && (
@@ -477,7 +478,8 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && (isAdmin() || (isOwner(userId) && isSafeOwnerUserCreate(incoming())));
@@ -500,7 +502,8 @@ service cloud.firestore {
     }
 
     match /talleres/{userId} {
-      allow read: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(userId)
         && isValidTallerDoc(incoming(), userId)
         && (isOwner(userId) || isAdmin());
@@ -519,8 +522,9 @@ service cloud.firestore {
     }
 
     match /devices/{deviceId} {
-      allow read: if isValidId(deviceId)
+      allow get: if isValidId(deviceId)
         && (isAdmin() || (isSignedIn() && resource != null && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(deviceId)
         && isValidDeviceDoc(incoming(), deviceId)
         && (
@@ -566,8 +570,9 @@ service cloud.firestore {
     }
 
     match /accounts/{accountId} {
-      allow read: if isValidId(accountId)
+      allow get: if isValidId(accountId)
         && (isAdmin() || (isSignedIn() && resource != null && resource.data.ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(accountId)
         && isValidAccountDoc(incoming())
         && (isAdmin() || (isSignedIn() && incoming().ownerUid == request.auth.uid));
@@ -634,7 +639,8 @@ service cloud.firestore {
     }
 
     match /adminKeys/{keyId} {
-      allow read: if isValidId(keyId) && isAdmin();
+      allow get: if isValidId(keyId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(keyId)
         && isAdmin()
         && isValidAdminKeyDoc(incoming(), keyId);
@@ -651,7 +657,8 @@ service cloud.firestore {
     }
 
     match /revokedKeys/{keyCode} {
-      allow read: if isValidId(keyCode) && isAdmin();
+      allow get: if isValidId(keyCode) && isAdmin();
+      allow list: if isAdmin();
       allow create, update: if isValidId(keyCode)
         && isAdmin()
         && isValidRevokedKeyDoc(incoming(), keyCode);
@@ -659,7 +666,8 @@ service cloud.firestore {
     }
 
     match /blockedDevices/{deviceId} {
-      allow read: if isValidId(deviceId) && isAdmin();
+      allow get: if isValidId(deviceId) && isAdmin();
+      allow list: if isAdmin();
       allow create, update: if isValidId(deviceId)
         && isAdmin()
         && isValidBlockedDeviceDoc(incoming(), deviceId);
@@ -1007,6 +1015,39 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(quoteId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+    }
+
+    // =========================================================================
+    // 5. LEGACY / HISTORICAL ARCHIVE COLLECTIONS (ADMIN READ-ONLY AUDIT)
+    // =========================================================================
+    match /equipos/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /subscribers/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /suscripciones/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /analytics/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /activity/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
     }
   }
 }

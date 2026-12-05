@@ -16,8 +16,15 @@ import {
 } from './storageHelpers';
 import { SECTION_ANALYTICS_STORAGE_KEY } from './marginTrafficLight';
 import type { CloudUsuarioRecord } from './cloudSync';
+import {
+  cloudDeviceToNormalizedHistorical,
+  mergeAndDeduplicateHistoricalRecords,
+  normalizeHistoricalEmail,
+  type NormalizedHistoricalRecord,
+} from './adminHistoricalSync';
 
 export const LOCAL_DEVICE_REGISTRY_STORAGE_KEY = 'aluminero_local_device_registry_v1';
+export const LOCAL_DEVICE_REGISTRY_MAX_ENTRIES = 2000;
 
 export type UnifiedSimpleDeviceStatus = 'gratis' | 'prueba3d' | 'pro' | 'bloqueado';
 
@@ -137,6 +144,15 @@ export function loadLocalDeviceRegistry(): CloudDeviceRecord[] {
   }
 }
 
+function compactCloudDeviceForLocalStorage(r: CloudDeviceRecord, normId: string): CloudDeviceRecord {
+  const { homeMenuLayout: _omitLayout, ...rest } = r;
+  return {
+    ...rest,
+    deviceId: normId,
+    activeDays: Array.isArray(r.activeDays) ? r.activeDays.slice(-30) : [],
+  };
+}
+
 export function saveLocalDeviceRegistry(records: CloudDeviceRecord[]): void {
   if (typeof window === 'undefined') return;
   try {
@@ -144,15 +160,38 @@ export function saveLocalDeviceRegistry(records: CloudDeviceRecord[]): void {
     for (const r of records) {
       const norm = normalizeDeviceIdInput(r.deviceId);
       if (!norm) continue;
-      dedup.set(norm, { ...r, deviceId: norm });
+      dedup.set(norm, compactCloudDeviceForLocalStorage(r, norm));
     }
     const sorted = Array.from(dedup.values())
       .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))
-      .slice(0, 300);
+      .slice(0, LOCAL_DEVICE_REGISTRY_MAX_ENTRIES);
     window.localStorage.setItem(LOCAL_DEVICE_REGISTRY_STORAGE_KEY, JSON.stringify(sorted));
   } catch {
     // ignore storage quota issues
   }
+}
+
+/**
+ * Fusiona un padrón histórico consolidado con el registro local existente sin eliminar
+ * ningún usuario real previo, deduplicando por deviceId, uid y email.
+ */
+export function mergeConsolidatedIntoLocalRegistry(
+  incomingRecords: CloudDeviceRecord[],
+  nowMs = Date.now()
+): CloudDeviceRecord[] {
+  const existing = loadLocalDeviceRegistry();
+  const normalized: NormalizedHistoricalRecord[] = [];
+  for (const rec of existing) {
+    const n = cloudDeviceToNormalizedHistorical(rec, 'devices', nowMs);
+    if (n) normalized.push(n);
+  }
+  for (const rec of incomingRecords || []) {
+    const n = cloudDeviceToNormalizedHistorical(rec, 'devices', nowMs);
+    if (n) normalized.push(n);
+  }
+  const merged = mergeAndDeduplicateHistoricalRecords(normalized, nowMs).devices;
+  saveLocalDeviceRegistry(merged);
+  return merged;
 }
 
 export function upsertLocalDeviceRegistryEntry(
@@ -307,6 +346,7 @@ export function isExplicitOrPatternTestDevice(params: {
  */
 export function buildUnifiedAdminDevicesDirectory(params: {
   cloudDevices: CloudDeviceRecord[];
+  historicalRecords?: CloudDeviceRecord[] | null;
   serverUsuarios?: CloudUsuarioRecord[] | null;
   adminKeys: AdminKeyRecord[];
   localRegistry?: CloudDeviceRecord[];
@@ -349,21 +389,94 @@ export function buildUnifiedAdminDevicesDirectory(params: {
     keysByDevice.set(norm, list);
   }
 
-  // 2. Consolidar mapa de dispositivos: localRegistry -> usuarios -> cloudDevices (cloud tiene prioridad en licencia)
+  // 2. Consolidar mapa de dispositivos deduplicando por deviceId, ownerUid y linkedEmail
+  //    (localRegistry -> historicalRecords -> usuarios -> cloudDevices; cloud tiene prioridad en licencia)
   const mergedDevById = new Map<string, CloudDeviceRecord>();
+  const uidToCanonicalId = new Map<string, string>();
+  const emailToCanonicalId = new Map<string, string>();
+  const aliasIdToCanonicalId = new Map<string, string>();
 
-  const upsertIntoMap = (rec: CloudDeviceRecord, priority: 'local' | 'usuario' | 'cloud') => {
+  const isAlmPrefixed = (id: string) => /^ALM-[A-Z0-9-]{3,}$/i.test(id);
+
+  const registerSecondaryIndexes = (canonicalId: string, rec: CloudDeviceRecord) => {
+    const normUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim().toLowerCase() : '';
+    if (normUid) {
+      uidToCanonicalId.set(normUid, canonicalId);
+      const uidAsDev = normalizeDeviceIdInput(rec.ownerUid || '');
+      if (uidAsDev && uidAsDev !== canonicalId) {
+        aliasIdToCanonicalId.set(uidAsDev, canonicalId);
+      }
+    }
+    const normEmail = normalizeHistoricalEmail(rec.linkedEmail);
+    if (normEmail) {
+      emailToCanonicalId.set(normEmail, canonicalId);
+    }
+  };
+
+  const upsertIntoMap = (rec: CloudDeviceRecord, priority: 'local' | 'historical' | 'usuario' | 'cloud') => {
     const norm = normalizeDeviceIdInput(rec.deviceId);
     if (!norm) return;
     if (resetAt > 0) {
       const ts = Math.max(rec.lastSeenAt || 0, rec.ultimaConexion || 0, rec.updatedAt || 0, rec.firstSeenAt || 0);
       if (ts > 0 && ts < resetAt) return;
     }
-    const prev = mergedDevById.get(norm);
-    if (!prev) {
-      mergedDevById.set(norm, { ...rec, deviceId: norm });
+
+    const normUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim().toLowerCase() : '';
+    const normEmail = normalizeHistoricalEmail(rec.linkedEmail);
+
+    let existingKey: string | undefined =
+      mergedDevById.has(norm)
+        ? norm
+        : aliasIdToCanonicalId.get(norm) ||
+          (normUid ? uidToCanonicalId.get(normUid) : undefined) ||
+          (normEmail ? emailToCanonicalId.get(normEmail) : undefined);
+
+    if (existingKey && !mergedDevById.has(existingKey)) {
+      existingKey = undefined;
+    }
+
+    if (!existingKey) {
+      const initialRec: CloudDeviceRecord = {
+        ...rec,
+        deviceId: norm,
+        ...(normEmail ? { linkedEmail: normEmail } : {}),
+      };
+      mergedDevById.set(norm, initialRec);
+      registerSecondaryIndexes(norm, initialRec);
       return;
     }
+
+    const prev = mergedDevById.get(existingKey)!;
+    // Preferir ID tipo ALM-... como clave canónica si el nuevo lo es y el anterior no
+    const targetId =
+      existingKey !== norm && isAlmPrefixed(norm) && !isAlmPrefixed(existingKey)
+        ? norm
+        : existingKey;
+
+    if (targetId !== existingKey) {
+      mergedDevById.delete(existingKey);
+      aliasIdToCanonicalId.set(existingKey, targetId);
+      // Migrar llaves asociadas al ID anterior hacia el nuevo ID canónico
+      const prevKeys = keysByDevice.get(existingKey);
+      if (prevKeys && prevKeys.length > 0) {
+        const nextKeys = [...(keysByDevice.get(targetId) || []), ...prevKeys].sort(
+          (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+        );
+        keysByDevice.set(targetId, nextKeys);
+        keysByDevice.delete(existingKey);
+      }
+    } else if (norm !== targetId) {
+      aliasIdToCanonicalId.set(norm, targetId);
+      const altKeys = keysByDevice.get(norm);
+      if (altKeys && altKeys.length > 0) {
+        const nextKeys = [...(keysByDevice.get(targetId) || []), ...altKeys].sort(
+          (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+        );
+        keysByDevice.set(targetId, nextKeys);
+        keysByDevice.delete(norm);
+      }
+    }
+
     const mergedTaller =
       (rec.tallerNombre || rec.nombreTaller || '').trim() ||
       (prev.tallerNombre || prev.nombreTaller || '').trim();
@@ -377,41 +490,75 @@ export function buildUnifiedAdminDevicesDirectory(params: {
       prev.firstSeenAt || mergedLastSeen || now,
       rec.firstSeenAt || mergedLastSeen || now
     );
-    if (priority === 'cloud') {
-      mergedDevById.set(norm, {
-        ...prev,
-        ...rec,
-        deviceId: norm,
-        tallerNombre: mergedTaller || undefined,
-        nombreTaller: mergedTaller || undefined,
-        cliente: (rec.cliente && rec.cliente !== 'Cliente sin nombre' ? rec.cliente : prev.cliente) || mergedTaller,
-        firstSeenAt: mergedFirstSeen,
-        lastSeenAt: mergedLastSeen || now,
-        ultimaConexion: mergedLastSeen || now,
-        promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
-        fecha_activacion_colega: rec.fecha_activacion_colega ?? prev.fecha_activacion_colega ?? null,
-        isTest: rec.isTest !== undefined ? rec.isTest : prev.isTest,
-      });
-    } else {
-      mergedDevById.set(norm, {
-        ...rec,
-        ...prev,
-        deviceId: norm,
-        tallerNombre: (prev.tallerNombre || prev.nombreTaller || '').trim() || mergedTaller || undefined,
-        nombreTaller: (prev.nombreTaller || prev.tallerNombre || '').trim() || mergedTaller || undefined,
-        cliente: (prev.cliente && prev.cliente !== 'Cliente sin nombre' ? prev.cliente : rec.cliente) || mergedTaller,
-        firstSeenAt: mergedFirstSeen,
-        lastSeenAt: mergedLastSeen || now,
-        ultimaConexion: mergedLastSeen || now,
-        promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
-        fecha_activacion_colega: prev.fecha_activacion_colega ?? rec.fecha_activacion_colega ?? null,
-        isTest: prev.isTest !== undefined ? prev.isTest : rec.isTest,
-      });
-    }
+    const mergedEmail = normEmail || normalizeHistoricalEmail(prev.linkedEmail) || undefined;
+    const mergedOwnerUid =
+      (typeof rec.ownerUid === 'string' && rec.ownerUid.trim()) ||
+      (typeof prev.ownerUid === 'string' && prev.ownerUid.trim()) ||
+      undefined;
+
+    const mergedRecord: CloudDeviceRecord =
+      priority === 'cloud' || priority === 'historical'
+        ? {
+            ...prev,
+            ...rec,
+            deviceId: targetId,
+            tallerNombre: mergedTaller || undefined,
+            nombreTaller: mergedTaller || undefined,
+            cliente:
+              (rec.cliente && rec.cliente !== 'Cliente sin nombre' && rec.cliente !== 'Sin nombre de taller'
+                ? rec.cliente
+                : prev.cliente) || mergedTaller,
+            linkedEmail: mergedEmail,
+            ownerUid: mergedOwnerUid,
+            tallerWhatsapp: rec.tallerWhatsapp || prev.tallerWhatsapp,
+            estado: rec.estado || prev.estado,
+            municipio: rec.municipio || prev.municipio,
+            ubicacion: rec.ubicacion || prev.ubicacion,
+            firstSeenAt: mergedFirstSeen,
+            lastSeenAt: mergedLastSeen || now,
+            ultimaConexion: mergedLastSeen || now,
+            totalSessions: Math.max(prev.totalSessions || 1, rec.totalSessions || 1),
+            totalMinutes: Math.max(prev.totalMinutes || 1, rec.totalMinutes || 1),
+            promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
+            fecha_activacion_colega: rec.fecha_activacion_colega ?? prev.fecha_activacion_colega ?? null,
+            isTest: rec.isTest !== undefined ? rec.isTest : prev.isTest,
+          }
+        : {
+            ...rec,
+            ...prev,
+            deviceId: targetId,
+            tallerNombre: (prev.tallerNombre || prev.nombreTaller || '').trim() || mergedTaller || undefined,
+            nombreTaller: (prev.nombreTaller || prev.tallerNombre || '').trim() || mergedTaller || undefined,
+            cliente:
+              (prev.cliente && prev.cliente !== 'Cliente sin nombre' && prev.cliente !== 'Sin nombre de taller'
+                ? prev.cliente
+                : rec.cliente) || mergedTaller,
+            linkedEmail: mergedEmail,
+            ownerUid: mergedOwnerUid,
+            tallerWhatsapp: prev.tallerWhatsapp || rec.tallerWhatsapp,
+            estado: prev.estado || rec.estado,
+            municipio: prev.municipio || rec.municipio,
+            ubicacion: prev.ubicacion || rec.ubicacion,
+            firstSeenAt: mergedFirstSeen,
+            lastSeenAt: mergedLastSeen || now,
+            ultimaConexion: mergedLastSeen || now,
+            totalSessions: Math.max(prev.totalSessions || 1, rec.totalSessions || 1),
+            totalMinutes: Math.max(prev.totalMinutes || 1, rec.totalMinutes || 1),
+            promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
+            fecha_activacion_colega: prev.fecha_activacion_colega ?? rec.fecha_activacion_colega ?? null,
+            isTest: prev.isTest !== undefined ? prev.isTest : rec.isTest,
+          };
+
+    mergedDevById.set(targetId, mergedRecord);
+    registerSecondaryIndexes(targetId, mergedRecord);
   };
 
   for (const loc of params.localRegistry || []) {
     upsertIntoMap(loc, 'local');
+  }
+
+  for (const hist of params.historicalRecords || []) {
+    upsertIntoMap(hist, 'historical');
   }
 
   for (const u of params.serverUsuarios || []) {
@@ -425,6 +572,7 @@ export function buildUnifiedAdminDevicesDirectory(params: {
     upsertIntoMap(
       {
         deviceId: norm,
+        ownerUid: (u.uid || '').trim() || undefined,
         cliente: uCliente,
         tallerNombre: uTaller || undefined,
         nombreTaller: uTaller || undefined,

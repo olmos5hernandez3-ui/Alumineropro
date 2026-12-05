@@ -151,6 +151,7 @@ import {
   CloudUsuarioRecord,
   deleteAdminMessageCloud,
   deleteTutorialVideoCloud,
+  fetchDeepHistoricalFirestoreRegistry,
   fetchLiveCloudUsuariosFromServer,
   saveReferencePricesCloud,
   saveTutorialVideoCloud,
@@ -167,6 +168,7 @@ import {
   formatDeviceLastSeenLabel,
   identifySafeTestCleanupPlan,
   loadLocalDeviceRegistry,
+  mergeConsolidatedIntoLocalRegistry,
   removeDevicesFromLocalRegistry,
   UnifiedAdminDeviceRow,
   UnifiedPlanTier,
@@ -379,6 +381,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   );
   const [serverDevicesCount, setServerDevicesCount] = useState<number | null>(null);
   const [serverDevicesList, setServerDevicesList] = useState<CloudDeviceRecord[] | null>(null);
+  const [historicalFirestoreDevices, setHistoricalFirestoreDevices] = useState<CloudDeviceRecord[] | null>(null);
+  const [historicalSyncMeta, setHistoricalSyncMeta] = useState<{
+    totalUnique: number;
+    rawRecordsScanned: number;
+    mergedDuplicatesCount: number;
+    collectionsWithData: string[];
+    syncedAt: number;
+  } | null>(null);
+  const [historicalSyncBusy, setHistoricalSyncBusy] = useState(false);
   const [serverUsuariosCount, setServerUsuariosCount] = useState<number | null>(null);
   const [serverUsuariosList, setServerUsuariosList] = useState<CloudUsuarioRecord[] | null>(null);
   const [serverRecentSessions, setServerRecentSessions] = useState<CloudSessionFeedItem[]>([]);
@@ -398,14 +409,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
 
-  const fetchDevicesFromServerDirect = async (options?: { silent?: boolean }) => {
-    if (serverSyncBusy) return;
+  const fetchDevicesFromServerDirect = async (options?: {
+    silent?: boolean;
+    deepHistory?: boolean;
+  }) => {
+    if (serverSyncBusy || historicalSyncBusy) return;
     setServerSyncBusy(true);
+    if (options?.deepHistory) {
+      setHistoricalSyncBusy(true);
+      // Limpiar cualquier corte de reinicio local que oculte registros históricos
+      setCountersResetAt(0);
+      try {
+        window.localStorage.setItem(ADMIN_COUNTERS_RESET_KEY, '0');
+      } catch {
+        // ignore storage quota issues
+      }
+    }
     if (!options?.silent) {
       setServerSyncFeedback(null);
     }
     try {
-      const [usuariosDirectRes, usuariosRes, devicesRes] = await Promise.all([
+      const [usuariosDirectRes, usuariosRes, devicesRes, historicalRes] = await Promise.all([
         getDocsFromServer(collection(db, 'usuarios'))
           .then((snapshot) => ({
             ok: true as const,
@@ -427,9 +451,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }),
           }))
           .catch((err) => ({ ok: false as const, err })),
+        fetchDeepHistoricalFirestoreRegistry(),
       ]);
 
-      if (!usuariosDirectRes.ok && !usuariosRes.ok && !devicesRes.ok) {
+      if (!usuariosDirectRes.ok && !usuariosRes.ok && !devicesRes.ok && !historicalRes.ok) {
+        if (historicalRes.allPermissionDenied) {
+          throw Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
+        }
         throw devicesRes.err || new Error(usuariosRes.errorMessage || 'Error al consultar Firebase');
       }
 
@@ -439,14 +467,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       if (usuariosDirectRes.ok) {
         setServerUsuariosCount(usuariosDirectRes.size);
-        resolvedCount = usuariosDirectRes.size;
+        resolvedCount = Math.max(resolvedCount, usuariosDirectRes.size);
       }
 
       if (usuariosRes.ok) {
         if (!usuariosDirectRes.ok) {
           setServerUsuariosCount(usuariosRes.count);
-          resolvedCount = usuariosRes.count;
         }
+        resolvedCount = Math.max(resolvedCount, usuariosRes.count);
         setServerUsuariosList(usuariosRes.usuarios);
         setServerRecentSessions(usuariosRes.recentSessions);
       }
@@ -454,16 +482,46 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       if (devicesRes.ok) {
         setServerDevicesCount(devicesRes.size);
         setServerDevicesList(devicesRes.devices);
-        if (!usuariosDirectRes.ok && !usuariosRes.ok) {
-          resolvedCount = devicesRes.size;
-        }
+        resolvedCount = Math.max(resolvedCount, devicesRes.size);
+      }
+
+      const incomingToPersist: CloudDeviceRecord[] = [];
+      if (historicalRes.ok) {
+        setHistoricalFirestoreDevices(historicalRes.devices);
+        setHistoricalSyncMeta({
+          totalUnique: historicalRes.totalUnique,
+          rawRecordsScanned: historicalRes.rawRecordsScanned,
+          mergedDuplicatesCount: historicalRes.mergedDuplicatesCount,
+          collectionsWithData: historicalRes.collectionsWithData,
+          syncedAt: syncedNow,
+        });
+        incomingToPersist.push(...historicalRes.devices);
+        resolvedCount = Math.max(resolvedCount, historicalRes.totalUnique);
+      }
+      if (devicesRes.ok && devicesRes.devices.length > 0) {
+        incomingToPersist.push(...devicesRes.devices);
+      }
+
+      // Persistir localmente el padrón histórico consolidado sin eliminar ningún usuario real previo
+      if (incomingToPersist.length > 0) {
+        const persisted = mergeConsolidatedIntoLocalRegistry(incomingToPersist, syncedNow);
+        setLocalDeviceRegistry(persisted);
+        resolvedCount = Math.max(resolvedCount, persisted.length);
       }
 
       setServerLastSyncAt(syncedNow);
 
-      const okMsg = `Nube actualizada: ${resolvedCount} ${
-        resolvedCount === 1 ? 'usuario registrado' : 'usuarios registrados'
-      }`;
+      const colsSummary =
+        historicalRes.ok && historicalRes.collectionsWithData.length > 0
+          ? ` · Colecciones: ${historicalRes.collectionsWithData.join(', ')}`
+          : '';
+      const okMsg = options?.deepHistory
+        ? `Nube actualizada: ${resolvedCount} ${
+            resolvedCount === 1 ? 'usuario histórico recuperado' : 'usuarios históricos recuperados'
+          }${colsSummary}`
+        : `Nube actualizada: ${resolvedCount} ${
+            resolvedCount === 1 ? 'usuario registrado' : 'usuarios registrados'
+          }${colsSummary}`;
       if (!options?.silent) {
         setServerSyncFeedback({
           type: 'success',
@@ -494,7 +552,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const rawMsg = err instanceof Error ? err.message : String(err || 'Error desconocido');
       let friendlyMsg = `Error al sincronizar nube${errCode ? ` (${errCode})` : ''}: ${rawMsg}`;
       if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-        friendlyMsg = 'Sin conexión con Firebase. Verifica tu internet e intenta presionar "Actualizar Nube" nuevamente.';
+        friendlyMsg = 'Sin conexión con Firebase. Verifica tu internet e intenta presionar "Sincronizar historial de Firestore" nuevamente.';
       }
       if (!options?.silent) {
         setServerSyncFeedback({
@@ -506,7 +564,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       }
     } finally {
       setServerSyncBusy(false);
+      setHistoricalSyncBusy(false);
     }
+  };
+  const handleSyncHistoricalFirestore = () => {
+    void fetchDevicesFromServerDirect({ silent: false, deepHistory: true });
   };
   const fetchDevicesFromServerRef = useRef(fetchDevicesFromServerDirect);
   fetchDevicesFromServerRef.current = fetchDevicesFromServerDirect;
@@ -836,21 +898,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [serverDevicesList, cloudDevices]
   );
 
-  const activeDevicesMetrics = useMemo(
-    () => computeActiveDevicesMetrics(activeCloudDevices, nowTick),
-    [activeCloudDevices, nowTick]
-  );
-
-  const audience7dMetrics = useMemo(
-    () => computeAdminAudience7dAndTopSections(activeCloudDevices, loadLocalSectionAnalytics(), nowTick),
-    [activeCloudDevices, nowTick, activeTab, telemetryRefreshTick]
-  );
-
-  // Fuente única unificada y deduplicada de dispositivos únicos (Firestore devices + usuarios + adminKeys + registro local)
+  // Fuente única unificada y deduplicada de dispositivos únicos
+  // (todas las colecciones históricas de Firestore + devices + usuarios + adminKeys + registro local)
   const unifiedDirectory = useMemo(
     () =>
       buildUnifiedAdminDevicesDirectory({
         cloudDevices: activeCloudDevices,
+        historicalRecords: historicalFirestoreDevices,
         serverUsuarios: serverUsuariosList,
         adminKeys,
         localRegistry: localDeviceRegistry,
@@ -869,6 +923,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       }),
     [
       activeCloudDevices,
+      historicalFirestoreDevices,
       serverUsuariosList,
       adminKeys,
       localDeviceRegistry,
@@ -884,6 +939,40 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const auditUsers = unifiedDirectory.devices;
   const kpis = unifiedDirectory.kpis;
+
+  // Actividad reciente calculada sobre el padrón completo deduplicado (histórico + nube en vivo)
+  const activityMetricsSource = useMemo<CloudDeviceRecord[]>(() => {
+    if (auditUsers.length > 0) {
+      return auditUsers.map((u) => ({
+        deviceId: u.deviceId,
+        cliente: u.clienteRaw,
+        deviceLabel: u.deviceLabel,
+        firstSeenAt: u.firstSeenAt,
+        lastSeenAt: u.lastSeenAt,
+        ultimaConexion: u.lastSeenAt,
+        totalSessions: 1,
+        totalMinutes: 1,
+        activeDays: [],
+        proActive: u.hasActivePro,
+        planCode: u.planCode,
+        planLabel: u.planLabel,
+        expiresAt: u.expiresAt,
+        lastKey: u.keyCode,
+        updatedAt: u.lastSeenAt,
+      }));
+    }
+    return activeCloudDevices;
+  }, [auditUsers, activeCloudDevices]);
+
+  const activeDevicesMetrics = useMemo(
+    () => computeActiveDevicesMetrics(activityMetricsSource, nowTick),
+    [activityMetricsSource, nowTick]
+  );
+
+  const audience7dMetrics = useMemo(
+    () => computeAdminAudience7dAndTopSections(activityMetricsSource, loadLocalSectionAnalytics(), nowTick),
+    [activityMetricsSource, nowTick, activeTab, telemetryRefreshTick]
+  );
 
   const filteredRegisteredDevices = useMemo(
     () =>
@@ -2061,6 +2150,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </button>
             <button
               type="button"
+              id="btn-admin-sync-firestore-history"
+              onClick={handleSyncHistoricalFirestore}
+              disabled={serverSyncBusy || historicalSyncBusy || cloudRefreshing}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl border border-emerald-400/50 bg-emerald-600/25 hover:bg-emerald-600/35 text-emerald-100 font-extrabold text-[12px] inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
+            >
+              {historicalSyncBusy && (
+                <RefreshCw className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+              )}
+              <span>
+                {historicalSyncBusy
+                  ? 'Sincronizando historial...'
+                  : '🔄 Sincronizar historial de Firestore'}
+              </span>
+            </button>
+            <button
+              type="button"
               id="btn-admin-refresh-cloud"
               onClick={() => void fetchDevicesFromServerDirect({ silent: false })}
               disabled={serverSyncBusy || cloudRefreshing}
@@ -2461,7 +2566,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 {kpis.totalUsers}
               </div>
               <p className="m-0 mt-1 text-[11px] text-slate-400">
-                IDs únicos deduplicados (Gratis + PRO)
+                Histórico deduplicado (IDs / UIDs / correos)
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
                 <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600 text-slate-200 mono">
@@ -2471,6 +2576,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   PRO: {kpis.totalProIncluyendoPrueba}
                 </span>
               </div>
+              <div className="mt-1.5 text-[10.5px] text-slate-400 mono">
+                Actividad reciente · 24h: {activeDevicesMetrics.activos24h} · 7d: {activeDevicesMetrics.activos7d} · 30d: {activeDevicesMetrics.activos30d}
+              </div>
+              {historicalSyncMeta && historicalSyncMeta.collectionsWithData.length > 0 && (
+                <div className="mt-1 text-[10px] text-emerald-300/90 font-semibold truncate">
+                  Fuentes: {historicalSyncMeta.collectionsWithData.join(', ')}
+                </div>
+              )}
               {countersResetAt > 0 && (
                 <button
                   type="button"
@@ -2558,7 +2671,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </span>
                 </h2>
                 <p className="m-0 mt-0.5 text-[11.5px] text-slate-400">
-                  Ordenados por última conexión · Acciones directas de 3 días PRO o revocación por equipo
+                  Padrón histórico consolidado ordenado por última actividad · Acciones directas de 3 días PRO o revocación por equipo
                 </p>
               </div>
               <button
@@ -2579,7 +2692,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 type="search"
                 value={registeredDevicesSearch}
                 onChange={(e) => setRegisteredDevicesSearch(e.target.value)}
-                placeholder="Buscar por ID (ALM-XXXX) o nombre del taller..."
+                placeholder="Buscar por ID (ALM-XXXX), correo o nombre del taller..."
                 className="flex-1 min-h-[40px] rounded-xl border border-slate-700 bg-slate-950/90 px-3 text-[12.5px] text-white placeholder-slate-500 font-semibold"
               />
               <div className="flex flex-wrap gap-1.5">
@@ -2679,8 +2792,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             {statusBadge.text}
                           </span>
                           <span className="text-slate-400 mono">
-                            Última conexión: {formatDeviceLastSeenLabel(row.lastSeenAt)}
+                            Última actividad: {formatDeviceLastSeenLabel(row.lastSeenAt)}
                           </span>
+                          {row.linkedEmail && (
+                            <span className="text-sky-300/90 mono truncate max-w-[220px]">
+                              {row.linkedEmail}
+                            </span>
+                          )}
                         </div>
                       </div>
 

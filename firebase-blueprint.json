@@ -787,6 +787,20 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HistoricalArchiveRecord": {
+      "title": "HistoricalArchiveRecord",
+      "description": "Registro histórico de solo lectura (administrador) procedente de colecciones previas de usuarios, equipos, suscripciones o actividad para reconstrucción del padrón.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "tallerNombre": { "type": "string", "maxLength": 140 },
+        "plan": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "number" },
+        "lastSeenAt": { "type": "number" }
+      }
     }
   },
   "firestore": {
@@ -857,6 +871,26 @@
     "/presupuestos_interactivos/{quoteId}": {
       "schema": { "$ref": "#/entities/PresupuestoInteractivo" },
       "description": "Presupuestos interactivos compartibles con aprobación en 1 toque y datos de transferencia."
+    },
+    "/equipos/{docId}": {
+      "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
+      "description": "Colección histórica de equipos (lectura exclusiva de administrador para consolidación)."
+    },
+    "/subscribers/{docId}": {
+      "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
+      "description": "Colección histórica de suscriptores (lectura exclusiva de administrador para consolidación)."
+    },
+    "/suscripciones/{docId}": {
+      "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
+      "description": "Colección histórica de suscripciones (lectura exclusiva de administrador para consolidación)."
+    },
+    "/analytics/{docId}": {
+      "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
+      "description": "Colección histórica de analítica de uso (lectura exclusiva de administrador)."
+    },
+    "/activity/{docId}": {
+      "schema": { "$ref": "#/entities/HistoricalArchiveRecord" },
+      "description": "Colección histórica de actividad de usuarios (lectura exclusiva de administrador)."
     }
   }
 }
