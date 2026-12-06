@@ -8,6 +8,24 @@ export type HerrajeCategoria =
   | 'malla_mosquitera'
   | 'accesorios';
 
+export const HERRAJE_FAMILIAS = [
+  'Barras',
+  'Bisagras y Pivotes',
+  'Carretillas',
+  'Escuadras',
+  'Jaladeras',
+  'Chapas y Seguros',
+  'Selladores y Silicones',
+  'Telas Mosquiteras',
+  'Viniles y Empaques',
+  'Línea Europea',
+  'Cancel de Baño',
+  'Conectores y Clipos',
+  'Sistemas Corredizos',
+] as const;
+
+export type HerrajeFamilia = (typeof HERRAJE_FAMILIAS)[number];
+
 export interface ExtractedCatalogItem {
   tempId: string;
   docId: string;
@@ -25,6 +43,7 @@ export interface ExtractedCatalogItem {
   altoMm?: number | null;
   // Mode B: Herrajes, Selladores e Insumos
   categoria?: HerrajeCategoria;
+  familia?: string;
   presentacion?: string;
   acabadosColores?: string;
   aplicacion?: string;
@@ -59,10 +78,76 @@ export interface CatalogImportSessionState {
   fileFingerprint: string;
   totalPages: number;
   currentPage: number;
+  rangeStartPage?: number;
+  rangeEndPage?: number;
   skippedPages: number[];
   failedPages: number[];
   items: ExtractedCatalogItem[];
   updatedAt: number;
+}
+
+export interface ResolvedCatalogPageRange {
+  startPage: number;
+  endPage: number;
+  pageCount: number;
+  isCustomRange: boolean;
+}
+
+/**
+ * Resolves optional user-provided page range inputs ("Página inicial" -> "Página final")
+ * against a PDF's detected `totalPages`. Safely clamps to `[1, totalPages]` and swaps if reversed.
+ */
+export function resolveCatalogPageRange(
+  totalPages: number,
+  rawStart?: string | number | null,
+  rawEnd?: string | number | null
+): ResolvedCatalogPageRange {
+  const safeTotal = Math.max(1, Math.floor(Number(totalPages) || 1));
+
+  const parseBound = (raw: string | number | null | undefined): number | null => {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'string' && raw.trim() === '') return null;
+    const num = Math.floor(Number(raw));
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return num;
+  };
+
+  const parsedStart = parseBound(rawStart);
+  const parsedEnd = parseBound(rawEnd);
+
+  let startPage = parsedStart === null ? 1 : Math.max(1, Math.min(safeTotal, parsedStart));
+  let endPage = parsedEnd === null ? safeTotal : Math.max(1, Math.min(safeTotal, parsedEnd));
+
+  if (startPage > endPage) {
+    const tmp = startPage;
+    startPage = endPage;
+    endPage = tmp;
+  }
+
+  return {
+    startPage,
+    endPage,
+    pageCount: Math.max(1, endPage - startPage + 1),
+    isCustomRange: startPage > 1 || endPage < safeTotal,
+  };
+}
+
+/**
+ * Computes percentage progress (`0–100`) within an active page range `[startPage, endPage]`.
+ */
+export function computeRangeProgressPct(
+  currentPage: number,
+  startPage: number,
+  endPage: number
+): number {
+  const safeStart = Math.max(1, Math.floor(Number(startPage) || 1));
+  const safeEnd = Math.max(safeStart, Math.floor(Number(endPage) || safeStart));
+  const safeCurrent = Math.floor(Number(currentPage) || 0);
+  if (safeCurrent < safeStart) return 0;
+  if (safeCurrent >= safeEnd) return 100;
+  const totalInRange = safeEnd - safeStart + 1;
+  const doneInRange = safeCurrent - safeStart + 1;
+  return Math.max(0, Math.min(100, Math.round((doneInRange / totalInRange) * 100)));
 }
 
 export const CATALOG_IMPORT_SESSION_KEY = 'aluminero_admin_catalog_import_session_v1';
@@ -281,6 +366,235 @@ export function normalizeHerrajeCategoria(raw?: string): HerrajeCategoria {
   if (norm.includes('malla') || norm.includes('mosquiter')) return 'malla_mosquitera';
   if (norm.includes('accesorio') || norm.includes('insumo') || norm.includes('tornill')) return 'accesorios';
   return 'herrajes';
+}
+
+function normalizeFamiliaSearchToken(raw?: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const CANONICAL_FAMILIA_BY_TOKEN = new Map<string, HerrajeFamilia>(
+  HERRAJE_FAMILIAS.map((fam) => [normalizeFamiliaSearchToken(fam), fam])
+);
+
+function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
+  const norm = normalizeFamiliaSearchToken(text);
+  if (!norm) return '';
+
+  const exact = CANONICAL_FAMILIA_BY_TOKEN.get(norm);
+  if (exact) return exact;
+
+  if (
+    norm.includes('cancel de bano') ||
+    norm.includes('canceles de bano') ||
+    norm.includes('canceleria de bano') ||
+    norm.includes('regadera') ||
+    norm.includes('ducha') ||
+    /\bbano\b/.test(norm)
+  ) {
+    return 'Cancel de Baño';
+  }
+  if (
+    norm.includes('linea europea') ||
+    norm.includes('canal europeo') ||
+    norm.includes('eurovent') ||
+    norm.includes('euroalum') ||
+    /\beuropea\b/.test(norm)
+  ) {
+    return 'Línea Europea';
+  }
+  if (
+    norm.includes('sistemas corredizos') ||
+    norm.includes('sistema corredizo') ||
+    norm.includes('kit corredizo') ||
+    norm.includes('riel corredizo') ||
+    norm.includes('corredizo') ||
+    norm.includes('corrediza')
+  ) {
+    return 'Sistemas Corredizos';
+  }
+  if (
+    norm.includes('telas mosquiteras') ||
+    norm.includes('tela mosquitera') ||
+    norm.includes('malla mosquitera') ||
+    norm.includes('mosquiter')
+  ) {
+    return 'Telas Mosquiteras';
+  }
+  if (
+    norm.includes('selladores y silicones') ||
+    norm.includes('sellador') ||
+    norm.includes('silicon') ||
+    norm.includes('poliuretano') ||
+    norm.includes('sellante')
+  ) {
+    return 'Selladores y Silicones';
+  }
+  if (
+    norm.includes('viniles y empaques') ||
+    norm.includes('vinil') ||
+    norm.includes('empaque') ||
+    norm.includes('felpa') ||
+    norm.includes('burlete') ||
+    norm.includes('epdm')
+  ) {
+    return 'Viniles y Empaques';
+  }
+  if (
+    norm.includes('bisagras y pivotes') ||
+    norm.includes('bisagra') ||
+    norm.includes('pivote') ||
+    norm.includes('cierrapuerta') ||
+    norm.includes('gozne')
+  ) {
+    return 'Bisagras y Pivotes';
+  }
+  if (
+    norm.includes('carretilla') ||
+    norm.includes('rodaja') ||
+    norm.includes('rodamiento') ||
+    norm.includes('balero') ||
+    norm.includes('tandem')
+  ) {
+    return 'Carretillas';
+  }
+  if (norm.includes('escuadra') || norm.includes('esquinero')) {
+    return 'Escuadras';
+  }
+  if (
+    norm.includes('jaladera') ||
+    norm.includes('tirador') ||
+    norm.includes('manija') ||
+    norm.includes('manilla') ||
+    norm.includes('pomo')
+  ) {
+    return 'Jaladeras';
+  }
+  if (
+    norm.includes('chapas y seguros') ||
+    norm.includes('chapa') ||
+    norm.includes('cerradura') ||
+    norm.includes('seguro') ||
+    norm.includes('pasador') ||
+    norm.includes('cerrojo') ||
+    norm.includes('picaporte') ||
+    norm.includes('cierre') ||
+    norm.includes('cilindro')
+  ) {
+    return 'Chapas y Seguros';
+  }
+  if (
+    norm.includes('conectores y clipos') ||
+    norm.includes('conector') ||
+    norm.includes('clipo') ||
+    /\bclip(?:s)?\b/.test(norm) ||
+    norm.includes('abrazadera') ||
+    norm.includes('sujetador') ||
+    norm.includes('arana') ||
+    norm.includes('herraje de fijacion')
+  ) {
+    return 'Conectores y Clipos';
+  }
+  if (
+    norm.includes('barra') ||
+    norm.includes('antipanico') ||
+    norm.includes('toallero')
+  ) {
+    return 'Barras';
+  }
+
+  return '';
+}
+
+/**
+ * Classifies a Mode B hardware/supply item into one of the 13 canonical hardware families.
+ * Prioritizes explicit `rawFamilia` (from page header / Gemini Vision) before inspecting hints.
+ */
+export function normalizeHerrajeFamilia(
+  rawFamilia?: string,
+  fallbackHints?: string
+): HerrajeFamilia | '' {
+  const fromExplicit = matchHerrajeFamiliaFromText(rawFamilia || '');
+  if (fromExplicit) return fromExplicit;
+  const fromHints = matchHerrajeFamiliaFromText(fallbackHints || '');
+  if (fromHints) return fromHints;
+  return '';
+}
+
+/**
+ * Maps a canonical hardware family onto Firestore's strict `HerrajeCategoria` enum
+ * while preserving backward compatibility with existing filters and security rules.
+ */
+export function inferHerrajeCategoriaFromFamilia(
+  familia?: string,
+  rawCategoria?: string
+): HerrajeCategoria {
+  const normFam = normalizeHerrajeFamilia(familia);
+  const normRaw = slugifyCatalogToken(rawCategoria || '');
+
+  if (normFam === 'Selladores y Silicones') {
+    if (normRaw.includes('silicon')) return 'silicones';
+    return 'selladores';
+  }
+  if (normFam === 'Telas Mosquiteras') return 'malla_mosquitera';
+  if (normFam === 'Viniles y Empaques') return 'viniles';
+  if (normRaw) return normalizeHerrajeCategoria(rawCategoria);
+  return 'herrajes';
+}
+
+/**
+ * Filters out table-of-contents / index lines, section divider pages without product codes,
+ * and decorative catalog banners so Mode B focuses exclusively on individual product cards.
+ */
+export function isLikelyIndexOrNoiseCatalogItem(
+  raw: Record<string, unknown>,
+  mode: CatalogImporterMode
+): boolean {
+  const clave = firstNonEmptyString(raw.clave, raw.codigo, raw.code, raw.id);
+  const nombre = firstNonEmptyString(
+    raw.nombre,
+    raw.name,
+    raw.descripcion,
+    raw.description,
+    raw.titulo
+  );
+
+  const normClave = normalizeFamiliaSearchToken(clave);
+  const normNombre = normalizeFamiliaSearchToken(nombre);
+
+  // Explicit page/index markers in code field (e.g. "Pág. 42", "Indice", "Cap. 3")
+  if (
+    normClave &&
+    /^(?:pag|pagina|p|indice|contenido|capitulo|cap|seccion|tabla)\b/.test(normClave)
+  ) {
+    return true;
+  }
+
+  // Table of contents / divider / cover labels in name field
+  if (
+    normNombre &&
+    /^(?:indice(?:\s+general|\s+de\s+contenido)?|tabla\s+de\s+contenido|contenido|portada|contraportada|directorio|sucursales|catalogo\s+general|pagina\s+\d+)$/.test(
+      normNombre
+    )
+  ) {
+    return true;
+  }
+
+  // Divider page / side banner with no product code and only a section family title or brand
+  if (mode === 'herrajes' && !clave) {
+    if (!normNombre) return true;
+    if (CANONICAL_FAMILIA_BY_TOKEN.has(normNombre)) return true;
+    if (/^(?:herralum|catalogo|herrajes|linea|division|seccion)\b/.test(normNombre) && normNombre.split(' ').length <= 3) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 const SPANISH_LOWER_CONNECTORS = new Set([
@@ -552,6 +866,7 @@ export function normalizeExtractedCatalogItem(
   }
 ): ExtractedCatalogItem | null {
   if (!raw || typeof raw !== 'object') return null;
+  if (isLikelyIndexOrNoiseCatalogItem(raw, context.mode)) return null;
 
   let clave = firstNonEmptyString(raw.clave, raw.codigo, raw.code, raw.id);
   let nombre = firstNonEmptyString(
@@ -672,6 +987,32 @@ export function normalizeExtractedCatalogItem(
 
   const presentacion = firstNonEmptyString(raw.presentacion, raw.presentation);
   const medidasHerraje = medidas || presentacion;
+  const materialRaw = firstNonEmptyString(raw.material, raw.materiales);
+  const acabadosRaw = firstNonEmptyString(
+    raw.acabadosColores,
+    raw.acabados,
+    raw.colores,
+    raw.acabado
+  );
+  let acabadosColores = acabadosRaw;
+  if (materialRaw) {
+    if (!acabadosRaw) {
+      acabadosColores = materialRaw;
+    } else if (
+      !normalizeFamiliaSearchToken(acabadosRaw).includes(normalizeFamiliaSearchToken(materialRaw))
+    ) {
+      acabadosColores = `${materialRaw} · ${acabadosRaw}`;
+    }
+  }
+
+  const rawFamilia = firstNonEmptyString(raw.familia, raw.family, raw.subcategoria);
+  const rawCategoria = firstNonEmptyString(raw.categoria, raw.serie, raw.linea);
+  const aplicacion = firstNonEmptyString(raw.aplicacion, raw.uso);
+  const familia = normalizeHerrajeFamilia(
+    rawFamilia,
+    [rawCategoria, safeNombre, aplicacion].filter(Boolean).join(' ')
+  );
+  const categoria = inferHerrajeCategoriaFromFamilia(familia, rawCategoria || safeNombre);
 
   return {
     tempId,
@@ -680,12 +1021,13 @@ export function normalizeExtractedCatalogItem(
     marca: context.marca,
     clave: safeClave,
     nombre: safeNombre,
-    serie,
+    serie: familia || serie,
+    familia: familia || undefined,
     medidas: medidasHerraje,
-    categoria: normalizeHerrajeCategoria(firstNonEmptyString(raw.categoria, raw.serie, raw.linea)),
+    categoria,
     presentacion: presentacion || medidas,
-    acabadosColores: firstNonEmptyString(raw.acabadosColores, raw.acabados, raw.colores),
-    aplicacion: firstNonEmptyString(raw.aplicacion, raw.uso),
+    acabadosColores,
+    aplicacion,
     box_2d: context.box_2d,
     imagenDataUrl: context.imagenDataUrl,
     sourcePage: context.pageNumber,
@@ -865,7 +1207,16 @@ export function buildCatalogMergePayload(
       base.altoMm = Math.round(altoMm * 100) / 100;
     }
   } else {
-    base.categoria = normalizeHerrajeCategoria(item.categoria || item.serie);
+    const resolvedFamilia = normalizeHerrajeFamilia(item.familia || item.serie, item.nombre);
+    base.categoria = inferHerrajeCategoriaFromFamilia(
+      resolvedFamilia,
+      item.categoria || item.serie
+    );
+    if (resolvedFamilia) {
+      base.familia = resolvedFamilia.slice(0, 80);
+    } else if (item.familia && item.familia.trim()) {
+      base.familia = item.familia.trim().slice(0, 80);
+    }
     base.presentacion = String(item.presentacion || item.medidas || '').trim().slice(0, 120);
     base.acabadosColores = String(item.acabadosColores || '').trim().slice(0, 200);
     base.aplicacion = String(item.aplicacion || '').trim().slice(0, 240);

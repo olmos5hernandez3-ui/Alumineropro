@@ -115,6 +115,7 @@ export async function fetchCloudCatalogHerrajes(): Promise<CloudCatalogHerrajeDo
         clave: String(data.clave || '').trim(),
         nombre: String(data.nombre || '').trim(),
         categoria: typeof data.categoria === 'string' ? data.categoria : undefined,
+        familia: typeof data.familia === 'string' ? data.familia : undefined,
         presentacion: typeof data.presentacion === 'string' ? data.presentacion : undefined,
         acabadosColores: typeof data.acabadosColores === 'string' ? data.acabadosColores : undefined,
         aplicacion: typeof data.aplicacion === 'string' ? data.aplicacion : undefined,

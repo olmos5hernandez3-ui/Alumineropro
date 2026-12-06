@@ -57,6 +57,7 @@ export interface CloudCatalogHerrajeDoc {
   clave: string;
   nombre: string;
   categoria?: string;
+  familia?: string;
   presentacion?: string;
   acabadosColores?: string;
   aplicacion?: string;
@@ -301,6 +302,9 @@ export function cloudHerrajeDocToUnifiedItem(
 
   const { brandId, brandLabel } = normalizeCatalogBrand(doc.marca || '');
   const categoriaLabel = String(doc.categoria || 'herrajes').replace(/_/g, ' ');
+  const familiaLabel = String(doc.familia || '').trim();
+  const displayLinea =
+    familiaLabel || categoriaLabel.charAt(0).toUpperCase() + categoriaLabel.slice(1);
   const usoParts = [
     doc.aplicacion?.trim() || '',
     doc.acabadosColores?.trim() ? `Acabados: ${doc.acabadosColores.trim()}` : '',
@@ -310,15 +314,15 @@ export function cloudHerrajeDocToUnifiedItem(
     id: `cloud_herraje_${doc.docId}`,
     brandId,
     brandLabel,
-    linea: categoriaLabel.charAt(0).toUpperCase() + categoriaLabel.slice(1),
-    serie: categoriaLabel,
-    subcategoria: categoriaLabel,
+    linea: displayLinea,
+    serie: familiaLabel || categoriaLabel,
+    subcategoria: familiaLabel || categoriaLabel,
     clave: clave || doc.docId,
     nombre: nombre || `Herraje ${clave}`,
     uso: usoParts.join(' · ') || 'Herraje / Insumo de catálogo en la nube',
     largoUnidad: doc.presentacion?.trim() || 'Pieza',
     tipo: 'herraje',
-    svgArchetype: inferHerrajeArchetypeFromCloud(doc.categoria, nombre),
+    svgArchetype: inferHerrajeArchetypeFromCloud(familiaLabel || doc.categoria, nombre),
     imagenDataUrl: isValidImageUrl(doc.imagenDataUrl) ? doc.imagenDataUrl : undefined,
     isCloud: true,
     cloudDocId: doc.docId,

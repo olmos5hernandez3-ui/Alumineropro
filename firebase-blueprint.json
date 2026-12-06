@@ -843,6 +843,7 @@
           "type": "string",
           "enum": ["herrajes", "selladores", "silicones", "viniles", "malla_mosquitera", "accesorios"]
         },
+        "familia": { "type": "string", "maxLength": 80 },
         "presentacion": { "type": "string", "maxLength": 120 },
         "acabadosColores": { "type": "string", "maxLength": 200 },
         "aplicacion": { "type": "string", "maxLength": 240 },

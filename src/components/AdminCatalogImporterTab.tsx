@@ -32,6 +32,7 @@ import {
   computeCompressedCropDimensions,
   computeFileFingerprint,
   computeImportMergeSummary,
+  computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
   detectBlankPageFromRgba,
@@ -40,6 +41,8 @@ import {
   findDuplicateCatalogImport,
   formatCatalogMedidas,
   getPdfWorkerCdnUrl,
+  HERRAJE_FAMILIAS,
+  inferHerrajeCategoriaFromFamilia,
   isPermanentAuthOrConfigError,
   isRateLimitError,
   loadCatalogImportSession,
@@ -47,6 +50,7 @@ import {
   normalizeExtractedCatalogItem,
   parseMedidasToDimensions,
   parseRawBox2d,
+  resolveCatalogPageRange,
   saveCatalogImportSession,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
@@ -293,6 +297,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [fileFingerprint, setFileFingerprint] = useState<string>('');
   const [fileTotalPages, setFileTotalPages] = useState<number>(0);
 
+  // Page range block selector ("Desde página" -> "Hasta página") for large 300+ page catalogs
+  const [pageRangeStartInput, setPageRangeStartInput] = useState<string>('');
+  const [pageRangeEndInput, setPageRangeEndInput] = useState<string>('');
+  const [activeRangeStart, setActiveRangeStart] = useState<number>(1);
+  const [activeRangeEnd, setActiveRangeEnd] = useState<number>(0);
+
   // Processing state
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isPaused, setIsPaused] = useState<boolean>(false);
@@ -350,6 +360,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   // Selective Residue Cleanup modal & loading state
   const [cleanupModalOpen, setCleanupModalOpen] = useState<boolean>(false);
   const [isCleaningResidues, setIsCleaningResidues] = useState<boolean>(false);
+
+  // Discard local progress confirmation modal state
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState<boolean>(false);
 
   // Bulk Tag Extrusiones Metálicas -> Línea Nacional state
   const [isTaggingLineaNacional, setIsTaggingLineaNacional] = useState<boolean>(false);
@@ -418,6 +431,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       fileFingerprint: string;
       totalPages: number;
       currentPage: number;
+      rangeStartPage?: number;
+      rangeEndPage?: number;
       skippedPages: number[];
       failedPages: number[];
       items: ExtractedCatalogItem[];
@@ -502,8 +517,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             return { skipPage: true, items: [], rules: [] };
           }
 
-          // Cache rendered page preview (bounded to 80 pages) so admin can fine-tune crops manually
-          if (pagePreviewMapRef.current.size >= 80 && !pagePreviewMapRef.current.has(pageNum)) {
+          // Cache rendered page preview (bounded to 60 pages for 300+ page catalogs) so admin can fine-tune crops manually
+          if (pagePreviewMapRef.current.size >= 60 && !pagePreviewMapRef.current.has(pageNum)) {
             const oldestKey = pagePreviewMapRef.current.keys().next().value;
             if (typeof oldestKey === 'number') {
               pagePreviewMapRef.current.delete(oldestKey);
@@ -567,6 +582,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     async (params: {
       files: File[];
       startPage: number;
+      endPage?: number;
+      rangeStartPage?: number;
       totalPages: number;
       fingerprint: string;
       activeMode: CatalogImporterMode;
@@ -578,6 +595,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       const {
         files,
         startPage,
+        endPage,
+        rangeStartPage,
         totalPages,
         fingerprint,
         activeMode,
@@ -587,10 +606,27 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         initialFailed,
       } = params;
 
+      const safeTotalPages = Math.max(1, totalPages);
+      const effectiveRangeStart = Math.max(
+        1,
+        Math.min(safeTotalPages, rangeStartPage ?? startPage)
+      );
+      const effectiveEndPage = Math.max(
+        effectiveRangeStart,
+        Math.min(safeTotalPages, endPage ?? safeTotalPages)
+      );
+      const loopStartPage = Math.max(effectiveRangeStart, Math.min(effectiveEndPage, startPage));
+      const isCustomBlock = effectiveRangeStart > 1 || effectiveEndPage < safeTotalPages;
+      const rangeBadge = isCustomBlock
+        ? ` (bloque ${effectiveRangeStart}–${effectiveEndPage} de ${safeTotalPages})`
+        : '';
+
       const primaryFile = files[0];
       const isPdf = files.length === 1 && isPdfFile(primaryFile);
 
       pauseRequestedRef.current = false;
+      setActiveRangeStart(effectiveRangeStart);
+      setActiveRangeEnd(effectiveEndPage);
       setIsProcessing(true);
       setIsPaused(false);
       setLastTechnicalError(null);
@@ -605,19 +641,19 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           pdfDocRef.current = await loadPdfDocumentResilient(arrayBuf);
         }
 
-        for (let pageNum = startPage; pageNum <= totalPages; pageNum++) {
+        for (let pageNum = loopStartPage; pageNum <= effectiveEndPage; pageNum++) {
           if (pauseRequestedRef.current) {
             setIsPaused(true);
             setIsProcessing(false);
             setStatusMessage(
-              `Pausado en página ${pageNum} de ${totalPages}. Puedes reanudar donde se quedó.`
+              `Pausado en página ${pageNum} de ${effectiveEndPage}${rangeBadge}. Puedes reanudar donde se quedó.`
             );
             return;
           }
 
           setCurrentPage(pageNum);
           setStatusMessage(
-            `Procesando página ${pageNum} de ${totalPages}... (${itemsRef.current.length} piezas detectadas)`
+            `Procesando página ${pageNum} de ${effectiveEndPage}${rangeBadge}... (${itemsRef.current.length} piezas detectadas)`
           );
 
           let pageSucceeded = false;
@@ -707,8 +743,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   fileName: primaryFile.name,
                   fileSizeBytes: files.reduce((a, f) => a + f.size, 0),
                   fileFingerprint: fingerprint,
-                  totalPages,
+                  totalPages: safeTotalPages,
                   currentPage: pageNum,
+                  rangeStartPage: effectiveRangeStart,
+                  rangeEndPage: effectiveEndPage,
                   skippedPages: skippedRef.current,
                   failedPages: failedRef.current,
                   items: itemsRef.current,
@@ -741,8 +779,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               fileName: primaryFile.name,
               fileSizeBytes: files.reduce((a, f) => a + f.size, 0),
               fileFingerprint: fingerprint,
-              totalPages,
+              totalPages: safeTotalPages,
               currentPage: pageNum,
+              rangeStartPage: effectiveRangeStart,
+              rangeEndPage: effectiveEndPage,
               skippedPages: skippedRef.current,
               failedPages: failedRef.current,
               items: itemsRef.current,
@@ -750,10 +790,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           }
 
           // Pace Gemini Vision calls with a 1.5s pause between pages to prevent 429 rate limits
-          if (pageNum < totalPages && !pauseRequestedRef.current) {
+          if (pageNum < effectiveEndPage && !pauseRequestedRef.current) {
             if (pageSucceeded) {
               setStatusMessage(
-                `Página ${pageNum}/${totalPages} lista (${itemsRef.current.length} piezas). Pausa de ritmo 1.5 s...`
+                `Página ${pageNum}/${effectiveEndPage}${rangeBadge} lista (${itemsRef.current.length} piezas). Pausa de ritmo 1.5 s...`
               );
             }
             const keptRunning = await interruptibleSleep(
@@ -764,25 +804,28 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               setIsPaused(true);
               setIsProcessing(false);
               setStatusMessage(
-                `Pausado tras página ${pageNum} de ${totalPages}. Puedes reanudar donde se quedó.`
+                `Pausado tras página ${pageNum} de ${effectiveEndPage}${rangeBadge}. Puedes reanudar donde se quedó.`
               );
               return;
             }
           }
         }
 
-        setCurrentPage(totalPages);
+        setCurrentPage(effectiveEndPage);
         setIsProcessing(false);
         setIsPaused(false);
+        const blockLabel = isCustomBlock
+          ? `bloque págs. ${effectiveRangeStart}–${effectiveEndPage} de ${safeTotalPages}`
+          : `${safeTotalPages} páginas revisadas`;
         if (activeMode === 'descuentos') {
           if (discountRulesRef.current.length === 0) {
             setStatusMessage(
-              `Lectura terminada sin reglas de descuento detectadas (${totalPages} páginas revisadas).`
+              `Lectura terminada sin reglas de descuento detectadas (${blockLabel}).`
             );
-            onShowToast('⚠️ No se detectaron tablas o fórmulas de descuento en el archivo.');
+            onShowToast('⚠️ No se detectaron tablas o fórmulas de descuento en el rango seleccionado.');
           } else {
             setStatusMessage(
-              `Lectura completada: ${totalPages} páginas revisadas · ${discountRulesRef.current.length} regla(s) de descuento detectadas.`
+              `Lectura completada (${blockLabel}) · ${discountRulesRef.current.length} regla(s) de descuento detectadas.`
             );
             onShowToast(
               `✅ ${discountRulesRef.current.length} regla(s) de descuento detectadas para verificar y aplicar`,
@@ -793,12 +836,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           clearCatalogImportSession();
           setSavedSession(null);
           setStatusMessage(
-            `Lectura terminada sin piezas detectadas (${totalPages} páginas revisadas). No se guardó en el historial.`
+            `Lectura terminada sin piezas detectadas (${blockLabel}). No se guardó en el historial.`
           );
-          onShowToast('⚠️ No se detectaron piezas en el archivo (no se registró en el historial).');
+          onShowToast('⚠️ No se detectaron fichas de producto en el rango seleccionado (se omitieron índices/portadas).');
         } else {
           setStatusMessage(
-            `Lectura completada: ${totalPages} páginas revisadas · ${itemsRef.current.length} piezas detectadas.`
+            `Lectura completada (${blockLabel}) · ${itemsRef.current.length} piezas detectadas.`
           );
           onShowToast(
             `✅ Lectura lista: ${itemsRef.current.length} pieza(s) detectadas para revisar y guardar`,
@@ -809,7 +852,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         setIsProcessing(false);
         const msg = err instanceof Error ? err.message : 'Error al leer el catálogo';
         setLastTechnicalError({
-          page: Math.max(1, startPage),
+          page: Math.max(1, loopStartPage),
           message: msg,
           consecutiveCount: CATALOG_MAX_CONSECUTIVE_FAILURES,
           aborted: true,
@@ -835,7 +878,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     setSelectedFiles(files);
     pdfDocRef.current = null;
     setLastTechnicalError(null);
-    setStatusMessage('Calculando huella del archivo y verificando duplicados...');
+    setStatusMessage('Calculando huella del archivo, detectando páginas y verificando duplicados...');
 
     try {
       let totalPages = files.length;
@@ -859,6 +902,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       setFileFingerprint(fp);
       setFileTotalPages(totalPages);
 
+      const resolvedRange = resolveCatalogPageRange(
+        totalPages,
+        pageRangeStartInput,
+        pageRangeEndInput
+      );
+      setActiveRangeStart(resolvedRange.startPage);
+      setActiveRangeEnd(resolvedRange.endPage);
+
       // Refresh history from cloud (automatically purges any 0-piece failed records first)
       let currentHistory = importHistory;
       try {
@@ -877,7 +928,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       );
 
       if (duplicate) {
-        setStatusMessage('Archivo repetido detectado. Esperando confirmación del administrador.');
+        setStatusMessage(
+          `Archivo repetido detectado (${totalPages} páginas). Esperando confirmación del administrador.`
+        );
         setDuplicateAlert({
           record: duplicate,
           files,
@@ -887,7 +940,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         return;
       }
 
-      // Not a duplicate -> start automatically from page 1
+      // Not a duplicate -> start processing from resolvedRange.startPage to resolvedRange.endPage
       pagePreviewMapRef.current.clear();
       if (mode === 'descuentos') {
         discountRulesRef.current = [];
@@ -900,7 +953,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       setCurrentPage(0);
       await runProcessingLoop({
         files,
-        startPage: 1,
+        startPage: resolvedRange.startPage,
+        rangeStartPage: resolvedRange.startPage,
+        endPage: resolvedRange.endPage,
         totalPages,
         fingerprint: fp,
         activeMode: mode,
@@ -922,6 +977,42 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
   };
 
+  const handleProcessLoadedRange = async () => {
+    if (selectedFiles.length === 0 || fileTotalPages <= 0 || isProcessing) return;
+    if (!marca.trim()) {
+      onShowToast('Escribe primero la Marca / Proveedor antes de procesar el rango');
+      return;
+    }
+    const resolvedRange = resolveCatalogPageRange(
+      fileTotalPages,
+      pageRangeStartInput,
+      pageRangeEndInput
+    );
+    pagePreviewMapRef.current.clear();
+    if (mode === 'descuentos') {
+      discountRulesRef.current = [];
+      setDiscountRules([]);
+    } else {
+      setItems([]);
+    }
+    setSkippedPages([]);
+    setFailedPages([]);
+    setCurrentPage(0);
+    await runProcessingLoop({
+      files: selectedFiles,
+      startPage: resolvedRange.startPage,
+      rangeStartPage: resolvedRange.startPage,
+      endPage: resolvedRange.endPage,
+      totalPages: fileTotalPages,
+      fingerprint: fileFingerprint,
+      activeMode: mode,
+      activeMarca: marca.trim(),
+      initialItems: [],
+      initialSkipped: [],
+      initialFailed: [],
+    });
+  };
+
   const handlePause = () => {
     pauseRequestedRef.current = true;
     setStatusMessage('Pausando al terminar la página en curso...');
@@ -933,10 +1024,15 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       fileInputRef.current?.click();
       return;
     }
-    const nextStart = Math.min(fileTotalPages, Math.max(1, currentPage + 1));
+    const effectiveStart = Math.max(1, activeRangeStart || 1);
+    const effectiveEnd =
+      activeRangeEnd > 0 ? Math.min(fileTotalPages, activeRangeEnd) : fileTotalPages;
+    const nextStart = Math.min(effectiveEnd, Math.max(effectiveStart, currentPage + 1));
     await runProcessingLoop({
       files: selectedFiles,
       startPage: nextStart,
+      rangeStartPage: effectiveStart,
+      endPage: effectiveEnd,
       totalPages: fileTotalPages,
       fingerprint: fileFingerprint,
       activeMode: mode,
@@ -947,12 +1043,50 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     });
   };
 
+  const handleConfirmDiscardProgress = () => {
+    pauseRequestedRef.current = false;
+    clearCatalogImportSession();
+    setSavedSession(null);
+    setItems([]);
+    itemsRef.current = [];
+    setDiscountRules([]);
+    discountRulesRef.current = [];
+    pagePreviewMapRef.current.clear();
+    setSelectedFiles([]);
+    pdfDocRef.current = null;
+    setFileFingerprint('');
+    setFileTotalPages(0);
+    setCurrentPage(0);
+    setActiveRangeStart(1);
+    setActiveRangeEnd(0);
+    setSkippedPages([]);
+    skippedRef.current = [];
+    setFailedPages([]);
+    failedRef.current = [];
+    setIsPaused(false);
+    setIsProcessing(false);
+    setLastTechnicalError(null);
+    setStatusMessage('');
+    setDiscardConfirmOpen(false);
+    onShowToast(
+      '🗑️ Avance descartado. El progreso temporal se reinició a cero (lo guardado en Firestore permanece intacto).'
+    );
+  };
+
   const handleRestoreSavedSession = () => {
     if (!savedSession) return;
+    const restoredRangeStart = savedSession.rangeStartPage || 1;
+    const restoredRangeEnd = savedSession.rangeEndPage || savedSession.totalPages;
     setMode(savedSession.mode);
     setMarca(savedSession.marca);
     setFileFingerprint(savedSession.fileFingerprint);
     setFileTotalPages(savedSession.totalPages);
+    setActiveRangeStart(restoredRangeStart);
+    setActiveRangeEnd(restoredRangeEnd);
+    if (restoredRangeStart > 1 || restoredRangeEnd < savedSession.totalPages) {
+      setPageRangeStartInput(String(restoredRangeStart));
+      setPageRangeEndInput(String(restoredRangeEnd));
+    }
     setCurrentPage(savedSession.currentPage);
     setSkippedPages(savedSession.skippedPages || []);
     setFailedPages(savedSession.failedPages || []);
@@ -970,9 +1104,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       )
       .filter((x): x is ExtractedCatalogItem => Boolean(x));
     setItems(restoredItems);
-    setIsPaused(savedSession.currentPage < savedSession.totalPages);
+    setIsPaused(savedSession.currentPage < restoredRangeEnd);
     setStatusMessage(
-      `Sesión recuperada: página ${savedSession.currentPage} de ${savedSession.totalPages} (${restoredItems.length} piezas).`
+      `Sesión recuperada: página ${savedSession.currentPage} de ${restoredRangeEnd} (${savedSession.totalPages} págs. totales · ${restoredItems.length} piezas).`
     );
     onShowToast(
       `Sesión recuperada con ${restoredItems.length} pieza(s). Puedes guardar o reanudar.`,
@@ -999,6 +1133,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             next.altoMm = parsedDims.altoMm;
           } else {
             next.presentacion = textVal;
+          }
+        }
+        if (field === 'familia' && next.mode === 'herrajes') {
+          const famVal = String(value ?? '').trim();
+          next.familia = famVal || undefined;
+          if (famVal) {
+            next.serie = famVal;
+            next.categoria = inferHerrajeCategoriaFromFamilia(famVal, next.categoria);
           }
         }
         next.docId = buildCatalogDocId(next.marca, next.clave);
@@ -1038,11 +1180,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             marca: activeMarca,
             clave,
             nombre: 'Nuevo herraje / insumo',
-            serie: '',
+            serie: 'Bisagras y Pivotes',
+            familia: 'Bisagras y Pivotes',
             medidas: 'pieza',
             categoria: 'herrajes',
             presentacion: 'pieza',
-            acabadosColores: 'natural',
+            acabadosColores: 'Acero Inox · Satín',
             aplicacion: '',
             sourcePage: Math.max(1, currentPage || 1),
           };
@@ -1382,8 +1525,34 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
   };
 
+  const effectiveRangeStart = Math.max(1, activeRangeStart || 1);
+  const effectiveRangeEnd =
+    fileTotalPages > 0
+      ? activeRangeEnd > 0
+        ? Math.min(fileTotalPages, Math.max(effectiveRangeStart, activeRangeEnd))
+        : fileTotalPages
+      : 0;
+  const previewResolvedRange = useMemo(
+    () =>
+      fileTotalPages > 0
+        ? resolveCatalogPageRange(fileTotalPages, pageRangeStartInput, pageRangeEndInput)
+        : null,
+    [fileTotalPages, pageRangeStartInput, pageRangeEndInput]
+  );
   const progressPct =
-    fileTotalPages > 0 ? Math.min(100, Math.round((currentPage / fileTotalPages) * 100)) : 0;
+    fileTotalPages > 0 && effectiveRangeEnd > 0
+      ? computeRangeProgressPct(currentPage, effectiveRangeStart, effectiveRangeEnd)
+      : 0;
+  const hasPausedOrResumableProgress =
+    !isProcessing &&
+    (isPaused || (fileTotalPages > 0 && effectiveRangeEnd > 0 && currentPage < effectiveRangeEnd));
+  const canDiscardProgress =
+    !isProcessing &&
+    (hasPausedOrResumableProgress ||
+      items.length > 0 ||
+      discountRules.length > 0 ||
+      savedSession !== null ||
+      fileTotalPages > 0);
 
   return (
     <div id="admin-catalog-importer-tab" className="flex flex-col gap-5">
@@ -1395,7 +1564,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               📥 Importador Inteligente de Catálogos (Perfiles, Herrajes e Insumos)
             </h2>
             <p className="m-0 mt-1 text-[12.5px] text-slate-300">
-              Procesa PDFs multipágina (60+ páginas) o fotos sueltas con Gemini Vision, recorte limpio en canvas y fusión inteligente sin borrar ni duplicar registros previos.
+              Procesa PDFs extensos (300+ páginas, ej. Herralum) por bloques de páginas o fotos sueltas con Gemini Vision, recorte limpio en canvas y fusión inteligente sin borrar ni duplicar registros previos.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-extrabold">
@@ -1482,6 +1651,50 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         )}
 
+        {/* Modal de Confirmación para Descartar Avance Local */}
+        {discardConfirmOpen && (
+          <div
+            id="catalog-discard-confirm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar descarte de avance temporal"
+            className="mb-4 rounded-2xl border-2 border-rose-400/70 bg-slate-950/95 p-4 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <Trash2 className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex-1">
+                <h3 className="m-0 text-[15px] font-black text-white">
+                  🗑️ ¿Descartar avance de importación?
+                </h3>
+                <p className="m-0 mt-1.5 text-[12px] text-slate-300 leading-relaxed">
+                  Esta acción eliminará la sesión pausada guardada en este navegador (<code>localStorage</code>), limpiará la lista temporal de <strong>Revisión Previa Editable</strong> y reiniciará el progreso a cero.
+                </p>
+                <p className="m-0 mt-1.5 text-[11.5px] font-extrabold text-emerald-300">
+                  ✓ Todo lo que ya esté guardado en Firestore permanecerá 100% intacto.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    id="btn-discard-cancel"
+                    onClick={() => setDiscardConfirmOpen(false)}
+                    className="min-h-[36px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 text-[12px] font-extrabold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-discard-confirm"
+                    onClick={handleConfirmDiscardProgress}
+                    className="min-h-[36px] px-4 rounded-xl bg-rose-500/90 hover:bg-rose-400 text-slate-950 text-[12px] font-black inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Sí, descartar avance</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Recuperación automática de sesión guardada en localStorage */}
         {savedSession && items.length === 0 && !isProcessing && (
           <div
@@ -1493,12 +1706,17 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 🔄 Avance guardado recuperable: &ldquo;{savedSession.fileName}&rdquo; ({savedSession.marca})
               </strong>
               <span>
-                Página {savedSession.currentPage} de {savedSession.totalPages} ·{' '}
-                {savedSession.items.length} pieza(s) detectadas · Guardado el{' '}
+                Página {savedSession.currentPage} de {savedSession.rangeEndPage || savedSession.totalPages}
+                {savedSession.rangeStartPage &&
+                (savedSession.rangeStartPage > 1 ||
+                  (savedSession.rangeEndPage && savedSession.rangeEndPage < savedSession.totalPages))
+                  ? ` (bloque ${savedSession.rangeStartPage}–${savedSession.rangeEndPage || savedSession.totalPages} de ${savedSession.totalPages} págs.)`
+                  : ` (${savedSession.totalPages} págs.)`}{' '}
+                · {savedSession.items.length} pieza(s) detectadas · Guardado el{' '}
                 {formatDateTimeEs(savedSession.updatedAt)}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 id="btn-importer-restore-session"
@@ -1509,13 +1727,11 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  clearCatalogImportSession();
-                  setSavedSession(null);
-                }}
-                className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11.5px] font-bold cursor-pointer"
+                id="btn-importer-discard-session"
+                onClick={() => setDiscardConfirmOpen(true)}
+                className="min-h-[36px] px-3 rounded-lg bg-slate-800/90 hover:bg-rose-950/80 text-rose-200/85 hover:text-rose-100 border border-rose-500/35 hover:border-rose-400/70 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                Descartar
+                <span>🗑️ Descartar avance</span>
               </button>
             </div>
           </div>
@@ -1569,7 +1785,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 Modo B: Herrajes, Selladores e Insumos
               </div>
               <div className="text-[11.5px] text-slate-300 mt-0.5">
-                Bisagras, jaladeras, chapas, carretillas, selladores, silicones, viniles y malla · Recorte sobre fondo blanco.
+                Herralum, Bruken, Sika · Ignora índices/divisorias y clasifica automáticamente en 13 familias (Barras, Bisagras y Pivotes, Carretillas, Escuadras, Jaladeras, Chapas, Selladores, Cancel de Baño, Línea Europea y más).
               </div>
             </button>
 
@@ -1596,9 +1812,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         </div>
 
-        {/* 2. Marca / Proveedor y Carga Multipágina PDF o Fotos */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-          <div>
+        {/* 2. Marca / Proveedor, Carga Multipágina PDF y Selector de Rango de Páginas */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-4">
+          <div className="lg:col-span-4">
             <label
               htmlFor="inp-importer-marca"
               className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300 mb-1.5"
@@ -1622,13 +1838,23 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             />
           </div>
 
-          <div>
-            <label
-              htmlFor="inp-importer-file"
-              className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300 mb-1.5"
-            >
-              3. Seleccionar PDF Multipágina (60+ págs) o Fotos Sueltas
-            </label>
+          <div className="lg:col-span-4">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="inp-importer-file"
+                className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300"
+              >
+                3. PDF Multipágina (300+ págs) o Fotos
+              </label>
+              {fileTotalPages > 0 && (
+                <span
+                  id="badge-importer-total-pages"
+                  className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/45 text-sky-200 mono text-[11px] font-extrabold whitespace-nowrap"
+                >
+                  {fileTotalPages} páginas
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
@@ -1657,10 +1883,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   }
                   fileInputRef.current?.click();
                 }}
-                className="flex-1 min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow"
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow truncate"
               >
                 <FileUp className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
+                <span className="truncate">
                   {selectedFiles.length > 0
                     ? `${selectedFiles[0].name}${selectedFiles.length > 1 ? ` (+${selectedFiles.length - 1})` : ''}`
                     : 'Subir PDF completo o fotos...'}
@@ -1668,9 +1894,82 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               </button>
             </div>
           </div>
+
+          <div className="lg:col-span-4">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300">
+                4. Rango de Páginas (Opcional)
+              </span>
+              {previewResolvedRange ? (
+                <span
+                  id="badge-importer-active-block"
+                  className="text-[11px] font-bold text-emerald-300 mono whitespace-nowrap"
+                >
+                  Págs. {previewResolvedRange.startPage}→{previewResolvedRange.endPage} ({previewResolvedRange.pageCount})
+                </span>
+              ) : (
+                <span className="text-[10.5px] font-semibold text-slate-400 whitespace-nowrap">
+                  Salta portadas e índices
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="inp-importer-page-start" className="sr-only">
+                  Desde página (Página inicial)
+                </label>
+                <input
+                  id="inp-importer-page-start"
+                  type="number"
+                  min={1}
+                  max={fileTotalPages > 0 ? fileTotalPages : undefined}
+                  inputMode="numeric"
+                  disabled={isProcessing}
+                  value={pageRangeStartInput}
+                  onChange={(e) => setPageRangeStartInput(e.target.value)}
+                  placeholder="Desde (ej. 40)"
+                  title="Página inicial opcional (ej. 40 para saltar portadas e índices)"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
+                />
+              </div>
+              <span className="text-slate-400 font-black text-[13px] select-none" aria-hidden="true">
+                →
+              </span>
+              <div className="flex-1 min-w-0">
+                <label htmlFor="inp-importer-page-end" className="sr-only">
+                  Hasta página (Página final)
+                </label>
+                <input
+                  id="inp-importer-page-end"
+                  type="number"
+                  min={1}
+                  max={fileTotalPages > 0 ? fileTotalPages : undefined}
+                  inputMode="numeric"
+                  disabled={isProcessing}
+                  value={pageRangeEndInput}
+                  onChange={(e) => setPageRangeEndInput(e.target.value)}
+                  placeholder={fileTotalPages > 0 ? `Hasta (${fileTotalPages})` : 'Hasta (ej. 98)'}
+                  title="Página final opcional (ej. 98 para procesar el catálogo por bloques limpios)"
+                  className="w-full min-h-[42px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
+                />
+              </div>
+              {selectedFiles.length > 0 && fileTotalPages > 0 && !isProcessing && (
+                <button
+                  type="button"
+                  id="btn-importer-process-range"
+                  onClick={() => void handleProcessLoadedRange()}
+                  title="Procesar el bloque de páginas indicado sin volver a cargar el PDF"
+                  className="min-h-[42px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
+                >
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Procesar</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Barra de progreso + Botones Pausar / Reanudar */}
+        {/* Barra de progreso + Botones Pausar / Reanudar / Descartar avance */}
         {(isProcessing || isPaused || fileTotalPages > 0 || statusMessage) && (
           <div
             id="catalog-importer-progress-box"
@@ -1681,7 +1980,11 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 {isProcessing && <Loader2 className="w-4 h-4 animate-spin text-blue-400" />}
                 <span>
                   {fileTotalPages > 0
-                    ? `Procesando página ${currentPage} de ${fileTotalPages}... (${items.length} piezas detectadas)`
+                    ? `${isProcessing ? 'Procesando' : hasPausedOrResumableProgress ? 'Pausado en' : 'Completado en'} página ${currentPage} de ${effectiveRangeEnd || fileTotalPages}${
+                        effectiveRangeStart > 1 || (effectiveRangeEnd > 0 && effectiveRangeEnd < fileTotalPages)
+                          ? ` (bloque ${effectiveRangeStart}–${effectiveRangeEnd} de ${fileTotalPages} págs.)`
+                          : ''
+                      } (${items.length} piezas detectadas)`
                     : statusMessage || 'Listo para iniciar'}
                 </span>
               </div>
@@ -1697,17 +2000,28 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                     <span>⏸️ Pausar</span>
                   </button>
                 ) : (
-                  (isPaused || (fileTotalPages > 0 && currentPage < fileTotalPages)) && (
-                    <button
-                      type="button"
-                      id="btn-importer-resume"
-                      onClick={() => void handleResume()}
-                      className="min-h-[36px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>▶️ Reanudar donde se quedó</span>
-                    </button>
-                  )
+                  <>
+                    {hasPausedOrResumableProgress && (
+                      <button
+                        type="button"
+                        id="btn-importer-resume"
+                        onClick={() => void handleResume()}
+                        className="min-h-[36px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>▶️ Reanudar donde se quedó</span>
+                      </button>
+                    )}
+                    {canDiscardProgress && (
+                      <button
+                        type="button"
+                        id="btn-importer-discard-progress"
+                        onClick={() => setDiscardConfirmOpen(true)}
+                        className="min-h-[36px] px-3 rounded-lg bg-slate-800/90 hover:bg-rose-950/80 text-rose-200/85 hover:text-rose-100 border border-rose-500/35 hover:border-rose-400/70 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <span>🗑️ Descartar avance</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1724,7 +2038,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-400 font-semibold">
               <span>{statusMessage}</span>
               <span>
-                Omitidas (portadas/blanco): {skippedPages.length}
+                Omitidas (portadas/índices/blanco): {skippedPages.length}
                 {failedPages.length > 0 ? ` · Fallidas: ${failedPages.join(', ')}` : ''}
               </span>
             </div>
@@ -1797,6 +2111,11 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   id="btn-duplicate-reprocess"
                   onClick={() => {
                     const dup = duplicateAlert;
+                    const resolvedDupRange = resolveCatalogPageRange(
+                      dup.totalPages,
+                      pageRangeStartInput,
+                      pageRangeEndInput
+                    );
                     setDuplicateAlert(null);
                     setItems([]);
                     setSkippedPages([]);
@@ -1804,7 +2123,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                     setCurrentPage(0);
                     void runProcessingLoop({
                       files: dup.files,
-                      startPage: 1,
+                      startPage: resolvedDupRange.startPage,
+                      rangeStartPage: resolvedDupRange.startPage,
+                      endPage: resolvedDupRange.endPage,
                       totalPages: dup.totalPages,
                       fingerprint: dup.fingerprint,
                       activeMode: mode,
@@ -2152,6 +2473,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               const nombreInputId = `imp-nombre-${item.tempId}`;
               const serieInputId = `imp-serie-${item.tempId}`;
               const medidasInputId = `imp-medidas-${item.tempId}`;
+              const familiaInputId = `imp-familia-${item.tempId}`;
               const categoriaInputId = `imp-cat-${item.tempId}`;
               const acabadosInputId = `imp-acabados-${item.tempId}`;
               const aplicacionInputId = `imp-aplicacion-${item.tempId}`;
@@ -2307,12 +2629,37 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
                     {mode === 'herrajes' && (
                       <>
-                        <div className="sm:col-span-2">
+                        <div>
+                          <label
+                            htmlFor={familiaInputId}
+                            className="block text-[10.5px] font-extrabold uppercase tracking-wide text-emerald-300 mb-1"
+                          >
+                            Familia de herraje
+                          </label>
+                          <select
+                            id={familiaInputId}
+                            data-familia-select={item.clave}
+                            value={item.familia || ''}
+                            onChange={(e) =>
+                              handleUpdateItemField(item.tempId, 'familia', e.target.value)
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-emerald-500/50 bg-slate-900 px-2.5 py-1.5 text-[12.5px] font-bold text-white"
+                          >
+                            <option value="">— Seleccionar familia —</option>
+                            {HERRAJE_FAMILIAS.map((fam) => (
+                              <option key={fam} value={fam}>
+                                {fam}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
                           <label
                             htmlFor={categoriaInputId}
                             className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
                           >
-                            Categoría de herraje / insumo
+                            Categoría base
                           </label>
                           <select
                             id={categoriaInputId}
@@ -2339,7 +2686,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                             htmlFor={acabadosInputId}
                             className="block text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400 mb-1"
                           >
-                            Acabados / Colores
+                            Material / Acabados
                           </label>
                           <input
                             id={acabadosInputId}
@@ -2352,7 +2699,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                                 e.target.value
                               )
                             }
-                            placeholder="blanco, negro, natural..."
+                            placeholder="Acero Inox 304 · Satín, Cromo, Negro..."
                             className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] text-white placeholder:text-slate-500"
                           />
                         </div>

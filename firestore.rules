@@ -1098,7 +1098,7 @@ service cloud.firestore {
 
     function isValidCatalogoHerrajeDoc(data, docId) {
       return data.keys().hasOnly([
-          'docId', 'marca', 'clave', 'nombre', 'categoria',
+          'docId', 'marca', 'clave', 'nombre', 'categoria', 'familia',
           'presentacion', 'acabadosColores', 'aplicacion',
           'imagenDataUrl', 'sourcePage', 'sourceFile',
           'precio', 'precioLista', 'precioUnitario', 'margen', 'margenPct',
@@ -1110,6 +1110,7 @@ service cloud.firestore {
         && isValidReqString(data, 'clave', 1, 80)
         && isValidReqString(data, 'nombre', 1, 200)
         && data.categoria in ['herrajes', 'selladores', 'silicones', 'viniles', 'malla_mosquitera', 'accesorios']
+        && isValidOptString(data, 'familia', 80)
         && isValidOptString(data, 'presentacion', 120)
         && isValidOptString(data, 'acabadosColores', 200)
         && isValidOptString(data, 'aplicacion', 240)

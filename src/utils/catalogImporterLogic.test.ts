@@ -17,19 +17,26 @@ import {
   computeCompressedCropDimensions,
   computeFileFingerprintFallback,
   computeImportMergeSummary,
+  computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
   findDuplicateCatalogImport,
   getPdfWorkerCdnUrl,
+  HERRAJE_FAMILIAS,
+  inferHerrajeCategoriaFromFamilia,
   isFailedZeroPiecesHistoryRecord,
+  isLikelyIndexOrNoiseCatalogItem,
   isPermanentAuthOrConfigError,
   isRateLimitError,
   normalizeBox2dToPixels,
+  normalizeExtractedCatalogItem,
   normalizeHerrajeCategoria,
+  normalizeHerrajeFamilia,
   parseRawBox2d,
   partitionCatalogImportHistory,
+  resolveCatalogPageRange,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
 } from './catalogImporterLogic';
@@ -410,5 +417,144 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
     '3" [76.2 mm] x 1 1/2" [38.1 mm]'
   );
 });
+
+test('page range resolution and progress calculation for 300+ page catalogs (e.g. Herralum 316 páginas)', () => {
+  // Empty bounds -> full catalog
+  assert.deepEqual(resolveCatalogPageRange(316, '', ''), {
+    startPage: 1,
+    endPage: 316,
+    pageCount: 316,
+    isCustomRange: false,
+  });
+
+  // Custom block 40 -> 98 skipping cover & index (1..39)
+  assert.deepEqual(resolveCatalogPageRange(316, '40', '98'), {
+    startPage: 40,
+    endPage: 98,
+    pageCount: 59,
+    isCustomRange: true,
+  });
+
+  // Only startPage set -> processes startPage..totalPages
+  assert.deepEqual(resolveCatalogPageRange(316, 40, ''), {
+    startPage: 40,
+    endPage: 316,
+    pageCount: 277,
+    isCustomRange: true,
+  });
+
+  // Reversed bounds -> automatically swapped and clamped to totalPages
+  assert.deepEqual(resolveCatalogPageRange(316, 450, 120), {
+    startPage: 120,
+    endPage: 316,
+    pageCount: 197,
+    isCustomRange: true,
+  });
+
+  // Range progress percentage
+  assert.equal(computeRangeProgressPct(39, 40, 98), 0);
+  assert.equal(computeRangeProgressPct(40, 40, 98), 2);
+  assert.equal(computeRangeProgressPct(69, 40, 98), 51);
+  assert.equal(computeRangeProgressPct(98, 40, 98), 100);
+});
+
+test('Mode B classifies all 13 Herralum hardware families, filters index/divider noise, and merges familia cleanly', () => {
+  assert.equal(HERRAJE_FAMILIAS.length, 13);
+
+  // Every canonical family round-trips cleanly
+  for (const fam of HERRAJE_FAMILIAS) {
+    assert.equal(normalizeHerrajeFamilia(fam), fam);
+  }
+
+  // Keyword classification & Firestore categoria mapping
+  assert.equal(normalizeHerrajeFamilia('', 'Bisagra hidráulica de piso'), 'Bisagras y Pivotes');
+  assert.equal(normalizeHerrajeFamilia('', 'Carretilla doble balero tandem'), 'Carretillas');
+  assert.equal(normalizeHerrajeFamilia('', 'Silicón estructural neutro'), 'Selladores y Silicones');
+  assert.equal(
+    inferHerrajeCategoriaFromFamilia('Selladores y Silicones', 'Silicón neutro'),
+    'silicones'
+  );
+  assert.equal(
+    inferHerrajeCategoriaFromFamilia('Selladores y Silicones', 'Sellador poliuretano'),
+    'selladores'
+  );
+  assert.equal(inferHerrajeCategoriaFromFamilia('Telas Mosquiteras', ''), 'malla_mosquitera');
+  assert.equal(inferHerrajeCategoriaFromFamilia('Viniles y Empaques', ''), 'viniles');
+
+  // Index / TOC / divider rows are ignored
+  assert.equal(
+    isLikelyIndexOrNoiseCatalogItem({ clave: 'Pág. 40', nombre: 'Bisagras y Pivotes' }, 'herrajes'),
+    true
+  );
+  assert.equal(
+    isLikelyIndexOrNoiseCatalogItem({ clave: '', nombre: 'Índice General' }, 'herrajes'),
+    true
+  );
+  assert.equal(
+    isLikelyIndexOrNoiseCatalogItem({ clave: '', nombre: 'Cancel de Baño' }, 'herrajes'),
+    true
+  );
+  assert.equal(
+    normalizeExtractedCatalogItem(
+      { clave: 'Pág. 12', nombre: 'Índice de Contenido' },
+      { mode: 'herrajes', marca: 'Herralum', pageNumber: 3, index: 0 }
+    ),
+    null
+  );
+
+  // Valid Herralum product cards (2035, 2001114NI, 1096000) normalize with familia & material+acabados
+  const item1 = normalizeExtractedCatalogItem(
+    {
+      clave: '2035',
+      nombre: 'BISAGRA HIDRÁULICA DE PISO',
+      familia: 'Bisagras y Pivotes',
+      material: 'Acero Inoxidable 304',
+      acabadosColores: 'Satín / Negro Mate',
+      aplicacion: 'Puertas de cristal templado 10–12 mm',
+    },
+    { mode: 'herrajes', marca: 'Herralum', pageNumber: 42, index: 0 }
+  );
+  assert.ok(item1);
+  assert.equal(item1.docId, 'herralum_2035');
+  assert.equal(item1.familia, 'Bisagras y Pivotes');
+  assert.equal(item1.categoria, 'herrajes');
+  assert.equal(item1.acabadosColores, 'Acero Inoxidable 304 · Satín / Negro Mate');
+
+  const item2 = normalizeExtractedCatalogItem(
+    {
+      clave: '2001114NI',
+      nombre: 'Jaladera Tubular H',
+      familia: 'Jaladeras',
+      material: 'Acero Inoxidable',
+      acabadosColores: 'Níquel Satín',
+    },
+    { mode: 'herrajes', marca: 'Herralum', pageNumber: 65, index: 1 }
+  );
+  assert.ok(item2);
+  assert.equal(item2.docId, 'herralum_2001114ni');
+  assert.equal(item2.familia, 'Jaladeras');
+
+  const item3 = normalizeExtractedCatalogItem(
+    {
+      clave: '1096000',
+      nombre: 'Conector Muro-Vidrio 90°',
+      familia: 'Conectores y Clipos',
+      acabadosColores: 'Cromo',
+    },
+    { mode: 'herrajes', marca: 'Herralum', pageNumber: 88, index: 2 }
+  );
+  assert.ok(item3);
+  assert.equal(item3.docId, 'herralum_1096000');
+  assert.equal(item3.familia, 'Conectores y Clipos');
+
+  // Merge payload includes familia & docId without price/margin fields
+  const payload = buildCatalogMergePayload(item1, 1700000000000, 'Catalogo_Herralum_316p.pdf');
+  assert.equal(payload.docId, 'herralum_2035');
+  assert.equal(payload.familia, 'Bisagras y Pivotes');
+  assert.equal(payload.categoria, 'herrajes');
+  assert.equal('precio' in payload, false);
+  assert.equal('margen' in payload, false);
+});
+
 
 

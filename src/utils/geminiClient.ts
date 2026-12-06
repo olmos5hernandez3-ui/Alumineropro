@@ -556,6 +556,22 @@ async function extractCatalogPageDirectWithGemini(params: {
   const { cleanBase64, mimeType, mode, marca, pageNumber } = params;
   const ai = getDirectGeminiClient();
 
+  const modeBFamiliasEnum = [
+    'Barras',
+    'Bisagras y Pivotes',
+    'Carretillas',
+    'Escuadras',
+    'Jaladeras',
+    'Chapas y Seguros',
+    'Selladores y Silicones',
+    'Telas Mosquiteras',
+    'Viniles y Empaques',
+    'Línea Europea',
+    'Cancel de Baño',
+    'Conectores y Clipos',
+    'Sistemas Corredizos',
+  ];
+
   const systemInstruction =
     mode === 'perfiles'
       ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
@@ -564,9 +580,12 @@ async function extractCatalogPageDirectWithGemini(params: {
         'Para cada perfil extrae: clave (código exacto, ej. "9073"), nombre (nombre limpio con mayúscula inicial impreso debajo o junto al dibujo, ej. "Bolsa", "Tapa Bolsa", "Escalonado", "Junquillo"), etiqueta (texto exacto debajo del dibujo si viene combinado, ej. "9073 BOLSA"), serie (ej. 3", 2", Serie 1400, Eurovent, Cancel), medidas (formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm]), anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
         'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" sin repetir la clave dentro del nombre. ' +
         'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear limpiamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm] y flechas de acotación, excluyendo cuando sea posible la etiqueta inferior de texto ("9073 BOLSA") para que el recorte visual quede limpio.'
-      : 'Eres un especialista en catálogos de herrajes, selladores, silicones, viniles, felpas y malla mosquitera para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
-        'Analiza esta página de catálogo. Si es portada, contraportada, índice o página en blanco sin productos, devuelve skipPage: true y items: []. ' +
-        'Si contiene productos, extrae TODOS los artículos visibles: clave (código exacto), nombre (nombre descriptivo limpio, nunca vacío), etiqueta (texto inferior si combina clave y nombre), serie (línea o familia si aparece), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), medidas (dimensiones o presentación), presentacion (ej. cartucho 300 ml, rollo 30 m, pieza, par, caja), acabadosColores (ej. blanco, negro, transparente, natural, bronce, satinado), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando completamente la foto o diagrama del producto. ' +
+      : 'Eres un especialista experto en catálogos extensos de herrajes, selladores, silicones, viniles, telas mosquiteras e insumos para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
+        'REGLA CRÍTICA DE FILTRADO DE PÁGINAS: IGNORA COMPLETAMENTE tablas de índice o contenido, portadas, contraportadas, directorios, páginas divisorias de sección sin claves individuales de producto, páginas institucionales y banners laterales decorativos. Si la página es cualquiera de esos tipos o no contiene fichas individuales con clave real de producto, devuelve OBLIGATORIAMENTE skipPage: true, skipReason e items: []. ' +
+        'ENFÓCATE ÚNICAMENTE en las FICHAS DE PRODUCTO INDIVIDUALES que tengan una CLAVE real de catálogo (ej. "2035", "2001114NI", "1096000"), un NOMBRE/DESCRIPCIÓN, MATERIAL/ACABADOS y su FOTOGRAFÍA o DIAGRAMA TÉCNICO (box_2d). NUNCA inventes claves a partir de números de página ni incluyas títulos decorativos laterales como productos. ' +
+        'CLASIFICACIÓN OBLIGATORIA POR FAMILIA (según los encabezados o pestañas de la página): asigna a cada pieza el campo familia usando EXACTAMENTE una de estas 13 familias: ' +
+        '"Barras", "Bisagras y Pivotes", "Carretillas", "Escuadras", "Jaladeras", "Chapas y Seguros", "Selladores y Silicones", "Telas Mosquiteras", "Viniles y Empaques", "Línea Europea", "Cancel de Baño", "Conectores y Clipos" o "Sistemas Corredizos". ' +
+        'Para cada ficha de producto extrae: clave (código exacto impreso, ej. "2035", "2001114NI", "1096000"), nombre (nombre/descripción clara y completa, nunca vacía), familia (una de las 13 familias exactas), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), material (ej. Acero Inoxidable 304, Zamak, Aluminio, Latón, PVC, EPDM), acabadosColores (ej. Satín, Cromo, Negro Mate, Natural, Blanco, Transparente), presentacion (ej. pieza, par, juego, cartucho 300 ml, rollo 30 m), medidas (dimensiones o capacidad si aparecen), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando únicamente la fotografía o diagrama técnico limpio del producto. ' +
         'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
   const responseSchema =
@@ -616,8 +635,15 @@ async function extractCatalogPageDirectWithGemini(params: {
                   clave: { type: Type.STRING },
                   nombre: { type: Type.STRING },
                   etiqueta: { type: Type.STRING },
+                  familia: {
+                    type: Type.STRING,
+                    enum: modeBFamiliasEnum,
+                    description:
+                      'Familia exacta según el encabezado de página del catálogo de herrajes.',
+                  },
                   serie: { type: Type.STRING },
                   categoria: { type: Type.STRING },
+                  material: { type: Type.STRING },
                   medidas: { type: Type.STRING },
                   presentacion: { type: Type.STRING },
                   acabadosColores: { type: Type.STRING },
@@ -625,11 +651,11 @@ async function extractCatalogPageDirectWithGemini(params: {
                   box_2d: {
                     type: Type.ARRAY,
                     description:
-                      'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando la foto o diagrama del producto.',
+                      'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando la fotografía o diagrama técnico individual del producto (sin banners laterales).',
                     items: { type: Type.NUMBER },
                   },
                 },
-                required: ['clave', 'nombre', 'categoria', 'box_2d'],
+                required: ['clave', 'nombre', 'familia', 'categoria', 'box_2d'],
               },
             },
           },
@@ -658,7 +684,7 @@ async function extractCatalogPageDirectWithGemini(params: {
                   'Extrae en JSON estricto todos los elementos de esta página o indica skipPage=true si es portada/índice/vacía. ' +
                   (mode === 'perfiles'
                     ? 'Lee el texto impreso debajo de cada dibujo (ej. "9073 BOLSA", "9075 TAPA BOLSA", "ESCALONADO", "JUNQUILLO") y separa SIEMPRE clave ("9073") y nombre ("Bolsa") sin dejar ninguno vacío. Incluye serie, medidas en Pulg [mm] y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando limpiamente el dibujo técnico y sus cotas.'
-                    : 'Lee el código y nombre de cada artículo sin dejar campos vacíos. Incluye serie/categoría, medidas/presentación y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando su foto o diagrama limpio.'),
+                    : 'Ignora tablas de índice, portadas, páginas divisorias sin claves de producto y banners laterales decorativos (usa skipPage=true si no hay fichas reales). Extrae SOLO fichas individuales con Clave real (ej. 2035, 2001114NI, 1096000), Nombre/Descripción, familia exacta según el encabezado de página, material/acabados y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando su fotografía o diagrama técnico.'),
               },
             ],
           },
