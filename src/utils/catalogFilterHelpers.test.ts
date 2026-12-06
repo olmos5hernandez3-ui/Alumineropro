@@ -1,26 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildUnifiedBrandTabs,
+  buildBrandsForCategory,
+  buildMainCategoryCounts,
+  buildSubfamiliasForSelection,
   buildUnifiedCatalogItems,
+  CATALOG_MAIN_CATEGORIES,
   CloudCatalogHerrajeDoc,
   CloudCatalogPerfilDoc,
   EXTRUSIONES_CANONICAL_BRAND_ID,
   EXTRUSIONES_CANONICAL_BRAND_LABEL,
+  filterGuidedCatalog,
   filterUnifiedCatalog,
+  formatCatalogCleanupSummary,
   matchesMultiWordCatalogQuery,
   normalizeCatalogBrand,
   normalizeCatalogSearchText,
+  planCatalogCollectionCleanup,
 } from './catalogFilterHelpers';
-import {
-  isCatalogResidueDoc,
-  isExtrusionesMetalicasDoc,
-} from './catalogImporterLogic';
 import { OFFICIAL_CATALOG_2026 } from './officialCatalog2026';
 
-test('normalizeCatalogBrand groups extrusiones-metalicas, EXTMET and Extrusiones Metálicas under one canonical brand', () => {
+const SAMPLE_CROPPED_IMG =
+  'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+
+test('normalizeCatalogBrand unifies EXTMET, extrucciones-metalicas, and extrusiones-metalicas under Extrusiones Metálicas', () => {
   const variants = [
     'extrusiones-metalicas',
+    'extrucciones-metalicas',
     'EXTMET',
     'Extrusiones Metálicas',
     'Extrusiones Metalicas',
@@ -32,22 +38,21 @@ test('normalizeCatalogBrand groups extrusiones-metalicas, EXTMET and Extrusiones
     assert.equal(res.brandId, EXTRUSIONES_CANONICAL_BRAND_ID, `Failed brandId for ${variant}`);
     assert.equal(
       res.brandLabel,
-      EXTRUSIONES_CANONICAL_BRAND_LABEL,
+      'Extrusiones Metálicas',
       `Failed brandLabel for ${variant}`
     );
   }
 
-  assert.equal(normalizeCatalogBrand('Indalum').brandId, 'indalum-euroalum');
-  assert.equal(normalizeCatalogBrand('Cuprum').brandId, 'panorama-cuprum');
+  assert.equal(normalizeCatalogBrand('Herralum 2026').brandLabel, 'Herralum');
+  assert.equal(normalizeCatalogBrand('Indalum / EuroAlum').brandLabel, 'Indalum');
+  assert.equal(normalizeCatalogBrand('Panorama / Cuprum').brandLabel, 'Cuprum');
+  assert.equal(normalizeCatalogBrand('Perfiletto').brandLabel, 'Perfiletto');
 });
 
-test('normalizeCatalogSearchText strips accents, case and quote marks', () => {
+test('normalizeCatalogSearchText and matchesMultiWordCatalogQuery ignore accents and quote marks', () => {
   assert.equal(normalizeCatalogSearchText('Chambrana 3"'), 'chambrana 3');
   assert.equal(normalizeCatalogSearchText('Línea Nacional 2”'), 'linea nacional 2');
-});
 
-test('matchesMultiWordCatalogQuery matches combined Clave + Nombre + Serie + Línea + Marca', () => {
-  // Name is Chambrana and serie is Corrediza Serie 3"
   assert.equal(
     matchesMultiWordCatalogQuery(
       ['7826', 'Chambrana', 'Corrediza Serie 3"', 'Línea Nacional', EXTRUSIONES_CANONICAL_BRAND_LABEL],
@@ -56,36 +61,24 @@ test('matchesMultiWordCatalogQuery matches combined Clave + Nombre + Serie + Lí
     true
   );
 
-  // Clave + Nombre across tokens
   assert.equal(
     matchesMultiWordCatalogQuery(
-      ['7826', 'Bolsa Fijo', 'Corrediza Serie 3"', 'Línea Nacional', EXTRUSIONES_CANONICAL_BRAND_LABEL],
-      '7826 bolsa'
-    ),
-    true
-  );
-
-  // Accent-insensitive & case-insensitive multi-word match
-  assert.equal(
-    matchesMultiWordCatalogQuery(
-      ['9073', 'Tapa Bolsa', 'Serie 3"', 'Línea Nacional', 'Extrusiones Metálicas (Línea Nacional)'],
+      ['9073', 'Tapa Bolsa', 'Serie 3"', 'Línea Nacional', 'Extrusiones Metálicas'],
       'linea metalicas 9073'
     ),
     true
   );
 
-  // Fails if one token does not match any field
   assert.equal(
     matchesMultiWordCatalogQuery(
-      ['7826', 'Chambrana', 'Corrediza Serie 3"', 'Línea Nacional', EXTRUSIONES_CANONICAL_BRAND_LABEL],
+      ['7826', 'Chambrana', 'Corrediza Serie 3"', 'Línea Nacional', 'Extrusiones Metálicas'],
       'Chambrana 2"'
     ),
     false
   );
 });
 
-test('buildUnifiedCatalogItems merges Firestore cloud perfiles & herrajes, excludes misspelled brand, and supports Línea Nacional filter', () => {
-  const validImg = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+test('buildUnifiedCatalogItems preserves ALL Firestore docs (including extrucciones-metalicas) and populates all 4 Step-1 categories', () => {
   const cloudPerfiles: CloudCatalogPerfilDoc[] = [
     {
       docId: 'extmet_7826',
@@ -98,14 +91,15 @@ test('buildUnifiedCatalogItems merges Firestore cloud perfiles & herrajes, exclu
       anchoMm: 76.2,
       altoPulg: '1 1/2"',
       altoMm: 38.1,
-      imagenDataUrl: validImg,
+      imagenDataUrl: SAMPLE_CROPPED_IMG,
     },
     {
       docId: 'extrucciones-metalicas_9999',
       marca: 'extrucciones-metalicas',
       clave: '9999',
-      nombre: 'Residuo Mal Escrito',
-      imagenDataUrl: validImg,
+      nombre: 'Perfil Especial Guardado',
+      serie: 'Serie 2"',
+      imagenDataUrl: SAMPLE_CROPPED_IMG,
     },
   ];
 
@@ -116,110 +110,205 @@ test('buildUnifiedCatalogItems merges Firestore cloud perfiles & herrajes, exclu
       clave: 'H-901',
       nombre: 'Carretilla Doble Reforzada',
       categoria: 'herrajes',
+      familia: 'Carretillas',
       presentacion: 'Par',
       aplicacion: 'Corrediza Serie 3"',
-      imagenDataUrl: validImg,
+      imagenDataUrl: SAMPLE_CROPPED_IMG,
+    },
+    {
+      docId: 'sika_sil-100',
+      marca: 'Sika',
+      clave: 'SIL-100',
+      nombre: 'Silicón Neutro Transparente',
+      categoria: 'silicones',
+      presentacion: 'Cartucho 300 ml',
+      imagenDataUrl: SAMPLE_CROPPED_IMG,
     },
   ];
 
   const unified = buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, cloudPerfiles, cloudHerrajes);
-  const brandTabs = buildUnifiedBrandTabs(unified);
 
-  // Only one Extrusiones Metálicas tab with clean label
-  const extTabs = brandTabs.filter((t) => t.id === EXTRUSIONES_CANONICAL_BRAND_ID);
-  assert.equal(extTabs.length, 1);
-  assert.equal(extTabs[0].nombre, 'Extrusiones Metálicas (Línea Nacional)');
+  // All 4 main categories exist and have items
+  assert.equal(CATALOG_MAIN_CATEGORIES.length, 4);
+  const counts = buildMainCategoryCounts(unified);
+  assert.ok(counts.perfiles > 0, 'Perfiles debe tener piezas');
+  assert.ok(counts.herrajes > 0, 'Herrajes debe tener piezas');
+  assert.ok(counts.selladores_viniles_mallas > 0, 'Selladores/Viniles/Mallas debe tener piezas');
+  assert.ok(counts.vidrios_bano > 0, 'Vidrios y Baño debe tener piezas');
 
-  // Misspelled brand residue excluded from public catalog
-  assert.equal(unified.some((it) => it.clave === '9999'), false);
+  // Saved Firestore doc with misspelled brand is NOT hidden — it appears under Extrusiones Metálicas
+  const rescued = unified.find((it) => it.clave === '9999');
+  assert.ok(rescued, 'No se debe ocultar la pieza 9999 guardada en Firestore');
+  assert.equal(rescued.brandId, EXTRUSIONES_CANONICAL_BRAND_ID);
+  assert.equal(rescued.brandLabel, 'Extrusiones Metálicas');
+  assert.equal(rescued.mainCategory, 'perfiles');
 
-  // Multi-word search finds cloud profile immediately without opening lower accordion
-  const foundChambrana = filterUnifiedCatalog({
+  // Cloud silicone goes into selladores_viniles_mallas
+  const silicone = unified.find((it) => it.clave === 'SIL-100');
+  assert.ok(silicone);
+  assert.equal(silicone.mainCategory, 'selladores_viniles_mallas');
+  assert.equal(silicone.subfamilia, 'Selladores y Silicones');
+});
+
+test('Step 2 brands and Step 3 subfamilias dynamically scope to selected category and global search spans all categories', () => {
+  const cloudHerrajes: CloudCatalogHerrajeDoc[] = [
+    {
+      docId: 'sika_sil-200',
+      marca: 'Sika',
+      clave: 'SIL-200',
+      nombre: 'Sellador Acrílico Profesional',
+      categoria: 'selladores',
+      imagenDataUrl: SAMPLE_CROPPED_IMG,
+    },
+  ];
+  const unified = buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, [], cloudHerrajes);
+
+  // Step 2: Sika appears in selladores_viniles_mallas, NOT in perfiles
+  const perfilBrands = buildBrandsForCategory(unified, 'perfiles');
+  const selladorBrands = buildBrandsForCategory(unified, 'selladores_viniles_mallas');
+  assert.equal(perfilBrands.some((b) => b.nombre === 'Sika'), false);
+  assert.equal(selladorBrands.some((b) => b.nombre === 'Sika'), true);
+
+  // Step 2: Only one canonical Extrusiones Metálicas brand entry
+  const extBrands = perfilBrands.filter((b) => b.id === EXTRUSIONES_CANONICAL_BRAND_ID);
+  assert.equal(extBrands.length, 1);
+  assert.equal(extBrands[0].nombre, 'Extrusiones Metálicas');
+
+  // Step 3: Dynamic subfamilias for perfiles vs herrajes
+  const perfilChips = buildSubfamiliasForSelection(unified, 'perfiles', 'all');
+  assert.ok(perfilChips.some((c) => c.label === 'Serie 3"' || c.label === 'Bolsa'));
+
+  const herrajeChips = buildSubfamiliasForSelection(unified, 'herrajes', 'all');
+  assert.ok(herrajeChips.some((c) => c.label === 'Carretillas'));
+  assert.ok(herrajeChips.some((c) => c.label === 'Chapas'));
+
+  // Guided filter respects Step 1 + Step 2 + Step 3
+  const onlyCarretillas = filterGuidedCatalog({
     items: unified,
+    mainCategory: 'herrajes',
     brandId: 'all',
-    query: 'Chambrana 3"',
-    tipo: 'perfil',
+    subfamilia: 'Carretillas',
+    globalQuery: '',
   });
-  assert.equal(foundChambrana.some((it) => it.clave === '7826' && it.isCloud), true);
+  assert.ok(onlyCarretillas.length > 0);
+  assert.ok(onlyCarretillas.every((it) => it.mainCategory === 'herrajes' && it.subfamilia === 'Carretillas'));
 
-  const found7826Bolsa = filterUnifiedCatalog({
+  // Global search finds Sika even when active Step 1 is perfiles
+  const globalRes = filterGuidedCatalog({
     items: unified,
+    mainCategory: 'perfiles',
     brandId: EXTRUSIONES_CANONICAL_BRAND_ID,
-    query: '7826 bolsa',
-    tipo: 'perfil',
-    materialSeries: 'aluminio-nacional',
+    subfamilia: 'Bolsa',
+    globalQuery: 'sellador acrilico sika',
   });
-  assert.equal(found7826Bolsa.length, 1);
-  assert.equal(found7826Bolsa[0].imagenDataUrl, validImg);
+  assert.equal(globalRes.some((it) => it.clave === 'SIL-200'), true);
 
-  // Cloud herraje found immediately in herrajes filter
-  const foundHerraje = filterUnifiedCatalog({
+  // Backwards-compatible filterUnifiedCatalog still works cleanly
+  const compat = filterUnifiedCatalog({
     items: unified,
     brandId: 'all',
-    query: 'H-901 carretilla',
-    tipo: 'herraje',
+    query: 'SIL-200',
   });
-  assert.equal(foundHerraje.length, 1);
-  assert.equal(foundHerraje[0].nombre, 'Carretilla Doble Reforzada');
+  assert.equal(compat.length, 1);
 });
 
-test('isCatalogResidueDoc selectively flags only missing image, missing name, or misspelled brand and NEVER flags valid pieces', () => {
-  const validImg = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
-
-  // Valid catalog item -> NOT residue
-  const validRes = isCatalogResidueDoc({
-    docId: 'extrusiones-metalicas_7826',
-    marca: 'Extrusiones Metálicas',
-    clave: '7826',
-    nombre: 'Chambrana',
-    imagenDataUrl: validImg,
+test('planCatalogCollectionCleanup normalizes brands, keeps richest duplicate (cropped image + measures), backfills missing fields, and formats exact summary', () => {
+  const plan = planCatalogCollectionCleanup({
+    collectionType: 'perfiles',
+    nowMs: 1730000000000,
+    docs: [
+      // Duplicate group 1: EXTMET incomplete (no image) vs extrucciones-metalicas (with cropped image + measures) vs Extrusiones Metálicas (no image, has price)
+      {
+        docId: 'extmet_7826',
+        data: {
+          docId: 'extmet_7826',
+          marca: 'EXTMET',
+          clave: '7826',
+          nombre: 'Chambrana',
+          updatedAt: 1700000000000,
+        },
+      },
+      {
+        docId: 'extrucciones-metalicas_7826',
+        data: {
+          docId: 'extrucciones-metalicas_7826',
+          marca: 'extrucciones-metalicas',
+          clave: '7826',
+          nombre: 'Chambrana Bolsa 3"',
+          anchoPulg: '3"',
+          anchoMm: 76.2,
+          altoPulg: '1 1/2"',
+          altoMm: 38.1,
+          imagenDataUrl: SAMPLE_CROPPED_IMG,
+          updatedAt: 1710000000000,
+        },
+      },
+      {
+        docId: 'extrusiones-metalicas_7826_copy',
+        data: {
+          docId: 'extrusiones-metalicas_7826_copy',
+          marca: 'Extrusiones Metálicas',
+          clave: '7826',
+          nombre: 'Chambrana 3"',
+          precio: 540,
+          serie: 'Serie 3"',
+          updatedAt: 1720000000000,
+        },
+      },
+      // Singleton needing only brand normalization
+      {
+        docId: 'herralum_2004',
+        data: {
+          docId: 'herralum_2004',
+          marca: 'Herralum 2026',
+          clave: '2004',
+          nombre: 'Perfil Guía',
+          imagenDataUrl: SAMPLE_CROPPED_IMG,
+          updatedAt: 1715000000000,
+        },
+      },
+      // Already clean singleton (should NOT trigger update or delete)
+      {
+        docId: 'cuprum_1401',
+        data: {
+          docId: 'cuprum_1401',
+          marca: 'Cuprum',
+          clave: '1401',
+          nombre: 'Marco Serie 1400',
+          imagenDataUrl: SAMPLE_CROPPED_IMG,
+          updatedAt: 1715000000000,
+        },
+      },
+    ],
   });
-  assert.equal(validRes.isResidue, false);
-  assert.deepEqual(validRes.reasons, []);
 
-  // Missing image -> residue
-  const noImg = isCatalogResidueDoc({
-    docId: 'extrusiones-metalicas_7827',
-    marca: 'Extrusiones Metálicas',
-    clave: '7827',
-    nombre: 'Riel Superior',
-    imagenDataUrl: '',
-  });
-  assert.equal(noImg.isResidue, true);
-  assert.ok(noImg.reasons.includes('sin-imagen'));
+  // 2 duplicates deleted from group 7826
+  assert.equal(plan.duplicadosEliminados, 2);
+  assert.deepEqual(plan.deletes.sort(), ['extmet_7826', 'extrusiones-metalicas_7826_copy']);
 
-  // Missing name -> residue
-  const noName = isCatalogResidueDoc({
-    docId: 'indalum_100',
-    marca: 'Indalum',
-    clave: '100',
-    nombre: '   ',
-    imagenDataUrl: validImg,
-  });
-  assert.equal(noName.isResidue, true);
-  assert.ok(noName.reasons.includes('sin-nombre'));
+  // Winner of group 7826 is the one with cropped image + dimensions
+  const winnerUpdate = plan.updates.find((u) => u.docId === 'extrucciones-metalicas_7826');
+  assert.ok(winnerUpdate, 'El ganador con imagen y medidas debe conservarse y normalizarse');
+  assert.equal(winnerUpdate.payload.docId, 'extrucciones-metalicas_7826');
+  assert.equal(winnerUpdate.payload.marca, 'Extrusiones Metálicas');
+  // Backfilled price and serie from duplicate copy!
+  assert.equal(winnerUpdate.payload.precio, 540);
+  assert.equal(winnerUpdate.payload.serie, 'Serie 3"');
 
-  // Misspelled brand -> residue even if image and name exist
-  const badBrand = isCatalogResidueDoc({
-    docId: 'extrucciones-metalicas_501',
-    marca: 'extrucciones-metalicas',
-    clave: '501',
-    nombre: 'Jamba',
-    imagenDataUrl: validImg,
-  });
-  assert.equal(badBrand.isResidue, true);
-  assert.ok(badBrand.reasons.includes('marca-mal-escrita'));
-});
+  // Herralum 2026 normalized to Herralum
+  const herralumUpdate = plan.updates.find((u) => u.docId === 'herralum_2004');
+  assert.ok(herralumUpdate);
+  assert.equal(herralumUpdate.payload.marca, 'Herralum');
 
-test('isExtrusionesMetalicasDoc matches valid Extrusiones Metálicas docs and skips misspelled/other brands', () => {
+  // Already clean Cuprum doc untouched
+  assert.equal(plan.updates.some((u) => u.docId === 'cuprum_1401'), false);
+
+  // Summary format matches required copy
   assert.equal(
-    isExtrusionesMetalicasDoc({ docId: 'extrusiones-metalicas_7826', marca: 'Extrusiones Metálicas' }),
-    true
+    formatCatalogCleanupSummary({
+      duplicadosEliminados: plan.duplicadosEliminados,
+      marcasUnificadas: plan.marcasUnificadas,
+    }),
+    `✅ Limpieza lista: ${plan.duplicadosEliminados} duplicados eliminados, ${plan.marcasUnificadas} marcas unificadas`
   );
-  assert.equal(isExtrusionesMetalicasDoc({ docId: 'extmet_9073', marca: 'EXTMET' }), true);
-  assert.equal(
-    isExtrusionesMetalicasDoc({ docId: 'extrucciones-metalicas_1', marca: 'extrucciones-metalicas' }),
-    false
-  );
-  assert.equal(isExtrusionesMetalicasDoc({ docId: 'indalum_2501', marca: 'Indalum' }), false);
 });

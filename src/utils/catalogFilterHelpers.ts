@@ -7,6 +7,56 @@ import {
   OfficialProfileDimensions,
   OfficialSvgArchetype,
 } from './officialCatalog2026';
+import {
+  CATALOGO_PERFILES,
+  HERRAJES_INVENTARIO_CATALOGO,
+  HerrajeCategoria,
+  HerrajeInventarioCatalogoItem,
+  PANEL_RELLENO_CATALOGO,
+  PanelRellenoItem,
+  PerfilCatalogoId,
+  PerfilCatalogoItem,
+} from './alumineroLogic';
+
+export type CatalogMainCategoryId =
+  | 'perfiles'
+  | 'herrajes'
+  | 'selladores_viniles_mallas'
+  | 'vidrios_bano';
+
+export interface CatalogMainCategoryMeta {
+  id: CatalogMainCategoryId;
+  titulo: string;
+  tituloCorto: string;
+  subtitulo: string;
+}
+
+export const CATALOG_MAIN_CATEGORIES: CatalogMainCategoryMeta[] = [
+  {
+    id: 'perfiles',
+    titulo: 'Perfiles de Aluminio',
+    tituloCorto: 'Perfiles',
+    subtitulo: 'Series 2", 3", Española 1400, Bolsa, Tubos y EuroAlum',
+  },
+  {
+    id: 'herrajes',
+    titulo: 'Herrajes y Chapas',
+    tituloCorto: 'Herrajes',
+    subtitulo: 'Carretillas, bisagras, chapas, jaladeras y conectores',
+  },
+  {
+    id: 'selladores_viniles_mallas',
+    titulo: 'Selladores, Viniles y Mallas',
+    tituloCorto: 'Sellos y Mallas',
+    subtitulo: 'Silicones, selladores, viniles, felpas y telas mosquiteras',
+  },
+  {
+    id: 'vidrios_bano',
+    titulo: 'Vidrios y Sistemas de Baño',
+    tituloCorto: 'Vidrios y Baño',
+    subtitulo: 'Cristales, templados, canceles y corredizos de baño',
+  },
+];
 
 export type CatalogMaterialSeriesId =
   | 'all'
@@ -23,7 +73,7 @@ export interface CatalogMaterialSeriesOption {
 }
 
 export const EXTRUSIONES_CANONICAL_BRAND_ID = 'extrusiones-metalicas';
-export const EXTRUSIONES_CANONICAL_BRAND_LABEL = 'Extrusiones Metálicas (Línea Nacional)';
+export const EXTRUSIONES_CANONICAL_BRAND_LABEL = 'Extrusiones Metálicas';
 
 export const CATALOG_MATERIAL_SERIES_OPTIONS: CatalogMaterialSeriesOption[] = [
   { id: 'all', label: 'Todos los materiales y series', shortLabel: 'Todos' },
@@ -69,15 +119,29 @@ export interface CloudCatalogHerrajeDoc {
 
 export interface UnifiedCatalogItem extends Omit<OfficialCatalogItem, 'brandId'> {
   brandId: string;
+  mainCategory: CatalogMainCategoryId;
+  subfamilia: string;
   serie?: string;
   imagenDataUrl?: string;
   isCloud?: boolean;
   cloudDocId?: string;
+  workshopPerfilId?: PerfilCatalogoId;
+  notasTaller?: string;
+  pesoAprox?: string;
+  swatch?: string;
+  espesoresLabel?: string;
+  cloudCategoria?: string;
 }
 
 export interface UnifiedBrandTab {
   id: string;
   nombre: string;
+  count: number;
+}
+
+export interface CatalogSubfamiliaChip {
+  id: string;
+  label: string;
   count: number;
 }
 
@@ -102,7 +166,7 @@ export function normalizeCatalogSearchText(raw: string): string {
 /**
  * Splits a multi-word query (e.g. `Chambrana 3"` or `7826 bolsa`) and verifies
  * that ALL words match somewhere across the combined searchable fields
- * (Clave + Nombre + Serie + Línea + Marca + Subcategoría + Uso).
+ * (Clave + Nombre + Serie + Línea + Marca + Subfamilia + Subcategoría + Uso).
  */
 export function matchesMultiWordCatalogQuery(
   searchableFields: Array<string | undefined | null>,
@@ -136,9 +200,12 @@ function slugifyBrandId(raw: string): string {
 }
 
 /**
- * Normalizes brand identifiers and display names so variants like
- * `extrusiones-metalicas`, `EXTMET`, and `Extrusiones Metálicas` group under one
- * clean brand: `"Extrusiones Metálicas (Línea Nacional)"`.
+ * Normalizes brand identifiers and display names so equivalent variants group cleanly:
+ * - `EXTMET`, `extrucciones-metalicas`, `extrusiones-metalicas`, `Extrusiones Metálicas (Línea Nacional)` -> `Extrusiones Metálicas`
+ * - `Herralum`, `Herralum 2026` -> `Herralum`
+ * - `Indalum`, `EuroAlum`, `Indalum / EuroAlum` -> `Indalum`
+ * - `Cuprum`, `Panorama`, `Panorama / Cuprum` -> `Cuprum`
+ * - `Perfiletto`, `Perfileto` -> `Perfiletto`
  */
 export function normalizeCatalogBrand(rawBrand: string): { brandId: string; brandLabel: string } {
   const clean = String(rawBrand || '').trim();
@@ -147,8 +214,11 @@ export function normalizeCatalogBrand(rawBrand: string): { brandId: string; bran
   if (
     norm === 'extmet' ||
     norm === 'extrusiones metalicas' ||
+    norm === 'extrucciones metalicas' ||
     norm === 'extrusiones metalicas linea nacional' ||
     norm.includes('extrusiones metalicas') ||
+    norm.includes('extrucciones metalicas') ||
+    norm.includes('extrucciones') ||
     /\bextmet\b/.test(norm)
   ) {
     return {
@@ -157,20 +227,28 @@ export function normalizeCatalogBrand(rawBrand: string): { brandId: string; bran
     };
   }
 
+  if (norm.includes('herralum')) {
+    return { brandId: 'herralum', brandLabel: 'Herralum' };
+  }
+
   if (norm.includes('indalum') || norm.includes('euroalum')) {
-    return { brandId: 'indalum-euroalum', brandLabel: 'Indalum / EuroAlum' };
+    return { brandId: 'indalum-euroalum', brandLabel: 'Indalum' };
   }
 
   if (norm.includes('cuprum') || norm.includes('panorama')) {
-    return { brandId: 'panorama-cuprum', brandLabel: 'Panorama / Cuprum' };
+    return { brandId: 'panorama-cuprum', brandLabel: 'Cuprum' };
   }
 
   if (norm.includes('perfiletto') || norm.includes('perfileto')) {
     return { brandId: 'perfiletto', brandLabel: 'Perfiletto' };
   }
 
-  if (norm.includes('herralum')) {
-    return { brandId: 'herralum', brandLabel: 'Herralum' };
+  if (norm.includes('vidrio') || norm.includes('cristal') || norm.includes('vitro')) {
+    return { brandId: 'vidrio-cristal-base', brandLabel: 'Cristalería y Vidrio' };
+  }
+
+  if (norm.includes('taller') || norm.includes('insumos base') || norm.includes('linea nacional')) {
+    return { brandId: 'insumos-taller', brandLabel: 'Insumos de Taller' };
   }
 
   if (!clean) {
@@ -181,6 +259,27 @@ export function normalizeCatalogBrand(rawBrand: string): { brandId: string; bran
     brandId: slugifyBrandId(clean),
     brandLabel: clean,
   };
+}
+
+export function formatCatalogDimensions(dim?: OfficialProfileDimensions): string | null {
+  if (!dim) return null;
+  if (dim.diametroIn && dim.diametroMm) {
+    return `Ø ${dim.diametroIn} ${dim.diametroMm}`;
+  }
+  if (dim.diametroIn || dim.diametroMm) {
+    return `Ø ${(dim.diametroIn || dim.diametroMm || '').trim()}`;
+  }
+  const anchoParts = [dim.anchoIn, dim.anchoMm].filter((p) => p && p !== '—').join(' ').trim();
+  const altoParts = [dim.altoIn, dim.altoMm].filter((p) => p && p !== '—').join(' ').trim();
+  if (anchoParts && altoParts) {
+    const base = `${anchoParts} × ${altoParts}`;
+    return dim.notaCota ? `${base} (${dim.notaCota})` : base;
+  }
+  if (anchoParts || altoParts) {
+    const base = anchoParts || altoParts;
+    return dim.notaCota ? `${base} (${dim.notaCota})` : base;
+  }
+  return null;
 }
 
 function inferProfileArchetypeFromName(nombre: string, serie?: string): OfficialSvgArchetype {
@@ -197,15 +296,27 @@ function inferProfileArchetypeFromName(nombre: string, serie?: string): Official
   if (n.includes('tubular') || n.includes('poste') || n.includes('tubo')) return 'tubo-rectangular';
   if (n.includes('duela')) return 'duela';
   if (n.includes('angulo')) return 'angulo';
-  if (n.includes('canal')) return 'moldura';
+  if (n.includes('solera')) return 'solera';
+  if (n.includes('bano') || n.includes('cancel')) return 'bano';
+  if (n.includes('canal') || n.includes('moldura')) return 'moldura';
   if (n.includes('hoja') || n.includes('batiente') || n.includes('puerta')) return 'marco-batiente';
   return 'bolsa';
 }
 
 function inferHerrajeArchetypeFromCloud(categoria?: string, nombre?: string): OfficialSvgArchetype {
   const n = normalizeCatalogSearchText(`${categoria || ''} ${nombre || ''}`);
+  if (n.includes('cancel') || n.includes('bano') || n.includes('bacalar') || n.includes('cozumel')) {
+    return 'cancel-bano';
+  }
   if (n.includes('carretilla') || n.includes('rodamiento')) return 'carretilla';
-  if (n.includes('vinil') || n.includes('felpa') || n.includes('sellador') || n.includes('silicon')) {
+  if (
+    n.includes('vinil') ||
+    n.includes('felpa') ||
+    n.includes('sellador') ||
+    n.includes('silicon') ||
+    n.includes('malla') ||
+    n.includes('burlete')
+  ) {
     return 'vinil';
   }
   if (n.includes('bisagra')) return 'bisagra';
@@ -241,18 +352,238 @@ function buildDimensionsFromCloud(doc: CloudCatalogPerfilDoc): OfficialProfileDi
   };
 }
 
+/**
+ * Classifies any catalog item into one of the 4 Step-1 guided categories.
+ */
+export function classifyUnifiedMainCategory(params: {
+  tipo: OfficialItemTipo;
+  nombre: string;
+  linea?: string;
+  serie?: string;
+  subcategoria?: string;
+  uso?: string;
+  cloudCategoria?: string;
+  isGlassPanel?: boolean;
+}): CatalogMainCategoryId {
+  if (params.isGlassPanel) return 'vidrios_bano';
+
+  const catNorm = normalizeCatalogSearchText(params.cloudCategoria || '');
+  const textNorm = normalizeCatalogSearchText(
+    `${params.nombre} ${params.linea || ''} ${params.serie || ''} ${params.subcategoria || ''} ${params.uso || ''}`
+  );
+
+  // Explicit cloud categories for sealants, vinyls & mesh
+  if (
+    catNorm === 'selladores' ||
+    catNorm === 'silicones' ||
+    catNorm === 'viniles' ||
+    catNorm === 'malla_mosquitera' ||
+    catNorm === 'malla mosquitera'
+  ) {
+    return 'selladores_viniles_mallas';
+  }
+
+  // Profiles stay in Perfiles de Aluminio unless explicitly bath glass system (cancel)
+  if (params.tipo === 'perfil') {
+    return 'perfiles';
+  }
+
+  // Bathroom systems / sliding glass kits / glass panels
+  if (
+    params.tipo === 'cancel' ||
+    textNorm.includes('cancel de bano') ||
+    textNorm.includes('cancel bano') ||
+    textNorm.includes('canceles de bano') ||
+    textNorm.includes('sistema corredizo cristal') ||
+    textNorm.includes('sistema corredizo para cristal') ||
+    textNorm.includes('sistema corredizo para vidrio') ||
+    textNorm.includes('corredizo bano') ||
+    textNorm.includes('vidrio templado') ||
+    textNorm.includes('cristal templado') ||
+    (textNorm.includes('bano') &&
+      (textNorm.includes('kit') ||
+        textNorm.includes('sistema') ||
+        textNorm.includes('cancel') ||
+        textNorm.includes('cozumel') ||
+        textNorm.includes('mexicali') ||
+        textNorm.includes('bacalar') ||
+        textNorm.includes('regadera')))
+  ) {
+    // Keep bath seals/vinyls in selladores_viniles_mallas
+    if (
+      textNorm.includes('vinil') ||
+      textNorm.includes('sello') ||
+      textNorm.includes('burlete') ||
+      textNorm.includes('silicon') ||
+      textNorm.includes('sellador')
+    ) {
+      return 'selladores_viniles_mallas';
+    }
+    return 'vidrios_bano';
+  }
+
+  // Sealants, silicones, vinyls, felpas, weatherstrips & mosquito screens
+  if (
+    textNorm.includes('silicon') ||
+    textNorm.includes('sellador') ||
+    textNorm.includes('vinil') ||
+    textNorm.includes('empaque') ||
+    textNorm.includes('epdm') ||
+    textNorm.includes('cola de rata') ||
+    textNorm.includes('felpa') ||
+    textNorm.includes('burlete') ||
+    textNorm.includes('guardapolvo') ||
+    textNorm.includes('tela mosquitera') ||
+    textNorm.includes('malla mosquitera') ||
+    textNorm.includes('fibra de vidrio') ||
+    textNorm.includes('pet screen') ||
+    textNorm.includes('sello bano')
+  ) {
+    return 'selladores_viniles_mallas';
+  }
+
+  // Default for hardware items
+  return 'herrajes';
+}
+
+/**
+ * Classifies an item into a concise, meaningful Step-3 Line/Family sub-filter chip.
+ */
+export function classifyUnifiedSubfamilia(
+  params: {
+    nombre: string;
+    linea?: string;
+    serie?: string;
+    subcategoria?: string;
+    uso?: string;
+    cloudCategoria?: string;
+  },
+  mainCategory: CatalogMainCategoryId
+): string {
+  const hay = normalizeCatalogSearchText(
+    `${params.linea || ''} ${params.serie || ''} ${params.subcategoria || ''} ${params.nombre} ${params.uso || ''} ${params.cloudCategoria || ''}`
+  );
+
+  if (mainCategory === 'perfiles') {
+    if (hay.includes('1400') || hay.includes('espanola') || hay.includes('10000')) {
+      return 'Española 1400';
+    }
+    if (
+      hay.includes('euroalum') ||
+      hay.includes('europea') ||
+      hay.includes('s 70') ||
+      hay.includes('s-70') ||
+      hay.includes('serie 70') ||
+      hay.includes('serie 80') ||
+      hay.includes('serie 35') ||
+      hay.includes('serie 45') ||
+      hay.includes('serie 2500') ||
+      hay.includes('serie 2800') ||
+      hay.includes('serie 3800') ||
+      hay.includes('serie 4000') ||
+      hay.includes('serie 5000')
+    ) {
+      return 'EuroAlum / Europea';
+    }
+    if (hay.includes('u light') || hay.includes('c light') || hay.includes('ulight') || hay.includes('clight')) {
+      return 'U-Light / C-Light';
+    }
+    if (hay.includes('tubo') || hay.includes('tubular') || hay.includes('pasamanos')) {
+      return 'Tubos';
+    }
+    if (hay.includes('bolsa') || hay.includes('escalonado') || hay.includes('fijo')) {
+      return 'Bolsa';
+    }
+    if (hay.includes('mosquitero')) {
+      return 'Mosquiteros';
+    }
+    if (hay.includes('puerta') || hay.includes('duela') || hay.includes('batiente') || hay.includes('pp')) {
+      return 'Puertas y Duelas';
+    }
+    if (hay.includes('fachada') || hay.includes('louver') || hay.includes('celosia') || hay.includes('monumental')) {
+      return 'Fachadas y Louvers';
+    }
+    if (hay.includes('bano') || hay.includes('cancel')) {
+      return 'Perfiles de Baño';
+    }
+    if (hay.includes('angulo') || hay.includes('solera') || hay.includes('moldura') || hay.includes('canal') || hay.includes('tee')) {
+      return 'Ángulos y Molduras';
+    }
+    if (hay.includes('serie 3') || hay.includes('linea 3') || /\b3\b/.test(hay)) {
+      return 'Serie 3"';
+    }
+    if (hay.includes('serie 2') || hay.includes('linea 2') || /\b2\b/.test(hay) || hay.includes('1 1 2') || hay.includes('1 3 4')) {
+      return 'Serie 2"';
+    }
+    return 'Línea Nacional';
+  }
+
+  if (mainCategory === 'herrajes') {
+    if (hay.includes('carretilla') || hay.includes('rodamiento') || hay.includes('carro')) {
+      return 'Carretillas';
+    }
+    if (hay.includes('bisagra') || hay.includes('pivote') || hay.includes('hidraulica')) {
+      return 'Bisagras';
+    }
+    if (hay.includes('chapa') || hay.includes('cerradura') || hay.includes('multipunto') || hay.includes('cerrojo')) {
+      return 'Chapas';
+    }
+    if (hay.includes('jaladera') || hay.includes('toallero') || hay.includes('unero') || hay.includes('tirador')) {
+      return 'Jaladeras';
+    }
+    if (hay.includes('cierre') || hay.includes('seguro') || hay.includes('manija') || hay.includes('manilla') || hay.includes('cremona')) {
+      return 'Cierres y Manillas';
+    }
+    if (hay.includes('conector') || hay.includes('escuadra') || hay.includes('herraje ara') || hay.includes('herraje punto') || hay.includes('clip') || hay.includes('soporte')) {
+      return 'Conectores y Escuadras';
+    }
+    if (hay.includes('pija') || hay.includes('tornill') || hay.includes('remache') || hay.includes('taquete')) {
+      return 'Tornillería y Remaches';
+    }
+    if (hay.includes('barra') || hay.includes('brazo') || hay.includes('cierrapuertas') || hay.includes('antipanico')) {
+      return 'Barras y Brazos';
+    }
+    return 'Accesorios';
+  }
+
+  if (mainCategory === 'selladores_viniles_mallas') {
+    if (hay.includes('malla') || hay.includes('tela mosquitera') || hay.includes('fibra de vidrio') || hay.includes('pet screen')) {
+      return 'Telas Mosquiteras';
+    }
+    if (hay.includes('silicon') || hay.includes('sellador') || hay.includes('acrilico') || hay.includes('poliuretano')) {
+      return 'Selladores y Silicones';
+    }
+    if (hay.includes('felpa') || hay.includes('guardapolvo') || hay.includes('burlete')) {
+      return 'Felpas y Burletes';
+    }
+    return 'Viniles';
+  }
+
+  // vidrios_bano
+  if (hay.includes('corredizo') || hay.includes('bacalar') || hay.includes('cozumel') || hay.includes('mexicali') || hay.includes('riel acero')) {
+    return 'Sistemas Corredizos';
+  }
+  if (hay.includes('cancel') || hay.includes('bano') || hay.includes('regadera')) {
+    return 'Canceles de Baño';
+  }
+  if (hay.includes('templado')) {
+    return 'Vidrio Templado';
+  }
+  if (hay.includes('espejo')) {
+    return 'Espejos';
+  }
+  if (hay.includes('acrilico') || hay.includes('plastico') || hay.includes('policarbonato')) {
+    return 'Acrílicos y Plásticos';
+  }
+  return 'Vidrio Flotado y Solar';
+}
+
 export function cloudPerfilDocToUnifiedItem(
   doc: CloudCatalogPerfilDoc
 ): UnifiedCatalogItem | null {
   const clave = String(doc.clave || '').trim();
   const nombre = String(doc.nombre || '').trim();
   if (!clave && !nombre) return null;
-
-  // Exclude misspelled residue brand docs from unified public catalog results
-  const rawMarcaNorm = normalizeCatalogSearchText(doc.marca || '');
-  if (rawMarcaNorm.includes('extrucciones')) {
-    return null;
-  }
 
   const { brandId, brandLabel } = normalizeCatalogBrand(doc.marca || '');
   const serie = String(doc.serie || '').trim();
@@ -265,13 +596,34 @@ export function cloudPerfilDocToUnifiedItem(
   const dimensions = buildDimensionsFromCloud(doc);
   const usoParts = [
     serie && serie !== linea ? `Serie: ${serie}` : '',
-    doc.sourceFile ? `Catálogo: ${doc.sourceFile}` : 'Catálogo importado en la nube',
+    doc.sourceFile ? `Catálogo: ${doc.sourceFile}` : 'Catálogo guardado en la nube',
   ].filter(Boolean);
+
+  const mainCategory = classifyUnifiedMainCategory({
+    tipo: 'perfil',
+    nombre: nombre || `Perfil ${clave}`,
+    linea,
+    serie,
+    subcategoria: serie || 'Perfil de Aluminio',
+    uso: usoParts.join(' · '),
+  });
+  const subfamilia = classifyUnifiedSubfamilia(
+    {
+      nombre: nombre || `Perfil ${clave}`,
+      linea,
+      serie,
+      subcategoria: serie || 'Perfil de Aluminio',
+      uso: usoParts.join(' · '),
+    },
+    mainCategory
+  );
 
   return {
     id: `cloud_perfil_${doc.docId}`,
     brandId,
     brandLabel,
+    mainCategory,
+    subfamilia,
     linea,
     serie: serie || undefined,
     subcategoria: serie || 'Perfil de Aluminio',
@@ -295,11 +647,6 @@ export function cloudHerrajeDocToUnifiedItem(
   const nombre = String(doc.nombre || '').trim();
   if (!clave && !nombre) return null;
 
-  const rawMarcaNorm = normalizeCatalogSearchText(doc.marca || '');
-  if (rawMarcaNorm.includes('extrucciones')) {
-    return null;
-  }
-
   const { brandId, brandLabel } = normalizeCatalogBrand(doc.marca || '');
   const categoriaLabel = String(doc.categoria || 'herrajes').replace(/_/g, ' ');
   const familiaLabel = String(doc.familia || '').trim();
@@ -309,102 +656,543 @@ export function cloudHerrajeDocToUnifiedItem(
     doc.aplicacion?.trim() || '',
     doc.acabadosColores?.trim() ? `Acabados: ${doc.acabadosColores.trim()}` : '',
   ].filter(Boolean);
+  const usoStr = usoParts.join(' · ') || 'Herraje / Insumo de catálogo en la nube';
+
+  const mainCategory = classifyUnifiedMainCategory({
+    tipo: 'herraje',
+    nombre: nombre || `Herraje ${clave}`,
+    linea: displayLinea,
+    serie: familiaLabel || categoriaLabel,
+    subcategoria: familiaLabel || categoriaLabel,
+    uso: usoStr,
+    cloudCategoria: doc.categoria,
+  });
+  const subfamilia = classifyUnifiedSubfamilia(
+    {
+      nombre: nombre || `Herraje ${clave}`,
+      linea: displayLinea,
+      serie: familiaLabel || categoriaLabel,
+      subcategoria: familiaLabel || categoriaLabel,
+      uso: usoStr,
+      cloudCategoria: doc.categoria,
+    },
+    mainCategory
+  );
 
   return {
     id: `cloud_herraje_${doc.docId}`,
     brandId,
     brandLabel,
+    mainCategory,
+    subfamilia,
     linea: displayLinea,
     serie: familiaLabel || categoriaLabel,
     subcategoria: familiaLabel || categoriaLabel,
     clave: clave || doc.docId,
     nombre: nombre || `Herraje ${clave}`,
-    uso: usoParts.join(' · ') || 'Herraje / Insumo de catálogo en la nube',
+    uso: usoStr,
     largoUnidad: doc.presentacion?.trim() || 'Pieza',
-    tipo: 'herraje',
+    tipo: mainCategory === 'vidrios_bano' ? 'cancel' : 'herraje',
     svgArchetype: inferHerrajeArchetypeFromCloud(familiaLabel || doc.categoria, nombre),
     imagenDataUrl: isValidImageUrl(doc.imagenDataUrl) ? doc.imagenDataUrl : undefined,
     isCloud: true,
     cloudDocId: doc.docId,
+    cloudCategoria: doc.categoria,
   };
 }
 
-function makeDedupKey(brandId: string, clave: string, tipo: OfficialItemTipo): string {
-  return `${brandId}::${tipo}::${normalizeCatalogSearchText(clave)}`;
+function workshopPerfilToUnifiedItem(p: PerfilCatalogoItem): UnifiedCatalogItem {
+  const brandRaw =
+    p.marcaCatalogo || (p.familia === 'espanola' ? 'Indalum' : 'Extrusiones Metálicas');
+  const { brandId, brandLabel } = normalizeCatalogBrand(brandRaw);
+  const isCancelBano = p.id === 'herralum_marco_templado';
+  const isHerrajeItem = p.familia === 'herralum' && !isCancelBano;
+  const tipo: OfficialItemTipo = isCancelBano ? 'cancel' : isHerrajeItem ? 'herraje' : 'perfil';
+  const linea = p.sistemaCatalogo || p.familia.toUpperCase();
+  const mainCategory = classifyUnifiedMainCategory({
+    tipo,
+    nombre: p.nombre,
+    linea,
+    serie: p.familia,
+    subcategoria: p.sistemaCatalogo || p.familia,
+    uso: p.uso,
+  });
+  const subfamilia = classifyUnifiedSubfamilia(
+    {
+      nombre: p.nombre,
+      linea,
+      serie: p.familia,
+      subcategoria: p.sistemaCatalogo || p.familia,
+      uso: p.uso,
+    },
+    mainCategory
+  );
+  const clave = p.codigoRef.split('·')[0].split('/')[0].trim() || p.id.toUpperCase();
+
+  return {
+    id: `base_perfil_${p.id}`,
+    brandId,
+    brandLabel,
+    mainCategory,
+    subfamilia,
+    linea,
+    serie: p.sistemaCatalogo || p.familia,
+    subcategoria: p.sistemaCatalogo || 'Perfil Base Taller',
+    clave,
+    nombre: p.nombre,
+    uso: p.uso,
+    largoUnidad: p.dimensiones || '6.10 m',
+    tipo,
+    svgArchetype:
+      tipo === 'perfil'
+        ? inferProfileArchetypeFromName(p.nombre, p.familia)
+        : inferHerrajeArchetypeFromCloud(p.sistemaCatalogo, p.nombre),
+    isCloud: false,
+    workshopPerfilId: p.id,
+    notasTaller: p.notasTaller,
+    pesoAprox: p.pesoAprox,
+  };
+}
+
+function inferBaseHerrajeArchetype(cat: HerrajeCategoria, nombre: string): OfficialSvgArchetype {
+  const n = normalizeCatalogSearchText(nombre);
+  if (cat === 'Carretillas' || n.includes('carretilla')) return 'carretilla';
+  if (cat === 'Viniles' || cat === 'Felpas y Sellos' || n.includes('vinil') || n.includes('felpa')) {
+    return 'vinil';
+  }
+  if (n.includes('bisagra')) return 'bisagra';
+  if (n.includes('jaladera') || n.includes('embutir') || n.includes('unero') || n.includes('automatic')) {
+    return 'cierre-embutido';
+  }
+  if (n.includes('chapa') || n.includes('cerradura') || n.includes('multipunto')) return 'chapa';
+  if (n.includes('manija')) return 'manilla';
+  return 'escuadra';
+}
+
+function baseHerrajeToUnifiedItem(h: HerrajeInventarioCatalogoItem): UnifiedCatalogItem {
+  const brandInfo = normalizeCatalogBrand('Insumos de Taller');
+  const usoParts = [
+    h.descripcion || '',
+    h.modelo ? `Modelo: ${h.modelo}` : '',
+    h.tamano ? `Medida: ${h.tamano}` : '',
+    h.color ? `Acabado: ${h.color}` : '',
+  ].filter(Boolean);
+  const mainCategory = classifyUnifiedMainCategory({
+    tipo: 'herraje',
+    nombre: h.nombre,
+    linea: h.categoria,
+    serie: h.modelo || h.categoria,
+    subcategoria: h.categoria,
+    uso: usoParts.join(' · '),
+  });
+  const subfamilia = classifyUnifiedSubfamilia(
+    {
+      nombre: h.nombre,
+      linea: h.categoria,
+      serie: h.modelo || h.categoria,
+      subcategoria: h.categoria,
+      uso: usoParts.join(' · '),
+    },
+    mainCategory
+  );
+
+  return {
+    id: `base_herraje_${h.id}`,
+    brandId: brandInfo.brandId,
+    brandLabel: brandInfo.brandLabel,
+    mainCategory,
+    subfamilia,
+    linea: h.categoria,
+    serie: h.modelo || h.categoria,
+    subcategoria: h.categoria,
+    clave: h.id.toUpperCase().replace(/_/g, '-'),
+    nombre: h.nombre,
+    uso: usoParts.join(' · ') || `Insumo de taller (${h.categoria})`,
+    largoUnidad: h.unidad,
+    tipo: 'herraje',
+    svgArchetype: inferBaseHerrajeArchetype(h.categoria, h.nombre),
+    isCloud: false,
+  };
+}
+
+const BASE_MALLAS_MOSQUITERAS: UnifiedCatalogItem[] = [
+  {
+    id: 'base_malla_fibra_gris',
+    brandId: 'insumos-taller',
+    brandLabel: 'Insumos de Taller',
+    mainCategory: 'selladores_viniles_mallas',
+    subfamilia: 'Telas Mosquiteras',
+    linea: 'Telas Mosquiteras',
+    serie: 'Fibra de Vidrio 18×16',
+    subcategoria: 'Malla Mosquitera',
+    clave: 'MALLA-FV-GRIS',
+    nombre: 'Tela Mosquitera Fibra de Vidrio Gris (18×16)',
+    uso: 'Malla estándar resistente al sol y humedad para bastidores mosquiteros 1" y corredizos · Rollos 0.90 / 1.20 / 1.50 m',
+    largoUnidad: 'Rollo / m²',
+    tipo: 'herraje',
+    svgArchetype: 'vinil',
+    isCloud: false,
+  },
+  {
+    id: 'base_malla_fibra_negra',
+    brandId: 'insumos-taller',
+    brandLabel: 'Insumos de Taller',
+    mainCategory: 'selladores_viniles_mallas',
+    subfamilia: 'Telas Mosquiteras',
+    linea: 'Telas Mosquiteras',
+    serie: 'Fibra de Vidrio Alta Visibilidad',
+    subcategoria: 'Malla Mosquitera',
+    clave: 'MALLA-FV-NEG',
+    nombre: 'Tela Mosquitera Fibra de Vidrio Negra (Invisible)',
+    uso: 'Acabado negro mate antirreflejo de alta visibilidad exterior para ventanería residencial negra o madera',
+    largoUnidad: 'Rollo / m²',
+    tipo: 'herraje',
+    svgArchetype: 'vinil',
+    isCloud: false,
+  },
+  {
+    id: 'base_malla_aluminio_brillante',
+    brandId: 'insumos-taller',
+    brandLabel: 'Insumos de Taller',
+    mainCategory: 'selladores_viniles_mallas',
+    subfamilia: 'Telas Mosquiteras',
+    linea: 'Telas Mosquiteras',
+    serie: 'Aluminio 18×16',
+    subcategoria: 'Malla Mosquitera',
+    clave: 'MALLA-ALU-18',
+    nombre: 'Tela Mosquitera de Aluminio Brillante / Gris',
+    uso: 'Malla metálica rígida de larga durabilidad resistente a intemperie y salinidad',
+    largoUnidad: 'Rollo / m²',
+    tipo: 'herraje',
+    svgArchetype: 'vinil',
+    isCloud: false,
+  },
+  {
+    id: 'base_malla_pet_screen',
+    brandId: 'insumos-taller',
+    brandLabel: 'Insumos de Taller',
+    mainCategory: 'selladores_viniles_mallas',
+    subfamilia: 'Telas Mosquiteras',
+    linea: 'Telas Mosquiteras',
+    serie: 'Pet-Screen Reforzada',
+    subcategoria: 'Malla Mosquitera',
+    clave: 'MALLA-PET-HD',
+    nombre: 'Tela Mosquitera Pet-Screen (Antirasguños Mascotas)',
+    uso: 'Malla de poliéster recubierto de PVC de alta resistencia para puertas mosquiteras y mascotas',
+    largoUnidad: 'Rollo / m²',
+    tipo: 'herraje',
+    svgArchetype: 'vinil',
+    isCloud: false,
+  },
+];
+
+function panelRellenoToUnifiedItem(panel: PanelRellenoItem): UnifiedCatalogItem | null {
+  if (panel.categoria === 'duela') return null;
+  const brandInfo = normalizeCatalogBrand('Cristalería y Vidrio');
+  const espesoresLabel = panel.espesoresMm.map((mm) => `${mm} mm`).join(' · ');
+  const subfamilia = classifyUnifiedSubfamilia(
+    {
+      nombre: panel.nombre,
+      linea: panel.categoria,
+      subcategoria: panel.categoria,
+      uso: panel.descripcion,
+    },
+    'vidrios_bano'
+  );
+  return {
+    id: `base_vidrio_${panel.id}`,
+    brandId: brandInfo.brandId,
+    brandLabel: brandInfo.brandLabel,
+    mainCategory: 'vidrios_bano',
+    subfamilia,
+    linea: subfamilia,
+    serie: espesoresLabel,
+    subcategoria: subfamilia,
+    clave: panel.id.toUpperCase(),
+    nombre: panel.nombre,
+    uso: panel.descripcion,
+    largoUnidad: `Espesores: ${espesoresLabel}`,
+    tipo: 'cancel',
+    svgArchetype: 'cancel-bano',
+    isCloud: false,
+    swatch: panel.swatch,
+    espesoresLabel,
+  };
+}
+
+function makeDedupKey(brandId: string, clave: string, mainCategory: CatalogMainCategoryId): string {
+  return `${brandId}::${mainCategory}::${normalizeCatalogSearchText(clave).replace(/\s+/g, '')}`;
+}
+
+function scoreUnifiedItemQuality(it: UnifiedCatalogItem): number {
+  let score = 0;
+  if (isValidImageUrl(it.imagenDataUrl)) score += 1000;
+  if (it.dimensions && formatCatalogDimensions(it.dimensions)) score += 250;
+  if (it.isCloud) score += 100;
+  if (it.workshopPerfilId) score += 40;
+  if (it.nombre && it.nombre.trim().length > 3) score += 20;
+  return score;
+}
+
+export interface BuildUnifiedCatalogOptions {
+  includeWorkshopBase?: boolean;
+  includeGlassBase?: boolean;
+  includeHerrajesBase?: boolean;
 }
 
 /**
- * Unifies the built-in official catalog with Firestore cloud profiles (`catalogo_perfiles`)
- * and hardware (`catalogo_herrajes`). Cloud items enrich matching base items (e.g. adding
- * real cropped images, `serie`, and `linea`) and add all newly imported cloud items directly
- * into the main catalog search without duplicates.
+ * Unifies the built-in official catalog, workshop base profiles/hardware/mesh/glass,
+ * and Firestore cloud collections (`catalogo_perfiles` and `catalogo_herrajes`).
+ * Never hides any saved Firestore piece: misspelled brands (like `extrucciones-metalicas`
+ * and `EXTMET`) are normalized under `"Extrusiones Metálicas"` and deduplicated keeping
+ * the richest version (cropped image + dimensions).
  */
 export function buildUnifiedCatalogItems(
   baseItems: OfficialCatalogItem[] = OFFICIAL_CATALOG_2026,
   cloudPerfiles: CloudCatalogPerfilDoc[] = [],
-  cloudHerrajes: CloudCatalogHerrajeDoc[] = []
+  cloudHerrajes: CloudCatalogHerrajeDoc[] = [],
+  options: BuildUnifiedCatalogOptions = {}
 ): UnifiedCatalogItem[] {
+  const {
+    includeWorkshopBase = true,
+    includeGlassBase = true,
+    includeHerrajesBase = true,
+  } = options;
+
   const map = new Map<string, UnifiedCatalogItem>();
   const order: string[] = [];
 
+  const upsertItem = (candidate: UnifiedCatalogItem) => {
+    const key = makeDedupKey(candidate.brandId, candidate.clave, candidate.mainCategory);
+    const existing = map.get(key);
+    if (!existing) {
+      order.push(key);
+      map.set(key, candidate);
+      return;
+    }
+
+    const candScore = scoreUnifiedItemQuality(candidate);
+    const existScore = scoreUnifiedItemQuality(existing);
+    const primary = candScore >= existScore ? candidate : existing;
+    const secondary = candScore >= existScore ? existing : candidate;
+
+    map.set(key, {
+      ...secondary,
+      ...primary,
+      nombre: primary.nombre || secondary.nombre,
+      linea: primary.linea || secondary.linea,
+      serie: primary.serie || secondary.serie,
+      subfamilia: primary.subfamilia || secondary.subfamilia,
+      imagenDataUrl: primary.imagenDataUrl || secondary.imagenDataUrl,
+      dimensions: primary.dimensions || secondary.dimensions,
+      workshopPerfilId: primary.workshopPerfilId || secondary.workshopPerfilId,
+      notasTaller: primary.notasTaller || secondary.notasTaller,
+      pesoAprox: primary.pesoAprox || secondary.pesoAprox,
+      swatch: primary.swatch || secondary.swatch,
+      espesoresLabel: primary.espesoresLabel || secondary.espesoresLabel,
+      isCloud: Boolean(primary.isCloud || secondary.isCloud),
+      cloudDocId: primary.cloudDocId || secondary.cloudDocId,
+    });
+  };
+
+  // 1. Official built-in catalog items
   for (const base of baseItems) {
     const normalizedBrand = normalizeCatalogBrand(base.brandId || base.brandLabel);
-    const key = makeDedupKey(normalizedBrand.brandId, base.clave, base.tipo);
-    const unified: UnifiedCatalogItem = {
+    const mainCategory = classifyUnifiedMainCategory({
+      tipo: base.tipo,
+      nombre: base.nombre,
+      linea: base.linea,
+      serie: base.subcategoria,
+      subcategoria: base.subcategoria,
+      uso: base.uso,
+    });
+    const subfamilia = classifyUnifiedSubfamilia(
+      {
+        nombre: base.nombre,
+        linea: base.linea,
+        serie: base.subcategoria,
+        subcategoria: base.subcategoria,
+        uso: base.uso,
+      },
+      mainCategory
+    );
+    upsertItem({
       ...base,
       brandId: normalizedBrand.brandId,
       brandLabel: normalizedBrand.brandLabel,
+      mainCategory,
+      subfamilia,
       serie: base.subcategoria || base.linea,
       isCloud: false,
-    };
-    if (!map.has(key)) {
-      order.push(key);
-    }
-    map.set(key, unified);
+    });
   }
 
+  // 2. Workshop base profiles (attach workshopPerfilId so custom workshop photos stay accessible)
+  if (includeWorkshopBase) {
+    for (const wp of CATALOGO_PERFILES) {
+      upsertItem(workshopPerfilToUnifiedItem(wp));
+    }
+  }
+
+  // 3. Base workshop hardware, vinyls, sealants & mosquito screens
+  if (includeHerrajesBase) {
+    for (const bh of HERRAJES_INVENTARIO_CATALOGO) {
+      upsertItem(baseHerrajeToUnifiedItem(bh));
+    }
+    for (const malla of BASE_MALLAS_MOSQUITERAS) {
+      upsertItem(malla);
+    }
+  }
+
+  // 4. Base glass & bath panels
+  if (includeGlassBase) {
+    for (const panel of PANEL_RELLENO_CATALOGO) {
+      const converted = panelRellenoToUnifiedItem(panel);
+      if (converted) upsertItem(converted);
+    }
+  }
+
+  // 5. Firestore cloud profiles (never drop saved items)
   for (const cp of cloudPerfiles) {
     const converted = cloudPerfilDocToUnifiedItem(cp);
     if (!converted) continue;
-    const key = makeDedupKey(converted.brandId, converted.clave, 'perfil');
-    const existing = map.get(key);
-    if (existing) {
-      map.set(key, {
-        ...existing,
-        nombre: converted.nombre || existing.nombre,
-        linea: cp.linea?.trim() ? cp.linea.trim() : existing.linea,
-        serie: converted.serie || existing.serie,
-        imagenDataUrl: converted.imagenDataUrl || existing.imagenDataUrl,
-        dimensions: existing.dimensions || converted.dimensions,
-        isCloud: true,
-        cloudDocId: converted.cloudDocId,
-      });
-    } else {
-      order.push(key);
-      map.set(key, converted);
-    }
+    upsertItem(converted);
   }
 
+  // 6. Firestore cloud hardware / sealants / bath kits (never drop saved items)
   for (const ch of cloudHerrajes) {
     const converted = cloudHerrajeDocToUnifiedItem(ch);
     if (!converted) continue;
-    const key = makeDedupKey(converted.brandId, converted.clave, 'herraje');
-    const existing = map.get(key);
-    if (existing) {
-      map.set(key, {
-        ...existing,
-        nombre: converted.nombre || existing.nombre,
-        imagenDataUrl: converted.imagenDataUrl || existing.imagenDataUrl,
-        isCloud: true,
-        cloudDocId: converted.cloudDocId,
-      });
-    } else {
-      order.push(key);
-      map.set(key, converted);
-    }
+    upsertItem(converted);
   }
 
   return order.map((k) => map.get(k)!).filter(Boolean);
+}
+
+/**
+ * Counts items per Step-1 main category.
+ */
+export function buildMainCategoryCounts(
+  items: UnifiedCatalogItem[]
+): Record<CatalogMainCategoryId, number> {
+  const counts: Record<CatalogMainCategoryId, number> = {
+    perfiles: 0,
+    herrajes: 0,
+    selladores_viniles_mallas: 0,
+    vidrios_bano: 0,
+  };
+  for (const it of items) {
+    counts[it.mainCategory] = (counts[it.mainCategory] || 0) + 1;
+  }
+  return counts;
+}
+
+const CANONICAL_BRAND_PRIORITY: Record<string, number> = {
+  [EXTRUSIONES_CANONICAL_BRAND_ID]: 1,
+  herralum: 2,
+  'indalum-euroalum': 3,
+  'panorama-cuprum': 4,
+  perfiletto: 5,
+  'vidrio-cristal-base': 6,
+  'insumos-taller': 7,
+};
+
+/**
+ * Step 2 — Returns ONLY the brands that have at least 1 item inside `mainCategory`,
+ * already normalized and sorted cleanly.
+ */
+export function buildBrandsForCategory(
+  items: UnifiedCatalogItem[],
+  mainCategory: CatalogMainCategoryId
+): UnifiedBrandTab[] {
+  const counts = new Map<string, { nombre: string; count: number }>();
+
+  for (const it of items) {
+    if (it.mainCategory !== mainCategory) continue;
+    const existing = counts.get(it.brandId);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(it.brandId, { nombre: it.brandLabel, count: 1 });
+    }
+  }
+
+  return Array.from(counts.entries())
+    .map(([id, meta]) => ({ id, nombre: meta.nombre, count: meta.count }))
+    .sort((a, b) => {
+      const pa = CANONICAL_BRAND_PRIORITY[a.id] ?? 50;
+      const pb = CANONICAL_BRAND_PRIORITY[b.id] ?? 50;
+      if (pa !== pb) return pa - pb;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.nombre.localeCompare(b.nombre, 'es');
+    });
+}
+
+/**
+ * Step 3 — Returns dynamic horizontal Line / Family chips for the selected Step-1 category
+ * and optional Step-2 brand.
+ */
+export function buildSubfamiliasForSelection(
+  items: UnifiedCatalogItem[],
+  mainCategory: CatalogMainCategoryId,
+  brandId: string
+): CatalogSubfamiliaChip[] {
+  const counts = new Map<string, number>();
+
+  for (const it of items) {
+    if (it.mainCategory !== mainCategory) continue;
+    if (brandId !== 'all' && it.brandId !== brandId) continue;
+    const label = it.subfamilia || 'General';
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+
+  return Array.from(counts.entries())
+    .map(([label, count]) => ({ id: label, label, count }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return a.label.localeCompare(b.label, 'es');
+    });
+}
+
+/**
+ * Filters the unified catalog using either:
+ * - Global Smart Search (when `globalQuery` is non-empty, searches across ALL categories & brands)
+ * - Or the 3-step guided selection (`mainCategory` -> `brandId` -> `subfamilia`)
+ */
+export function filterGuidedCatalog(params: {
+  items: UnifiedCatalogItem[];
+  mainCategory: CatalogMainCategoryId;
+  brandId: string;
+  subfamilia: string;
+  globalQuery: string;
+}): UnifiedCatalogItem[] {
+  const { items, mainCategory, brandId, subfamilia, globalQuery } = params;
+  const trimmedQuery = globalQuery.trim();
+
+  if (trimmedQuery) {
+    return items.filter((it) =>
+      matchesMultiWordCatalogQuery(
+        [
+          it.clave,
+          it.nombre,
+          it.serie,
+          it.linea,
+          it.brandLabel,
+          it.subfamilia,
+          it.subcategoria,
+          it.uso,
+        ],
+        trimmedQuery
+      )
+    );
+  }
+
+  return items.filter((it) => {
+    if (it.mainCategory !== mainCategory) return false;
+    if (brandId !== 'all' && it.brandId !== brandId) return false;
+    if (subfamilia !== 'all' && it.subfamilia !== subfamilia) return false;
+    return true;
+  });
 }
 
 export function buildUnifiedBrandTabs(items: UnifiedCatalogItem[]): UnifiedBrandTab[] {
@@ -517,10 +1305,12 @@ export function filterUnifiedCatalog(params: {
   materialSeries?: CatalogMaterialSeriesId;
 }): UnifiedCatalogItem[] {
   const { items, brandId, query, tipo = 'all', linea = 'all', materialSeries = 'all' } = params;
+  const normalizedFilterBrandId =
+    brandId && brandId !== 'all' ? normalizeCatalogBrand(brandId).brandId : 'all';
   const normLineaFilter = linea && linea !== 'all' ? normalizeCatalogSearchText(linea) : '';
 
   return items.filter((it) => {
-    if (brandId !== 'all' && it.brandId !== brandId) return false;
+    if (normalizedFilterBrandId !== 'all' && it.brandId !== normalizedFilterBrandId) return false;
     if (tipo !== 'all' && it.tipo !== tipo) return false;
     if (normLineaFilter) {
       const itLinea = normalizeCatalogSearchText(it.linea);
@@ -534,7 +1324,16 @@ export function filterUnifiedCatalog(params: {
     }
     if (query.trim()) {
       return matchesMultiWordCatalogQuery(
-        [it.clave, it.nombre, it.serie, it.linea, it.brandLabel, it.subcategoria, it.uso],
+        [
+          it.clave,
+          it.nombre,
+          it.serie,
+          it.linea,
+          it.brandLabel,
+          it.subfamilia,
+          it.subcategoria,
+          it.uso,
+        ],
         query
       );
     }
@@ -549,7 +1348,11 @@ export function filterOfficialCatalogAdvanced(params: {
   linea?: string;
   materialSeries?: CatalogMaterialSeriesId;
 }): OfficialCatalogItem[] {
-  const unifiedBase = buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, [], []);
+  const unifiedBase = buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, [], [], {
+    includeWorkshopBase: false,
+    includeGlassBase: false,
+    includeHerrajesBase: false,
+  });
   const filtered = filterUnifiedCatalog({
     items: unifiedBase,
     brandId: params.brandId,
@@ -559,4 +1362,312 @@ export function filterOfficialCatalogAdvanced(params: {
     materialSeries: params.materialSeries ?? 'all',
   });
   return filtered as OfficialCatalogItem[];
+}
+
+// ============================================================================
+// ADMIN TOOL: "✨ Ordenar y Depurar Catálogos" — Pure Planning & Scoring Engine
+// ============================================================================
+
+export type CatalogCleanupCollectionType = 'perfiles' | 'herrajes';
+
+export interface RawFirestoreCatalogDoc {
+  docId: string;
+  data: Record<string, unknown>;
+}
+
+export interface CatalogCleanupUpdateOp {
+  docId: string;
+  payload: Record<string, unknown>;
+  previousMarca: string;
+  nextMarca: string;
+  backfilledFields: string[];
+}
+
+export interface CatalogCleanupPlan {
+  updates: CatalogCleanupUpdateOp[];
+  deletes: string[];
+  duplicadosEliminados: number;
+  marcasUnificadas: number;
+  totalScanned: number;
+  keptCount: number;
+}
+
+const VALID_HERRAJE_CATEGORIAS = new Set([
+  'herrajes',
+  'selladores',
+  'silicones',
+  'viniles',
+  'malla_mosquitera',
+  'accesorios',
+]);
+
+function getTrimmedStr(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function getPositiveNum(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+  return null;
+}
+
+function getNonNegNum(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
+  return null;
+}
+
+function inferBrandFromDoc(raw: RawFirestoreCatalogDoc): { brandId: string; brandLabel: string } {
+  const rawMarca = getTrimmedStr(raw.data.marca, 120);
+  if (rawMarca) {
+    return normalizeCatalogBrand(rawMarca);
+  }
+  const prefix = raw.docId.split('_')[0] || '';
+  return normalizeCatalogBrand(prefix || 'Proveedor');
+}
+
+function inferClaveFromDoc(raw: RawFirestoreCatalogDoc): string {
+  const rawClave = getTrimmedStr(raw.data.clave, 80);
+  if (rawClave) return rawClave;
+  const parts = raw.docId.split('_');
+  if (parts.length > 1) return parts.slice(1).join('_').slice(0, 80);
+  return raw.docId.slice(0, 80);
+}
+
+export function scoreCatalogDocCompleteness(
+  doc: RawFirestoreCatalogDoc,
+  collectionType: CatalogCleanupCollectionType,
+  canonicalBrandLabel: string
+): number {
+  const data = doc.data;
+  let score = 0;
+
+  // 1. Cropped image is the highest-priority completeness signal
+  if (isValidImageUrl(typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined)) {
+    score += 1000;
+  }
+
+  // 2. Dimensions / technical specs
+  if (collectionType === 'perfiles') {
+    const hasAncho = Boolean(getTrimmedStr(data.anchoPulg, 40) || getPositiveNum(data.anchoMm));
+    const hasAlto = Boolean(getTrimmedStr(data.altoPulg, 40) || getPositiveNum(data.altoMm));
+    if (hasAncho) score += 150;
+    if (hasAlto) score += 150;
+    if (getTrimmedStr(data.serie, 120)) score += 45;
+    if (getTrimmedStr(data.linea, 120)) score += 35;
+  } else {
+    if (getTrimmedStr(data.presentacion, 120)) score += 120;
+    if (getTrimmedStr(data.aplicacion, 240)) score += 120;
+    if (getTrimmedStr(data.acabadosColores, 200)) score += 60;
+    if (getTrimmedStr(data.familia, 80)) score += 50;
+  }
+
+  // 3. Valid meaningful name
+  const nombre = getTrimmedStr(data.nombre, 200);
+  const clave = getTrimmedStr(data.clave, 80);
+  if (nombre.length >= 3 && normalizeCatalogSearchText(nombre) !== normalizeCatalogSearchText(clave)) {
+    score += 120;
+  } else if (nombre.length > 0) {
+    score += 30;
+  }
+
+  // 4. Saved pricing
+  if (
+    getPositiveNum(data.precio) !== null ||
+    getPositiveNum(data.precioLista) !== null ||
+    getPositiveNum(data.precioUnitario) !== null
+  ) {
+    score += 80;
+  }
+
+  // 5. Already uses exact canonical brand string
+  if (getTrimmedStr(data.marca, 120) === canonicalBrandLabel) {
+    score += 20;
+  }
+
+  return score;
+}
+
+/**
+ * Pure planner for the Admin "✨ Ordenar y Depurar Catálogos" tool.
+ * - Normalizes brand names (`Extrusiones Metálicas`, `Herralum`, `Indalum`, `Cuprum`, `Perfiletto`, etc.).
+ * - Groups duplicates sharing canonical `marca + clave`.
+ * - Keeps the most complete version (favoring cropped image + dimensions/medidas), backfills
+ *   any missing dimensions/prices from duplicate copies, and schedules redundant copies for deletion.
+ * - Produces update payloads strictly compliant with `firestore.rules` (whitelisted keys & unchanged `docId`).
+ */
+export function planCatalogCollectionCleanup(params: {
+  docs: RawFirestoreCatalogDoc[];
+  collectionType: CatalogCleanupCollectionType;
+  nowMs?: number;
+}): CatalogCleanupPlan {
+  const { docs, collectionType, nowMs = Date.now() } = params;
+  const groups = new Map<
+    string,
+    {
+      brandId: string;
+      brandLabel: string;
+      members: RawFirestoreCatalogDoc[];
+    }
+  >();
+
+  for (const item of docs) {
+    const { brandId, brandLabel } = inferBrandFromDoc(item);
+    const clave = inferClaveFromDoc(item);
+    const normClave = normalizeCatalogSearchText(clave).replace(/\s+/g, '');
+    const groupKey = `${brandId}::${normClave || item.docId.toLowerCase()}`;
+    const existing = groups.get(groupKey);
+    if (existing) {
+      existing.members.push(item);
+    } else {
+      groups.set(groupKey, { brandId, brandLabel, members: [item] });
+    }
+  }
+
+  const updates: CatalogCleanupUpdateOp[] = [];
+  const deletes: string[] = [];
+  let duplicadosEliminados = 0;
+  let marcasUnificadas = 0;
+  let keptCount = 0;
+
+  for (const group of groups.values()) {
+    const scored = group.members
+      .map((member) => ({
+        member,
+        score: scoreCatalogDocCompleteness(member, collectionType, group.brandLabel),
+        updatedAt: typeof member.data.updatedAt === 'number' ? member.data.updatedAt : 0,
+      }))
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return b.updatedAt - a.updatedAt;
+      });
+
+    const winner = scored[0].member;
+    const losers = scored.slice(1).map((s) => s.member);
+    keptCount += 1;
+
+    // Count duplicate deletions and non-canonical brands unified among losers
+    for (const loser of losers) {
+      deletes.push(loser.docId);
+      duplicadosEliminados += 1;
+      const loserRawMarca = getTrimmedStr(loser.data.marca, 120);
+      if (loserRawMarca !== group.brandLabel) {
+        marcasUnificadas += 1;
+      }
+    }
+
+    const winnerRawMarca = getTrimmedStr(winner.data.marca, 120);
+    const brandChanged = winnerRawMarca !== group.brandLabel;
+    if (brandChanged) {
+      marcasUnificadas += 1;
+    }
+
+    // Backfill any missing useful fields from losers into winner without overwriting winner values
+    const backfilledFields: string[] = [];
+    const patch: Record<string, unknown> = {};
+
+    const tryBackfillString = (field: string, maxLen: number) => {
+      if (getTrimmedStr(winner.data[field], maxLen)) return;
+      for (const loser of losers) {
+        const val = getTrimmedStr(loser.data[field], maxLen);
+        if (val) {
+          patch[field] = val;
+          backfilledFields.push(field);
+          return;
+        }
+      }
+    };
+
+    const tryBackfillNumber = (field: string) => {
+      if (getPositiveNum(winner.data[field]) !== null) return;
+      for (const loser of losers) {
+        const val = getPositiveNum(loser.data[field]);
+        if (val !== null) {
+          patch[field] = val;
+          backfilledFields.push(field);
+          return;
+        }
+      }
+    };
+
+    if (!isValidImageUrl(typeof winner.data.imagenDataUrl === 'string' ? winner.data.imagenDataUrl : undefined)) {
+      for (const loser of losers) {
+        const img = typeof loser.data.imagenDataUrl === 'string' ? loser.data.imagenDataUrl.trim() : '';
+        if (isValidImageUrl(img) && img.length <= 260000) {
+          patch.imagenDataUrl = img;
+          backfilledFields.push('imagenDataUrl');
+          break;
+        }
+      }
+    }
+
+    if (collectionType === 'perfiles') {
+      tryBackfillString('serie', 120);
+      tryBackfillString('linea', 120);
+      tryBackfillString('anchoPulg', 40);
+      tryBackfillNumber('anchoMm');
+      tryBackfillString('altoPulg', 40);
+      tryBackfillNumber('altoMm');
+    } else {
+      tryBackfillString('familia', 80);
+      tryBackfillString('presentacion', 120);
+      tryBackfillString('acabadosColores', 200);
+      tryBackfillString('aplicacion', 240);
+    }
+
+    // Preserve/backfill prices from duplicates if winner lacked them
+    tryBackfillNumber('precio');
+    tryBackfillNumber('precioLista');
+    tryBackfillNumber('precioUnitario');
+    tryBackfillNumber('margen');
+    tryBackfillNumber('margenPct');
+
+    if (brandChanged || backfilledFields.length > 0) {
+      const claveVal = inferClaveFromDoc(winner);
+      const nombreVal = getTrimmedStr(winner.data.nombre, 200) || `Pieza ${claveVal}`;
+      const payload: Record<string, unknown> = {
+        docId: winner.docId,
+        marca: group.brandLabel.slice(0, 120),
+        clave: claveVal.slice(0, 80),
+        nombre: nombreVal.slice(0, 200),
+        updatedAt: Math.round(nowMs),
+        ...patch,
+      };
+
+      if (collectionType === 'herrajes') {
+        const existingCat = getTrimmedStr(winner.data.categoria, 40);
+        payload.categoria = VALID_HERRAJE_CATEGORIAS.has(existingCat) ? existingCat : 'herrajes';
+      }
+
+      // Ensure numeric fields remain valid non-negative numbers if already present on winner
+      for (const numField of ['precio', 'precioLista', 'precioUnitario', 'margen', 'margenPct']) {
+        if (!(numField in payload) && getNonNegNum(winner.data[numField]) !== null) {
+          // merge: true preserves existing winner fields untouched
+        }
+      }
+
+      updates.push({
+        docId: winner.docId,
+        payload,
+        previousMarca: winnerRawMarca,
+        nextMarca: group.brandLabel,
+        backfilledFields,
+      });
+    }
+  }
+
+  return {
+    updates,
+    deletes,
+    duplicadosEliminados,
+    marcasUnificadas,
+    totalScanned: docs.length,
+    keptCount,
+  };
+}
+
+export function formatCatalogCleanupSummary(params: {
+  duplicadosEliminados: number;
+  marcasUnificadas: number;
+}): string {
+  return `✅ Limpieza lista: ${params.duplicadosEliminados} duplicados eliminados, ${params.marcasUnificadas} marcas unificadas`;
 }

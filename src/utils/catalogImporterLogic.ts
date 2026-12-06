@@ -10,17 +10,17 @@ export type HerrajeCategoria =
 
 export const HERRAJE_FAMILIAS = [
   'Barras',
-  'Bisagras y Pivotes',
+  'Bisagras',
   'Carretillas',
   'Escuadras',
   'Jaladeras',
-  'Chapas y Seguros',
-  'Selladores y Silicones',
+  'Chapas',
+  'Selladores',
   'Telas Mosquiteras',
-  'Viniles y Empaques',
+  'Viniles',
   'Línea Europea',
   'Cancel de Baño',
-  'Conectores y Clipos',
+  'Conectores',
   'Sistemas Corredizos',
 ] as const;
 
@@ -64,7 +64,11 @@ export interface CatalogImportHistoryRecord {
   piezasRegistradas: number;
   nuevosCount: number;
   actualizadosCount: number;
+  processedPageRanges?: string[];
+  processedPagesCount?: number;
+  lastProcessedPage?: number;
   uploadedAt: number;
+  updatedAt?: number;
   uploadedByUid?: string;
   uploadedByEmail?: string;
 }
@@ -157,9 +161,311 @@ export const CATALOG_PDF_MAX_CANVAS_EDGE = 2400;
 export const CATALOG_PAGE_DELAY_MS = 1500;
 export const CATALOG_RATE_LIMIT_RETRY_MS = 5000;
 export const CATALOG_MAX_CONSECUTIVE_FAILURES = 3;
+export const CATALOG_AUTOSAVE_PAGE_INTERVAL = 15;
+export const CATALOG_DAILY_QUOTA_LIMIT = 500;
 export const CATALOG_CROP_PADDING_PX = 12;
 export const CATALOG_CROP_MAX_WIDTH = 320;
 export const CATALOG_CROP_EXPORT_QUALITY = 0.82;
+
+export function formatQuotaExhaustedMessage(nextPage: number): string {
+  const safePage = Math.max(1, Math.floor(Number(nextPage) || 1));
+  return `⚠️ Límite diario de cuota IA alcanzado (${CATALOG_DAILY_QUOTA_LIMIT} peticiones/día). Guarda tu avance actual y continúa mañana desde la página ${safePage}.`;
+}
+
+export function shouldTriggerCatalogAutosave(
+  pagesProcessedSinceLastSave: number,
+  interval: number = CATALOG_AUTOSAVE_PAGE_INTERVAL
+): boolean {
+  const safeInterval = Math.max(1, Math.floor(Number(interval) || CATALOG_AUTOSAVE_PAGE_INTERVAL));
+  return Math.floor(Number(pagesProcessedSinceLastSave) || 0) >= safeInterval;
+}
+
+/**
+ * Compresses a set/iterable of 1-based page numbers into sorted, compact range strings
+ * (e.g. `[1,2,3,10,11,12]` -> `["1-3", "10-12"]`) for bounded Firestore storage.
+ */
+export function compressPagesToRanges(
+  pages: Iterable<number>,
+  maxPage?: number
+): string[] {
+  const cap =
+    typeof maxPage === 'number' && Number.isFinite(maxPage) && maxPage >= 1
+      ? Math.floor(maxPage)
+      : 5000;
+  const unique = new Set<number>();
+  for (const raw of pages) {
+    const n = Math.floor(Number(raw));
+    if (Number.isFinite(n) && n >= 1 && n <= cap) {
+      unique.add(n);
+    }
+  }
+  const sorted = Array.from(unique).sort((a, b) => a - b);
+  if (sorted.length === 0) return [];
+
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const curr = sorted[i];
+    if (curr === prev + 1) {
+      prev = curr;
+    } else {
+      ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+      start = curr;
+      prev = curr;
+    }
+  }
+  ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+  return ranges.slice(0, 250);
+}
+
+/**
+ * Expands compact range strings (`["1-15", "40-98", "120"]`) back into a `Set<number>`.
+ */
+export function expandPageRangesToSet(
+  ranges?: ReadonlyArray<string> | null,
+  maxPage?: number
+): Set<number> {
+  const cap =
+    typeof maxPage === 'number' && Number.isFinite(maxPage) && maxPage >= 1
+      ? Math.floor(maxPage)
+      : 5000;
+  const out = new Set<number>();
+  if (!Array.isArray(ranges)) return out;
+
+  for (const token of ranges) {
+    const clean = String(token || '').trim();
+    if (!clean) continue;
+    const rangeMatch = clean.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+    if (rangeMatch) {
+      const a = Math.max(1, Math.min(cap, Number(rangeMatch[1])));
+      const b = Math.max(1, Math.min(cap, Number(rangeMatch[2])));
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let p = lo; p <= hi; p++) {
+        out.add(p);
+      }
+      continue;
+    }
+    const singleMatch = clean.match(/^(\d+)$/);
+    if (singleMatch) {
+      const p = Math.max(1, Math.min(cap, Number(singleMatch[1])));
+      out.add(p);
+    }
+  }
+  return out;
+}
+
+export function mergeProcessedPageRanges(
+  existingRanges?: ReadonlyArray<string> | null,
+  newlyProcessedPages?: Iterable<number> | null,
+  maxPage?: number
+): { ranges: string[]; count: number; lastProcessedPage: number } {
+  const merged = expandPageRangesToSet(existingRanges, maxPage);
+  const cap =
+    typeof maxPage === 'number' && Number.isFinite(maxPage) && maxPage >= 1
+      ? Math.floor(maxPage)
+      : 5000;
+  if (newlyProcessedPages) {
+    for (const raw of newlyProcessedPages) {
+      const p = Math.floor(Number(raw));
+      if (Number.isFinite(p) && p >= 1 && p <= cap) {
+        merged.add(p);
+      }
+    }
+  }
+  const ranges = compressPagesToRanges(merged, cap);
+  let lastProcessedPage = 0;
+  for (const p of merged) {
+    if (p > lastProcessedPage) lastProcessedPage = p;
+  }
+  return { ranges, count: merged.size, lastProcessedPage };
+}
+
+export function formatProcessedPageRangesLabel(
+  ranges?: ReadonlyArray<string> | null,
+  maxPreviewRanges: number = 4
+): string {
+  if (!Array.isArray(ranges) || ranges.length === 0) return '';
+  const pretty = ranges.map((r) => String(r).replace('-', '–'));
+  if (pretty.length <= maxPreviewRanges) {
+    return pretty.join(', ');
+  }
+  const extra = pretty.length - maxPreviewRanges;
+  return `${pretty.slice(0, maxPreviewRanges).join(', ')} (+${extra} más)`;
+}
+
+export function suggestNextPendingPage(
+  processedPages: Set<number>,
+  totalPages: number
+): { nextPendingPage: number; pendingCount: number; allPagesProcessed: boolean } {
+  const safeTotal = Math.max(1, Math.floor(Number(totalPages) || 1));
+  if (!processedPages || processedPages.size === 0) {
+    return { nextPendingPage: 1, pendingCount: safeTotal, allPagesProcessed: false };
+  }
+
+  let validProcessedCount = 0;
+  let maxProcessed = 0;
+  for (const p of processedPages) {
+    if (p >= 1 && p <= safeTotal) {
+      validProcessedCount += 1;
+      if (p > maxProcessed) maxProcessed = p;
+    }
+  }
+
+  const pendingCount = Math.max(0, safeTotal - validProcessedCount);
+  if (pendingCount === 0) {
+    return { nextPendingPage: 1, pendingCount: 0, allPagesProcessed: true };
+  }
+
+  // Prefer continuing sequentially after the highest processed page when pages remain ahead
+  if (maxProcessed > 0 && maxProcessed < safeTotal) {
+    return {
+      nextPendingPage: maxProcessed + 1,
+      pendingCount,
+      allPagesProcessed: false,
+    };
+  }
+
+  // Otherwise suggest the first unprocessed page from the beginning
+  for (let p = 1; p <= safeTotal; p++) {
+    if (!processedPages.has(p)) {
+      return { nextPendingPage: p, pendingCount, allPagesProcessed: false };
+    }
+  }
+  return { nextPendingPage: 1, pendingCount: 0, allPagesProcessed: true };
+}
+
+export interface FileProcessedMemorySummary {
+  processedPages: Set<number>;
+  ranges: string[];
+  rangesLabel: string;
+  processedCount: number;
+  lastProcessedPage: number;
+  nextPendingPage: number;
+  pendingCount: number;
+  allPagesProcessed: boolean;
+  hasPageMemory: boolean;
+  hasLegacyFullImport: boolean;
+  matchingRecords: CatalogImportHistoryRecord[];
+  latestRecord: CatalogImportHistoryRecord | null;
+}
+
+/**
+ * Aggregates previously processed pages from Firestore `historial_importaciones_catalogo`
+ * for the same PDF file so the next day the importer automatically suggests the next
+ * pending page and can skip already-read pages without spending Gemini quota.
+ */
+export function aggregateProcessedPagesForFile(
+  history: CatalogImportHistoryRecord[],
+  fingerprint: string,
+  fileName: string,
+  fileSizeBytes: number,
+  totalPages: number
+): FileProcessedMemorySummary {
+  const safeTotal = Math.max(1, Math.floor(Number(totalPages) || 1));
+  const cleanName = String(fileName || '').trim().toLowerCase();
+  const fallback = computeFileFingerprintFallback(fileName, fileSizeBytes, safeTotal);
+
+  const matchingRecords: CatalogImportHistoryRecord[] = [];
+  for (const rec of history || []) {
+    if (isFailedZeroPiecesHistoryRecord(rec)) continue;
+    const matchByFp = Boolean(
+      fingerprint && rec.fileFingerprint && rec.fileFingerprint === fingerprint
+    );
+    const matchByFallback = Boolean(rec.fileFingerprint && rec.fileFingerprint === fallback);
+    const matchByMeta = Boolean(
+      cleanName &&
+        rec.fileName.trim().toLowerCase() === cleanName &&
+        rec.fileSizeBytes === fileSizeBytes &&
+        (safeTotal <= 0 || rec.totalPages === safeTotal)
+    );
+    if (matchByFp || matchByFallback || matchByMeta) {
+      matchingRecords.push(rec);
+    }
+  }
+
+  const processedPages = new Set<number>();
+  let hasLegacyFullImport = false;
+  for (const rec of matchingRecords) {
+    if (Array.isArray(rec.processedPageRanges) && rec.processedPageRanges.length > 0) {
+      const expanded = expandPageRangesToSet(rec.processedPageRanges, safeTotal);
+      expanded.forEach((p) => processedPages.add(p));
+    } else if (Number(rec.piezasRegistradas) > 0) {
+      hasLegacyFullImport = true;
+    }
+  }
+
+  const ranges = compressPagesToRanges(processedPages, safeTotal);
+  const rangesLabel = formatProcessedPageRangesLabel(ranges);
+  let lastProcessedPage = 0;
+  for (const p of processedPages) {
+    if (p > lastProcessedPage) lastProcessedPage = p;
+  }
+  const suggestion = suggestNextPendingPage(processedPages, safeTotal);
+
+  return {
+    processedPages,
+    ranges,
+    rangesLabel,
+    processedCount: processedPages.size,
+    lastProcessedPage,
+    nextPendingPage: suggestion.nextPendingPage,
+    pendingCount: suggestion.pendingCount,
+    allPagesProcessed: processedPages.size > 0 && suggestion.allPagesProcessed,
+    hasPageMemory: processedPages.size > 0,
+    hasLegacyFullImport,
+    matchingRecords,
+    latestRecord: matchingRecords[0] ?? null,
+  };
+}
+
+export function buildPagesToProcessPlan(params: {
+  startPage: number;
+  endPage: number;
+  previouslyProcessedPages?: Set<number> | null;
+  skipPreviouslyProcessed: boolean;
+}): { pagesToProcess: number[]; skippedAlreadyProcessed: number[] } {
+  const start = Math.max(1, Math.floor(Number(params.startPage) || 1));
+  const end = Math.max(start, Math.floor(Number(params.endPage) || start));
+  const pagesToProcess: number[] = [];
+  const skippedAlreadyProcessed: number[] = [];
+
+  for (let p = start; p <= end; p++) {
+    if (params.skipPreviouslyProcessed && params.previouslyProcessedPages?.has(p)) {
+      skippedAlreadyProcessed.push(p);
+    } else {
+      pagesToProcess.push(p);
+    }
+  }
+  return { pagesToProcess, skippedAlreadyProcessed };
+}
+
+/**
+ * Deterministic Firestore document ID (`^[a-zA-Z0-9_-]{3,128}$`) for a PDF's
+ * incremental import history record in `historial_importaciones_catalogo`.
+ */
+export function buildCatalogHistoryDocId(
+  fileFingerprint: string,
+  mode: CatalogImporterMode
+): string {
+  const cleanFp = String(fileFingerprint || '').trim();
+  const shaMatch = cleanFp.match(/^sha256:([a-f0-9]{16,64})$/i);
+  if (shaMatch) {
+    return `hist_${mode}_${shaMatch[1].toLowerCase().slice(0, 32)}`;
+  }
+  // FNV-1a 32-bit hash fallback for non-sha256 fingerprints
+  let hash = 2166136261;
+  const input = `${mode}|${cleanFp}`;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, '0');
+  const slug = slugifyCatalogToken(cleanFp).slice(0, 40);
+  return `hist_${mode}_${slug}_${hex}`.slice(0, 120);
+}
 
 export function getPdfWorkerCdnUrl(pdfjsVersion?: string): string {
   const cleanVersion = String(pdfjsVersion || '6.5.438')
@@ -235,9 +541,16 @@ export function evaluateConsecutiveFailureState(
 }
 
 export function isFailedZeroPiecesHistoryRecord(
-  rec: Pick<CatalogImportHistoryRecord, 'piezasRegistradas'>
+  rec: Pick<
+    CatalogImportHistoryRecord,
+    'piezasRegistradas' | 'processedPageRanges' | 'processedPagesCount'
+  >
 ): boolean {
   const count = Number(rec?.piezasRegistradas);
+  const hasRecordedPages =
+    (Array.isArray(rec?.processedPageRanges) && rec.processedPageRanges.length > 0) ||
+    Number(rec?.processedPagesCount) > 0;
+  if (hasRecordedPages) return false;
   return !Number.isFinite(count) || count <= 0;
 }
 
@@ -433,7 +746,7 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     norm.includes('poliuretano') ||
     norm.includes('sellante')
   ) {
-    return 'Selladores y Silicones';
+    return 'Selladores';
   }
   if (
     norm.includes('viniles y empaques') ||
@@ -443,7 +756,7 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     norm.includes('burlete') ||
     norm.includes('epdm')
   ) {
-    return 'Viniles y Empaques';
+    return 'Viniles';
   }
   if (
     norm.includes('bisagras y pivotes') ||
@@ -452,7 +765,7 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     norm.includes('cierrapuerta') ||
     norm.includes('gozne')
   ) {
-    return 'Bisagras y Pivotes';
+    return 'Bisagras';
   }
   if (
     norm.includes('carretilla') ||
@@ -486,7 +799,7 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     norm.includes('cierre') ||
     norm.includes('cilindro')
   ) {
-    return 'Chapas y Seguros';
+    return 'Chapas';
   }
   if (
     norm.includes('conectores y clipos') ||
@@ -498,7 +811,7 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     norm.includes('arana') ||
     norm.includes('herraje de fijacion')
   ) {
-    return 'Conectores y Clipos';
+    return 'Conectores';
   }
   if (
     norm.includes('barra') ||
@@ -537,14 +850,53 @@ export function inferHerrajeCategoriaFromFamilia(
   const normFam = normalizeHerrajeFamilia(familia);
   const normRaw = slugifyCatalogToken(rawCategoria || '');
 
-  if (normFam === 'Selladores y Silicones') {
+  if (normFam === 'Selladores') {
     if (normRaw.includes('silicon')) return 'silicones';
     return 'selladores';
   }
   if (normFam === 'Telas Mosquiteras') return 'malla_mosquitera';
-  if (normFam === 'Viniles y Empaques') return 'viniles';
+  if (normFam === 'Viniles') return 'viniles';
   if (normRaw) return normalizeHerrajeCategoria(rawCategoria);
   return 'herrajes';
+}
+
+/**
+ * Detects whether a `box_2d` corresponds to a decorative vertical side-banner / tab
+ * along the extreme left or right margin of a catalog page (common in 300+ page catalogs
+ * like Herralum) or an ultra-thin decorative header/footer strip.
+ */
+export function isDecorativeSideBannerBox2d(
+  box2d?: [number, number, number, number] | null
+): boolean {
+  if (!Array.isArray(box2d) || box2d.length !== 4) return false;
+  const nums = box2d.map((v) => Number(v));
+  if (nums.some((v) => !Number.isFinite(v))) return false;
+
+  const maxCoord = Math.max(...nums.map((v) => Math.abs(v)));
+  if (maxCoord <= 0) return false;
+  const scale = maxCoord <= 1.001 ? 1000 : 1;
+
+  const ymin = Math.min(nums[0], nums[2]) * scale;
+  const ymax = Math.max(nums[0], nums[2]) * scale;
+  const xmin = Math.min(nums[1], nums[3]) * scale;
+  const xmax = Math.max(nums[1], nums[3]) * scale;
+
+  const width = xmax - xmin;
+  const height = ymax - ymin;
+
+  // Narrow vertical strip hugging left or right page edge (decorative section tab / banner)
+  const hugsLeftEdge = xmin <= 65 && xmax <= 135;
+  const hugsRightEdge = xmin >= 865 && xmax >= 935;
+  if ((hugsLeftEdge || hugsRightEdge) && width <= 135 && height >= 420) {
+    return true;
+  }
+
+  // Ultra-thin page header / footer banner strip
+  if ((ymax <= 65 || ymin >= 935) && height <= 65 && width >= 600) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -563,33 +915,63 @@ export function isLikelyIndexOrNoiseCatalogItem(
     raw.description,
     raw.titulo
   );
+  const etiqueta = firstNonEmptyString(
+    raw.etiqueta,
+    raw.label,
+    raw.textoInferior,
+    raw.texto_inferior,
+    raw.caption
+  );
 
   const normClave = normalizeFamiliaSearchToken(clave);
   const normNombre = normalizeFamiliaSearchToken(nombre);
 
-  // Explicit page/index markers in code field (e.g. "Pág. 42", "Indice", "Cap. 3")
+  // Explicit page/index/divider markers in code field (e.g. "Pág. 42", "Indice", "Cap. 3", "Sección 5")
   if (
     normClave &&
-    /^(?:pag|pagina|p|indice|contenido|capitulo|cap|seccion|tabla)\b/.test(normClave)
+    /^(?:pag|pagina|p|indice|contenido|capitulo|cap|seccion|tabla|divisoria|banner|portada)\b/.test(
+      normClave
+    )
   ) {
     return true;
   }
 
-  // Table of contents / divider / cover labels in name field
+  // Table of contents / divider / cover / banner labels in name field
   if (
     normNombre &&
-    /^(?:indice(?:\s+general|\s+de\s+contenido)?|tabla\s+de\s+contenido|contenido|portada|contraportada|directorio|sucursales|catalogo\s+general|pagina\s+\d+)$/.test(
+    /^(?:indice(?:\s+general|\s+de\s+contenido)?|tabla\s+de\s+contenido|contenido|portada|contraportada|directorio|sucursales|catalogo\s+general|pagina\s+\d+|pagina\s+divisoria|seccion\s+\d+|banner\s+lateral)$/.test(
       normNombre
     )
   ) {
     return true;
   }
 
-  // Divider page / side banner with no product code and only a section family title or brand
-  if (mode === 'herrajes' && !clave) {
-    if (!normNombre) return true;
-    if (CANONICAL_FAMILIA_BY_TOKEN.has(normNombre)) return true;
-    if (/^(?:herralum|catalogo|herrajes|linea|division|seccion)\b/.test(normNombre) && normNombre.split(' ').length <= 3) {
+  // Dotted TOC line like "Bisagras hidráulicas .......... 45"
+  if (nombre && /\.{3,}\s*\d+\s*$/.test(nombre)) {
+    return true;
+  }
+
+  // Decorative vertical side-banner / margin strip geometry in Mode B
+  const parsedBox = parseRawBox2d(raw.box_2d);
+  if (mode === 'herrajes' && parsedBox && isDecorativeSideBannerBox2d(parsedBox)) {
+    return true;
+  }
+
+  // Divider page / side banner with no product code in Mode B
+  if (mode === 'herrajes') {
+    const canExtractCodeFromName = Boolean(nombre && splitProfileCodeAndName(nombre));
+    const canExtractCodeFromLabel = Boolean(etiqueta && splitProfileCodeAndName(etiqueta));
+    if (!clave && !canExtractCodeFromName && !canExtractCodeFromLabel) {
+      return true;
+    }
+    if (!clave && (!normNombre || CANONICAL_FAMILIA_BY_TOKEN.has(normNombre))) {
+      return true;
+    }
+    if (
+      !clave &&
+      /^(?:herralum|catalogo|herrajes|linea|division|seccion)\b/.test(normNombre) &&
+      normNombre.split(' ').length <= 3
+    ) {
       return true;
     }
   }

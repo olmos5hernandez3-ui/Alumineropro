@@ -11,22 +11,28 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   buildCatalogDocId,
+  buildCatalogHistoryDocId,
   buildCatalogMergePayload,
   CATALOG_IMPORT_SESSION_KEY,
   clearCatalogImportSession,
+  expandPageRangesToSet,
   formatCatalogMedidas,
   isCatalogResidueDoc,
   isExtrusionesMetalicasDoc,
   isFailedZeroPiecesHistoryRecord,
+  mergeProcessedPageRanges,
   normalizeExtractedCatalogItem,
   partitionCatalogImportHistory,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
 } from './catalogImporterLogic';
-import type {
-  CloudCatalogHerrajeDoc,
-  CloudCatalogPerfilDoc,
+import {
+  formatCatalogCleanupSummary,
+  planCatalogCollectionCleanup,
+  type CloudCatalogHerrajeDoc,
+  type CloudCatalogPerfilDoc,
+  type RawFirestoreCatalogDoc,
 } from './catalogFilterHelpers';
 import {
   buildDiscountRuleDocId,
@@ -242,6 +248,22 @@ export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryR
           : rawMode === 'descuentos'
             ? 'descuentos'
             : 'perfiles';
+      const processedPageRanges = Array.isArray(data.processedPageRanges)
+        ? data.processedPageRanges
+            .map((entry) => String(entry || '').trim())
+            .filter((entry) => entry.length > 0 && entry.length <= 32)
+            .slice(0, 250)
+        : undefined;
+      const processedPagesCount =
+        typeof data.processedPagesCount === 'number' && Number.isFinite(data.processedPagesCount)
+          ? Math.max(0, Math.round(data.processedPagesCount))
+          : processedPageRanges
+            ? expandPageRangesToSet(processedPageRanges, Number(data.totalPages) || 5000).size
+            : undefined;
+      const lastProcessedPage =
+        typeof data.lastProcessedPage === 'number' && Number.isFinite(data.lastProcessedPage)
+          ? Math.max(0, Math.round(data.lastProcessedPage))
+          : undefined;
       records.push({
         id: d.id,
         fileName: String(data.fileName || ''),
@@ -253,7 +275,11 @@ export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryR
         piezasRegistradas: Number(data.piezasRegistradas) || 0,
         nuevosCount: Number(data.nuevosCount) || 0,
         actualizadosCount: Number(data.actualizadosCount) || 0,
+        processedPageRanges,
+        processedPagesCount,
+        lastProcessedPage,
         uploadedAt: Number(data.uploadedAt) || Date.now(),
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : undefined,
         uploadedByUid: typeof data.uploadedByUid === 'string' ? data.uploadedByUid : undefined,
         uploadedByEmail: typeof data.uploadedByEmail === 'string' ? data.uploadedByEmail : undefined,
       });
@@ -334,18 +360,40 @@ export async function recordCatalogImportHistory(
       : record.mode === 'descuentos'
         ? 'descuentos'
         : 'perfiles';
+  const totalPages = Math.max(1, Math.min(5000, Math.round(Number(record.totalPages) || 1)));
+  const cleanRanges = Array.isArray(record.processedPageRanges)
+    ? record.processedPageRanges
+        .map((r) => String(r || '').trim())
+        .filter((r) => r.length > 0 && r.length <= 32)
+        .slice(0, 250)
+    : undefined;
+  const processedPagesCount =
+    cleanRanges && cleanRanges.length > 0
+      ? expandPageRangesToSet(cleanRanges, totalPages).size
+      : typeof record.processedPagesCount === 'number'
+        ? Math.max(0, Math.min(totalPages, Math.round(record.processedPagesCount)))
+        : undefined;
+  const lastProcessedPage =
+    typeof record.lastProcessedPage === 'number' && record.lastProcessedPage >= 0
+      ? Math.min(totalPages, Math.round(record.lastProcessedPage))
+      : undefined;
+
   const payload: CatalogImportHistoryRecord = {
     id,
     fileName: String(record.fileName || 'catalogo.pdf').slice(0, 200),
     fileSizeBytes: Math.max(0, Math.round(Number(record.fileSizeBytes) || 0)),
-    totalPages: Math.max(1, Math.round(Number(record.totalPages) || 1)),
+    totalPages,
     fileFingerprint: String(record.fileFingerprint || '').slice(0, 200),
     marca: String(record.marca || 'Proveedor').slice(0, 120),
     mode,
     piezasRegistradas: Math.max(0, Math.round(Number(record.piezasRegistradas) || 0)),
     nuevosCount: Math.max(0, Math.round(Number(record.nuevosCount) || 0)),
     actualizadosCount: Math.max(0, Math.round(Number(record.actualizadosCount) || 0)),
+    ...(cleanRanges ? { processedPageRanges: cleanRanges } : {}),
+    ...(typeof processedPagesCount === 'number' ? { processedPagesCount } : {}),
+    ...(typeof lastProcessedPage === 'number' ? { lastProcessedPage } : {}),
     uploadedAt: now,
+    updatedAt: record.updatedAt || now,
     ...(currentUser?.uid ? { uploadedByUid: currentUser.uid } : {}),
     ...(currentUser?.email ? { uploadedByEmail: currentUser.email } : {}),
   };
@@ -355,6 +403,98 @@ export async function recordCatalogImportHistory(
     return payload;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `${CATALOG_IMPORT_HISTORY_COLLECTION}/${id}`);
+  }
+}
+
+/**
+ * Upserts a deterministic `historial_importaciones_catalogo` progress record for
+ * multi-day PDF imports (e.g. 316-page Herralum catalog), merging newly processed
+ * pages into `processedPageRanges` via `setDoc(..., { merge: true })`.
+ */
+export async function upsertCatalogImportHistoryProgress(params: {
+  existingHistory: CatalogImportHistoryRecord[];
+  fileName: string;
+  fileSizeBytes: number;
+  totalPages: number;
+  fileFingerprint: string;
+  marca: string;
+  mode: CatalogImporterMode;
+  newlyProcessedPages: number[];
+  deltaPiezas?: number;
+  deltaNuevos?: number;
+  deltaActualizados?: number;
+}): Promise<CatalogImportHistoryRecord | null> {
+  if (!auth.currentUser) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const totalPages = Math.max(1, Math.min(5000, Math.round(Number(params.totalPages) || 1)));
+  const cleanNewPages = params.newlyProcessedPages.filter(
+    (p) => Number.isInteger(p) && p >= 1 && p <= totalPages
+  );
+  const deltaPiezas = Math.max(0, Math.round(Number(params.deltaPiezas) || 0));
+  const deltaNuevos = Math.max(0, Math.round(Number(params.deltaNuevos) || 0));
+  const deltaActualizados = Math.max(0, Math.round(Number(params.deltaActualizados) || 0));
+
+  if (cleanNewPages.length === 0 && deltaPiezas === 0) {
+    return null;
+  }
+
+  const deterministicId = buildCatalogHistoryDocId(params.fileFingerprint, params.mode);
+  const existingDoc =
+    params.existingHistory.find((r) => r.id === deterministicId) ||
+    params.existingHistory.find(
+      (r) =>
+        r.mode === params.mode &&
+        ((params.fileFingerprint && r.fileFingerprint === params.fileFingerprint) ||
+          (r.fileName.toLowerCase() === params.fileName.toLowerCase() &&
+            r.fileSizeBytes === params.fileSizeBytes &&
+            r.totalPages === totalPages))
+    );
+
+  const docId = existingDoc?.id || deterministicId;
+  const merged = mergeProcessedPageRanges(
+    existingDoc?.processedPageRanges || [],
+    cleanNewPages,
+    totalPages
+  );
+  const lastProcessedPage = Math.max(
+    existingDoc?.lastProcessedPage || 0,
+    merged.lastProcessedPage
+  );
+  const now = Date.now();
+  const currentUser = auth.currentUser;
+
+  const payload: CatalogImportHistoryRecord = {
+    id: docId,
+    fileName: String(params.fileName || existingDoc?.fileName || 'catalogo.pdf').slice(0, 200),
+    fileSizeBytes: Math.max(
+      0,
+      Math.round(Number(params.fileSizeBytes || existingDoc?.fileSizeBytes) || 0)
+    ),
+    totalPages,
+    fileFingerprint: String(params.fileFingerprint || existingDoc?.fileFingerprint || 'fp_unknown').slice(
+      0,
+      200
+    ),
+    marca: String(params.marca || existingDoc?.marca || 'Proveedor').slice(0, 120),
+    mode: params.mode,
+    piezasRegistradas: Math.max(0, (existingDoc?.piezasRegistradas || 0) + deltaPiezas),
+    nuevosCount: Math.max(0, (existingDoc?.nuevosCount || 0) + deltaNuevos),
+    actualizadosCount: Math.max(0, (existingDoc?.actualizadosCount || 0) + deltaActualizados),
+    processedPageRanges: merged.ranges,
+    processedPagesCount: merged.count,
+    lastProcessedPage,
+    uploadedAt: existingDoc?.uploadedAt || now,
+    updatedAt: now,
+    ...(currentUser?.uid ? { uploadedByUid: currentUser.uid } : {}),
+    ...(currentUser?.email ? { uploadedByEmail: currentUser.email } : {}),
+  };
+
+  try {
+    await setDoc(doc(db, CATALOG_IMPORT_HISTORY_COLLECTION, docId), payload, { merge: true });
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${CATALOG_IMPORT_HISTORY_COLLECTION}/${docId}`);
   }
 }
 
@@ -455,7 +595,16 @@ export async function cleanupCatalogResidues(): Promise<CatalogResidueCleanupRep
     const snap = await getDocs(query(collection(db, CATALOG_IMPORT_HISTORY_COLLECTION), limit(500)));
     for (const d of snap.docs) {
       const data = d.data() as Record<string, unknown>;
-      if (isFailedZeroPiecesHistoryRecord({ piezasRegistradas: Number(data.piezasRegistradas) || 0 })) {
+      if (
+        isFailedZeroPiecesHistoryRecord({
+          piezasRegistradas: Number(data.piezasRegistradas) || 0,
+          processedPageRanges: Array.isArray(data.processedPageRanges)
+            ? (data.processedPageRanges as string[])
+            : undefined,
+          processedPagesCount:
+            typeof data.processedPagesCount === 'number' ? data.processedPagesCount : undefined,
+        })
+      ) {
         await deleteDoc(doc(db, CATALOG_IMPORT_HISTORY_COLLECTION, d.id));
         historialEliminado += 1;
       }
@@ -526,6 +675,148 @@ export async function bulkTagExtrusionesAsLineaNacional(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, CATALOG_PERFILES_COLLECTION);
   }
+}
+
+export interface OrganizeCleanCatalogsReport {
+  duplicadosEliminados: number;
+  marcasUnificadas: number;
+  perfilesAnalizados: number;
+  herrajesAnalizados: number;
+  actualizados: number;
+  summary: string;
+}
+
+/**
+ * One-click Admin tool ("✨ Ordenar y Depurar Catálogos"):
+ * Scans `catalogo_perfiles` and `catalogo_herrajes`, normalizes brand names
+ * (`Extrusiones Metálicas`, `Herralum`, `Indalum`, `Cuprum`, etc.), deduplicates
+ * records sharing `marca + clave` keeping the most complete version (cropped image
+ * + dimensions/medidas), backfills missing fields, and deletes duplicate copies.
+ */
+export async function organizeAndCleanCloudCatalogs(
+  onProgress?: (progress: { stage: string; done: number; total: number }) => void
+): Promise<OrganizeCleanCatalogsReport> {
+  if (!auth.currentUser) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  onProgress?.({ stage: 'Leyendo catálogos en Firestore...', done: 0, total: 1 });
+
+  let perfilesDocs: RawFirestoreCatalogDoc[] = [];
+  let herrajesDocs: RawFirestoreCatalogDoc[] = [];
+
+  try {
+    const snap = await getDocs(query(collection(db, CATALOG_PERFILES_COLLECTION), limit(2500)));
+    perfilesDocs = snap.docs.map((d) => ({
+      docId: d.id,
+      data: d.data() as Record<string, unknown>,
+    }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, CATALOG_PERFILES_COLLECTION);
+  }
+
+  try {
+    const snap = await getDocs(query(collection(db, CATALOG_HERRAJES_COLLECTION), limit(2500)));
+    herrajesDocs = snap.docs.map((d) => ({
+      docId: d.id,
+      data: d.data() as Record<string, unknown>,
+    }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, CATALOG_HERRAJES_COLLECTION);
+  }
+
+  const now = Date.now();
+  const perfilesPlan = planCatalogCollectionCleanup({
+    docs: perfilesDocs,
+    collectionType: 'perfiles',
+    nowMs: now,
+  });
+  const herrajesPlan = planCatalogCollectionCleanup({
+    docs: herrajesDocs,
+    collectionType: 'herrajes',
+    nowMs: now,
+  });
+
+  const totalOps =
+    perfilesPlan.updates.length +
+    perfilesPlan.deletes.length +
+    herrajesPlan.updates.length +
+    herrajesPlan.deletes.length;
+  let completedOps = 0;
+
+  // 1. Apply winner updates in catalogo_perfiles
+  for (const op of perfilesPlan.updates) {
+    try {
+      await setDoc(doc(db, CATALOG_PERFILES_COLLECTION, op.docId), op.payload, { merge: true });
+      completedOps += 1;
+      onProgress?.({
+        stage: 'Normalizando marcas de perfiles...',
+        done: completedOps,
+        total: Math.max(1, totalOps),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `${CATALOG_PERFILES_COLLECTION}/${op.docId}`);
+    }
+  }
+
+  // 2. Delete duplicate copies in catalogo_perfiles
+  for (const delId of perfilesPlan.deletes) {
+    try {
+      await deleteDoc(doc(db, CATALOG_PERFILES_COLLECTION, delId));
+      completedOps += 1;
+      onProgress?.({
+        stage: 'Eliminando perfiles duplicados...',
+        done: completedOps,
+        total: Math.max(1, totalOps),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `${CATALOG_PERFILES_COLLECTION}/${delId}`);
+    }
+  }
+
+  // 3. Apply winner updates in catalogo_herrajes
+  for (const op of herrajesPlan.updates) {
+    try {
+      await setDoc(doc(db, CATALOG_HERRAJES_COLLECTION, op.docId), op.payload, { merge: true });
+      completedOps += 1;
+      onProgress?.({
+        stage: 'Normalizando marcas de herrajes...',
+        done: completedOps,
+        total: Math.max(1, totalOps),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `${CATALOG_HERRAJES_COLLECTION}/${op.docId}`);
+    }
+  }
+
+  // 4. Delete duplicate copies in catalogo_herrajes
+  for (const delId of herrajesPlan.deletes) {
+    try {
+      await deleteDoc(doc(db, CATALOG_HERRAJES_COLLECTION, delId));
+      completedOps += 1;
+      onProgress?.({
+        stage: 'Eliminando herrajes duplicados...',
+        done: completedOps,
+        total: Math.max(1, totalOps),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `${CATALOG_HERRAJES_COLLECTION}/${delId}`);
+    }
+  }
+
+  const duplicadosEliminados =
+    perfilesPlan.duplicadosEliminados + herrajesPlan.duplicadosEliminados;
+  const marcasUnificadas = perfilesPlan.marcasUnificadas + herrajesPlan.marcasUnificadas;
+  const actualizados = perfilesPlan.updates.length + herrajesPlan.updates.length;
+
+  return {
+    duplicadosEliminados,
+    marcasUnificadas,
+    perfilesAnalizados: perfilesDocs.length,
+    herrajesAnalizados: herrajesDocs.length,
+    actualizados,
+    summary: formatCatalogCleanupSummary({ duplicadosEliminados, marcasUnificadas }),
+  };
 }
 
 /**

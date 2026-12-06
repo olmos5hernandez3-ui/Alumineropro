@@ -558,17 +558,17 @@ async function extractCatalogPageDirectWithGemini(params: {
 
   const modeBFamiliasEnum = [
     'Barras',
-    'Bisagras y Pivotes',
+    'Bisagras',
     'Carretillas',
     'Escuadras',
     'Jaladeras',
-    'Chapas y Seguros',
-    'Selladores y Silicones',
+    'Chapas',
+    'Selladores',
     'Telas Mosquiteras',
-    'Viniles y Empaques',
+    'Viniles',
     'Línea Europea',
     'Cancel de Baño',
-    'Conectores y Clipos',
+    'Conectores',
     'Sistemas Corredizos',
   ];
 
@@ -581,11 +581,11 @@ async function extractCatalogPageDirectWithGemini(params: {
         'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" sin repetir la clave dentro del nombre. ' +
         'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear limpiamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm] y flechas de acotación, excluyendo cuando sea posible la etiqueta inferior de texto ("9073 BOLSA") para que el recorte visual quede limpio.'
       : 'Eres un especialista experto en catálogos extensos de herrajes, selladores, silicones, viniles, telas mosquiteras e insumos para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
-        'REGLA CRÍTICA DE FILTRADO DE PÁGINAS: IGNORA COMPLETAMENTE tablas de índice o contenido, portadas, contraportadas, directorios, páginas divisorias de sección sin claves individuales de producto, páginas institucionales y banners laterales decorativos. Si la página es cualquiera de esos tipos o no contiene fichas individuales con clave real de producto, devuelve OBLIGATORIAMENTE skipPage: true, skipReason e items: []. ' +
-        'ENFÓCATE ÚNICAMENTE en las FICHAS DE PRODUCTO INDIVIDUALES que tengan una CLAVE real de catálogo (ej. "2035", "2001114NI", "1096000"), un NOMBRE/DESCRIPCIÓN, MATERIAL/ACABADOS y su FOTOGRAFÍA o DIAGRAMA TÉCNICO (box_2d). NUNCA inventes claves a partir de números de página ni incluyas títulos decorativos laterales como productos. ' +
+        'REGLA CRÍTICA DE FILTRADO DE PÁGINAS: IGNORA COMPLETAMENTE tablas de índice o contenido, portadas, contraportadas, directorios, páginas divisorias de sección sin claves individuales de producto, páginas institucionales y banners laterales decorativos (pestañas verticales de colores o franjas laterales con el nombre de sección o marca). Si la página es cualquiera de esos tipos o no contiene fichas individuales con clave real de producto, devuelve OBLIGATORIAMENTE skipPage: true, skipReason e items: []. ' +
+        'ENFÓCATE ÚNICAMENTE en las FICHAS DE PRODUCTO INDIVIDUALES que tengan una CLAVE real de catálogo (ej. "2035", "2001114NI", "1096000"), un NOMBRE/DESCRIPCIÓN, MATERIAL/ACABADOS y su recorte de imagen (box_2d). NUNCA inventes claves a partir de números de página, ni extraigas líneas de índice, ni incluyas banners laterales decorativos como productos. ' +
         'CLASIFICACIÓN OBLIGATORIA POR FAMILIA (según los encabezados o pestañas de la página): asigna a cada pieza el campo familia usando EXACTAMENTE una de estas 13 familias: ' +
-        '"Barras", "Bisagras y Pivotes", "Carretillas", "Escuadras", "Jaladeras", "Chapas y Seguros", "Selladores y Silicones", "Telas Mosquiteras", "Viniles y Empaques", "Línea Europea", "Cancel de Baño", "Conectores y Clipos" o "Sistemas Corredizos". ' +
-        'Para cada ficha de producto extrae: clave (código exacto impreso, ej. "2035", "2001114NI", "1096000"), nombre (nombre/descripción clara y completa, nunca vacía), familia (una de las 13 familias exactas), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), material (ej. Acero Inoxidable 304, Zamak, Aluminio, Latón, PVC, EPDM), acabadosColores (ej. Satín, Cromo, Negro Mate, Natural, Blanco, Transparente), presentacion (ej. pieza, par, juego, cartucho 300 ml, rollo 30 m), medidas (dimensiones o capacidad si aparecen), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando únicamente la fotografía o diagrama técnico limpio del producto. ' +
+        '"Barras", "Bisagras", "Carretillas", "Escuadras", "Jaladeras", "Chapas", "Selladores", "Telas Mosquiteras", "Viniles", "Línea Europea", "Cancel de Baño", "Conectores" o "Sistemas Corredizos". ' +
+        'Para cada ficha de producto extrae: clave (código exacto impreso, ej. "2035", "2001114NI", "1096000"), nombre (nombre/descripción clara y completa, nunca vacía), familia (una de las 13 familias exactas), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), material (ej. Acero Inoxidable 304, Zamak, Aluminio, Latón, PVC, EPDM), acabadosColores (ej. Satín, Cromo, Negro Mate, Natural, Blanco, Transparente), presentacion (ej. pieza, par, juego, cartucho 300 ml, rollo 30 m), medidas (dimensiones o capacidad si aparecen), aplicacion (uso recomendado) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando únicamente la fotografía o diagrama técnico limpio del producto (NUNCA selecciones banners laterales decorativos ni encabezados). ' +
         'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
   const responseSchema =

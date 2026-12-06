@@ -1,19 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aggregateProcessedPagesForFile,
   applyCleanWhiteBgFilter,
   applyHighContrastLineFilter,
   applySoftTechnicalContrastFilter,
   buildCatalogDocId,
+  buildCatalogHistoryDocId,
   buildCatalogMergePayload,
+  buildPagesToProcessPlan,
+  CATALOG_AUTOSAVE_PAGE_INTERVAL,
   CATALOG_CROP_EXPORT_QUALITY,
   CATALOG_CROP_MAX_WIDTH,
   CATALOG_CROP_PADDING_PX,
+  CATALOG_DAILY_QUOTA_LIMIT,
   CATALOG_MAX_CONSECUTIVE_FAILURES,
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
   CATALOG_PDF_RENDER_SCALE,
   CATALOG_RATE_LIMIT_RETRY_MS,
+  compressPagesToRanges,
   computeCompressedCropDimensions,
   computeFileFingerprintFallback,
   computeImportMergeSummary,
@@ -22,14 +28,19 @@ import {
   computeSafePdfRenderScale,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
+  expandPageRangesToSet,
   findDuplicateCatalogImport,
+  formatProcessedPageRangesLabel,
+  formatQuotaExhaustedMessage,
   getPdfWorkerCdnUrl,
   HERRAJE_FAMILIAS,
   inferHerrajeCategoriaFromFamilia,
+  isDecorativeSideBannerBox2d,
   isFailedZeroPiecesHistoryRecord,
   isLikelyIndexOrNoiseCatalogItem,
   isPermanentAuthOrConfigError,
   isRateLimitError,
+  mergeProcessedPageRanges,
   normalizeBox2dToPixels,
   normalizeExtractedCatalogItem,
   normalizeHerrajeCategoria,
@@ -37,6 +48,8 @@ import {
   parseRawBox2d,
   partitionCatalogImportHistory,
   resolveCatalogPageRange,
+  shouldTriggerCatalogAutosave,
+  suggestNextPendingPage,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
 } from './catalogImporterLogic';
@@ -139,6 +152,16 @@ test('duplicate PDF detection via fingerprint or filename+size+pages ignores fai
   assert.equal(isFailedZeroPiecesHistoryRecord(history[0]), true);
   assert.equal(isFailedZeroPiecesHistoryRecord(history[1]), false);
 
+  // A record with tracked processedPageRanges is preserved even if cover/index yielded 0 pieces
+  assert.equal(
+    isFailedZeroPiecesHistoryRecord({
+      piezasRegistradas: 0,
+      processedPageRanges: ['1-15'],
+      processedPagesCount: 15,
+    }),
+    false
+  );
+
   const dupByHash = findDuplicateCatalogImport(history, 'sha256:abc123', 'otro.pdf', 100, 1);
   assert.equal(dupByHash?.id, 'imp-1');
 
@@ -161,6 +184,8 @@ test('PDF worker CDN URL, mobile render scale/JPEG quality, rate limit 429 delay
   assert.equal(CATALOG_PAGE_DELAY_MS, 1500);
   assert.equal(CATALOG_RATE_LIMIT_RETRY_MS, 5000);
   assert.equal(CATALOG_MAX_CONSECUTIVE_FAILURES, 3);
+  assert.equal(CATALOG_AUTOSAVE_PAGE_INTERVAL, 15);
+  assert.equal(CATALOG_DAILY_QUOTA_LIMIT, 500);
 
   assert.equal(
     getPdfWorkerCdnUrl('6.5.438'),
@@ -189,15 +214,11 @@ test('blank page detection, box_2d cropping, and high-contrast / clean-white ima
   const blank = new Uint8ClampedArray(400).fill(255);
   assert.equal(detectBlankPageFromRgba(blank, 1).isBlank, true);
 
-  // Pixel 0: light-gray watermark (200,200,200) -> pure white (255)
-  // Pixel 1: dark technical line (30,30,30) -> crisp dark ink (16)
   const sample = new Uint8ClampedArray([200, 200, 200, 255, 30, 30, 30, 255]);
   const lineFiltered = applyHighContrastLineFilter(sample, 165);
   assert.equal(lineFiltered[0], 255);
   assert.equal(lineFiltered[4], 16);
 
-  // Pixel 0: near-white scan background (240,238,236) -> pure white (255)
-  // Pixel 1: red silicone tube detail (200,40,40) -> preserved
   const productSample = new Uint8ClampedArray([240, 238, 236, 255, 200, 40, 40, 255]);
   const cleanBg = applyCleanWhiteBgFilter(productSample);
   assert.equal(cleanBg[0], 255);
@@ -213,19 +234,15 @@ test('box_2d normalization auto-detects 0-1 and 0-1000 scales with 12px padding 
   assert.equal(CATALOG_CROP_MAX_WIDTH, 320);
   assert.equal(CATALOG_CROP_EXPORT_QUALITY, 0.82);
 
-  // 0-1000 scale with default 12px padding
   const crop1000 = normalizeBox2dToPixels([100, 200, 500, 800], 1000, 1000);
   assert.deepEqual(crop1000, { sx: 188, sy: 88, sw: 624, sh: 424 });
 
-  // 0-1 scale (previously rejected!) with default 12px padding
   const crop01 = normalizeBox2dToPixels([0.1, 0.2, 0.5, 0.8], 1000, 1000);
   assert.deepEqual(crop01, { sx: 188, sy: 88, sw: 624, sh: 424 });
 
-  // Clamping at canvas edge
   const edgeCrop = normalizeBox2dToPixels([0, 0, 100, 100], 1000, 1000, 12);
   assert.deepEqual(edgeCrop, { sx: 0, sy: 0, sw: 112, sh: 112 });
 
-  // parseRawBox2d handles string arrays and object forms
   assert.deepEqual(parseRawBox2d(['10', '20', '300', '400']), [10, 20, 300, 400]);
   assert.deepEqual(parseRawBox2d({ ymin: 0.1, xmin: 0.2, ymax: 0.6, xmax: 0.9 }), [
     0.1,
@@ -235,15 +252,11 @@ test('box_2d normalization auto-detects 0-1 and 0-1000 scales with 12px padding 
   ]);
   assert.equal(parseRawBox2d(undefined), undefined);
 
-  // Compressed output caps width at 320px preserving aspect ratio
   assert.deepEqual(computeCompressedCropDimensions(640, 480, 320, 360), { outW: 320, outH: 240 });
   assert.deepEqual(computeCompressedCropDimensions(200, 150, 320, 360), { outW: 200, outH: 150 });
 });
 
 test('soft technical contrast filter preserves pure white bg, crisp dark ink, and midtone anti-aliased strokes', () => {
-  // Pixel 0: paper background (232,232,232) -> #FFFFFF (255)
-  // Pixel 1: fine anti-aliased cota stroke (130,130,130) -> preserved mid-dark gray (not erased!)
-  // Pixel 2: black technical line (25,25,25) -> deep black ink (18)
   const sample = new Uint8ClampedArray([
     232, 232, 232, 255,
     130, 130, 130, 255,
@@ -307,7 +320,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
     splitProfileCodeAndName,
   } = await import('./catalogImporterLogic');
 
-  // 1. All-caps profile names normalize cleanly to Spanish Title Case
   assert.equal(formatCatalogProfileName('BOLSA'), 'Bolsa');
   assert.equal(formatCatalogProfileName('TAPA BOLSA'), 'Tapa Bolsa');
   assert.equal(formatCatalogProfileName('ESCALONADO'), 'Escalonado');
@@ -315,7 +327,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   assert.equal(formatCatalogProfileName('RIEL SUPERIOR DE 3"'), 'Riel Superior de 3"');
   assert.equal(formatCatalogProfileName('Cabezal Serie 3"'), 'Cabezal Serie 3"');
 
-  // 2. Combined code + name splitting (e.g. "9073 BOLSA")
   assert.deepEqual(splitProfileCodeAndName('9073 BOLSA'), { clave: '9073', nombre: 'Bolsa' });
   assert.deepEqual(splitProfileCodeAndName('9075 TAPA BOLSA'), {
     clave: '9075',
@@ -327,7 +338,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   });
   assert.equal(splitProfileCodeAndName('3" BOLSA'), null);
 
-  // 3. Variant keys from Gemini Vision never leave fields empty
   const fromVariants = normalizeExtractedCatalogItem(
     {
       codigo: '9075',
@@ -346,7 +356,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   assert.equal(fromVariants.serie, '3"');
   assert.equal(fromVariants.medidas, '3" [76.2 mm] x 1 1/2" [38.1 mm]');
 
-  // 4. Empty nombre with bottom label "9073 BOLSA" extracts clave "9073" and nombre "Bolsa"
   const fromBottomLabel = normalizeExtractedCatalogItem(
     {
       clave: '9073',
@@ -366,7 +375,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   assert.equal(fromBottomLabel.serie, 'Serie 3"');
   assert.equal(fromBottomLabel.medidas, '1 3/4" [44.5 mm] x 1" [25.4 mm]');
 
-  // 5. Combined string in clave or titulo strips redundant code cleanly
   const fromCombinedClave = normalizeExtractedCatalogItem(
     {
       code: '9073 BOLSA',
@@ -395,7 +403,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   assert.equal(fromIdAndTitulo.clave, '9080');
   assert.equal(fromIdAndTitulo.nombre, 'Junquillo');
 
-  // 6. medidas <-> Firestore payload sync without emitting non-whitelisted keys
   const edited = { ...fromBottomLabel, medidas: '2 1/2" [63.5 mm] x 1" [25.4 mm]' };
   const parsed = parseMedidasToDimensions(edited.medidas);
   assert.deepEqual(parsed, {
@@ -411,7 +418,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
   assert.equal(payload.altoPulg, '1"');
   assert.equal(payload.altoMm, 25.4);
 
-  // 7. formatCatalogMedidas avoids double quotes when anchoPulg already includes "
   assert.equal(
     formatCatalogMedidas({ anchoPulg: '3"', anchoMm: 76.2, altoPulg: '1 1/2"', altoMm: 38.1 }),
     '3" [76.2 mm] x 1 1/2" [38.1 mm]'
@@ -419,7 +425,6 @@ test('Gemini Vision field variant normalization maps codigo/code/id, name/descri
 });
 
 test('page range resolution and progress calculation for 300+ page catalogs (e.g. Herralum 316 páginas)', () => {
-  // Empty bounds -> full catalog
   assert.deepEqual(resolveCatalogPageRange(316, '', ''), {
     startPage: 1,
     endPage: 316,
@@ -427,7 +432,6 @@ test('page range resolution and progress calculation for 300+ page catalogs (e.g
     isCustomRange: false,
   });
 
-  // Custom block 40 -> 98 skipping cover & index (1..39)
   assert.deepEqual(resolveCatalogPageRange(316, '40', '98'), {
     startPage: 40,
     endPage: 98,
@@ -435,7 +439,6 @@ test('page range resolution and progress calculation for 300+ page catalogs (e.g
     isCustomRange: true,
   });
 
-  // Only startPage set -> processes startPage..totalPages
   assert.deepEqual(resolveCatalogPageRange(316, 40, ''), {
     startPage: 40,
     endPage: 316,
@@ -443,7 +446,6 @@ test('page range resolution and progress calculation for 300+ page catalogs (e.g
     isCustomRange: true,
   });
 
-  // Reversed bounds -> automatically swapped and clamped to totalPages
   assert.deepEqual(resolveCatalogPageRange(316, 450, 120), {
     startPage: 120,
     endPage: 316,
@@ -451,39 +453,53 @@ test('page range resolution and progress calculation for 300+ page catalogs (e.g
     isCustomRange: true,
   });
 
-  // Range progress percentage
   assert.equal(computeRangeProgressPct(39, 40, 98), 0);
   assert.equal(computeRangeProgressPct(40, 40, 98), 2);
   assert.equal(computeRangeProgressPct(69, 40, 98), 51);
   assert.equal(computeRangeProgressPct(98, 40, 98), 100);
 });
 
-test('Mode B classifies all 13 Herralum hardware families, filters index/divider noise, and merges familia cleanly', () => {
-  assert.equal(HERRAJE_FAMILIAS.length, 13);
+test('Mode B classifies all 13 exact Herralum hardware families, filters index/divider/side-banner noise, and merges familia cleanly', () => {
+  assert.deepEqual([...HERRAJE_FAMILIAS], [
+    'Barras',
+    'Bisagras',
+    'Carretillas',
+    'Escuadras',
+    'Jaladeras',
+    'Chapas',
+    'Selladores',
+    'Telas Mosquiteras',
+    'Viniles',
+    'Línea Europea',
+    'Cancel de Baño',
+    'Conectores',
+    'Sistemas Corredizos',
+  ]);
 
   // Every canonical family round-trips cleanly
   for (const fam of HERRAJE_FAMILIAS) {
     assert.equal(normalizeHerrajeFamilia(fam), fam);
   }
 
-  // Keyword classification & Firestore categoria mapping
-  assert.equal(normalizeHerrajeFamilia('', 'Bisagra hidráulica de piso'), 'Bisagras y Pivotes');
-  assert.equal(normalizeHerrajeFamilia('', 'Carretilla doble balero tandem'), 'Carretillas');
-  assert.equal(normalizeHerrajeFamilia('', 'Silicón estructural neutro'), 'Selladores y Silicones');
-  assert.equal(
-    inferHerrajeCategoriaFromFamilia('Selladores y Silicones', 'Silicón neutro'),
-    'silicones'
-  );
-  assert.equal(
-    inferHerrajeCategoriaFromFamilia('Selladores y Silicones', 'Sellador poliuretano'),
-    'selladores'
-  );
-  assert.equal(inferHerrajeCategoriaFromFamilia('Telas Mosquiteras', ''), 'malla_mosquitera');
-  assert.equal(inferHerrajeCategoriaFromFamilia('Viniles y Empaques', ''), 'viniles');
+  // Legacy aliases normalize to canonical 13 families
+  assert.equal(normalizeHerrajeFamilia('Bisagras y Pivotes'), 'Bisagras');
+  assert.equal(normalizeHerrajeFamilia('Chapas y Seguros'), 'Chapas');
+  assert.equal(normalizeHerrajeFamilia('Selladores y Silicones'), 'Selladores');
+  assert.equal(normalizeHerrajeFamilia('Viniles y Empaques'), 'Viniles');
+  assert.equal(normalizeHerrajeFamilia('Conectores y Clipos'), 'Conectores');
 
-  // Index / TOC / divider rows are ignored
+  // Keyword classification & Firestore categoria mapping
+  assert.equal(normalizeHerrajeFamilia('', 'Bisagra hidráulica de piso'), 'Bisagras');
+  assert.equal(normalizeHerrajeFamilia('', 'Carretilla doble balero tandem'), 'Carretillas');
+  assert.equal(normalizeHerrajeFamilia('', 'Silicón estructural neutro'), 'Selladores');
+  assert.equal(inferHerrajeCategoriaFromFamilia('Selladores', 'Silicón neutro'), 'silicones');
+  assert.equal(inferHerrajeCategoriaFromFamilia('Selladores', 'Sellador poliuretano'), 'selladores');
+  assert.equal(inferHerrajeCategoriaFromFamilia('Telas Mosquiteras', ''), 'malla_mosquitera');
+  assert.equal(inferHerrajeCategoriaFromFamilia('Viniles', ''), 'viniles');
+
+  // Index / TOC / divider / dotted-line / missing-clave / decorative side banner rows are ignored
   assert.equal(
-    isLikelyIndexOrNoiseCatalogItem({ clave: 'Pág. 40', nombre: 'Bisagras y Pivotes' }, 'herrajes'),
+    isLikelyIndexOrNoiseCatalogItem({ clave: 'Pág. 40', nombre: 'Bisagras' }, 'herrajes'),
     true
   );
   assert.equal(
@@ -495,14 +511,34 @@ test('Mode B classifies all 13 Herralum hardware families, filters index/divider
     true
   );
   assert.equal(
+    isLikelyIndexOrNoiseCatalogItem({ clave: '', nombre: 'Bisagra de acero' }, 'herrajes'),
+    true
+  );
+  assert.equal(
+    isLikelyIndexOrNoiseCatalogItem({ clave: '40', nombre: 'Bisagras ........ 40' }, 'herrajes'),
+    true
+  );
+  // Left/right decorative edge vertical side banners are rejected
+  assert.equal(isDecorativeSideBannerBox2d([40, 0, 960, 85]), true);
+  assert.equal(isDecorativeSideBannerBox2d([20, 910, 980, 1000]), true);
+  // Thin decorative header/footer band rejected
+  assert.equal(isDecorativeSideBannerBox2d([0, 20, 45, 980]), true);
+  // Normal product photo box is accepted
+  assert.equal(isDecorativeSideBannerBox2d([180, 120, 420, 380]), false);
+  assert.equal(
     normalizeExtractedCatalogItem(
-      { clave: 'Pág. 12', nombre: 'Índice de Contenido' },
-      { mode: 'herrajes', marca: 'Herralum', pageNumber: 3, index: 0 }
+      {
+        clave: 'BANNER-1',
+        nombre: 'HERRALUM',
+        familia: 'Bisagras',
+        box_2d: [10, 0, 980, 75],
+      },
+      { mode: 'herrajes', marca: 'Herralum', pageNumber: 41, index: 0 }
     ),
     null
   );
 
-  // Valid Herralum product cards (2035, 2001114NI, 1096000) normalize with familia & material+acabados
+  // Valid Herralum product cards (2035, 2001114NI, 1096000) normalize with canonical familia & material+acabados
   const item1 = normalizeExtractedCatalogItem(
     {
       clave: '2035',
@@ -511,12 +547,13 @@ test('Mode B classifies all 13 Herralum hardware families, filters index/divider
       material: 'Acero Inoxidable 304',
       acabadosColores: 'Satín / Negro Mate',
       aplicacion: 'Puertas de cristal templado 10–12 mm',
+      box_2d: [150, 140, 420, 410],
     },
     { mode: 'herrajes', marca: 'Herralum', pageNumber: 42, index: 0 }
   );
   assert.ok(item1);
   assert.equal(item1.docId, 'herralum_2035');
-  assert.equal(item1.familia, 'Bisagras y Pivotes');
+  assert.equal(item1.familia, 'Bisagras');
   assert.equal(item1.categoria, 'herrajes');
   assert.equal(item1.acabadosColores, 'Acero Inoxidable 304 · Satín / Negro Mate');
 
@@ -545,16 +582,132 @@ test('Mode B classifies all 13 Herralum hardware families, filters index/divider
   );
   assert.ok(item3);
   assert.equal(item3.docId, 'herralum_1096000');
-  assert.equal(item3.familia, 'Conectores y Clipos');
+  assert.equal(item3.familia, 'Conectores');
 
-  // Merge payload includes familia & docId without price/margin fields
   const payload = buildCatalogMergePayload(item1, 1700000000000, 'Catalogo_Herralum_316p.pdf');
   assert.equal(payload.docId, 'herralum_2035');
-  assert.equal(payload.familia, 'Bisagras y Pivotes');
+  assert.equal(payload.familia, 'Bisagras');
   assert.equal(payload.categoria, 'herrajes');
   assert.equal('precio' in payload, false);
   assert.equal('margen' in payload, false);
 });
+
+test('page memory compression, next pending page suggestion, and skip-already-read range planner', () => {
+  // Compress & expand round-trip
+  assert.deepEqual(compressPagesToRanges([1, 2, 3, 4, 5, 10, 12, 13, 14, 14, 0, 999], 316), [
+    '1-5',
+    '10',
+    '12-14',
+  ]);
+  const expanded = expandPageRangesToSet(['1-5', '10', '12-14'], 316);
+  assert.deepEqual(Array.from(expanded).sort((a, b) => a - b), [1, 2, 3, 4, 5, 10, 12, 13, 14]);
+
+  // Merging consecutive runs across days
+  const merged = mergeProcessedPageRanges(['1-45'], [46, 47, 48, 60, 61], 316);
+  assert.deepEqual(merged, { ranges: ['1-48', '60-61'], count: 50, lastProcessedPage: 61 });
+  assert.equal(formatProcessedPageRangesLabel(merged.ranges), '1–48, 60–61');
+
+  // Suggest next pending page across scenarios
+  assert.deepEqual(suggestNextPendingPage(new Set(), 316), {
+    nextPendingPage: 1,
+    pendingCount: 316,
+    allPagesProcessed: false,
+  });
+  assert.equal(suggestNextPendingPage(expandPageRangesToSet(['1-45'], 316), 316).nextPendingPage, 46);
+  assert.equal(suggestNextPendingPage(expandPageRangesToSet(['40-98'], 316), 316).nextPendingPage, 99);
+  assert.equal(suggestNextPendingPage(expandPageRangesToSet(['40-316'], 316), 316).nextPendingPage, 1);
+  assert.deepEqual(suggestNextPendingPage(expandPageRangesToSet(['1-316'], 316), 316), {
+    nextPendingPage: 1,
+    pendingCount: 0,
+    allPagesProcessed: true,
+  });
+
+  // Multi-record aggregation for same 316-page Herralum PDF
+  const history: CatalogImportHistoryRecord[] = [
+    {
+      id: 'hist_herrajes_1',
+      fileName: 'Herralum_2026.pdf',
+      fileSizeBytes: 24_500_000,
+      totalPages: 316,
+      fileFingerprint: 'sha256:herralum316',
+      marca: 'Herralum',
+      mode: 'herrajes',
+      piezasRegistradas: 120,
+      nuevosCount: 120,
+      actualizadosCount: 0,
+      uploadedAt: 1700000000000,
+      processedPageRanges: ['1-45'],
+      processedPagesCount: 45,
+      lastProcessedPage: 45,
+    },
+    {
+      id: 'hist_herrajes_2',
+      fileName: 'Herralum_2026.pdf',
+      fileSizeBytes: 24_500_000,
+      totalPages: 316,
+      fileFingerprint: 'sha256:herralum316',
+      marca: 'Herralum',
+      mode: 'herrajes',
+      piezasRegistradas: 80,
+      nuevosCount: 80,
+      actualizadosCount: 0,
+      uploadedAt: 1700086400000,
+      processedPageRanges: ['46-90'],
+      processedPagesCount: 45,
+      lastProcessedPage: 90,
+    },
+  ];
+  const mem = aggregateProcessedPagesForFile(
+    history,
+    'sha256:herralum316',
+    'Herralum_2026.pdf',
+    24_500_000,
+    316
+  );
+  assert.equal(mem.hasPageMemory, true);
+  assert.equal(mem.processedCount, 90);
+  assert.equal(mem.pendingCount, 226);
+  assert.equal(mem.nextPendingPage, 91);
+  assert.deepEqual(mem.ranges, ['1-90']);
+  assert.equal(mem.allPagesProcessed, false);
+
+  // Plan with skipPreviouslyProcessed=true skips pages 85..90 and schedules 91..100
+  const planSkip = buildPagesToProcessPlan({
+    startPage: 85,
+    endPage: 100,
+    previouslyProcessedPages: mem.processedPages,
+    skipPreviouslyProcessed: true,
+  });
+  assert.equal(planSkip.skippedAlreadyProcessed.length, 6);
+  assert.deepEqual(planSkip.pagesToProcess, [91, 92, 93, 94, 95, 96, 97, 98, 99, 100]);
+
+  // Plan with skipPreviouslyProcessed=false processes full requested range
+  const planForce = buildPagesToProcessPlan({
+    startPage: 85,
+    endPage: 90,
+    previouslyProcessedPages: mem.processedPages,
+    skipPreviouslyProcessed: false,
+  });
+  assert.equal(planForce.skippedAlreadyProcessed.length, 0);
+  assert.deepEqual(planForce.pagesToProcess, [85, 86, 87, 88, 89, 90]);
+});
+
+test('15-page autosave trigger, deterministic history doc ID, and exact 429 quota exhausted message', () => {
+  assert.equal(shouldTriggerCatalogAutosave(0), false);
+  assert.equal(shouldTriggerCatalogAutosave(14), false);
+  assert.equal(shouldTriggerCatalogAutosave(15), true);
+  assert.equal(shouldTriggerCatalogAutosave(16), true);
+
+  const histDocId = buildCatalogHistoryDocId('sha256:Herralum/316+abc', 'herrajes');
+  assert.match(histDocId, /^[a-zA-Z0-9_-]{3,128}$/);
+  assert.equal(histDocId, buildCatalogHistoryDocId('sha256:Herralum/316+abc', 'herrajes'));
+
+  assert.equal(
+    formatQuotaExhaustedMessage(46),
+    '⚠️ Límite diario de cuota IA alcanzado (500 peticiones/día). Guarda tu avance actual y continúa mañana desde la página 46.'
+  );
+});
+
 
 
 

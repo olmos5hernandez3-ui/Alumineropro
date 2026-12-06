@@ -876,6 +876,13 @@
         "nuevosCount": { "type": "number" },
         "actualizadosCount": { "type": "number" },
         "uploadedAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "processedPageRanges": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "processedPagesCount": { "type": "number" },
+        "lastProcessedPage": { "type": "number" },
         "uploadedByUid": { "type": "string", "maxLength": 128 },
         "uploadedByEmail": { "type": "string", "maxLength": 160 }
       },

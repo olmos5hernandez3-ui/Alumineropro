@@ -5388,6 +5388,9 @@ function AppContent() {
                 ...prev,
               ])
             }
+            onUpdateNota={(updated) =>
+              setNotas((prev) => prev.map((n) => (n.id === updated.id ? updated : n)))
+            }
             onDeleteNota={(id) => setNotas((prev) => prev.filter((n) => n.id !== id))}
             onConvertirNota={handleConvertirNota}
             onShowToast={showToast}
