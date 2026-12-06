@@ -8,7 +8,8 @@
   - Los clientes **no pueden** modificar campos sensibles de suscripción, días de prueba, estado PRO, rol de administrador, revocaciones ni bloqueos (`role`, `proActive`, `planCode`, `planLabel`, `expiresAt`, `trialActive`, `trialExpiresAt`, `revoked`, `blocked`, `adminAssigned`, `promo_colega_usada`, `fecha_activacion_colega`).
 - **Colecciones protegidas de Administración**:
   - `config/{configId}`, `adminKeys/{keyId}`, `revokedKeys/{keyCode}`, `blockedDevices/{deviceId}`, `admins/{adminUid}`: Lectura y escritura exclusivas de `isAdmin()`.
-  - `tutorial_videos/{videoId}`, `reference_prices/{docId}`, `admin_messages/{messageId}`: Lectura solo para usuarios autenticados (`isSignedIn()`); creación, edición y borrado exclusivos de `isAdmin()`.
+  - `tutorial_videos/{videoId}`, `reference_prices/{docId}`, `admin_messages/{messageId}`, `catalogo_perfiles/{docId}`, `catalogo_herrajes/{docId}`, `reglas_descuento_lineas/{ruleId}`: Lectura solo para usuarios autenticados (`isSignedIn()`); creación, edición y borrado exclusivos de `isAdmin()`.
+  - `historial_importaciones_catalogo/{importId}`: Lectura y escritura exclusivas de `isAdmin()`.
 
 ## 2. Invariantes de Datos (Data Invariants)
 1. Todos los IDs de documento cumplen `isValidId(id)` (`^[a-zA-Z0-9_-]{3,128}$`).

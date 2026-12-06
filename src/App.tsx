@@ -93,6 +93,13 @@ import {
 } from './utils/presupuestoInteractivo';
 import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
 import { sanitizePartidaFotoDataUrl } from './utils/levantamientoSelection';
+import { onAuthStateChanged } from 'firebase/auth';
+import { fetchActiveDiscountRules } from './utils/catalogCloudService';
+import {
+  DISCOUNT_RULES_UPDATED_EVENT,
+  setActiveCloudDiscountRules,
+  type DiscountRuleRecord,
+} from './utils/discountRulesLogic';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
@@ -1957,9 +1964,43 @@ function AppContent() {
     homeMenuLayout,
   ]);
 
+  const [cloudDiscountRules, setCloudDiscountRules] = useState<DiscountRuleRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadRules = async () => {
+      const rules = await fetchActiveDiscountRules();
+      if (!active) return;
+      setActiveCloudDiscountRules(rules);
+      setCloudDiscountRules(rules);
+    };
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        void loadRules();
+      }
+    });
+    const onRulesUpdated = () => {
+      void loadRules();
+    };
+    window.addEventListener(DISCOUNT_RULES_UPDATED_EVENT, onRulesUpdated);
+    if (auth.currentUser) {
+      void loadRules();
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener(DISCOUNT_RULES_UPDATED_EVENT, onRulesUpdated);
+    };
+  }, []);
+
   const despiece = useMemo(
-    () => calcularDespiece({ ...params, ajusteDescuentos: taller.ajusteDescuentos }),
-    [params, taller.ajusteDescuentos]
+    () =>
+      calcularDespiece({
+        ...params,
+        ajusteDescuentos: taller.ajusteDescuentos,
+        reglasDescuento: cloudDiscountRules,
+      }),
+    [params, taller.ajusteDescuentos, cloudDiscountRules]
   );
   const cot = useMemo(
     () =>

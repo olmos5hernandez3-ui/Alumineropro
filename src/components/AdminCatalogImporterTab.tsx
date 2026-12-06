@@ -55,13 +55,28 @@ import {
   type HerrajeCategoria,
 } from '../utils/catalogImporterLogic';
 import {
+  bulkTagExtrusionesAsLineaNacional,
+  cleanupCatalogResidues,
   deleteCatalogImportHistoryRecord,
+  fetchAllDiscountRulesForAdmin,
   fetchCatalogImportHistory,
   fetchCatalogItemsForEdit,
   fetchExistingCatalogIds,
   recordCatalogImportHistory,
   saveCatalogItemsMerge,
+  saveDiscountRulesMerge,
 } from '../utils/catalogCloudService';
+import {
+  buildDiscountRuleDocId,
+  DISCOUNT_RULE_ABERTURAS,
+  DISCOUNT_RULE_PERFILES,
+  DISCOUNT_RULES_UPDATED_EVENT,
+  normalizeExtractedDiscountRule,
+  setActiveCloudDiscountRules,
+  type DiscountRuleAbertura,
+  type DiscountRulePerfil,
+  type DiscountRuleRecord,
+} from '../utils/discountRulesLogic';
 import {
   ImageCropModal,
   type CropSourceOption,
@@ -325,11 +340,27 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [cropTargetTempId, setCropTargetTempId] = useState<string | null>(null);
   const [loadingCloudItems, setLoadingCloudItems] = useState<boolean>(false);
 
+  // Mode C: Discount Rules state
+  const [discountRules, setDiscountRules] = useState<DiscountRuleRecord[]>([]);
+  const [isSavingRules, setIsSavingRules] = useState<boolean>(false);
+  const [saveRulesProgress, setSaveRulesProgress] = useState<{ saved: number; total: number } | null>(
+    null
+  );
+
+  // Selective Residue Cleanup modal & loading state
+  const [cleanupModalOpen, setCleanupModalOpen] = useState<boolean>(false);
+  const [isCleaningResidues, setIsCleaningResidues] = useState<boolean>(false);
+
+  // Bulk Tag Extrusiones Metálicas -> Línea Nacional state
+  const [isTaggingLineaNacional, setIsTaggingLineaNacional] = useState<boolean>(false);
+  const [tagProgress, setTagProgress] = useState<{ done: number; total: number } | null>(null);
+
   // Refs for pause / resume loop control & bounded PDF page previews for manual re-cropping
   const pauseRequestedRef = useRef<boolean>(false);
   const pdfDocRef = useRef<any>(null);
   const pagePreviewMapRef = useRef<Map<number, string>>(new Map());
   const itemsRef = useRef<ExtractedCatalogItem[]>([]);
+  const discountRulesRef = useRef<DiscountRuleRecord[]>([]);
   const skippedRef = useRef<number[]>([]);
   const failedRef = useRef<number[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -337,6 +368,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
+
+  useEffect(() => {
+    discountRulesRef.current = discountRules;
+  }, [discountRules]);
 
   const loadHistoryAndExisting = useCallback(
     async (targetMode: CatalogImporterMode) => {
@@ -404,24 +439,57 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       pageNum: number,
       activeMode: CatalogImporterMode,
       activeMarca: string
-    ): Promise<{ skipPage: boolean; items: ExtractedCatalogItem[] }> => {
+    ): Promise<{
+      skipPage: boolean;
+      items: ExtractedCatalogItem[];
+      rules: DiscountRuleRecord[];
+    }> => {
       // Skip completely blank pages before calling Gemini
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (ctx) {
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const blankCheck = detectBlankPageFromRgba(imgData.data, 16);
         if (blankCheck.isBlank) {
-          return { skipPage: true, items: [] };
+          return { skipPage: true, items: [], rules: [] };
         }
       }
 
       const dataUrl = canvas.toDataURL('image/jpeg', CATALOG_PDF_JPEG_QUALITY);
-      const { extractCatalogPageWithGemini } = await import('../utils/geminiClient');
+      const { extractCatalogPageWithGemini, extractDiscountRulesPageWithGemini } = await import(
+        '../utils/geminiClient'
+      );
       const maxAttempts = 3;
       let lastError: Error | null = null;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
+          if (activeMode === 'descuentos') {
+            const json = await extractDiscountRulesPageWithGemini({
+              imageBase64: dataUrl,
+              mimeType: 'image/jpeg',
+              marca: activeMarca,
+              lineaHint: activeMarca,
+              pageNumber: pageNum,
+            });
+
+            if (json.skipPage || !Array.isArray(json.rules) || json.rules.length === 0) {
+              return { skipPage: true, items: [], rules: [] };
+            }
+
+            const mappedRules = json.rules
+              .map((raw, idx) =>
+                normalizeExtractedDiscountRule(raw, {
+                  marca: activeMarca,
+                  defaultLinea: activeMarca,
+                  sourcePage: pageNum,
+                  index: idx,
+                })
+              )
+              .filter((r): r is DiscountRuleRecord => Boolean(r));
+
+            return { skipPage: mappedRules.length === 0, items: [], rules: mappedRules };
+          }
+
           const json = await extractCatalogPageWithGemini({
             imageBase64: dataUrl,
             mimeType: 'image/jpeg',
@@ -431,7 +499,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           });
 
           if (json.skipPage || !Array.isArray(json.items) || json.items.length === 0) {
-            return { skipPage: true, items: [] };
+            return { skipPage: true, items: [], rules: [] };
           }
 
           // Cache rendered page preview (bounded to 80 pages) so admin can fine-tune crops manually
@@ -462,7 +530,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             })
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
 
-          return { skipPage: mapped.length === 0, items: mapped };
+          return { skipPage: mapped.length === 0, items: mapped, rules: [] };
         } catch (err) {
           lastError = err instanceof Error ? err : new Error(String(err));
           // Do not burn retries on permanent auth/API-key configuration errors
@@ -594,6 +662,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             if (result.skipPage) {
               skippedRef.current = Array.from(new Set([...skippedRef.current, pageNum]));
               setSkippedPages([...skippedRef.current]);
+            } else if (activeMode === 'descuentos' && result.rules.length > 0) {
+              discountRulesRef.current = [...discountRulesRef.current, ...result.rules];
+              setDiscountRules([...discountRulesRef.current]);
             } else if (result.items.length > 0) {
               itemsRef.current = [...itemsRef.current, ...result.items];
               setItems([...itemsRef.current]);
@@ -703,7 +774,22 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         setCurrentPage(totalPages);
         setIsProcessing(false);
         setIsPaused(false);
-        if (itemsRef.current.length === 0) {
+        if (activeMode === 'descuentos') {
+          if (discountRulesRef.current.length === 0) {
+            setStatusMessage(
+              `Lectura terminada sin reglas de descuento detectadas (${totalPages} páginas revisadas).`
+            );
+            onShowToast('⚠️ No se detectaron tablas o fórmulas de descuento en el archivo.');
+          } else {
+            setStatusMessage(
+              `Lectura completada: ${totalPages} páginas revisadas · ${discountRulesRef.current.length} regla(s) de descuento detectadas.`
+            );
+            onShowToast(
+              `✅ ${discountRulesRef.current.length} regla(s) de descuento detectadas para verificar y aplicar`,
+              true
+            );
+          }
+        } else if (itemsRef.current.length === 0) {
           clearCatalogImportSession();
           setSavedSession(null);
           setStatusMessage(
@@ -803,7 +889,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
       // Not a duplicate -> start automatically from page 1
       pagePreviewMapRef.current.clear();
-      setItems([]);
+      if (mode === 'descuentos') {
+        discountRulesRef.current = [];
+        setDiscountRules([]);
+      } else {
+        setItems([]);
+      }
       setSkippedPages([]);
       setFailedPages([]);
       setCurrentPage(0);
@@ -961,6 +1052,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const handleLoadCloudItemsForEdit = async () => {
     setLoadingCloudItems(true);
     try {
+      if (mode === 'descuentos') {
+        const cloudRules = await fetchAllDiscountRulesForAdmin();
+        if (cloudRules.length === 0) {
+          onShowToast('No hay reglas de descuento guardadas en la nube todavía.');
+          return;
+        }
+        setDiscountRules(cloudRules);
+        onShowToast(
+          `📐 ${cloudRules.length} regla(s) de descuento cargadas desde Firestore para editar.`,
+          true
+        );
+        return;
+      }
+
       const cloudItems = await fetchCatalogItemsForEdit(mode);
       if (cloudItems.length === 0) {
         onShowToast(
@@ -979,13 +1084,164 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     } catch (err) {
       const msg =
         err instanceof Error && err.message === 'AUTH_REQUIRED'
-          ? 'Inicia sesión como Administrador en Firebase para cargar piezas existentes de la nube.'
+          ? 'Inicia sesión como Administrador en Firebase para cargar registros existentes de la nube.'
           : err instanceof Error
             ? err.message
-            : 'No se pudieron cargar las piezas existentes de la nube.';
+            : 'No se pudieron cargar los registros existentes de la nube.';
       onShowToast(msg);
     } finally {
       setLoadingCloudItems(false);
+    }
+  };
+
+  const handleUpdateDiscountRule = (
+    tempId: string,
+    field: keyof DiscountRuleRecord,
+    value: unknown
+  ) => {
+    setDiscountRules((prev) =>
+      prev.map((r) => {
+        if (r.tempId !== tempId) return r;
+        const next: DiscountRuleRecord = { ...r, [field]: value };
+        next.docId = buildDiscountRuleDocId(next.linea, next.tipoAbertura, next.perfil);
+        return next;
+      })
+    );
+  };
+
+  const handleDeleteDiscountRuleRow = (tempId: string) => {
+    setDiscountRules((prev) => prev.filter((r) => r.tempId !== tempId));
+  };
+
+  const handleAddManualDiscountRule = () => {
+    const defaultLinea = marca.trim() || 'Línea Nacional 3"';
+    const nextRule: DiscountRuleRecord = {
+      tempId: `manual_rule_${Date.now()}`,
+      docId: buildDiscountRuleDocId(defaultLinea, 'corrediza', 'zoclo'),
+      linea: defaultLinea,
+      tipoAbertura: 'corrediza',
+      perfil: 'zoclo',
+      formulaTexto: '(Ancho - 18 cm) / 2',
+      descuentoAnchoMm: 180,
+      descuentoAltoMm: null,
+      cantidadPiezas: 2,
+      activo: true,
+      marca: marca.trim() || undefined,
+      sourcePage: Math.max(1, currentPage || 1),
+    };
+    setDiscountRules((prev) => [nextRule, ...prev]);
+  };
+
+  const handleApplyDiscountRulesToApp = async () => {
+    if (discountRules.length === 0) {
+      onShowToast('No hay reglas de descuento para guardar');
+      return;
+    }
+    setIsSavingRules(true);
+    setSaveRulesProgress({ saved: 0, total: discountRules.length });
+    try {
+      const latestExisting = await fetchExistingCatalogIds('descuentos').catch(() => existingIds);
+      const sourceFileName = selectedFiles[0]?.name || 'manual_descuentos.pdf';
+      const result = await saveDiscountRulesMerge({
+        rules: discountRules,
+        existingIds: latestExisting,
+        sourceFileName,
+        onProgress: (saved, total) => setSaveRulesProgress({ saved, total }),
+      });
+
+      if (result.totalSaved > 0) {
+        const totalSizeBytes = selectedFiles.reduce((a, f) => a + f.size, 0) || 0;
+        const totalPages = Math.max(1, fileTotalPages || 1);
+        const fp =
+          fileFingerprint || `rules:${sourceFileName}|${totalSizeBytes}|${totalPages}|${Date.now()}`;
+        await recordCatalogImportHistory({
+          fileName: sourceFileName,
+          fileSizeBytes: totalSizeBytes,
+          totalPages,
+          fileFingerprint: fp,
+          marca: marca.trim() || discountRules[0]?.linea || 'Manual Descuentos',
+          mode: 'descuentos',
+          piezasRegistradas: result.totalSaved,
+          nuevosCount: result.nuevos,
+          actualizadosCount: result.actualizados,
+          uploadedAt: Date.now(),
+        });
+      }
+
+      // Immediately refresh active rules in memory and notify quoting/despiece engine
+      const refreshed = await fetchAllDiscountRulesForAdmin().catch(() => discountRules);
+      setActiveCloudDiscountRules(refreshed.filter((r) => r.activo !== false));
+      window.dispatchEvent(new CustomEvent(DISCOUNT_RULES_UPDATED_EVENT));
+      await loadHistoryAndExisting('descuentos');
+
+      onShowToast(
+        `✅ Reglas aplicadas en la app: ${result.nuevos} nuevas y ${result.actualizados} actualizadas en reglas_descuento_lineas.`,
+        true
+      );
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : 'Error al guardar las reglas de descuento en Firestore.'
+      );
+    } finally {
+      setIsSavingRules(false);
+      setSaveRulesProgress(null);
+    }
+  };
+
+  const handleConfirmCleanupResidues = async () => {
+    setIsCleaningResidues(true);
+    try {
+      const report = await cleanupCatalogResidues();
+      setSavedSession(null);
+      await loadHistoryAndExisting(mode);
+      window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
+      setCleanupModalOpen(false);
+      onShowToast(
+        `🧹 Limpieza completada: ${report.perfilesEliminados} perfiles y ${report.herrajesEliminados} herrajes incompletos eliminados, ${report.historialEliminado} registros de historial fallidos limpiados${report.borradorLocalLimpiado ? ', borrador local borrado' : ''}. Conservadas ${report.piezasValidasConservadas} piezas válidas.`,
+        true
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'AUTH_REQUIRED'
+          ? 'Inicia sesión como Administrador en Firebase para limpiar residuos del catálogo.'
+          : err instanceof Error
+            ? err.message
+            : 'No se pudo completar la limpieza selectiva.';
+      onShowToast(msg);
+    } finally {
+      setIsCleaningResidues(false);
+    }
+  };
+
+  const handleBulkTagLineaNacional = async () => {
+    setIsTaggingLineaNacional(true);
+    setTagProgress({ done: 0, total: 0 });
+    try {
+      const res = await bulkTagExtrusionesAsLineaNacional((done, total) => {
+        setTagProgress({ done, total });
+      });
+      window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
+      if (res.totalMatched === 0) {
+        onShowToast('No se encontraron perfiles de Extrusiones Metálicas en catalogo_perfiles.');
+      } else {
+        onShowToast(
+          `🏷️ Listo: ${res.updated} perfil(es) de Extrusiones Metálicas etiquetados como "Línea Nacional" (${res.alreadyTagged} ya etiquetados · ${res.totalMatched} totales intactos).`,
+          true
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'AUTH_REQUIRED'
+          ? 'Inicia sesión como Administrador en Firebase para etiquetar la marca en la nube.'
+          : err instanceof Error
+            ? err.message
+            : 'No se pudo completar el etiquetado masivo.';
+      onShowToast(msg);
+    } finally {
+      setIsTaggingLineaNacional(false);
+      setTagProgress(null);
     }
   };
 
@@ -1044,6 +1300,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   };
 
   const handleSaveCatalogMerge = async () => {
+    if (mode === 'descuentos') {
+      await handleApplyDiscountRulesToApp();
+      return;
+    }
     if (items.length === 0) {
       onShowToast('No hay piezas para guardar en el catálogo');
       return;
@@ -1060,6 +1320,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         sourceFileName,
         onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
+      window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
 
       // Record import history in Firestore ONLY when at least 1 piece was saved
       if (result.totalSaved > 0) {
@@ -1137,14 +1398,89 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               Procesa PDFs multipágina (60+ páginas) o fotos sueltas con Gemini Vision, recorte limpio en canvas y fusión inteligente sin borrar ni duplicar registros previos.
             </p>
           </div>
-          <div className="flex items-center gap-2 text-[11.5px] font-extrabold">
+          <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-extrabold">
             <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 text-slate-200">
               {loadingExistingIds
                 ? 'Sincronizando nube...'
-                : `En nube (${mode === 'perfiles' ? 'Perfiles' : 'Herrajes'}): ${existingIds.size}`}
+                : `En nube (${
+                    mode === 'perfiles'
+                      ? 'Perfiles'
+                      : mode === 'herrajes'
+                        ? 'Herrajes'
+                        : 'Reglas Descuento'
+                  }): ${existingIds.size}`}
             </span>
+            <button
+              type="button"
+              id="btn-importer-cleanup-residues"
+              disabled={isProcessing || isCleaningResidues}
+              onClick={() => setCleanupModalOpen(true)}
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-rose-100 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <span>🧹 Limpiar residuos del catálogo</span>
+            </button>
           </div>
         </div>
+
+        {/* Modal de Confirmación para Limpieza Selectiva de Residuos */}
+        {cleanupModalOpen && (
+          <div
+            id="catalog-cleanup-confirm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar limpieza selectiva de residuos del catálogo"
+            className="mb-4 rounded-2xl border-2 border-rose-400/80 bg-rose-950/95 p-4 text-rose-50 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex-1">
+                <h3 className="m-0 text-[15px] font-black text-rose-100">
+                  🧹 Confirmar limpieza selectiva de residuos del catálogo
+                </h3>
+                <p className="m-0 mt-1.5 text-[12px] text-rose-100/90 leading-relaxed">
+                  Se eliminarán <strong>únicamente</strong>:
+                </p>
+                <ul className="my-1.5 pl-5 text-[12px] text-rose-100/90 space-y-0.5">
+                  <li>
+                    Registros incompletos en <code>catalogo_perfiles</code> o{' '}
+                    <code>catalogo_herrajes</code> sin imagen (<code>Sin img</code>), sin nombre o con marca mal escrita (<code>extrucciones-metalicas</code>).
+                  </li>
+                  <li>
+                    Borradores temporales en <code>localStorage</code> de importaciones interrumpidas y registros fallidos en <code>historial_importaciones_catalogo</code> con <code>0</code> piezas.
+                  </li>
+                </ul>
+                <p className="m-0 text-[11.5px] font-extrabold text-emerald-300">
+                  ✓ Las piezas válidas con imagen y nombre, las tarifas base y todos los usuarios reales permanecerán 100% intactos.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    id="btn-cleanup-cancel"
+                    disabled={isCleaningResidues}
+                    onClick={() => setCleanupModalOpen(false)}
+                    className="min-h-[36px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 text-[12px] font-extrabold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-cleanup-confirm"
+                    disabled={isCleaningResidues}
+                    onClick={() => void handleConfirmCleanupResidues()}
+                    className="min-h-[36px] px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 text-[12px] font-black inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isCleaningResidues && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>
+                      {isCleaningResidues
+                        ? 'Limpiando residuos...'
+                        : 'Sí, limpiar solo residuos'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Recuperación automática de sesión guardada en localStorage */}
         {savedSession && items.length === 0 && !isProcessing && (
@@ -1185,13 +1521,13 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         )}
 
-        {/* 1. Selector de Tipo de Catálogo (Modo A vs Modo B) */}
+        {/* 1. Selector de Tipo de Catálogo (Modo A, Modo B, Modo C) */}
         <div className="mb-4">
           <label className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300 mb-2">
-            1. Tipo de Catálogo a Importar
+            1. Tipo de Catálogo / Manual a Importar
           </label>
           <div
-            className="grid grid-cols-1 md:grid-cols-2 gap-2.5"
+            className="grid grid-cols-1 md:grid-cols-3 gap-2.5"
             role="radiogroup"
             aria-label="Tipo de catálogo"
           >
@@ -1208,11 +1544,11 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <div className="text-[14px] font-black">
+              <div className="text-[13.5px] font-black">
                 Modo A: Perfiles de Aluminio
               </div>
               <div className="text-[11.5px] text-slate-300 mt-0.5">
-                Ej. Extrusiones Metálicas, Indalum, Cuprum · Extrae clave, nombre, serie, cotas Pulg [mm] y recorte técnico limpio sin marcas de agua.
+                Ej. Extrusiones Metálicas, Indalum, Cuprum · Extrae clave, nombre, serie, cotas Pulg [mm] y recorte técnico limpio.
               </div>
             </button>
 
@@ -1229,11 +1565,32 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <div className="text-[14px] font-black">
+              <div className="text-[13.5px] font-black">
                 Modo B: Herrajes, Selladores e Insumos
               </div>
               <div className="text-[11.5px] text-slate-300 mt-0.5">
-                Bisagras, jaladeras, chapas, carretillas, escuadras, selladores, silicones, viniles, felpas y malla mosquitera · Recorte sobre fondo blanco limpio.
+                Bisagras, jaladeras, chapas, carretillas, selladores, silicones, viniles y malla · Recorte sobre fondo blanco.
+              </div>
+            </button>
+
+            <button
+              type="button"
+              id="btn-importer-mode-descuentos"
+              role="radio"
+              aria-checked={mode === 'descuentos'}
+              disabled={isProcessing}
+              onClick={() => setMode('descuentos')}
+              className={`p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all disabled:opacity-60 ${
+                mode === 'descuentos'
+                  ? 'border-amber-400 bg-amber-500/20 text-white shadow-md'
+                  : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <div className="text-[13.5px] font-black">
+                📐 Modo C: Tablas y Fórmulas de Descuento (Manuales PDF)
+              </div>
+              <div className="text-[11.5px] text-slate-300 mt-0.5">
+                Extrae fórmulas de corte (Línea Nacional 2&quot;, 3&quot;, Serie 1400, Baño) en JSON editable y las aplica directo en el cotizador y despiece.
               </div>
             </button>
           </div>
@@ -1246,7 +1603,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               htmlFor="inp-importer-marca"
               className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300 mb-1.5"
             >
-              2. Marca / Proveedor
+              {mode === 'descuentos' ? '2. Línea / Manual Técnico' : '2. Marca / Proveedor'}
             </label>
             <input
               id="inp-importer-marca"
@@ -1257,7 +1614,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               placeholder={
                 mode === 'perfiles'
                   ? 'Ej. Extrusiones Metálicas, Indalum, Cuprum...'
-                  : 'Ej. Herralum, Sika, Bruken, Dow...'
+                  : mode === 'herrajes'
+                    ? 'Ej. Herralum, Sika, Bruken, Dow...'
+                    : 'Ej. Línea Nacional 3", Línea Nacional 2", Española Serie 1400...'
               }
               className="w-full min-h-[42px] rounded-xl border border-slate-600 bg-slate-950/90 px-3.5 text-[13px] font-bold text-white placeholder:text-slate-500"
             />
@@ -1466,6 +1825,228 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       )}
 
       {/* 4. Tabla editable de revisión previa y Guardado Inteligente (merge) */}
+      {mode === 'descuentos' ? (
+        <div
+          id="discount-rules-review-panel"
+          className="rounded-2xl border border-amber-500/50 bg-slate-900/90 p-4 sm:p-5 shadow-xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div>
+              <h3 className="m-0 text-[16px] font-black text-amber-200">
+                📐 Tabla Editable de Reglas de Descuento (Modo C)
+              </h3>
+              <p className="m-0 text-[12px] text-slate-300 mt-0.5">
+                Colección <code className="text-amber-300">reglas_descuento_lineas</code> (merge por{' '}
+                <code>linea_tipoAbertura_perfil</code>). Las reglas fijas de 4 perfiles para{' '}
+                <strong>Ventana de Proyección</strong> (Cerco liso, Hoja lisa, Junquillo, Mosquitero fijo) siempre permanecen protegidas.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                id="btn-load-cloud-discount-rules"
+                disabled={isProcessing || loadingCloudItems}
+                onClick={() => void handleLoadCloudItemsForEdit()}
+                className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-sky-200 border border-sky-500/40 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {loadingCloudItems ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5" />
+                )}
+                <span>Cargar reglas de nube</span>
+              </button>
+              <button
+                type="button"
+                id="btn-add-manual-discount-rule"
+                onClick={handleAddManualDiscountRule}
+                className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Agregar regla</span>
+              </button>
+              <button
+                type="button"
+                id="btn-apply-discount-rules"
+                disabled={isSavingRules || isProcessing || discountRules.length === 0}
+                onClick={() => void handleApplyDiscountRulesToApp()}
+                className="min-h-[38px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-[12.5px] font-black inline-flex items-center gap-2 cursor-pointer shadow"
+              >
+                {isSavingRules ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                <span>
+                  {saveRulesProgress
+                    ? `Aplicando ${saveRulesProgress.saved}/${saveRulesProgress.total}...`
+                    : `💾 Aplicar Reglas de Descuento en la App (${discountRules.length})`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {discountRules.length === 0 ? (
+            <div className="py-8 text-center rounded-xl border border-dashed border-amber-500/40 bg-slate-950/50 text-slate-300 text-[12.5px]">
+              Sube un PDF técnico o tabla de descuentos en Modo C (o agrega una regla manualmente) para verificar y editar las fórmulas antes de aplicarlas al motor de cotización y despiece.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-700">
+              <table
+                id="discount-rules-review-table"
+                className="w-full border-collapse text-[12px] text-slate-100 min-w-[860px]"
+              >
+                <thead>
+                  <tr className="bg-slate-800/90 text-slate-200 border-b border-slate-700 text-left">
+                    <th className="p-2.5">Línea</th>
+                    <th className="p-2.5">Tipo Abertura</th>
+                    <th className="p-2.5">Perfil</th>
+                    <th className="p-2.5">Fórmula Texto</th>
+                    <th className="p-2.5 text-center">Desc. Ancho (mm)</th>
+                    <th className="p-2.5 text-center">Desc. Alto (mm)</th>
+                    <th className="p-2.5 text-center">Piezas</th>
+                    <th className="p-2.5 text-right">Quitar</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {discountRules.map((rule) => (
+                    <tr
+                      key={rule.tempId || rule.docId}
+                      className="border-b border-slate-800 hover:bg-slate-800/40"
+                    >
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={rule.linea}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'linea',
+                              e.target.value
+                            )
+                          }
+                          className="w-full min-w-[140px] min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 text-[12px] font-bold text-white"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <select
+                          value={rule.tipoAbertura}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'tipoAbertura',
+                              e.target.value as DiscountRuleAbertura
+                            )
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 text-[12px] font-bold text-white"
+                        >
+                          {DISCOUNT_RULE_ABERTURAS.map((ab) => (
+                            <option key={ab.id} value={ab.id}>
+                              {ab.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <select
+                          value={rule.perfil}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'perfil',
+                              e.target.value as DiscountRulePerfil
+                            )
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 text-[12px] font-bold text-white"
+                        >
+                          {DISCOUNT_RULE_PERFILES.map((pf) => (
+                            <option key={pf.id} value={pf.id}>
+                              {pf.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={rule.formulaTexto}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'formulaTexto',
+                              e.target.value
+                            )
+                          }
+                          placeholder="(Ancho - 18 cm) / 2"
+                          className="w-full min-w-[175px] min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 mono text-[12px] text-amber-200"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={rule.descuentoAnchoMm ?? ''}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'descuentoAnchoMm',
+                              e.target.value === '' ? null : Number(e.target.value)
+                            )
+                          }
+                          placeholder="—"
+                          className="w-20 min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 mono text-[12px] text-center text-white"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={rule.descuentoAltoMm ?? ''}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'descuentoAltoMm',
+                              e.target.value === '' ? null : Number(e.target.value)
+                            )
+                          }
+                          placeholder="—"
+                          className="w-20 min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 mono text-[12px] text-center text-white"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={64}
+                          value={rule.cantidadPiezas}
+                          onChange={(e) =>
+                            handleUpdateDiscountRule(
+                              rule.tempId || rule.docId,
+                              'cantidadPiezas',
+                              Math.max(1, Math.round(Number(e.target.value) || 1))
+                            )
+                          }
+                          className="w-16 min-h-[34px] rounded-lg border border-slate-600 bg-slate-950 px-2 mono text-[12px] text-center font-bold text-white"
+                        />
+                      </td>
+                      <td className="p-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDiscountRuleRow(rule.tempId || rule.docId)}
+                          aria-label={`Eliminar regla ${rule.linea} ${rule.perfil}`}
+                          className="min-h-[32px] min-w-[32px] p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="rounded-2xl border border-slate-700/80 bg-slate-900/85 p-4 sm:p-5 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
@@ -1502,6 +2083,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 <FolderOpen className="w-3.5 h-3.5" />
               )}
               <span>Cargar existentes de nube</span>
+            </button>
+            <button
+              type="button"
+              id="btn-bulk-tag-linea-nacional"
+              disabled={isProcessing || isTaggingLineaNacional}
+              onClick={() => void handleBulkTagLineaNacional()}
+              className="min-h-[36px] px-3 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 disabled:opacity-50 text-indigo-100 border border-indigo-400/60 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {isTaggingLineaNacional && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {isTaggingLineaNacional && tagProgress && tagProgress.total > 0
+                  ? `Etiquetando ${tagProgress.done}/${tagProgress.total}...`
+                  : '🏷️ Etiquetar marca como Línea Nacional'}
+              </span>
             </button>
             <button
               type="button"
@@ -1789,6 +2384,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         )}
       </div>
+      )}
 
       {/* 6. Lista visible del Historial de PDFs Subidos en la Nube */}
       <div
@@ -1823,7 +2419,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
         {historyOpen && (
           <div className="p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               {historyError ? (
                 <span className="text-[12px] text-amber-300 font-semibold">{historyError}</span>
               ) : (
@@ -1832,15 +2428,31 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                   Eliminar un registro del historial no borra las piezas guardadas en el catálogo.
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => void loadHistoryAndExisting(mode)}
-                disabled={historyLoading}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
-                <span>Actualizar</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  id="btn-history-bulk-tag-linea-nacional"
+                  disabled={isProcessing || isTaggingLineaNacional}
+                  onClick={() => void handleBulkTagLineaNacional()}
+                  className="px-2.5 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 disabled:opacity-50 text-indigo-100 border border-indigo-400/60 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isTaggingLineaNacional && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isTaggingLineaNacional && tagProgress && tagProgress.total > 0
+                      ? `Etiquetando ${tagProgress.done}/${tagProgress.total}...`
+                      : '🏷️ Etiquetar marca como Línea Nacional'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadHistoryAndExisting(mode)}
+                  disabled={historyLoading}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
+                  <span>Actualizar</span>
+                </button>
+              </div>
             </div>
 
             {importHistory.length === 0 ? (
@@ -1878,10 +2490,16 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                             className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
                               rec.mode === 'perfiles'
                                 ? 'bg-blue-500/20 text-blue-300 border border-blue-400/40'
-                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                                : rec.mode === 'descuentos'
+                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
                             }`}
                           >
-                            {rec.mode === 'perfiles' ? 'Perfiles' : 'Herrajes/Insumos'}
+                            {rec.mode === 'perfiles'
+                              ? 'Perfiles'
+                              : rec.mode === 'descuentos'
+                                ? 'Descuentos PDF'
+                                : 'Herrajes/Insumos'}
                           </span>
                         </td>
                         <td className="p-2.5 text-slate-300 whitespace-nowrap">

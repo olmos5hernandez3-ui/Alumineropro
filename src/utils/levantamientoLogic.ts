@@ -762,6 +762,7 @@ export interface RawSketchScanPayload {
   ancho?: unknown;
   alto?: unknown;
   unidadDetectada?: unknown;
+  ubicacion?: unknown;
   area?: unknown;
   notas?: unknown;
   observaciones?: unknown;
@@ -786,6 +787,30 @@ export interface NormalizedSketchScanResult {
   notasFormateadas: string;
   resumenCorto: string;
   confianza: 'alta' | 'media' | 'baja';
+}
+
+export const SKETCH_QUICK_LOCATIONS = [
+  'Sala',
+  'Recámara',
+  'Baño',
+  'Cocina',
+  'Patio',
+] as const;
+
+export const SKETCH_QUICK_DISPOSITIONS: ReadonlyArray<{
+  code: LeafDispositionToken;
+  shortLabel: string;
+  tip: string;
+}> = [
+  { code: 'O', shortLabel: 'Fija', tip: 'Ventana Fija (O)' },
+  { code: 'X', shortLabel: 'Corrediza', tip: 'Ventana Corrediza (O-X)' },
+  { code: 'P', shortLabel: 'Proyec.', tip: 'Ventana Proyección (P)' },
+  { code: 'AI', shortLabel: 'Abat. Izq', tip: 'Abatible Izquierda (AI)' },
+  { code: 'AD', shortLabel: 'Abat. Der', tip: 'Abatible Derecha (AD)' },
+];
+
+export interface EditableMultiSketchItem extends NormalizedSketchScanResult {
+  tempId: string;
 }
 
 export function stripBase64DataUrlPrefix(input: string): string {
@@ -900,29 +925,45 @@ export function normalizeSketchUnit(raw: unknown): 'cm' | 'mm' | 'm' {
   return 'cm';
 }
 
+function detectExplicitUnitInValue(raw: string): 'cm' | 'mm' | 'm' | null {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  if (/(?:^|\d|\s)(mm|mil[ií]metros?)\b/i.test(lower)) return 'mm';
+  if (/(?:^|\d|\s)(cm|cms|cent[ií]metros?)\b/i.test(lower)) return 'cm';
+  if (/(?:^|\d|\s)(mts?\.?|metros?|m\.?)(?:\s|$)/i.test(lower)) return 'm';
+  return null;
+}
+
 export function convertSketchDimensionToCm(
   value: unknown,
   unit: 'cm' | 'mm' | 'm' = 'cm',
   alreadyInCm = false
 ): number | null {
-  const str = String(value ?? '')
-    .trim()
-    .replace(',', '.')
-    .replace(/[^\d.]/g, '');
+  const rawStr = String(value ?? '').trim();
+  const explicitUnit = typeof value === 'string' ? detectExplicitUnitInValue(rawStr) : null;
+  const str = rawStr.replace(',', '.').replace(/[^\d.]/g, '');
   const num = parseFloat(str);
   if (!Number.isFinite(num) || num <= 0) return null;
 
   let cm = num;
-  if (!alreadyInCm) {
+  if (explicitUnit === 'mm') {
+    cm = num / 10;
+  } else if (explicitUnit === 'm') {
+    cm = num * 100;
+  } else if (explicitUnit === 'cm') {
+    cm = num;
+  } else if (!alreadyInCm) {
     if (unit === 'mm') {
-      cm = num / 10;
+      // Si el modelo mezcló unidades dentro de la pieza y mandó metros (ej. 1.18) en un campo mm
+      cm = num > 0 && num <= 6 ? num * 100 : num / 10;
     } else if (unit === 'm') {
-      cm = num * 100;
+      // Si el modelo mandó cm (ej. 77) dentro de una pieza marcada como m
+      cm = num > 10 && num <= 600 ? num : num > 600 && num <= 6000 ? num / 10 : num * 100;
     } else if (num > 600 && num <= 6000) {
       // Probable lectura en milímetros sin etiqueta explícita
       cm = num / 10;
     } else if (num > 0 && num <= 6) {
-      // Probable lectura en metros sin etiqueta explícita (ej. 1.50 x 1.20)
+      // Probable lectura en metros sin etiqueta explícita (ej. 1.50 x 1.20 o 1.18 mts)
       cm = num * 100;
     }
   } else {
@@ -975,10 +1016,11 @@ export function mapSketchTypeToLevantamientoTipo(
     return 'Ventana Corrediza';
   }
 
-  // Fallback guiado por el patrón X/O/P/AI/AD del croquis
+  // Fallback guiado por el patrón X/O/P/AI/AD del croquis:
+  // Si no tiene ninguna letra adentro (solo el rectángulo con medidas), asignar Ventana Fija (O).
   if (tokens.includes('X')) return 'Ventana Corrediza';
   if (tokens.length > 0 && tokens.every((tok) => tok === 'O')) return 'Ventana Fija';
-  return 'Ventana Corrediza';
+  return 'Ventana Fija';
 }
 
 export function normalizeScannedSketchResult(
@@ -1012,8 +1054,14 @@ export function normalizeScannedSketchResult(
     typeof raw.hojas === 'string' && /(AI|AD|[xXoOpP0])/i.test(raw.hojas)
       ? normalizeLeafDisposition(raw.hojas)
       : '';
-  const disposicionHojas =
+  const rawDisposicionHojas =
     hojasFromDetalle || hojasFromConfig || normalizeLeafDisposition(raw.disposicionHojas) || hojasFromString;
+
+  const tipo = mapSketchTypeToLevantamientoTipo(raw.tipo, rawDisposicionHojas);
+
+  // Si un croquis no tiene letra X, O, P, AI ni AD adentro y quedó como Ventana Fija, asignar "O" por defecto
+  const disposicionHojas =
+    rawDisposicionHojas || (tipo === 'Ventana Fija' ? 'O' : '');
   const leafTokens = parseLeafTokens(disposicionHojas);
   const hojasDistribucion = formatHojasDashed(disposicionHojas);
   const hojasCorredizas = leafTokens.filter((t) => t === 'X').length;
@@ -1036,7 +1084,10 @@ export function normalizeScannedSketchResult(
         : 0);
   const hojas = Math.max(
     1,
-    Math.min(8, leafTokens.length > 0 ? leafTokens.length : rawHojasNum || 2)
+    Math.min(
+      8,
+      leafTokens.length > 0 ? leafTokens.length : rawHojasNum || (tipo === 'Ventana Fija' ? 1 : 2)
+    )
   );
 
   const anchoSource = hasExplicitMm ? raw.anchoMm : hasExplicitCm ? raw.anchoCm : raw.ancho;
@@ -1067,8 +1118,7 @@ export function normalizeScannedSketchResult(
   const anchoMm = anchoCm !== null ? Math.round(anchoCm * 10) : null;
   const altoMm = altoCm !== null ? Math.round(altoCm * 10) : null;
 
-  const tipo = mapSketchTypeToLevantamientoTipo(raw.tipo, disposicionHojas);
-  const area = String(raw.area || '').trim().slice(0, 60);
+  const area = String(raw.ubicacion ?? raw.area ?? '').trim().slice(0, 60);
   const rawNotas = String(raw.observaciones ?? raw.notas ?? '')
     .trim()
     .slice(0, 240);
@@ -1153,6 +1203,197 @@ export function normalizeScannedSketchResult(
     resumenCorto,
     confianza,
   };
+}
+
+/**
+ * Normaliza la respuesta multi-croquis de Gemini Vision (`{ piezas: [...] }`),
+ * un arreglo directo `[...]` o un objeto único retrocompatible.
+ */
+export function normalizeScannedSketchPieces(raw: unknown): NormalizedSketchScanResult[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item): item is RawSketchScanPayload => Boolean(item) && typeof item === 'object')
+      .map((item) => normalizeScannedSketchResult(item));
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.piezas)) {
+      const normalized = obj.piezas
+        .filter((item): item is RawSketchScanPayload => Boolean(item) && typeof item === 'object')
+        .map((item) => normalizeScannedSketchResult(item));
+      if (normalized.length > 0) return normalized;
+    }
+    return [normalizeScannedSketchResult(obj as RawSketchScanPayload)];
+  }
+  return [];
+}
+
+/**
+ * Determina cuál botón del selector rápido (O, X, P, AI, AD) está activo para una pieza detectada.
+ */
+export function getActiveQuickDispositionCode(
+  item: Pick<NormalizedSketchScanResult, 'tipo' | 'hojasDistribucion' | 'disposicionHojas'>
+): LeafDispositionToken {
+  const tokens = parseLeafTokens(item.hojasDistribucion || item.disposicionHojas);
+  if (tokens.includes('X')) return 'X';
+  if (tokens.includes('P')) return 'P';
+  if (tokens.includes('AI')) return 'AI';
+  if (tokens.includes('AD')) return 'AD';
+  if (tokens.includes('O')) return 'O';
+  if (item.tipo === 'Ventana Corrediza') return 'X';
+  if (item.tipo === 'Ventana Abatible / Proyección') return 'P';
+  if (item.tipo === 'Puerta') return 'AI';
+  return 'O';
+}
+
+/**
+ * Aplica un cambio rápido de Tipo / Disposición (O, X, P, AI, AD) a una pieza de revisión multi-croquis.
+ */
+export function applyQuickDispositionToSketchItem<T extends NormalizedSketchScanResult>(
+  item: T,
+  code: LeafDispositionToken
+): T {
+  const isPuerta = item.tipo === 'Puerta';
+  let nextTipo: LevantamientoTipo = item.tipo;
+  let nextHojasDistribucion = 'O';
+  let nextDisposicionHojas = 'O';
+  let nextHojas = 1;
+  let nextHojasCorredizas = 0;
+  let nextHojasFijas = 0;
+
+  if (code === 'O') {
+    nextTipo = 'Ventana Fija';
+    nextHojasDistribucion = 'O';
+    nextDisposicionHojas = 'O';
+    nextHojas = 1;
+    nextHojasFijas = 1;
+  } else if (code === 'X') {
+    nextTipo = 'Ventana Corrediza';
+    nextHojasDistribucion = 'O-X';
+    nextDisposicionHojas = 'OX';
+    nextHojas = 2;
+    nextHojasFijas = 1;
+    nextHojasCorredizas = 1;
+  } else if (code === 'P') {
+    nextTipo = 'Ventana Abatible / Proyección';
+    nextHojasDistribucion = 'P';
+    nextDisposicionHojas = 'P';
+    nextHojas = 1;
+  } else if (code === 'AI') {
+    nextTipo = isPuerta ? 'Puerta' : 'Ventana Abatible / Proyección';
+    nextHojasDistribucion = 'AI';
+    nextDisposicionHojas = 'AI';
+    nextHojas = 1;
+  } else if (code === 'AD') {
+    nextTipo = isPuerta ? 'Puerta' : 'Ventana Abatible / Proyección';
+    nextHojasDistribucion = 'AD';
+    nextDisposicionHojas = 'AD';
+    nextHojas = 1;
+  }
+
+  const dimsSummary =
+    item.anchoCm && item.altoCm
+      ? `${formatMedida(item.anchoCm)} × ${formatMedida(item.altoCm)} cm (${item.anchoMm ?? Math.round(item.anchoCm * 10)} × ${item.altoMm ?? Math.round(item.altoCm * 10)} mm)`
+      : 'Medidas por confirmar';
+  const fijoTag = item.fijoSuperior?.activo ? ` · Fijo sup. ${formatMedida(item.fijoSuperior.alto)} cm` : '';
+
+  return {
+    ...item,
+    tipo: nextTipo,
+    hojas: nextHojas,
+    hojasDistribucion: nextHojasDistribucion,
+    disposicionHojas: nextDisposicionHojas,
+    hojasCorredizas: nextHojasCorredizas,
+    hojasFijas: nextHojasFijas,
+    hojasDetalle: [],
+    notasFormateadas: `Croquis IA: Disposición ${nextHojasDistribucion} (${nextHojas} hoja${nextHojas === 1 ? '' : 's'})`,
+    resumenCorto: `${nextTipo} · ${dimsSummary} · ${nextHojasDistribucion}${fijoTag}`,
+  };
+}
+
+/**
+ * Formatea la etiqueta legible con ubicación asignada, ej. `[Sala] Ventana Fija (O)`.
+ */
+export function formatSketchPieceDisplayTitle(item: {
+  area?: string;
+  tipo: string;
+  hojasDistribucion?: string;
+  hojas?: string | number;
+}): string {
+  const areaClean = String(item.area || '').trim();
+  const hojasFallback = typeof item.hojas === 'string' ? item.hojas : '';
+  const hojasClean = String(item.hojasDistribucion || hojasFallback || '').trim();
+  const prefix = areaClean ? `[${areaClean}] ` : '';
+  const suffix = hojasClean ? ` (${hojasClean})` : '';
+  return `${prefix}${item.tipo}${suffix}`;
+}
+
+/**
+ * Construye el lote de piezas listas para guardar en el levantamiento desde la revisión multi-croquis,
+ * generando siempre su plano técnico vectorial limpio (nunca la foto cruda de libreta).
+ */
+export function buildLevantamientoPiezasFromMultiSketch(
+  items: EditableMultiSketchItem[],
+  defaultSpecs: {
+    colorAluminio?: string;
+    colorVidrio?: string;
+    mosquitero?: string;
+  },
+  buildCleanSvgDataUrl: (input: {
+    anchoCm: number;
+    altoCm: number;
+    hojas?: string;
+    tipo?: string;
+    fijoSuperior?: SketchFijoSuperior | null;
+    hojasDetalle?: SketchHojaDetalle[] | null;
+    unit?: LevantamientoUnidad;
+  }) => string
+): LevantamientoPieza[] {
+  const baseTs = Date.now();
+  const piezas: LevantamientoPieza[] = [];
+
+  items.forEach((item, idx) => {
+    const anchoCm = Number(item.anchoCm) || 0;
+    const altoCm = Number(item.altoCm) || 0;
+    if (anchoCm <= 0 || altoCm <= 0) return;
+
+    const isMosqAbatible = item.tipo === 'Mosquitero abatible';
+    const hojasStr = item.hojasDistribucion || (item.tipo === 'Ventana Fija' ? 'O' : undefined);
+    const fijoSup = item.fijoSuperior?.activo ? item.fijoSuperior : undefined;
+    const hojasDet = item.hojasDetalle && item.hojasDetalle.length > 0 ? item.hojasDetalle : undefined;
+
+    const fotoLimpia = buildCleanSvgDataUrl({
+      anchoCm,
+      altoCm,
+      hojas: hojasStr,
+      tipo: item.tipo,
+      fijoSuperior: fijoSup,
+      hojasDetalle: hojasDet,
+      unit: 'cm',
+    });
+
+    piezas.push({
+      id: `lv-${baseTs + idx}-${Math.floor(Math.random() * 9999)}`,
+      tipo: item.tipo,
+      area: String(item.area || '').trim(),
+      anchoCm,
+      altoCm,
+      cant: 1,
+      lineaPerfil: getDefaultLineaPerfilForTipo(item.tipo),
+      colorAluminio: defaultSpecs.colorAluminio || 'Natural',
+      colorVidrio: isMosqAbatible ? 'Sin vidrio' : defaultSpecs.colorVidrio || 'Vidrio claro',
+      mosquitero: isMosqAbatible ? 'Mosquitero abatible' : defaultSpecs.mosquitero || 'Sin mosquitero',
+      ...(hojasStr ? { hojas: hojasStr } : {}),
+      ...(fijoSup ? { fijoSuperior: fijoSup } : {}),
+      ...(hojasDet ? { hojasDetalle: hojasDet } : {}),
+      notas: item.notasFormateadas || '',
+      foto: fotoLimpia,
+      origenEscanerIa: true,
+    });
+  });
+
+  return piezas;
 }
 
 export interface AluminumLineDimensionLimits {

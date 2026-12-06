@@ -14,7 +14,10 @@ import {
   verifyRecoveryPin,
   type CloudDeviceRecord,
 } from './src/utils/alumineroLogic.ts';
-import { normalizeScannedSketchResult } from './src/utils/levantamientoLogic.ts';
+import {
+  normalizeScannedSketchPieces,
+  normalizeScannedSketchResult,
+} from './src/utils/levantamientoLogic.ts';
 import {
   normalizeExtractedCatalogItem,
   parseRawBox2d,
@@ -430,60 +433,82 @@ async function startServer(): Promise<void> {
       });
 
       const systemInstruction =
-        'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
-        'Reglas estrictas de taller: "X" o flecha horizontal (↔, →, ←) indica hoja CORREDIZA ("X"); "O", círculo o "F" indica hoja FIJA ("O"); "P" o triángulo apuntando arriba indica hoja de PROYECCIÓN ("P"); "AI" indica ABATIBLE IZQUIERDA y "AD" indica ABATIBLE DERECHA. ' +
-        'Nunca separes los códigos "AI" ni "AD" en letras individuales. ' +
-        'Lee las cotas de ANCHO total (horizontal) y ALTO total (vertical) escritas en el croquis. ' +
-        'Si el dibujo tiene 2 niveles verticales con un montante / fijo horizontal superior (por ejemplo un fijo arriba de 50 cm / 500 mm y hojas debajo de 285 cm / 2850 mm para un alto total de 335 cm / 3350 mm), indica fijoSuperior: { activo: true, alto: <en mm>, divisiones: <1 o más> }. Si no tiene fijo superior, indica fijoSuperior: { activo: false, alto: 0, divisiones: 0 }. ' +
-        'Si el dibujo muestra anchos parciales distintos para cada hoja inferior (por ejemplo 146 cm izquierda y 90 cm derecha), devuelve cada sección en hojasDetalle: [{ tipo: "AI", ancho: 1460 }, { tipo: "AD", ancho: 900 }] en MILÍMETROS enteros. ' +
-        'Devuelve SIEMPRE ancho, alto, fijoSuperior.alto y hojasDetalle[].ancho en MILÍMETROS enteros (convierte automáticamente si el dibujo está en cm o metros: ej. 1.50 m -> 1500, 150 cm -> 1500, 1500 mm -> 1500). ' +
-        'Devuelve hojas como distribución separada por guiones usando X, O, P, AI, AD (ej. "O-X", "X-O", "O-X-O", "X-X", "P", "O-P", "AI", "AD", "AI-AD", "O-AI-AD", "O"). ' +
+        'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de hojas de libreta con uno o VARIOS croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
+        'REGLA MULTI-CROQUIS OBLIGATORIA: Recorre TODA la fotografía de arriba hacia abajo y de izquierda a derecha, y extrae TODAS las ventanas, puertas o canceles dibujados por separado en la hoja (pueden ser 1, 2, 4 o más croquis en una misma página). Nunca omitas ningún dibujo ni combines dos dibujos separados en uno solo. ' +
+        'UBICACIÓN: Si hay texto anotado junto, encima o debajo de cada dibujo (ej. "Sala", "Baño", "Recámara 1", "Cocina", "Patio"), colócalo en el campo ubicacion de esa pieza; si no hay texto, devuelve "". ' +
+        'UNIDADES MIXTAS: Normaliza automáticamente unidades mixtas dentro de una misma pieza convirtiendo SIEMPRE cada cota de manera independiente a CENTÍMETROS (cm) con decimales exactos (ej. si el ancho dice "77 cm" y el alto dice "1.18 mts", devuelve anchoCm: 77 y altoCm: 118; "77.5 cm" -> 77.5; "57.5" -> 57.5; "1200 mm" -> 120; "1.20 m" -> 120). ' +
+        'RECTÁNGULO SIN LETRAS: Si un croquis es solo un rectángulo con medidas y NO tiene letra X, O, P, AI ni AD adentro ni flechas de apertura, asígnalo por defecto como tipo: "Ventana Fija", configuracionHojas: "O", hojas: "O", cantidadHojas: 1. ' +
+        'NOMENCLATURA DE TALLER: "X" o flecha horizontal (↔, →, ←) indica hoja CORREDIZA ("X"); "O", círculo o "F" indica hoja FIJA ("O"); "P" o triángulo apuntando arriba indica hoja de PROYECCIÓN ("P"); "AI" indica ABATIBLE IZQUIERDA y "AD" indica ABATIBLE DERECHA. Nunca separes los códigos "AI" ni "AD" en letras individuales. ' +
+        'FIJO SUPERIOR Y HOJAS PARCIALES: Si un dibujo tiene montante/fijo horizontal superior, indica fijoSuperior: { activo: true, alto: <en cm>, divisiones: <1 o más> }; de lo contrario { activo: false, alto: 0, divisiones: 0 }. Si muestra anchos parciales distintos por hoja inferior, devuélvelos en hojasDetalle: [{ tipo, ancho }] en cm. ' +
         'Si alguna medida no es legible en la imagen, devuelve 0 en ese campo y confianza "baja".';
 
       const promptText =
-        'Analiza este croquis/foto de cancelería de aluminio y devuelve estrictamente un objeto JSON válido con: ' +
-        '1) tipo: tipo detectado ("Ventana Corrediza", "Puerta", "Ventana Fija", "Ventana Abatible / Proyección", "Mosquitero abatible", o "Cancel / Otro"), ' +
-        '2) ancho: medida horizontal total en MILÍMETROS (número entero), ' +
-        '3) alto: medida vertical total en MILÍMETROS (número entero), ' +
-        '4) hojas: distribución de hojas inferiores de izquierda a derecha usando X (corrediza), O (fija), P (proyección), AI (abatible izquierda) o AD (abatible derecha) separadas por guion, por ejemplo "O-X", "O-P", "AI-AD", "O-AI-AD", ' +
-        '5) fijoSuperior: objeto { activo: boolean, alto: número en mm (0 si inactivo), divisiones: entero (1 o más si activo, 0 si inactivo) } cuando exista un fijo/montante horizontal superior, ' +
-        '6) hojasDetalle: arreglo de hojas inferiores con { tipo: "O"|"X"|"P"|"AI"|"AD", ancho: número en mm } respetando anchos individuales cuando aparezcan cotas parciales (ej. [{ tipo: "AI", ancho: 1460 }, { tipo: "AD", ancho: 900 }]), ' +
-        '7) area: habitación/área si aparece escrita (ej. "Sala", "Baño", o ""), ' +
-        '8) notas: observaciones breves de taller, y ' +
-        '9) confianza: "alta", "media" o "baja".';
+        'Recorre TODA la fotografía (de arriba hacia abajo y de izquierda a derecha) y extrae TODAS las ventanas, puertas o canceles separados que aparezcan en la hoja. ' +
+        'Devuelve estrictamente un JSON válido con el arreglo `piezas: [...]`, donde cada elemento incluye: ' +
+        '1) tipo ("Ventana Fija", "Ventana Corrediza", "Ventana Abatible / Proyección", "Puerta", "Mosquitero abatible", o "Cancel / Otro"; si no tiene letra X/O/P adentro usa "Ventana Fija"), ' +
+        '2) ubicacion (texto anotado junto a ese dibujo, ej. "Sala", "Baño", "Recámara 1", o ""), ' +
+        '3) anchoCm (medida horizontal total normalizada a CENTÍMETROS, aceptando decimales como 77.5 o 57.5), ' +
+        '4) altoCm (medida vertical total normalizada a CENTÍMETROS, ej. 1.18 mts -> 118, 117 cm -> 117), ' +
+        '5) configuracionHojas (distribución separada por guion usando O, X, P, AI, AD; si no hay letras adentro usa "O"), ' +
+        '6) cantidadHojas (entero de hojas inferiores; 1 si es Ventana Fija simple), ' +
+        '7) fijoSuperior: { activo: boolean, alto: número en cm (0 si inactivo), divisiones: entero }, ' +
+        '8) hojasDetalle: [{ tipo: "O"|"X"|"P"|"AI"|"AD", ancho: número en cm }], ' +
+        '9) observaciones (notas breves de taller de esa pieza), y ' +
+        '10) confianza ("alta", "media" o "baja").';
 
       const responseSchema = {
         type: Type.OBJECT,
         properties: {
-          tipo: { type: Type.STRING },
-          ancho: { type: Type.NUMBER },
-          alto: { type: Type.NUMBER },
-          hojas: { type: Type.STRING },
-          fijoSuperior: {
-            type: Type.OBJECT,
-            properties: {
-              activo: { type: Type.BOOLEAN },
-              alto: { type: Type.NUMBER },
-              divisiones: { type: Type.NUMBER },
-            },
-            required: ['activo', 'alto', 'divisiones'],
-          },
-          hojasDetalle: {
+          piezas: {
             type: Type.ARRAY,
+            description:
+              'Todas las ventanas, puertas o canceles dibujados por separado en la hoja, ordenados de arriba hacia abajo y de izquierda a derecha.',
             items: {
               type: Type.OBJECT,
               properties: {
                 tipo: { type: Type.STRING },
-                ancho: { type: Type.NUMBER },
+                ubicacion: { type: Type.STRING },
+                anchoCm: { type: Type.NUMBER },
+                altoCm: { type: Type.NUMBER },
+                configuracionHojas: { type: Type.STRING },
+                cantidadHojas: { type: Type.NUMBER },
+                fijoSuperior: {
+                  type: Type.OBJECT,
+                  properties: {
+                    activo: { type: Type.BOOLEAN },
+                    alto: { type: Type.NUMBER },
+                    divisiones: { type: Type.NUMBER },
+                  },
+                  required: ['activo', 'alto', 'divisiones'],
+                },
+                hojasDetalle: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      tipo: { type: Type.STRING },
+                      ancho: { type: Type.NUMBER },
+                    },
+                    required: ['tipo', 'ancho'],
+                  },
+                },
+                observaciones: { type: Type.STRING },
+                confianza: { type: Type.STRING },
               },
-              required: ['tipo', 'ancho'],
+              required: [
+                'tipo',
+                'ubicacion',
+                'anchoCm',
+                'altoCm',
+                'configuracionHojas',
+                'cantidadHojas',
+                'fijoSuperior',
+                'hojasDetalle',
+              ],
             },
           },
-          area: { type: Type.STRING },
-          notas: { type: Type.STRING },
-          confianza: { type: Type.STRING },
         },
-        required: ['tipo', 'ancho', 'alto', 'hojas', 'fijoSuperior', 'hojasDetalle'],
+        required: ['piezas'],
       };
 
       const contentsPayload = {
@@ -501,11 +526,10 @@ async function startServer(): Promise<void> {
       };
 
       const scanModelCandidates = [
-        'gemini-3.5-flash-lite',
-        'gemini-3.1-flash-lite',
         'gemini-4-hydrogen',
+        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash-lite',
         'gemini-2.5-flash-lite',
-        'gemini-3-flash',
       ];
       let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
       let lastModelErr: unknown = null;
@@ -574,24 +598,34 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const normalized = normalizeScannedSketchResult({
-        ...parsed,
-        anchoMm: parsed.ancho,
-        altoMm: parsed.alto,
-        unidadDetectada: 'mm',
-      });
+      const normalizedPiezas = Array.isArray(parsed.piezas)
+        ? normalizeScannedSketchPieces({ piezas: parsed.piezas })
+        : [
+            normalizeScannedSketchResult({
+              ...parsed,
+              ...(parsed.anchoCm === undefined && parsed.ancho !== undefined
+                ? { ancho: parsed.ancho }
+                : {}),
+              ...(parsed.altoCm === undefined && parsed.alto !== undefined
+                ? { alto: parsed.alto }
+                : {}),
+            }),
+          ];
+
+      if (normalizedPiezas.length === 0) {
+        res.status(502).json({
+          ok: false,
+          errorCode: 'NO_SKETCHES_FOUND',
+          error: 'No se detectaron croquis con medidas en la fotografía. Intenta con una foto más nítida.',
+        });
+        return;
+      }
 
       res.json({
         ok: true,
-        raw: {
-          tipo: parsed.tipo,
-          ancho: parsed.ancho,
-          alto: parsed.alto,
-          hojas: parsed.hojas,
-          fijoSuperior: parsed.fijoSuperior,
-          hojasDetalle: parsed.hojasDetalle,
-        },
-        result: normalized,
+        raw: parsed,
+        piezas: normalizedPiezas,
+        result: normalizedPiezas[0],
       });
     } catch (err) {
       const errObj = err as { status?: number; code?: string; message?: string } | null;
@@ -2132,6 +2166,231 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // =========================================================================
+  // MODO C: EXTRACTOR DE TABLAS Y FÓRMULAS DE DESCUENTO (MANUALES PDF)
+  // =========================================================================
+  app.post('/api/admin/extract-discount-rules', async (req: Request, res: Response) => {
+    setNoCacheHeaders(res);
+    try {
+      const body = (req.body || {}) as {
+        imageBase64?: string;
+        mimeType?: string;
+        marca?: string;
+        lineaHint?: string;
+        pageNumber?: number;
+      };
+
+      const marca = String(body.marca || '').trim().slice(0, 120) || 'Manual Técnico';
+      const lineaHint = String(body.lineaHint || '').trim().slice(0, 120);
+      const pageNumber = Math.max(1, Math.round(Number(body.pageNumber) || 1));
+      const rawBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() || '' : rawBase64;
+      const mimeType =
+        typeof body.mimeType === 'string' && body.mimeType.startsWith('image/')
+          ? body.mimeType
+          : 'image/jpeg';
+
+      if (!cleanBase64 || cleanBase64.length < 100) {
+        res.status(400).json({ ok: false, error: 'Imagen de página inválida o vacía.' });
+        return;
+      }
+      if (cleanBase64.length > 14_000_000) {
+        res.status(413).json({ ok: false, error: 'La imagen de la página supera el tamaño máximo permitido.' });
+        return;
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          errorCode: 'MISSING_API_KEY',
+          error: 'GEMINI_API_KEY no está configurada en el servidor.',
+        });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const systemInstruction =
+        'Eres un ingeniero experto en cancelería de aluminio en México y lectura de manuales técnicos de descuentos y fórmulas de corte (Línea Nacional 2", Línea Nacional 3", Española Serie 1400, EuroAlum 2500/2800/3800, Proyección, Abatible, Fijo y Cancel de Baño). ' +
+        'Analiza esta página de manual técnico. Si es portada, índice, fotografía decorativa o página sin tablas ni fórmulas de descuento de corte, devuelve skipPage: true y rules: []. ' +
+        'Si contiene tablas de descuento, fórmulas de corte o instrucciones de despiece, extrae TODAS las reglas estructuradas en rules[]. ' +
+        'Para cada regla devuelve: ' +
+        'linea (ej. "Línea Nacional 3\"", "Línea Nacional 2\"", "Española Serie 1400", "Cancel de Baño"), ' +
+        'tipoAbertura (exactamente uno de: "corrediza", "proyeccion", "abatible", "fijo", "bano"), ' +
+        'perfil (exactamente uno de: "riel", "cabezal", "jamba", "cerco", "traslape", "zoclo", "hoja", "junquillo", "mosquitero"), ' +
+        'formulaTexto (fórmula legible tal como aparece o normalizada, ej. "(Ancho - 18 cm) / 2", "Alto - 4.5 cm", "Ancho - 0 mm"), ' +
+        'descuentoAnchoMm (número en milímetros a descontar del Ancho total si aplica, ej. 180 para 18 cm, o 0 si es exacto, o null si aplica solo al Alto), ' +
+        'descuentoAltoMm (número en milímetros a descontar del Alto total si aplica, ej. 45 para 4.5 cm, o null si aplica solo al Ancho), ' +
+        'cantidadPiezas (entero positivo de piezas por abertura, ej. 1, 2, 4), ' +
+        'notas (aclaración breve opcional, ej. corte 45°, 2 hojas, vidrio 6 mm).';
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          skipPage: { type: Type.BOOLEAN },
+          skipReason: { type: Type.STRING },
+          rules: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                linea: { type: Type.STRING },
+                tipoAbertura: {
+                  type: Type.STRING,
+                  enum: ['corrediza', 'proyeccion', 'abatible', 'fijo', 'bano'],
+                },
+                perfil: {
+                  type: Type.STRING,
+                  enum: [
+                    'riel',
+                    'cabezal',
+                    'jamba',
+                    'cerco',
+                    'traslape',
+                    'zoclo',
+                    'hoja',
+                    'junquillo',
+                    'mosquitero',
+                  ],
+                },
+                formulaTexto: { type: Type.STRING },
+                descuentoAnchoMm: { type: Type.NUMBER, nullable: true },
+                descuentoAltoMm: { type: Type.NUMBER, nullable: true },
+                cantidadPiezas: { type: Type.INTEGER },
+                notas: { type: Type.STRING },
+              },
+              required: ['linea', 'tipoAbertura', 'perfil', 'formulaTexto', 'cantidadPiezas'],
+            },
+          },
+        },
+        required: ['skipPage', 'rules'],
+      };
+
+      const candidateModels = [
+        'gemini-4-hydrogen',
+        'gemini-3.1-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash-lite',
+      ];
+
+      let parsed: { skipPage?: boolean; skipReason?: string; rules?: unknown[] } | null = null;
+      let modelUsed = '';
+      let lastErr: unknown = null;
+
+      for (let i = 0; i < candidateModels.length; i++) {
+        const modelName = candidateModels[i];
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: {
+              parts: [
+                {
+                  inlineData: {
+                    mimeType,
+                    data: cleanBase64,
+                  },
+                },
+                {
+                  text:
+                    `Marca / Manual: ${marca}.${lineaHint ? ` Línea sugerida: ${lineaHint}.` : ''} Página ${pageNumber}. ` +
+                    'Extrae en JSON estricto todas las reglas de descuento y fórmulas de corte visibles en esta página o indica skipPage=true si no hay tablas de descuentos.',
+                },
+              ],
+            },
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+              ...(modelName.startsWith('gemini-4')
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+
+          const rawText = (response.text || '')
+            .trim()
+            .replace(/^```(?:json)?\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+          if (rawText) {
+            parsed = JSON.parse(rawText) as {
+              skipPage?: boolean;
+              skipReason?: string;
+              rules?: unknown[];
+            };
+            modelUsed = modelName;
+            break;
+          }
+          lastErr = new Error(`Respuesta vacía de ${modelName} en página ${pageNumber}.`);
+        } catch (err) {
+          lastErr = err;
+          const errMsg = err instanceof Error ? err.message : String(err || 'Error desconocido');
+          const errStatus = Number(
+            (err as { status?: number; code?: number } | null)?.status ??
+              (err as { status?: number; code?: number } | null)?.code
+          );
+          const isRateLimit =
+            errStatus === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota|rate[\s_-]*limit/i.test(errMsg);
+          if (isRateLimit) {
+            res.status(429).json({ ok: false, status: 429, errorCode: '429', error: errMsg });
+            return;
+          }
+          const isAuthError =
+            errStatus === 401 ||
+            errStatus === 403 ||
+            /API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(errMsg);
+          if (isAuthError) {
+            res.status(errStatus === 401 ? 401 : 403).json({
+              ok: false,
+              status: errStatus === 401 ? 401 : 403,
+              errorCode: String(errStatus || '403'),
+              error: errMsg,
+            });
+            return;
+          }
+          const isUnavailable =
+            errStatus === 404 ||
+            /NOT_FOUND|404|model.*not.*found|not.*supported|deprecated|unavailable/i.test(errMsg);
+          if (isUnavailable && i < candidateModels.length - 1) {
+            continue;
+          }
+          break;
+        }
+      }
+
+      if (!parsed) {
+        const errMsg =
+          lastErr instanceof Error
+            ? lastErr.message
+            : `No se pudo analizar la página ${pageNumber} de descuentos con Gemini Vision.`;
+        res.status(502).json({ ok: false, status: 502, error: errMsg });
+        return;
+      }
+
+      const rules = Array.isArray(parsed.rules) ? parsed.rules : [];
+      res.json({
+        ok: true,
+        pageNumber,
+        modelUsed,
+        skipPage: Boolean(parsed.skipPage) || rules.length === 0,
+        skipReason: typeof parsed.skipReason === 'string' ? parsed.skipReason : undefined,
+        rules,
+      });
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Error interno extrayendo reglas de descuento.';
+      console.error('[extract-discount-rules] Error inesperado:', err);
+      res.status(500).json({ ok: false, status: 500, error: errMsg });
+    }
+  });
+
   for (const zipName of [
     'aluminero-pro-v2.zip',
     'aluminero-pro-netlify-cloudflare-v4.zip',
@@ -2163,6 +2422,8 @@ async function startServer(): Promise<void> {
     });
   }
 
+  let viteServer: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.join(__dirname, 'dist');
     const distIndex = path.join(distDir, 'index.html');
@@ -2185,16 +2446,32 @@ async function startServer(): Promise<void> {
       }
     });
   } else {
-    const { createServer: createViteServer } = await import('vite');
-    const disableHmr = process.env.DISABLE_HMR === 'true';
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        ...(disableHmr ? { hmr: false, ws: false, watch: null } : {}),
-      },
-      appType: 'spa',
+    const viteReadyPromise = (async () => {
+      const { createServer: createViteServer } = await import('vite');
+      const disableHmr = process.env.DISABLE_HMR === 'true';
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          ...(disableHmr ? { hmr: false, ws: false, watch: null } : {}),
+        },
+        appType: 'spa',
+      });
+      viteServer = vite;
+      return vite;
+    })();
+
+    viteReadyPromise.catch((err) => {
+      console.error('[server] Failed to initialize Vite dev middleware:', err);
     });
-    app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = viteServer || (await viteReadyPromise);
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
@@ -2206,7 +2483,10 @@ async function startServer(): Promise<void> {
     process.exit(1);
   });
 
+  let shuttingDown = false;
   const handleShutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     for (const client of sseClients) {
       try {
         client.end();
@@ -2215,10 +2495,18 @@ async function startServer(): Promise<void> {
       }
     }
     sseClients.clear();
-    httpServer.close(() => {
-      process.exit(0);
+    const forceExit = setTimeout(() => process.exit(0), 800);
+    forceExit.unref();
+    Promise.resolve(viteServer ? viteServer.close().catch(() => {}) : undefined).finally(() => {
+      try {
+        httpServer.closeAllConnections?.();
+      } catch {
+        // ignore
+      }
+      httpServer.close(() => {
+        process.exit(0);
+      });
     });
-    setTimeout(() => process.exit(0), 1500).unref();
   };
 
   process.once('SIGTERM', handleShutdown);

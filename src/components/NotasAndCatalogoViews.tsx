@@ -28,20 +28,28 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { getCatalogProfilePlaceholder } from './catalogProfilePlaceholders';
 import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
-  filterOfficialCatalog,
   formatOfficialDimensionsLabel,
-  OFFICIAL_BRANDS_2026,
   OFFICIAL_CATALOG_2026,
   OFFICIAL_EUROALUM_CUT_TABLES,
-  OfficialBrandId,
-  OfficialCatalogItem,
   OfficialItemTipo,
   OfficialSvgArchetype,
 } from '../utils/officialCatalog2026';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../firebase';
 import {
+  fetchCloudCatalogHerrajes,
+  fetchCloudCatalogPerfiles,
+} from '../utils/catalogCloudService';
+import {
+  buildUnifiedBrandTabs,
+  buildUnifiedCatalogItems,
   CATALOG_MATERIAL_SERIES_OPTIONS,
   CatalogMaterialSeriesId,
-  filterOfficialCatalogAdvanced,
+  CloudCatalogHerrajeDoc,
+  CloudCatalogPerfilDoc,
+  filterUnifiedCatalog,
+  matchesMultiWordCatalogQuery,
+  UnifiedCatalogItem,
 } from '../utils/catalogFilterHelpers';
 
 interface OfficialCatalogJsonLink {
@@ -538,19 +546,60 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     else setLocalCatalogoTab(next);
   };
 
-  // Estado del Catálogo Oficial 2026–2027 (5 marcas reales)
-  const [officialBrand, setOfficialBrand] = useState<OfficialBrandId | 'all'>('panorama-cuprum');
+  // Estado del Catálogo Unificado (Base Oficial + Catálogos Importados en Firestore)
+  const [cloudPerfiles, setCloudPerfiles] = useState<CloudCatalogPerfilDoc[]>([]);
+  const [cloudHerrajes, setCloudHerrajes] = useState<CloudCatalogHerrajeDoc[]>([]);
+  const [cloudCatalogLoading, setCloudCatalogLoading] = useState<boolean>(false);
+
+  const [officialBrand, setOfficialBrand] = useState<string>('all');
   const [officialLinea, setOfficialLinea] = useState<string>('all');
   const [officialTipo, setOfficialTipo] = useState<OfficialItemTipo | 'all'>('all');
   const [officialMaterialSeries, setOfficialMaterialSeries] =
     useState<CatalogMaterialSeriesId>('all');
   const [officialQuery, setOfficialQuery] = useState('');
-  const debouncedOfficialQuery = useDebouncedValue(officialQuery, 220);
-  const [zoomOfficialItem, setZoomOfficialItem] = useState<OfficialCatalogItem | null>(null);
+  const debouncedOfficialQuery = useDebouncedValue(officialQuery, 180);
+  const [zoomOfficialItem, setZoomOfficialItem] = useState<UnifiedCatalogItem | null>(null);
   const [showWorkshopCatalog, setShowWorkshopCatalog] = useState(false);
   const [euroalumTablesOpen, setEuroalumTablesOpen] = useState(false);
   const [lineasMexicoOpen, setLineasMexicoOpen] = useState(false);
   const [herrajesTallerOpen, setHerrajesTallerOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadCloudCatalogs = async () => {
+      if (!auth.currentUser) return;
+      setCloudCatalogLoading(true);
+      try {
+        const [perfilesDocs, herrajesDocs] = await Promise.all([
+          fetchCloudCatalogPerfiles(),
+          fetchCloudCatalogHerrajes(),
+        ]);
+        if (!active) return;
+        setCloudPerfiles(perfilesDocs);
+        setCloudHerrajes(herrajesDocs);
+      } finally {
+        if (active) setCloudCatalogLoading(false);
+      }
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        void loadCloudCatalogs();
+      }
+    });
+    const onCloudCatalogUpdated = () => {
+      void loadCloudCatalogs();
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
+    if (auth.currentUser) {
+      void loadCloudCatalogs();
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
+    };
+  }, []);
 
   // Catálogos Oficiales PDF / Series Completas (public/catalogos/catalogos-oficiales.json)
   const [officialJsonOpen, setOfficialJsonOpen] = useState(false);
@@ -630,29 +679,47 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
 
   const vigenciaTexto = catalogVigenciaLabel?.trim() || DEFAULT_CATALOG_VIGENCIA_LABEL;
 
+  const unifiedCatalogItems = useMemo(
+    () => buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, cloudPerfiles, cloudHerrajes),
+    [cloudPerfiles, cloudHerrajes]
+  );
+
+  const unifiedBrandTabs = useMemo(
+    () => buildUnifiedBrandTabs(unifiedCatalogItems),
+    [unifiedCatalogItems]
+  );
+
+  const cloudOnlyCount = useMemo(
+    () => unifiedCatalogItems.filter((it) => it.isCloud).length,
+    [unifiedCatalogItems]
+  );
+
   const officialLineasForBrand = useMemo(
     () =>
       Array.from(
         new Set(
-          OFFICIAL_CATALOG_2026.filter(
-            (it) => officialBrand === 'all' || it.brandId === officialBrand
-          ).map((it) => it.linea)
+          unifiedCatalogItems
+            .filter((it) => officialBrand === 'all' || it.brandId === officialBrand)
+            .map((it) => it.linea)
+            .filter(Boolean)
         )
       ),
-    [officialBrand]
+    [unifiedCatalogItems, officialBrand]
   );
 
   const officialFilteredResult = useMemo(() => {
     const trimmed = officialQuery.trim();
-    const direct = filterOfficialCatalogAdvanced({
+    const direct = filterUnifiedCatalog({
+      items: unifiedCatalogItems,
       brandId: officialBrand,
       query: trimmed,
       tipo: officialTipo,
       linea: officialLinea,
       materialSeries: officialMaterialSeries,
     });
-    if (trimmed && direct.length === 0 && officialBrand !== 'all') {
-      const acrossAll = filterOfficialCatalogAdvanced({
+    if (trimmed && direct.length === 0 && (officialBrand !== 'all' || officialLinea !== 'all')) {
+      const acrossAll = filterUnifiedCatalog({
+        items: unifiedCatalogItems,
         brandId: 'all',
         query: trimmed,
         tipo: officialTipo,
@@ -664,17 +731,22 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       }
     }
     return { items: direct, expandedAllBrands: false };
-  }, [officialBrand, officialQuery, officialTipo, officialLinea, officialMaterialSeries]);
+  }, [unifiedCatalogItems, officialBrand, officialQuery, officialTipo, officialLinea, officialMaterialSeries]);
 
   const officialFiltered = officialFilteredResult.items;
   const officialSearchExpandedAllBrands = officialFilteredResult.expandedAllBrands;
 
   const officialHerrajesAndCanceles = useMemo(
     () =>
-      filterOfficialCatalog('all', debouncedHerrajeQuery, 'all', 'all').filter(
-        (it) => it.tipo === 'herraje' || it.tipo === 'cancel'
-      ),
-    [debouncedHerrajeQuery]
+      filterUnifiedCatalog({
+        items: unifiedCatalogItems,
+        brandId: 'all',
+        query: debouncedHerrajeQuery,
+        tipo: 'all',
+        linea: 'all',
+        materialSeries: 'all',
+      }).filter((it) => it.tipo === 'herraje' || it.tipo === 'cancel'),
+    [unifiedCatalogItems, debouncedHerrajeQuery]
   );
 
   const filtrados = useMemo(
@@ -688,14 +760,10 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           itemMarca.includes(selMarca) ||
           p.codigoRef.toLowerCase().includes(selMarca) ||
           (p.sistemaCatalogo || '').toLowerCase().includes(selMarca);
-        const q = busqueda.trim().toLowerCase();
-        const matchText =
-          !q ||
-          p.nombre.toLowerCase().includes(q) ||
-          p.codigoRef.toLowerCase().includes(q) ||
-          p.uso.toLowerCase().includes(q) ||
-          (p.marcaCatalogo || '').toLowerCase().includes(q) ||
-          (p.sistemaCatalogo || '').toLowerCase().includes(q);
+        const matchText = matchesMultiWordCatalogQuery(
+          [p.codigoRef, p.nombre, p.uso, p.marcaCatalogo, p.sistemaCatalogo],
+          busqueda
+        );
         return matchFam && matchMarca && matchText;
       }),
     [familiaFilter, marcaFilter, busqueda]
@@ -710,13 +778,10 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     () =>
       HERRAJES_INVENTARIO_CATALOGO.filter((h) => {
         const matchCat = herrajeCat === 'all' || h.categoria === herrajeCat;
-        const q = debouncedHerrajeQuery.trim().toLowerCase();
-        const matchText =
-          !q ||
-          h.nombre.toLowerCase().includes(q) ||
-          (h.modelo || '').toLowerCase().includes(q) ||
-          (h.tamano || '').toLowerCase().includes(q) ||
-          (h.color || '').toLowerCase().includes(q);
+        const matchText = matchesMultiWordCatalogQuery(
+          [h.nombre, h.modelo, h.tamano, h.color, h.categoria],
+          debouncedHerrajeQuery
+        );
         return matchCat && matchText;
       }),
     [herrajeCat, debouncedHerrajeQuery]
@@ -751,7 +816,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
               <span>{vigenciaTexto}</span>
             </span>
             <span className="inline-flex items-center px-2.5 py-1 rounded-xl border border-blue-400/40 bg-blue-500/15 text-blue-100 text-[11px] font-bold mono">
-              {OFFICIAL_CATALOG_2026.length} claves oficiales · Tramo 6.10 m
+              {unifiedCatalogItems.length} claves ({cloudOnlyCount} en nube) · Tramo 6.10 m
             </span>
           </div>
           <button
@@ -769,7 +834,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             Catálogo Oficial de Perfiles y Herrajes (México)
           </h1>
           <p className="m-0 w-full text-[12.5px] text-slate-300 mt-1 leading-snug">
-            Claves oficiales vigentes de Panorama / Cuprum, Perfiletto, Indalum / EuroAlum, Extrusiones Metálicas y Herralum 2026 con dibujos técnicos CAD
+            Buscador unificado de perfiles base y catálogos en la nube (Extrusiones Metálicas, Indalum, Cuprum, Perfiletto, Herralum) con búsqueda multi-palabra
           </p>
         </div>
       </div>
@@ -783,7 +848,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             catalogoTab === 'perfiles' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
           }`}
         >
-          Perfiles y Catálogos Oficiales ({OFFICIAL_CATALOG_2026.length})
+          Perfiles y Catálogos ({unifiedCatalogItems.length})
         </button>
         <button
           type="button"
@@ -882,12 +947,21 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                   onClick={() => setZoomOfficialItem(item)}
                   className="p-3 rounded-[14px] border border-slate-300 bg-slate-50/70 hover:bg-white hover:border-blue-500 hover:shadow-md text-left text-[#1E293B] flex items-center gap-3 min-w-0 cursor-pointer transition-all"
                 >
-                  <OfficialProfileSvg
-                    archetype={item.svgArchetype}
-                    clave={item.clave}
-                    dimensions={item.dimensions}
-                    size={68}
-                  />
+                  {item.imagenDataUrl ? (
+                    <img
+                      src={item.imagenDataUrl}
+                      alt={item.nombre}
+                      loading="lazy"
+                      className="w-[68px] h-[68px] object-contain rounded-lg bg-white border border-slate-200 p-1 shrink-0"
+                    />
+                  ) : (
+                    <OfficialProfileSvg
+                      archetype={item.svgArchetype}
+                      clave={item.clave}
+                      dimensions={item.dimensions}
+                      size={68}
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-1.5 py-0.5 rounded bg-[#0B2545] text-white text-[10px] font-extrabold uppercase tracking-wide">
@@ -989,21 +1063,23 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
               <div>
                 <h2 className="m-0 text-[17px] font-extrabold text-[#0B2545]">
-                  Catálogos Oficiales por Marca (Claves Reales 2026)
+                  Catálogo Unificado por Marca (Base + Nube)
                 </h2>
                 <p className="m-0 text-[12px] text-slate-600 mt-0.5">
-                  Tramo estándar 6.10 m salvo indicación · Selecciona una marca o busca directamente por clave oficial (ej. 69135, 628407, 12263, 6001, 138201700)
+                  Busca por varias palabras combinando clave, nombre, serie, línea o marca (ej. <strong>Chambrana 3&quot;</strong>, <strong>7826 bolsa</strong>, <strong>9073</strong>)
                 </p>
               </div>
               <span className="mono text-[11.5px] font-extrabold px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 shrink-0">
-                {officialFiltered.length} de {OFFICIAL_CATALOG_2026.length} claves
+                {cloudCatalogLoading
+                  ? 'Sincronizando nube...'
+                  : `${officialFiltered.length} de ${unifiedCatalogItems.length} piezas`}
               </span>
             </div>
 
-            {/* Pestañas de las 5 Marcas Oficiales */}
+            {/* Pestañas de Marcas Unificadas (Base + Firestore) */}
             <div
               role="tablist"
-              aria-label="Marcas oficiales de aluminio y herrajes"
+              aria-label="Marcas oficiales y catálogos en la nube"
               className="flex flex-wrap gap-1.5 mb-3"
             >
               <button
@@ -1021,10 +1097,9 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                     : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
                 }`}
               >
-                Todas ({OFFICIAL_CATALOG_2026.length})
+                Todas ({unifiedCatalogItems.length})
               </button>
-              {OFFICIAL_BRANDS_2026.map((b) => {
-                const count = OFFICIAL_CATALOG_2026.filter((it) => it.brandId === b.id).length;
+              {unifiedBrandTabs.map((b) => {
                 const active = officialBrand === b.id;
                 return (
                   <button
@@ -1043,7 +1118,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                         : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-blue-50 hover:border-blue-300'
                     }`}
                   >
-                    {b.nombre} ({count})
+                    {b.nombre} ({b.count})
                   </button>
                 );
               })}
@@ -1093,7 +1168,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                   inputMode="search"
                   value={officialQuery}
                   onChange={(e) => setOfficialQuery(e.target.value)}
-                  placeholder="Buscar por clave, perfil o serie (ej. 69135, 12263, A-2501)..."
+                  placeholder='Buscar por palabras (ej. Chambrana 3", 7826 bolsa, 69135, 9073)...'
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 pl-9 pr-9 text-[13px] font-semibold bg-white"
                 />
                 {officialQuery && (
@@ -1187,10 +1262,19 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                       type="button"
                       onClick={() => setZoomOfficialItem(item)}
                       className={`p-3 rounded-[14px] border border-slate-300 bg-white hover:border-blue-500 hover:shadow-md text-left text-[#1E293B] min-w-0 cursor-pointer transition-all ${
-                        item.dimensions ? 'flex flex-col gap-2.5' : 'flex items-center gap-3'
+                        item.imagenDataUrl || item.dimensions ? 'flex flex-col gap-2.5' : 'flex items-center gap-3'
                       }`}
                     >
-                      {item.dimensions ? (
+                      {item.imagenDataUrl ? (
+                        <div className="w-full h-[140px] rounded-xl border border-slate-200 bg-white p-2 flex items-center justify-center overflow-hidden">
+                          <img
+                            src={item.imagenDataUrl}
+                            alt={`${item.clave} ${item.nombre}`}
+                            loading="lazy"
+                            className="max-w-full max-h-full w-auto h-auto object-contain"
+                          />
+                        </div>
+                      ) : item.dimensions ? (
                         <div className="w-full flex items-center justify-center">
                           <OfficialProfileSvg
                             archetype={item.svgArchetype}
@@ -1215,6 +1299,16 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                           <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800">
                             {item.linea}
                           </span>
+                          {item.serie && item.serie !== item.linea && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700">
+                              {item.serie}
+                            </span>
+                          )}
+                          {item.isCloud && (
+                            <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                              Nube
+                            </span>
+                          )}
                         </div>
                         <strong className="block text-[13px] font-extrabold text-slate-900 mt-1 leading-snug break-words">
                           {item.nombre}
@@ -1228,8 +1322,8 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                           {item.uso}
                         </p>
                         <div className="flex items-center justify-between gap-2 mt-1.5 text-[10.5px] font-bold text-slate-500">
-                          <span>{item.brandLabel}</span>
-                          <span className="mono text-emerald-700">{item.largoUnidad}</span>
+                          <span className="truncate">{item.brandLabel}</span>
+                          <span className="mono text-emerald-700 shrink-0">{item.largoUnidad}</span>
                         </div>
                       </div>
                     </button>
@@ -1866,14 +1960,22 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                 </button>
               </div>
 
-              <div className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 flex items-center justify-center">
-                <OfficialProfileSvg
-                  archetype={zoomOfficialItem.svgArchetype}
-                  clave={zoomOfficialItem.clave}
-                  dimensions={zoomOfficialItem.dimensions}
-                  size={zoomOfficialItem.dimensions ? 380 : 210}
-                  className={zoomOfficialItem.dimensions ? 'w-full max-w-[380px] h-auto' : ''}
-                />
+              <div className="w-full rounded-2xl border border-slate-200 bg-white p-3 flex items-center justify-center">
+                {zoomOfficialItem.imagenDataUrl ? (
+                  <img
+                    src={zoomOfficialItem.imagenDataUrl}
+                    alt={`${zoomOfficialItem.clave} ${zoomOfficialItem.nombre}`}
+                    className="max-w-full max-h-[300px] w-auto h-auto object-contain rounded-lg"
+                  />
+                ) : (
+                  <OfficialProfileSvg
+                    archetype={zoomOfficialItem.svgArchetype}
+                    clave={zoomOfficialItem.clave}
+                    dimensions={zoomOfficialItem.dimensions}
+                    size={zoomOfficialItem.dimensions ? 380 : 210}
+                    className={zoomOfficialItem.dimensions ? 'w-full max-w-[380px] h-auto' : ''}
+                  />
+                )}
               </div>
 
               {zoomOfficialItem.dimensions && (

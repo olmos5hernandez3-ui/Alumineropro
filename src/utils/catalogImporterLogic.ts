@@ -1,4 +1,4 @@
-export type CatalogImporterMode = 'perfiles' | 'herrajes';
+export type CatalogImporterMode = 'perfiles' | 'herrajes' | 'descuentos';
 
 export type HerrajeCategoria =
   | 'herrajes'
@@ -17,6 +17,7 @@ export interface ExtractedCatalogItem {
   nombre: string;
   // Mode A: Perfiles de Aluminio
   serie?: string;
+  linea?: string;
   medidas?: string;
   anchoPulg?: string;
   anchoMm?: number | null;
@@ -187,6 +188,89 @@ export function buildCatalogDocId(marca: string, clave: string): string {
   const m = slugifyCatalogToken(marca).slice(0, 50);
   const c = slugifyCatalogToken(clave).slice(0, 60);
   return `${m}_${c}`;
+}
+
+export function hasValidCatalogImage(imagenDataUrl?: unknown): boolean {
+  if (typeof imagenDataUrl !== 'string') return false;
+  const trimmed = imagenDataUrl.trim();
+  return (
+    (trimmed.startsWith('data:image/') || trimmed.startsWith('https://')) &&
+    trimmed.length > 32
+  );
+}
+
+export function isMisspelledCatalogBrand(marca?: unknown, docId?: unknown): boolean {
+  const combined = `${String(marca || '')} ${String(docId || '')}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return /\bextrucciones\b|extrucciones[-_\s]?metalicas/i.test(combined);
+}
+
+export function isMissingOrInvalidCatalogName(nombre?: unknown): boolean {
+  if (typeof nombre !== 'string') return true;
+  const cleaned = nombre.trim().toLowerCase();
+  if (!cleaned) return true;
+  return cleaned === 'sin nombre' || cleaned === 'sin dato' || cleaned === 'undefined' || cleaned === 'null';
+}
+
+/**
+ * Selective residue classifier for `"🧹 Limpiar residuos del catálogo"`.
+ * Returns `isResidue: true` ONLY for incomplete or corrupted catalog records:
+ * 1) Missing/invalid image (`Sin img`)
+ * 2) Missing/empty name
+ * 3) Misspelled brand (`extrucciones-metalicas`)
+ * Valid items with both a real image and a real name are NEVER marked as residue.
+ */
+export function isCatalogResidueDoc(doc: {
+  docId?: string;
+  marca?: unknown;
+  clave?: unknown;
+  nombre?: unknown;
+  imagenDataUrl?: unknown;
+}): { isResidue: boolean; reasons: Array<'sin-imagen' | 'sin-nombre' | 'marca-mal-escrita'> } {
+  const reasons: Array<'sin-imagen' | 'sin-nombre' | 'marca-mal-escrita'> = [];
+  if (!hasValidCatalogImage(doc.imagenDataUrl)) {
+    reasons.push('sin-imagen');
+  }
+  if (isMissingOrInvalidCatalogName(doc.nombre)) {
+    reasons.push('sin-nombre');
+  }
+  if (isMisspelledCatalogBrand(doc.marca, doc.docId)) {
+    reasons.push('marca-mal-escrita');
+  }
+  return { isResidue: reasons.length > 0, reasons };
+}
+
+/**
+ * Matches Firestore `catalogo_perfiles` documents belonging to Extrusiones Metálicas
+ * (`Extrusiones Metálicas`, `extrusiones-metalicas`, `EXTMET`, etc.) for bulk
+ * `linea: "Línea Nacional"` tagging without touching misspelled residue docs.
+ */
+export function isExtrusionesMetalicasDoc(doc: {
+  docId?: string;
+  marca?: unknown;
+}): boolean {
+  if (isMisspelledCatalogBrand(doc.marca, doc.docId)) return false;
+  const normMarca = String(doc.marca || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normId = String(doc.docId || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  return (
+    normMarca === 'extmet' ||
+    /\bextmet\b/.test(normMarca) ||
+    normMarca.includes('extrusiones metalicas') ||
+    normId.startsWith('extrusiones-metalicas_') ||
+    normId.startsWith('extmet_')
+  );
 }
 
 export function normalizeHerrajeCategoria(raw?: string): HerrajeCategoria {
@@ -565,6 +649,7 @@ export function normalizeExtractedCatalogItem(
   }
 
   if (context.mode === 'perfiles') {
+    const explicitLinea = firstNonEmptyString(raw.linea);
     return {
       tempId,
       docId,
@@ -573,6 +658,7 @@ export function normalizeExtractedCatalogItem(
       clave: safeClave,
       nombre: safeNombre,
       serie,
+      ...(explicitLinea ? { linea: explicitLinea } : {}),
       medidas,
       anchoPulg,
       anchoMm,
@@ -767,6 +853,9 @@ export function buildCatalogMergePayload(
           : null;
 
     base.serie = String(item.serie || '').trim().slice(0, 120);
+    if (item.linea && item.linea.trim()) {
+      base.linea = item.linea.trim().slice(0, 120);
+    }
     base.anchoPulg = anchoPulg;
     base.altoPulg = altoPulg;
     if (anchoMm !== null && Number.isFinite(anchoMm) && anchoMm >= 0) {

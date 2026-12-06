@@ -812,6 +812,7 @@
         "clave": { "type": "string", "minLength": 1, "maxLength": 80 },
         "nombre": { "type": "string", "minLength": 1, "maxLength": 200 },
         "serie": { "type": "string", "maxLength": 120 },
+        "linea": { "type": "string", "maxLength": 120 },
         "anchoPulg": { "type": "string", "maxLength": 40 },
         "anchoMm": { "type": "number" },
         "altoPulg": { "type": "string", "maxLength": 40 },
@@ -869,7 +870,7 @@
         "totalPages": { "type": "number" },
         "fileFingerprint": { "type": "string", "minLength": 4, "maxLength": 200 },
         "marca": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "mode": { "type": "string", "enum": ["perfiles", "herrajes"] },
+        "mode": { "type": "string", "enum": ["perfiles", "herrajes", "descuentos"] },
         "piezasRegistradas": { "type": "number" },
         "nuevosCount": { "type": "number" },
         "actualizadosCount": { "type": "number" },
@@ -888,6 +889,35 @@
         "piezasRegistradas",
         "uploadedAt"
       ]
+    },
+    "ReglaDescuentoLinea": {
+      "title": "ReglaDescuentoLinea",
+      "description": "Regla técnica de descuento de corte por línea, tipo de abertura y perfil extraída desde manuales PDF y aplicada en el motor de despiece y cotización.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "linea": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tipoAbertura": {
+          "type": "string",
+          "enum": ["corrediza", "proyeccion", "abatible", "fijo", "bano"]
+        },
+        "perfil": {
+          "type": "string",
+          "enum": ["riel", "cabezal", "jamba", "cerco", "traslape", "zoclo", "hoja", "junquillo", "mosquitero"]
+        },
+        "formulaTexto": { "type": "string", "maxLength": 200 },
+        "descuentoAnchoMm": { "type": "number" },
+        "descuentoAltoMm": { "type": "number" },
+        "cantidadPiezas": { "type": "number" },
+        "activo": { "type": "boolean" },
+        "marca": { "type": "string", "maxLength": 120 },
+        "notas": { "type": "string", "maxLength": 240 },
+        "sourceFile": { "type": "string", "maxLength": 200 },
+        "sourcePage": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["docId", "linea", "tipoAbertura", "perfil", "cantidadPiezas", "updatedAt"]
     }
   },
   "firestore": {
@@ -990,6 +1020,10 @@
     "/historial_importaciones_catalogo/{importId}": {
       "schema": { "$ref": "#/entities/HistorialImportacionCatalogo" },
       "description": "Historial de catálogos PDF subidos y sus huellas SHA-256 para evitar duplicados (acceso exclusivo de administrador)."
+    },
+    "/reglas_descuento_lineas/{ruleId}": {
+      "schema": { "$ref": "#/entities/ReglaDescuentoLinea" },
+      "description": "Reglas técnicas de descuento por línea, abertura y perfil (ID determinístico linea_tipoAbertura_perfil; lectura autenticada, escritura solo admin)."
     }
   }
 }

@@ -1,4 +1,8 @@
 export type CategoriaTrabajo = 'ventanas' | 'puertas';
+import {
+  applyCloudDiscountRulesToPerfiles,
+  type DiscountRuleRecord,
+} from './discountRulesLogic';
 
 export type LineaId =
   | '3'
@@ -1936,6 +1940,7 @@ export interface TrabajoParams {
   cantidad: number;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
+  reglasDescuento?: DiscountRuleRecord[];
   tolerancias: ToleranciasCorte;
 }
 
@@ -3959,7 +3964,22 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     }
   }
 
-  const totalAluminioCm = perfiles.reduce((acc, p) => acc + p.pzas * p.medidaCm, 0);
+  const { perfiles: perfilesConReglas } = applyCloudDiscountRulesToPerfiles(perfiles, {
+    lineaId: linea,
+    apertura: params.apertura,
+    tipoTrabajo: LINEAS_CONFIG[linea]?.esCancelBano
+      ? 'cancel'
+      : LINEAS_CONFIG[linea]?.categoria === 'puertas'
+        ? 'puerta'
+        : 'ventana',
+    anchoCm: Math.max(10, Number(anchoCm) || 0),
+    altoCm: Math.max(10, Number(altoCm) || 0),
+    numHojas: Math.max(1, Number(params.hojas) || 2),
+    cantidad: qty,
+    rules: params.reglasDescuento,
+  });
+
+  const totalAluminioCm = perfilesConReglas.reduce((acc, p) => acc + p.pzas * p.medidaCm, 0);
   const totalAluminioM = round2(totalAluminioCm / 100);
   const tramos610 = Math.max(1, Math.ceil((totalAluminioCm * 1.06) / TRAMO_STD_CM));
   const vidriosNormalized = vidrios.map((v) =>
@@ -3967,7 +3987,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
   );
 
   return {
-    perfiles,
+    perfiles: perfilesConReglas,
     vidrios: vidriosNormalized,
     herrajes,
     totalAluminioM,

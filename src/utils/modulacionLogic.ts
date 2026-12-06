@@ -28,6 +28,10 @@ import {
   VidrioId,
 } from './alumineroLogic';
 import { SobranteItem } from './storageHelpers';
+import {
+  applyCloudDiscountRulesToPerfiles,
+  type DiscountRuleRecord,
+} from './discountRulesLogic';
 
 export type ModulacionCategoria = 'ventanas' | 'puertas';
 
@@ -794,6 +798,7 @@ export function calcularModulacionCortes(input: {
   distribucionHojas?: string;
   configuracionHojas?: ConfiguracionHojasCorrediza;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
+  reglasDescuento?: DiscountRuleRecord[];
 }): ModulacionCalculoResult {
   const modelo = MODULACION_MODELOS.find((m) => m.id === input.modeloId) || MODULACION_MODELOS[0];
   const serie = MODULACION_SERIES.find((s) => s.id === input.serieId) || MODULACION_SERIES[3];
@@ -1152,7 +1157,33 @@ export function calcularModulacionCortes(input: {
     });
   }
 
-  const totalAluminioM = round2(perfiles.reduce((acc, r) => acc + r.totalMetros, 0));
+  const aperturaForRules =
+    modelo.id === 'win-proyeccion'
+      ? 'proyeccion'
+      : modelo.id === 'win-abatible' || modelo.id === 'door-batiente'
+        ? 'abatible'
+        : modelo.id === 'win-fija'
+          ? 'fija'
+          : 'corrediza';
+
+  const { perfiles: perfilesConReglas } = applyCloudDiscountRulesToPerfiles(perfiles, {
+    lineaId: serie.id,
+    apertura: aperturaForRules,
+    tipoTrabajo: modelo.id.startsWith('door-') ? 'puerta' : 'ventana',
+    anchoCm: ancho,
+    altoCm: alto,
+    numHojas: resolvedHojas,
+    cantidad: 1,
+    rules: input.reglasDescuento,
+  });
+
+  const perfilesRecalculados = perfilesConReglas.map((r) => ({
+    ...r,
+    medidaM: round2(r.medidaCm / 100),
+    totalMetros: round2((r.medidaCm * r.cantidad) / 100),
+  }));
+
+  const totalAluminioM = round2(perfilesRecalculados.reduce((acc, r) => acc + r.totalMetros, 0));
   const tramos610 = Math.max(1, Math.ceil((totalAluminioM * 100) / TRAMO_STD_CM));
 
   return {
@@ -1164,7 +1195,7 @@ export function calcularModulacionCortes(input: {
     altoCm: round1(alto),
     hojas: resolvedHojas,
     distribucionHojas: input.distribucionHojas,
-    perfiles,
+    perfiles: perfilesRecalculados,
     vidrios,
     totalAluminioM,
     tramos610,

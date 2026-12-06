@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlumBridgePayload,
+  applyQuickDispositionToSketchItem,
   buildBridgePayloadFromPieza,
+  buildLevantamientoPiezasFromMultiSketch,
   buildLevantamientoWhatsappText,
   cmFromUnit,
   createEmptyLevantamiento,
+  EditableMultiSketchItem,
   evaluateLevantamientoLineLimits,
   formatMedida,
   formatMedidaText,
   getDefaultLineaPerfilForTipo,
   getLeafTokenLabel,
+  LeafDispositionToken,
   LEV_COLOR_ALUMINIO_OPTS,
   LEV_COLOR_VIDRIO_OPTS,
   LEV_KEYS,
@@ -24,7 +28,7 @@ import {
   normalizeLevantamientoDraft,
   normalizeLevantamientoList,
   NormalizedSketchScanResult,
-  normalizeScannedSketchResult,
+  normalizeScannedSketchPieces,
   overwriteHojaProyectoInStorage,
   parseLeafTokens,
   resolveColorAluminioFromLevantamiento,
@@ -58,6 +62,7 @@ import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { DigitalWindowDrawingSvg } from './DigitalWindowDrawingSvg';
+import { MultiSketchReviewCard } from './MultiSketchReviewCard';
 import {
   buildCleanTechnicalSketchSvgDataUrl,
   filterSelectedPiezasForCut,
@@ -224,6 +229,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const [sketchError, setSketchError] = useState<string | null>(null);
   const [sketchOfflineAlert, setSketchOfflineAlert] = useState<boolean>(false);
   const [sketchResult, setSketchResult] = useState<NormalizedSketchScanResult | null>(null);
+  const [multiSketchItems, setMultiSketchItems] = useState<EditableMultiSketchItem[]>([]);
   const [accScannerOpen, setAccScannerOpen] = useState<boolean>(false);
   const [accManualOpen, setAccManualOpen] = useState<boolean>(true);
   const [accEspecificacionesOpen, setAccEspecificacionesOpen] = useState<boolean>(false);
@@ -785,6 +791,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
     setSketchOfflineAlert(false);
     setSketchError(null);
     setSketchResult(null);
+    setMultiSketchItems([]);
     setSketchScanning(true);
 
     try {
@@ -793,12 +800,38 @@ export const LevantamientoRapido: React.FC<Props> = ({
 
       const { analyzeSketchWithGemini } = await import('../utils/geminiClient');
       const rawGeminiResult = await analyzeSketchWithGemini(cleanBase64);
-      const normalized = normalizeScannedSketchResult(rawGeminiResult);
-      setSketchResult(normalized);
+      const normalizedPieces = normalizeScannedSketchPieces(rawGeminiResult);
+
+      if (normalizedPieces.length === 0) {
+        throw new Error(
+          'No se detectaron croquis con medidas en la fotografía. Intenta con una foto más clara o captura manualmente.'
+        );
+      }
+
       setSketchPanelOpen(false);
       setAccScannerOpen(true);
-      setAccManualOpen(true);
       setLocalError(null);
+
+      // Si detecta múltiples croquis en la hoja, abrir la tarjeta de revisión y carga masiva
+      if (normalizedPieces.length > 1) {
+        const ts = Date.now();
+        const batchItems: EditableMultiSketchItem[] = normalizedPieces.map((piece, idx) => ({
+          ...piece,
+          tempId: `ms-${ts}-${idx}`,
+        }));
+        setMultiSketchItems(batchItems);
+        setSketchResult(null);
+        notify(
+          `✓ ${batchItems.length} croquis detectados en la hoja. Asigna su ubicación y agrégalos en un toque.`,
+          true
+        );
+        return;
+      }
+
+      // Flujo actual intacto cuando se detecta 1 sola ventana/puerta
+      const normalized = normalizedPieces[0];
+      setSketchResult(normalized);
+      setAccManualOpen(true);
 
       setForm((prev) => {
         const isMosqAbatible = normalized.tipo === 'Mosquitero abatible';
@@ -865,6 +898,102 @@ export const LevantamientoRapido: React.FC<Props> = ({
       if (sketchCameraInputRef.current) sketchCameraInputRef.current.value = '';
       if (sketchGalleryInputRef.current) sketchGalleryInputRef.current.value = '';
     }
+  };
+
+  const handleMultiSketchDispositionChange = (tempId: string, code: LeafDispositionToken) => {
+    setSketchError(null);
+    setMultiSketchItems((prev) =>
+      prev.map((item) =>
+        item.tempId === tempId ? applyQuickDispositionToSketchItem(item, code) : item
+      )
+    );
+  };
+
+  const handleMultiSketchLocationChange = (tempId: string, ubicacion: string) => {
+    setMultiSketchItems((prev) =>
+      prev.map((item) => (item.tempId === tempId ? { ...item, area: ubicacion } : item))
+    );
+  };
+
+  const handleMultiSketchDimensionsChange = (
+    tempId: string,
+    field: 'anchoCm' | 'altoCm',
+    value: number | null
+  ) => {
+    setSketchError(null);
+    setMultiSketchItems((prev) =>
+      prev.map((item) => {
+        if (item.tempId !== tempId) return item;
+        const nextAncho = field === 'anchoCm' ? value : item.anchoCm;
+        const nextAlto = field === 'altoCm' ? value : item.altoCm;
+        return {
+          ...item,
+          anchoCm: nextAncho,
+          altoCm: nextAlto,
+          anchoMm: nextAncho !== null ? Math.round(nextAncho * 10) : null,
+          altoMm: nextAlto !== null ? Math.round(nextAlto * 10) : null,
+        };
+      })
+    );
+  };
+
+  const handleMultiSketchRemove = (tempId: string) => {
+    setSketchError(null);
+    setMultiSketchItems((prev) => prev.filter((item) => item.tempId !== tempId));
+  };
+
+  const handleMultiSketchAddAll = () => {
+    if (multiSketchItems.length === 0) return;
+
+    for (let i = 0; i < multiSketchItems.length; i++) {
+      const item = multiSketchItems[i];
+      if (!item.anchoCm || !item.altoCm || item.anchoCm <= 0 || item.altoCm <= 0) {
+        const msg = `Completa el ancho y alto válidos en cm del croquis #${i + 1} antes de agregarlo.`;
+        setSketchError(msg);
+        notify(msg);
+        return;
+      }
+      const dimCheck = validateRealisticOpeningDimensions(item.anchoCm, item.altoCm, item.tipo);
+      if (!dimCheck.valid) {
+        const msg = `Croquis #${i + 1}: ${dimCheck.error || 'Medidas fuera de rango permitido.'}`;
+        setSketchError(msg);
+        notify(msg);
+        return;
+      }
+    }
+
+    const newPiezas = buildLevantamientoPiezasFromMultiSketch(
+      multiSketchItems,
+      {
+        colorAluminio: form.colorAluminio || 'Natural',
+        colorVidrio: form.colorVidrio || 'Vidrio claro',
+        mosquitero: form.mosquitero || 'Sin mosquitero',
+      },
+      buildCleanTechnicalSketchSvgDataUrl
+    );
+
+    if (newPiezas.length === 0) {
+      notify('No se encontraron piezas válidas para agregar.');
+      return;
+    }
+
+    const nextPiezas = [...draft.piezas, ...newPiezas];
+    const nextDraft: LevantamientoDraft = { ...draft, piezas: nextPiezas };
+    persistDraft(nextDraft);
+    safeSave(LEV_KEYS.activo, nextDraft);
+    window.dispatchEvent(new CustomEvent('aluminero:lev-activo-updated'));
+    setSelectedPieceId(newPiezas[0].id);
+    setMultiSketchItems([]);
+    setSketchError(null);
+    setLocalError(null);
+    setAccPiezasOpen(true);
+    dispatchAssistantCelebrate('piece');
+    notify(
+      newPiezas.length === 1
+        ? '✓ 1 ventana agregada al levantamiento con su plano digitalizado.'
+        : `✓ ${newPiezas.length} ventanas agregadas al levantamiento con su plano digitalizado.`,
+      true
+    );
   };
 
   const handleCopySummary = async () => {
@@ -1334,7 +1463,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           marginTop: '2px',
                         }}
                       >
-                        Lee medidas a mano y hojas X (corrediza) / O (fija)
+                        Lee 1 o varias ventanas en la misma hoja, medidas mixtas y hojas O / X / P
                       </span>
                     </span>
                   </span>
@@ -1407,9 +1536,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       <strong style={{ color: '#7dd3fc', display: 'block', marginBottom: '3px' }}>
                         ¿Cómo tomar la foto del croquis?
                       </strong>
-                      Dibuja tu ventana o puerta en papel con sus medidas (cm, mm o m) y marca{' '}
-                      <strong style={{ color: '#fff' }}>X</strong> en cada hoja corrediza y{' '}
-                      <strong style={{ color: '#fff' }}>O</strong> en cada hoja fija (ej. O-X o O-X-O).
+                      Dibuja 1 o varias ventanas/puertas en la misma hoja con sus medidas (cm, mm o m). Si anotas el área (ej. Sala, Baño) se prellena sola; sin letra adentro se asigna{' '}
+                      <strong style={{ color: '#fff' }}>Ventana Fija (O)</strong> editable.
                     </div>
                     <div className="row">
                       <button
@@ -1638,6 +1766,21 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       <strong style={{ color: '#fff' }}>＋ Agregar más medidas</strong> para enviar a cortes o cotización.
                     </div>
                   </div>
+                )}
+
+                {multiSketchItems.length > 0 && !sketchScanning && (
+                  <MultiSketchReviewCard
+                    items={multiSketchItems}
+                    onChangeDisposition={handleMultiSketchDispositionChange}
+                    onChangeLocation={handleMultiSketchLocationChange}
+                    onChangeDimensions={handleMultiSketchDimensionsChange}
+                    onRemoveItem={handleMultiSketchRemove}
+                    onAddAll={handleMultiSketchAddAll}
+                    onDismiss={() => {
+                      setMultiSketchItems([]);
+                      setSketchError(null);
+                    }}
+                  />
                 )}
               </div>
             </CollapsibleAccordion>
@@ -2549,7 +2692,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
 
                                   <div className="tx" style={{ flex: 1, minWidth: 0 }}>
                                     <b>
-                                      {idx + 1}. {p.tipo}
+                                      {idx + 1}. {p.area ? `[${p.area}] ` : ''}
+                                      {p.tipo}
                                       {p.hojas && (
                                         <span
                                           style={{
@@ -2563,7 +2707,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                             fontWeight: 800,
                                           }}
                                         >
-                                          {p.hojas}
+                                          ({p.hojas})
                                         </span>
                                       )}
                                       {isCheckedForCut && (
@@ -2584,7 +2728,6 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                         </span>
                                       )}
                                     </b>
-                                    {p.area && <small>{p.area}</small>}
                                     <div>
                                       {formatMedidaText(p)} · Cant: {p.cant}
                                     </div>
