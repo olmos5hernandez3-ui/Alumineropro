@@ -4226,6 +4226,7 @@ function AppContent() {
       handleSelectLinea(p.linea);
       setParams((prev) => ({
         ...prev,
+        ...(p.marcaPerfil ? { marca: p.marcaPerfil } : {}),
         anchoCm: p.ancho,
         altoCm: p.alto,
         cantidad: p.cant,

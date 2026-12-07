@@ -58,6 +58,20 @@ import {
   getMatchedLineaIds,
   WorkLineId,
 } from '../utils/misLineasLogic';
+import {
+  filterLineasByBrand,
+  getBrandDisplayLabel,
+  loadPreferredBrand,
+  MIS_MARCA_UPDATED_EVENT,
+  resolveCanonicalBrandId,
+  savePreferredBrand,
+  UNIVERSAL_BRAND_ID,
+} from '../utils/brandLineCatalogLogic';
+import {
+  BrandCatalogPreviewStrip,
+  type BrandCatalogPreviewSelectionItem,
+  useDynamicCatalogBrands,
+} from './BrandCatalogPreviewStrip';
 
 interface Props {
   categoria: CategoriaTrabajo;
@@ -351,9 +365,41 @@ export const TrabajoView: React.FC<Props> = ({
     return order.map((id) => LINEAS_CONFIG[id]).filter((l) => l.categoria === categoria);
   }, [categoria]);
 
+  const brandOptions = useDynamicCatalogBrands();
+  const [selectedBrandId, setSelectedBrandId] = useState<string>(() =>
+    resolveCanonicalBrandId(params.marca || loadPreferredBrand())
+  );
+
+  useEffect(() => {
+    if (params.marca) {
+      const canonical = resolveCanonicalBrandId(params.marca);
+      setSelectedBrandId((prev) => (prev === canonical ? prev : canonical));
+    }
+  }, [params.marca]);
+
+  useEffect(() => {
+    const onBrandUpdated = () => {
+      const nextBrand = loadPreferredBrand();
+      setSelectedBrandId(nextBrand);
+    };
+    window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+    return () => window.removeEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+  }, []);
+
+  const handleSelectBrandInCotizador = (brandId: string) => {
+    const canonical = savePreferredBrand(brandId);
+    setSelectedBrandId(canonical);
+    onChangeParams({ marca: canonical === UNIVERSAL_BRAND_ID ? undefined : canonical });
+  };
+
+  const lineasPorMarcaRes = useMemo(
+    () => filterLineasByBrand(lineasDeCategoria, selectedBrandId),
+    [lineasDeCategoria, selectedBrandId]
+  );
+
   const lineasFiltradasRes = useMemo(
-    () => filterAndSortLineas(lineasDeCategoria, misLineas, verTodasLasLineas),
-    [lineasDeCategoria, misLineas, verTodasLasLineas]
+    () => filterAndSortLineas(lineasPorMarcaRes.items, misLineas, verTodasLasLineas),
+    [lineasPorMarcaRes.items, misLineas, verTodasLasLineas]
   );
 
   const matchedLineaIds = useMemo(() => getMatchedLineaIds(misLineas), [misLineas]);
@@ -368,7 +414,7 @@ export const TrabajoView: React.FC<Props> = ({
 
   useEffect(() => {
     if (editingPartidaId) return;
-    if (!lineasFiltradasRes.isFiltered) return;
+    if (!lineasFiltradasRes.isFiltered && !lineasPorMarcaRes.isFiltered) return;
     if (lineasFiltradasRes.items.some((l) => l.id === params.linea)) return;
     const firstUnlocked = lineasFiltradasRes.items.find((l) => !l.pro || proActive);
     if (firstUnlocked) {
@@ -377,11 +423,86 @@ export const TrabajoView: React.FC<Props> = ({
   }, [
     editingPartidaId,
     lineasFiltradasRes.isFiltered,
+    lineasPorMarcaRes.isFiltered,
     lineasFiltradasRes.items,
     params.linea,
     proActive,
     onSelectLinea,
   ]);
+
+  const handleTogglePreviewCatalogItemInCotizador = useCallback(
+    (item: BrandCatalogPreviewSelectionItem) => {
+      if (item.kind === 'herraje') {
+        const current = Array.isArray(params.herrajesAdicionales)
+          ? params.herrajesAdicionales
+          : [];
+        const customId = `cat_${item.clave}`;
+        const exists = current.some((h) => h.id === customId || h.nombre === item.nombre);
+        if (exists) {
+          onChangeParams({
+            herrajesAdicionales: current.filter(
+              (h) => h.id !== customId && h.nombre !== item.nombre
+            ),
+          });
+          onShowToast(`Quitado de la partida: ${item.nombre}`);
+        } else {
+          const catalogMatch = HERRAJES_INVENTARIO_CATALOGO.find((h) =>
+            h.nombre.toLowerCase().includes(item.nombre.toLowerCase().slice(0, 14))
+          );
+          const unitPrice = catalogMatch
+            ? getHerrajeCatalogPrice(catalogMatch, taller.herrajesPrecios)
+            : 85;
+          onChangeParams({
+            herrajesAdicionales: [
+              ...current,
+              {
+                id: customId,
+                nombre: `${item.clave} · ${item.nombre} (${item.marca})`,
+                unidad: catalogMatch?.unidad || 'pza',
+                cantidad: 1,
+                precioUnitario: unitPrice,
+              },
+            ],
+          });
+          onShowToast(`Herraje agregado a la partida: ${item.clave} ${item.nombre}`, true);
+        }
+        return;
+      }
+
+      const currentPerfiles = Array.isArray(params.perfilesSeleccionados)
+        ? params.perfilesSeleccionados
+        : [];
+      const exists = currentPerfiles.some((p) => p.clave === item.clave);
+      const nextPerfiles = exists
+        ? currentPerfiles.filter((p) => p.clave !== item.clave)
+        : [...currentPerfiles, { clave: item.clave, nombre: item.nombre, marca: item.marca }];
+      onChangeParams({ perfilesSeleccionados: nextPerfiles });
+      onShowToast(
+        exists
+          ? `Perfil quitado de la partida: ${item.clave}`
+          : `Perfil seleccionado para esta partida: ${item.clave} (${item.marca})`,
+        !exists
+      );
+    },
+    [
+      params.herrajesAdicionales,
+      params.perfilesSeleccionados,
+      taller.herrajesPrecios,
+      onChangeParams,
+      onShowToast,
+    ]
+  );
+
+  const selectedPreviewKeysInCotizador = useMemo(() => {
+    const keys: string[] = [];
+    for (const p of params.perfilesSeleccionados || []) {
+      keys.push(p.clave);
+    }
+    for (const h of params.herrajesAdicionales || []) {
+      if (h.id.startsWith('cat_')) keys.push(h.id.slice(4));
+    }
+    return keys;
+  }, [params.perfilesSeleccionados, params.herrajesAdicionales]);
   const esEuroAlum =
     params.linea === 'euroalum-2500' ||
     params.linea === 'euroalum-2800' ||
@@ -575,10 +696,30 @@ export const TrabajoView: React.FC<Props> = ({
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <label
+            htmlFor="sel-trabajo-marca"
+            className="text-[11.5px] font-extrabold uppercase tracking-wider text-sky-200"
+          >
+            Marca / Extrusor
+          </label>
+          <select
+            id="sel-trabajo-marca"
+            value={selectedBrandId}
+            onChange={(e) => handleSelectBrandInCotizador(e.target.value)}
+            aria-label="Seleccionar Marca o Extrusor"
+            className="min-h-[34px] rounded-xl border border-sky-400/60 bg-[#0D213F] px-2.5 py-1 text-[12px] font-extrabold text-white cursor-pointer"
+          >
+            {brandOptions.map((b) => (
+              <option key={b.id} value={b.id} className="bg-[#0B1E3B] text-white">
+                {b.label}
+              </option>
+            ))}
+          </select>
+
+          <label
             htmlFor="sel-trabajo-linea-serie"
             className="text-[11.5px] font-extrabold uppercase tracking-wider text-slate-300"
           >
-            Selector de Marca / Línea y Serie
+            Línea y Serie
           </label>
           <select
             id="sel-trabajo-linea-serie"
@@ -655,6 +796,59 @@ export const TrabajoView: React.FC<Props> = ({
             </button>
           );
         })}
+      </div>
+
+      {/* Vista previa visual compacta de Perfiles principales y Herrajes compatibles por Marca + Línea */}
+      <div className="mb-4">
+        <BrandCatalogPreviewStrip
+          brandId={selectedBrandId}
+          lineaOrLabel={params.linea}
+          tipoPieza={
+            esPuerta
+              ? 'Puerta'
+              : esCancel
+                ? 'Cancel / Otro'
+                : esMosq
+                  ? 'Mosquitero'
+                  : params.apertura === 'corrediza'
+                    ? 'Ventana Corrediza'
+                    : params.apertura === 'fija'
+                      ? 'Ventana Fija'
+                      : 'Ventana Abatible / Proyección'
+          }
+          selectedKeys={selectedPreviewKeysInCotizador}
+          onToggleSelectItem={handleTogglePreviewCatalogItemInCotizador}
+          tone="dark"
+          idPrefix="trabajo-brand-preview"
+          selectActionLabel="Seleccionar para esta partida"
+        />
+        {selectedBrandId !== UNIVERSAL_BRAND_ID &&
+          (params.perfilesSeleccionados?.length || 0) > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-extrabold text-emerald-300">
+                Perfiles seleccionados ({getBrandDisplayLabel(selectedBrandId, brandOptions)}):
+              </span>
+              {(params.perfilesSeleccionados || []).map((p) => (
+                <button
+                  key={p.clave}
+                  type="button"
+                  onClick={() =>
+                    handleTogglePreviewCatalogItemInCotizador({
+                      id: p.clave,
+                      clave: p.clave,
+                      nombre: p.nombre,
+                      marca: p.marca,
+                      kind: 'perfil',
+                      roleLabel: 'Perfil',
+                    })
+                  }
+                  className="px-2 py-0.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 text-emerald-100 font-bold cursor-pointer hover:bg-emerald-500/25"
+                >
+                  ✓ {p.clave} · {p.nombre} ×
+                </button>
+              ))}
+            </div>
+          )}
       </div>
 
       {/* Dos pestañas superiores limpias */}

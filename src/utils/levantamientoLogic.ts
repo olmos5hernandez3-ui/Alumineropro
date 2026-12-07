@@ -112,6 +112,14 @@ export const LEV_MAPA: Record<string, LevantamientoMapaItem> = {
   },
 };
 
+export interface LevantamientoCatalogoSeleccion {
+  clave: string;
+  nombre: string;
+  marca: string;
+  kind: 'perfil' | 'herraje';
+  roleLabel?: string;
+}
+
 export interface LevantamientoPieza {
   id: string;
   tipo: string;
@@ -119,6 +127,7 @@ export interface LevantamientoPieza {
   anchoCm: number;
   altoCm: number;
   cant: number;
+  marcaPerfil?: string;
   lineaPerfil?: string;
   colorAluminio?: string;
   colorVidrio?: string;
@@ -126,6 +135,7 @@ export interface LevantamientoPieza {
   hojas?: string;
   fijoSuperior?: SketchFijoSuperior;
   hojasDetalle?: SketchHojaDetalle[];
+  piezasCatalogoSeleccionadas?: LevantamientoCatalogoSeleccion[];
   notas: string;
   foto: string;
   origenEscanerIa?: boolean;
@@ -158,6 +168,7 @@ export interface AlumBridgePayload {
   sentidoPuerta?: 'izq' | 'der';
   tipoOriginal?: string;
   conMosquitero?: boolean;
+  marcaPerfil?: string;
   lineaPerfil?: string;
   colorAluminio?: string;
   colorVidrio?: string;
@@ -256,6 +267,18 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   ) {
     linea = isPuerta ? 'puerta-europea' : '1400';
     serieMod = 'serie-1400';
+  } else if (lpLower.includes('euroalum') && lpLower.includes('2500')) {
+    linea = isPuerta ? 'puerta-europea' : 'euroalum-2500';
+    serieMod = 'serie-70';
+  } else if (lpLower.includes('euroalum') && lpLower.includes('2800')) {
+    linea = isPuerta ? 'puerta-europea' : 'euroalum-2800';
+    serieMod = 'serie-70';
+  } else if (
+    lpLower.includes('euroalum') &&
+    (lpLower.includes('3800') || lpLower.includes('3900') || lpLower.includes('4000') || lpLower.includes('4500'))
+  ) {
+    linea = isPuerta ? 'puerta-europea' : 'euroalum-3800';
+    serieMod = 'serie-80';
   } else if (
     lp === 'Línea Europea' ||
     lpLower.includes('europea') ||
@@ -266,6 +289,7 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
     lpLower.includes('3500') ||
     lpLower.includes('4000') ||
     lpLower.includes('4600') ||
+    lpLower.includes('8500') ||
     lpLower.includes('10000')
   ) {
     linea = isPuerta ? 'puerta-europea' : 'europea';
@@ -508,6 +532,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
   const piezas: LevantamientoPieza[] = piezasRaw
     .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
     .map((p) => {
+      const marcaPerfil = typeof p.marcaPerfil === 'string' ? p.marcaPerfil.trim() : '';
       const lineaPerfil = typeof p.lineaPerfil === 'string' ? p.lineaPerfil.trim() : '';
       const colorAluminio = typeof p.colorAluminio === 'string' ? p.colorAluminio.trim() : '';
       const colorVidrio = typeof p.colorVidrio === 'string' ? p.colorVidrio.trim() : '';
@@ -515,6 +540,17 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
       const hojas = typeof p.hojas === 'string' ? p.hojas.trim().toUpperCase() : '';
       const fijoSuperior = normalizeSketchFijoSuperior(p.fijoSuperior, 'cm', true);
       const hojasDetalle = normalizeSketchHojasDetalle(p.hojasDetalle, 'cm', true);
+      const piezasCatalogoSeleccionadas = Array.isArray(p.piezasCatalogoSeleccionadas)
+        ? p.piezasCatalogoSeleccionadas
+            .filter(
+              (item): item is LevantamientoCatalogoSeleccion =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof (item as Record<string, unknown>).clave === 'string' &&
+                typeof (item as Record<string, unknown>).nombre === 'string'
+            )
+            .slice(0, 20)
+        : [];
       return {
         id: typeof p.id === 'string' && p.id ? p.id : `p-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
         tipo: typeof p.tipo === 'string' && p.tipo ? p.tipo : 'Ventana Corrediza',
@@ -522,6 +558,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
         anchoCm: Number(p.anchoCm) > 0 ? Number(p.anchoCm) : 0,
         altoCm: Number(p.altoCm) > 0 ? Number(p.altoCm) : 0,
         cant: Math.max(1, Math.round(Number(p.cant) || 1)),
+        ...(marcaPerfil ? { marcaPerfil } : {}),
         ...(lineaPerfil ? { lineaPerfil } : {}),
         ...(colorAluminio ? { colorAluminio } : {}),
         ...(colorVidrio ? { colorVidrio } : {}),
@@ -529,6 +566,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
         ...(hojas ? { hojas } : {}),
         ...(fijoSuperior.activo ? { fijoSuperior } : {}),
         ...(hojasDetalle.length > 0 ? { hojasDetalle } : {}),
+        ...(piezasCatalogoSeleccionadas.length > 0 ? { piezasCatalogoSeleccionadas } : {}),
         notas: typeof p.notas === 'string' ? p.notas : '',
         foto: typeof p.foto === 'string' ? p.foto : '',
       };
@@ -714,6 +752,7 @@ export function buildBridgePayloadFromPieza(
       sentidoPuerta: hojasInfo.sentidoPuerta,
       tipoOriginal: pieza.tipo,
       conMosquitero,
+      marcaPerfil: pieza.marcaPerfil,
       lineaPerfil: pieza.lineaPerfil,
       colorAluminio: pieza.colorAluminio,
       colorVidrio: pieza.colorVidrio,

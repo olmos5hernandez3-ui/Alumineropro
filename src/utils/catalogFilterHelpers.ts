@@ -624,8 +624,9 @@ export function cloudPerfilDocToUnifiedItem(
     mainCategory
   );
 
+  const safeDocId = String(doc.docId || clave || nombre).trim();
   return {
-    id: `cloud_perfil_${doc.docId}`,
+    id: `cloud_perfil_${safeDocId}`,
     brandId,
     brandLabel,
     mainCategory,
@@ -633,7 +634,7 @@ export function cloudPerfilDocToUnifiedItem(
     linea,
     serie: serie || undefined,
     subcategoria: serie || 'Perfil de Aluminio',
-    clave: clave || doc.docId,
+    clave: clave || safeDocId,
     nombre: nombre || `Perfil ${clave}`,
     uso: usoParts.join(' · '),
     largoUnidad: '6.10 m',
@@ -650,7 +651,7 @@ export function cloudPerfilDocToUnifiedItem(
           ? doc.imageUrl
           : undefined,
     isCloud: true,
-    cloudDocId: doc.docId,
+    cloudDocId: safeDocId,
   };
 }
 
@@ -693,8 +694,9 @@ export function cloudHerrajeDocToUnifiedItem(
     mainCategory
   );
 
+  const safeDocId = String(doc.docId || clave || nombre).trim();
   return {
-    id: `cloud_herraje_${doc.docId}`,
+    id: `cloud_herraje_${safeDocId}`,
     brandId,
     brandLabel,
     mainCategory,
@@ -702,7 +704,7 @@ export function cloudHerrajeDocToUnifiedItem(
     linea: displayLinea,
     serie: familiaLabel || categoriaLabel,
     subcategoria: familiaLabel || categoriaLabel,
-    clave: clave || doc.docId,
+    clave: clave || safeDocId,
     nombre: nombre || `Herraje ${clave}`,
     uso: usoStr,
     largoUnidad: doc.presentacion?.trim() || 'Pieza',

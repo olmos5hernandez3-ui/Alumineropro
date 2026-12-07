@@ -1634,7 +1634,7 @@ html[data-theme="dark"] .menu-badge-cyan {
   min-width: 0;
 }
 
-#lev-root button {
+#lev-root button:where(:not([data-brand-preview-btn="true"])) {
   cursor: pointer;
   color: #fff;
   background: #1D4ED8;

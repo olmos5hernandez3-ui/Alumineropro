@@ -20,6 +20,7 @@ import {
   LEV_LINEA_PERFIL_OPTS,
   LEV_MOSQUITERO_OPTS,
   LEV_TIPOS,
+  LevantamientoCatalogoSeleccion,
   LevantamientoDestino,
   LevantamientoDraft,
   LevantamientoPieza,
@@ -64,6 +65,20 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { DigitalWindowDrawingSvg } from './DigitalWindowDrawingSvg';
 import { MultiSketchReviewCard } from './MultiSketchReviewCard';
 import {
+  BrandCatalogPreviewStrip,
+  type BrandCatalogPreviewSelectionItem,
+  useDynamicCatalogBrands,
+} from './BrandCatalogPreviewStrip';
+import {
+  getBrandDisplayLabel,
+  getLevLineaOptionsForBrand,
+  loadPreferredBrand,
+  MIS_MARCA_UPDATED_EVENT,
+  resolveCanonicalBrandId,
+  savePreferredBrand,
+  UNIVERSAL_BRAND_ID,
+} from '../utils/brandLineCatalogLogic';
+import {
   buildCleanTechnicalSketchSvgDataUrl,
   filterSelectedPiezasForCut,
   isCleanTechnicalSketchDataUrl,
@@ -103,10 +118,12 @@ interface LevantamientoFormState {
   hojas: string;
   fijoSuperior?: SketchFijoSuperior;
   hojasDetalle?: SketchHojaDetalle[];
+  marcaPerfil: string;
   lineaPerfil: string;
   colorAluminio: string;
   colorVidrio: string;
   mosquitero: string;
+  piezasCatalogoSeleccionadas: LevantamientoCatalogoSeleccion[];
   notas: string;
   foto: string;
   origenEscanerIa?: boolean;
@@ -116,7 +133,12 @@ interface LevantamientoFormState {
 function createEmptyForm(
   u: LevantamientoUnidad = 'cm',
   tipo: string = LEV_TIPOS[0],
-  specs?: Partial<Pick<LevantamientoFormState, 'lineaPerfil' | 'colorAluminio' | 'colorVidrio' | 'mosquitero'>>
+  specs?: Partial<
+    Pick<
+      LevantamientoFormState,
+      'marcaPerfil' | 'lineaPerfil' | 'colorAluminio' | 'colorVidrio' | 'mosquitero'
+    >
+  >
 ): LevantamientoFormState {
   return {
     tipo,
@@ -126,10 +148,12 @@ function createEmptyForm(
     u,
     cant: 1,
     hojas: '',
+    marcaPerfil: specs?.marcaPerfil || loadPreferredBrand(),
     lineaPerfil: specs?.lineaPerfil || getDefaultLineaPerfilForTipo(tipo),
     colorAluminio: specs?.colorAluminio || 'Natural',
     colorVidrio: specs?.colorVidrio || 'Vidrio claro',
     mosquitero: specs?.mosquitero || 'Sin mosquitero',
+    piezasCatalogoSeleccionadas: [],
     notas: '',
     foto: '',
     origenEscanerIa: false,
@@ -212,6 +236,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
     ancho: string;
     alto: string;
     cant: number;
+    marcaPerfil: string;
     lineaPerfil: string;
     colorAluminio: string;
     colorVidrio: string;
@@ -243,6 +268,57 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const sketchCameraInputRef = useRef<HTMLInputElement | null>(null);
   const sketchGalleryInputRef = useRef<HTMLInputElement | null>(null);
   const lastTapRef = useRef<{ id: string; ts: number }>({ id: '', ts: 0 });
+
+  const brandOptions = useDynamicCatalogBrands();
+  const brandLineaOpts = useMemo(
+    () => getLevLineaOptionsForBrand(form.marcaPerfil, LEV_LINEA_PERFIL_OPTS),
+    [form.marcaPerfil]
+  );
+
+  useEffect(() => {
+    const onBrandUpdated = () => {
+      const nextBrand = loadPreferredBrand();
+      setForm((prev) => (prev.editId ? prev : { ...prev, marcaPerfil: nextBrand }));
+    };
+    window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+    return () => window.removeEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+  }, []);
+
+  const handleSelectMarcaLevantamiento = (brandId: string) => {
+    const canonical = savePreferredBrand(brandId);
+    const compatibleOpts = getLevLineaOptionsForBrand(canonical, LEV_LINEA_PERFIL_OPTS);
+    setForm((prev) => {
+      const currentStillValid = compatibleOpts.some(
+        (o) => o.id !== 'otra' && o.label === prev.lineaPerfil
+      );
+      const fallbackOpt = compatibleOpts.find((o) => o.id !== 'otra');
+      return {
+        ...prev,
+        marcaPerfil: canonical,
+        lineaPerfil: currentStillValid || !fallbackOpt ? prev.lineaPerfil : fallbackOpt.label,
+      };
+    });
+  };
+
+  const handleTogglePreviewCatalogItem = (item: BrandCatalogPreviewSelectionItem) => {
+    setForm((prev) => {
+      const current = prev.piezasCatalogoSeleccionadas || [];
+      const exists = current.some((c) => c.clave === item.clave && c.kind === item.kind);
+      const next = exists
+        ? current.filter((c) => !(c.clave === item.clave && c.kind === item.kind))
+        : [
+            ...current,
+            {
+              clave: item.clave,
+              nombre: item.nombre,
+              marca: item.marca,
+              kind: item.kind,
+              roleLabel: item.roleLabel,
+            },
+          ];
+      return { ...prev, piezasCatalogoSeleccionadas: next };
+    });
+  };
 
   useEffect(() => {
     const prevKnown = knownPiezaIdsRef.current;
@@ -497,6 +573,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       ancho: String(p.anchoCm),
       alto: String(p.altoCm),
       cant: Math.max(1, Number(p.cant) || 1),
+      marcaPerfil: resolveCanonicalBrandId(p.marcaPerfil),
       lineaPerfil: p.lineaPerfil || getDefaultLineaPerfilForTipo(p.tipo),
       colorAluminio: p.colorAluminio || 'Natural',
       colorVidrio: p.colorVidrio || (p.tipo === 'Mosquitero abatible' ? 'Sin vidrio' : 'Vidrio claro'),
@@ -538,6 +615,10 @@ export const LevantamientoRapido: React.FC<Props> = ({
             anchoCm,
             altoCm,
             cant: Math.max(1, Number(editModalPiece.cant) || 1),
+            marcaPerfil:
+              editModalPiece.marcaPerfil && editModalPiece.marcaPerfil !== UNIVERSAL_BRAND_ID
+                ? editModalPiece.marcaPerfil
+                : undefined,
             lineaPerfil: editModalPiece.lineaPerfil.trim() || getDefaultLineaPerfilForTipo(editModalPiece.tipo),
             colorAluminio: editModalPiece.colorAluminio || 'Natural',
             colorVidrio: editModalPiece.colorVidrio || 'Vidrio claro',
@@ -626,6 +707,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
       anchoCm,
       altoCm,
       cant: Math.max(1, form.cant),
+      ...(form.marcaPerfil && form.marcaPerfil !== UNIVERSAL_BRAND_ID
+        ? { marcaPerfil: form.marcaPerfil }
+        : {}),
       lineaPerfil: lineaFinal,
       colorAluminio: form.colorAluminio,
       colorVidrio: form.colorVidrio || 'Vidrio claro',
@@ -633,6 +717,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
       hojas: form.hojas.trim() || undefined,
       ...(form.fijoSuperior?.activo ? { fijoSuperior: form.fijoSuperior } : {}),
       ...(form.hojasDetalle && form.hojasDetalle.length > 0 ? { hojasDetalle: form.hojasDetalle } : {}),
+      ...(form.piezasCatalogoSeleccionadas.length > 0
+        ? { piezasCatalogoSeleccionadas: form.piezasCatalogoSeleccionadas }
+        : {}),
       notas: form.notas.trim(),
       foto: fotoFinal,
       ...(form.origenEscanerIa ? { origenEscanerIa: true } : {}),
@@ -648,6 +735,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
     setSelectedPieceId(pieza.id);
     setForm(
       createEmptyForm(form.u, form.tipo, {
+        marcaPerfil: form.marcaPerfil,
         lineaPerfil: lineaFinal,
         colorAluminio: form.colorAluminio,
         colorVidrio: form.colorVidrio || 'Vidrio claro',
@@ -2151,7 +2239,15 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {[form.lineaPerfil, form.colorAluminio, form.colorVidrio, form.mosquitero]
+                      {[
+                        form.marcaPerfil !== UNIVERSAL_BRAND_ID
+                          ? getBrandDisplayLabel(form.marcaPerfil, brandOptions)
+                          : null,
+                        form.lineaPerfil,
+                        form.colorAluminio,
+                        form.colorVidrio,
+                        form.mosquitero,
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </div>
@@ -2171,6 +2267,154 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   </span>
                 </button>
 
+                {/* Selector rápido de Marca / Extrusor + Línea y Vista Previa Visual de Perfiles y Herrajes */}
+                <div
+                  id="lev-marca-linea-quick-panel"
+                  style={{
+                    padding: '10px 12px 12px',
+                    borderTop: '1px solid #1E293B',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <label htmlFor="lv-marca-select" style={{ margin: 0 }}>
+                        Marca / Extrusor
+                      </label>
+                      <select
+                        id="lv-marca-select"
+                        value={form.marcaPerfil}
+                        onChange={(e) => handleSelectMarcaLevantamiento(e.target.value)}
+                        aria-label="Seleccionar Marca o Extrusor"
+                        style={{
+                          minHeight: '34px',
+                          padding: '4px 10px',
+                          borderRadius: '10px',
+                          border: '1px solid #38BDF8',
+                          background: '#0F172A',
+                          color: '#F8FAFC',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                        }}
+                      >
+                        {brandOptions.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="lev-chip-group" role="group" aria-label="Marca o Extrusor">
+                      {brandOptions.map((brand) => {
+                        const active = form.marcaPerfil === brand.id;
+                        return (
+                          <button
+                            key={brand.id}
+                            type="button"
+                            id={`lv-brand-chip-${brand.id}`}
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => handleSelectMarcaLevantamiento(brand.id)}
+                          >
+                            {brand.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ marginTop: 0 }}>
+                      Línea y Serie ({getBrandDisplayLabel(form.marcaPerfil, brandOptions)})
+                    </label>
+                    <div className="lev-chip-group" role="group" aria-label="Línea de perfil por marca">
+                      {brandLineaOpts.map((opt) => {
+                        const active = form.lineaPerfil === opt.label;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`lev-chip${active ? ' on' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
+                              if (opt.id === 'otra') {
+                                setAccEspecificacionesOpen(true);
+                                setShowMexicoLines(true);
+                              }
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <BrandCatalogPreviewStrip
+                    brandId={form.marcaPerfil}
+                    lineaOrLabel={form.lineaPerfil}
+                    tipoPieza={form.tipo}
+                    selectedKeys={form.piezasCatalogoSeleccionadas.map((x) => x.clave)}
+                    onToggleSelectItem={handleTogglePreviewCatalogItem}
+                    tone="dark"
+                    idPrefix="lev-brand-preview"
+                    selectActionLabel="Seleccionar para esta pieza"
+                  />
+
+                  {form.piezasCatalogoSeleccionadas.length > 0 && (
+                    <div
+                      id="lev-selected-catalog-chips"
+                      style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}
+                    >
+                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#6EE7B7' }}>
+                        Seleccionados ({form.piezasCatalogoSeleccionadas.length}):
+                      </span>
+                      {form.piezasCatalogoSeleccionadas.map((sel) => (
+                        <button
+                          key={`${sel.kind}-${sel.clave}`}
+                          type="button"
+                          data-brand-preview-btn="true"
+                          onClick={() =>
+                            handleTogglePreviewCatalogItem({
+                              id: sel.clave,
+                              clave: sel.clave,
+                              nombre: sel.nombre,
+                              marca: sel.marca,
+                              kind: sel.kind,
+                              roleLabel: sel.roleLabel || '',
+                            })
+                          }
+                          title="Toca para quitar de esta pieza"
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '3px 8px',
+                            borderRadius: '8px',
+                            border: '1px solid rgba(52,211,153,0.55)',
+                            background: 'rgba(16,185,129,0.16)',
+                            color: '#D1FAE5',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ✓ {sel.clave} · {sel.nombre} ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {accEspecificacionesOpen && (
                   <div
                     id="acc-lev-especificaciones-body"
@@ -2179,7 +2423,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       borderTop: '1px solid #1E293B',
                     }}
                   >
-                    <label>Línea de perfil (México: Nacional, Española, Europea, Estructural)</label>
+                    <label>Más opciones de línea (México: Nacional, Española, Europea, Estructural)</label>
                     <div className="lev-chip-group" role="group" aria-label="Línea de perfil">
                       {LEV_LINEA_PERFIL_OPTS.map((opt) => {
                         const active = form.lineaPerfil === opt.label;
@@ -2802,8 +3046,13 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                 />
 
                                 <div style={{ flex: '1 1 160px', minWidth: 0 }}>
-                                  {(p.lineaPerfil || p.colorAluminio || p.colorVidrio || p.mosquitero) && (
+                                  {(p.marcaPerfil || p.lineaPerfil || p.colorAluminio || p.colorVidrio || p.mosquitero) && (
                                     <div className="lev-piece-badges">
+                                      {p.marcaPerfil && p.marcaPerfil !== UNIVERSAL_BRAND_ID && (
+                                        <span className="lev-piece-badge">
+                                          {getBrandDisplayLabel(p.marcaPerfil, brandOptions)}
+                                        </span>
+                                      )}
                                       {p.lineaPerfil && (
                                         <span className="lev-piece-badge">{p.lineaPerfil}</span>
                                       )}
@@ -2830,6 +3079,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                       {p.mosquitero && (
                                         <span className="lev-piece-badge">{p.mosquitero}</span>
                                       )}
+                                    </div>
+                                  )}
+                                  {p.piezasCatalogoSeleccionadas && p.piezasCatalogoSeleccionadas.length > 0 && (
+                                    <div className="lev-piece-badges" style={{ marginTop: '4px' }}>
+                                      {p.piezasCatalogoSeleccionadas.map((sel) => (
+                                        <span
+                                          key={`${sel.kind}-${sel.clave}`}
+                                          className="lev-piece-badge"
+                                          style={{ borderColor: 'rgba(52,211,153,0.45)', color: '#A7F3D0' }}
+                                        >
+                                          {sel.clave} · {sel.nombre}
+                                        </span>
+                                      ))}
                                     </div>
                                   )}
                                   {p.notas && (
@@ -3264,6 +3526,33 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 />
               </div>
 
+              <label htmlFor="lv-edit-marca">Marca / Extrusor</label>
+              <select
+                id="lv-edit-marca"
+                value={editModalPiece.marcaPerfil}
+                onChange={(e) => {
+                  const nextBrand = resolveCanonicalBrandId(e.target.value);
+                  const compat = getLevLineaOptionsForBrand(nextBrand, LEV_LINEA_PERFIL_OPTS).filter(
+                    (o) => o.id !== 'otra'
+                  );
+                  setEditModalPiece((prev) => {
+                    if (!prev) return prev;
+                    const stillValid = compat.some((o) => o.label === prev.lineaPerfil);
+                    return {
+                      ...prev,
+                      marcaPerfil: nextBrand,
+                      lineaPerfil: stillValid || !compat[0] ? prev.lineaPerfil : compat[0].label,
+                    };
+                  });
+                }}
+              >
+                {brandOptions.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+
               <label htmlFor="lv-edit-perfil">Línea / Perfil</label>
               <select
                 id="lv-edit-perfil"
@@ -3272,12 +3561,16 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   setEditModalPiece((prev) => (prev ? { ...prev, lineaPerfil: e.target.value } : prev))
                 }
               >
-                {LEV_LINEA_PERFIL_OPTS.filter((o) => o.id !== 'otra').map((opt) => (
-                  <option key={opt.id} value={opt.label}>
-                    {opt.label}
-                  </option>
-                ))}
-                {!LEV_LINEA_PERFIL_OPTS.some((o) => o.label === editModalPiece.lineaPerfil) && (
+                {getLevLineaOptionsForBrand(editModalPiece.marcaPerfil, LEV_LINEA_PERFIL_OPTS)
+                  .filter((o) => o.id !== 'otra')
+                  .map((opt) => (
+                    <option key={opt.id} value={opt.label}>
+                      {opt.label}
+                    </option>
+                  ))}
+                {!getLevLineaOptionsForBrand(editModalPiece.marcaPerfil, LEV_LINEA_PERFIL_OPTS).some(
+                  (o) => o.label === editModalPiece.lineaPerfil
+                ) && (
                   <option value={editModalPiece.lineaPerfil}>{editModalPiece.lineaPerfil}</option>
                 )}
               </select>

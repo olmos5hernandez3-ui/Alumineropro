@@ -1920,6 +1920,8 @@ export function getConfiguracionHojasLabel(params: {
 
 export interface TrabajoParams {
   linea: LineaId;
+  marca?: string;
+  perfilesSeleccionados?: Array<{ clave: string; nombre: string; marca: string }>;
   anchoCm: number;
   altoCm: number;
   color: ColorId;
