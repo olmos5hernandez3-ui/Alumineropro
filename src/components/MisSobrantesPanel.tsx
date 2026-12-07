@@ -21,6 +21,12 @@ import {
   round2Safe,
 } from '../utils/sobrantesWorkflow';
 
+import {
+  filterAndSortLineaIds,
+  filterAndSortPerfilesCatalogo,
+  WorkLineId,
+} from '../utils/misLineasLogic';
+
 interface Props {
   sobrantesPerfil: SobranteItem[];
   sobrantesVidrio: SobranteVidrioItem[];
@@ -30,6 +36,8 @@ interface Props {
   onAddSobranteVidrio: (item: Omit<SobranteVidrioItem, 'id' | 'fecha'>) => void;
   onUpdateSobranteVidrioQty: (id: string, cantidad: number) => void;
   onDeleteSobranteVidrio: (id: string) => void;
+  misLineas?: WorkLineId[];
+  showAllLines?: boolean;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -90,8 +98,18 @@ export const MisSobrantesPanel: React.FC<Props> = ({
   onAddSobranteVidrio,
   onUpdateSobranteVidrioQty,
   onDeleteSobranteVidrio,
+  misLineas = [],
+  showAllLines = false,
   onShowToast,
 }) => {
+  const sobLineasFiltradas = useMemo(
+    () => filterAndSortLineaIds(INV_LINEAS, misLineas, showAllLines).items,
+    [misLineas, showAllLines]
+  );
+  const sobPerfilesFiltrados = useMemo(
+    () => filterAndSortPerfilesCatalogo(CATALOGO_PERFILES, misLineas, showAllLines).items,
+    [misLineas, showAllLines]
+  );
   const [subTab, setSubTab] = useState<'perfiles' | 'vidrios'>('perfiles');
   const [busqueda, setBusqueda] = useState('');
   const [disponibilidad, setDisponibilidad] =
@@ -346,7 +364,10 @@ export const MisSobrantesPanel: React.FC<Props> = ({
                 onChange={(e) => setPLinea(e.target.value as LineaId)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12.5px] font-semibold"
               >
-                {INV_LINEAS.map((lid) => (
+                {(sobLineasFiltradas.includes(pLinea)
+                  ? sobLineasFiltradas
+                  : [pLinea, ...sobLineasFiltradas]
+                ).map((lid) => (
                   <option key={lid} value={lid}>
                     {LINEAS_CONFIG[lid]?.nombre || lid}
                   </option>
@@ -364,7 +385,13 @@ export const MisSobrantesPanel: React.FC<Props> = ({
                 onChange={(e) => setPPerfilId(e.target.value as PerfilCatalogoId)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12.5px] font-semibold"
               >
-                {CATALOGO_PERFILES.map((p) => (
+                {(sobPerfilesFiltrados.some((p) => p.id === pPerfilId)
+                  ? sobPerfilesFiltrados
+                  : [
+                      ...CATALOGO_PERFILES.filter((p) => p.id === pPerfilId),
+                      ...sobPerfilesFiltrados,
+                    ]
+                ).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.codigoRef ? `${p.codigoRef} · ` : ''}
                     {p.nombre}

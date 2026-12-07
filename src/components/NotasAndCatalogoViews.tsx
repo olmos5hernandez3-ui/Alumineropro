@@ -60,6 +60,12 @@ import {
   normalizeCatalogBrand,
   UnifiedCatalogItem,
 } from '../utils/catalogFilterHelpers';
+import { MisLineasQuickBar } from './MisLineasSelector';
+import {
+  filterAndSortLineaIds,
+  filterAndSortUnifiedCatalog,
+  WorkLineId,
+} from '../utils/misLineasLogic';
 
 interface OfficialCatalogJsonLink {
   titulo: string;
@@ -1000,6 +1006,8 @@ interface CatalogoProps {
   onChangeCatalogoTab?: (tab: 'perfiles' | 'herrajes') => void;
   catalogVigenciaLabel?: string;
   onSelectLineaFromCatalog?: (linea: LineaId) => void;
+  misLineas?: WorkLineId[];
+  onOpenMisLineasModal?: () => void;
 }
 
 const STEP1_ICONS: Record<CatalogMainCategoryId, React.ComponentType<{ className?: string }>> = {
@@ -1021,6 +1029,8 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   onChangeCatalogoTab,
   catalogVigenciaLabel,
   onSelectLineaFromCatalog,
+  misLineas = [],
+  onOpenMisLineasModal,
 }) => {
   // Unified cloud collections (merged directly into the 3-step view; never hidden)
   const [cloudPerfiles, setCloudPerfiles] = useState<CloudCatalogPerfilDoc[]>([]);
@@ -1047,6 +1057,12 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   // Modals
   const [selectedItem, setSelectedItem] = useState<UnifiedCatalogItem | null>(null);
   const [euroalumModalOpen, setEuroalumModalOpen] = useState<boolean>(false);
+  const [verTodasLasLineas, setVerTodasLasLineas] = useState<boolean>(false);
+
+  const misLineasSignature = misLineas.join(',');
+  useEffect(() => {
+    setVerTodasLasLineas(false);
+  }, [misLineasSignature]);
 
   // Sync incoming external tab preference when returning via history navigation
   useEffect(() => {
@@ -1124,10 +1140,17 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   }, []);
 
   // Single Unified Catalog Source (Official + Workshop Base + Glass Base + Firestore Cloud)
-  const unifiedItems = useMemo(
+  const rawUnifiedItems = useMemo(
     () => buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, cloudPerfiles, cloudHerrajes),
     [cloudPerfiles, cloudHerrajes]
   );
+
+  const catalogMisLineasRes = useMemo(
+    () => filterAndSortUnifiedCatalog(rawUnifiedItems, misLineas, verTodasLasLineas),
+    [rawUnifiedItems, misLineas, verTodasLasLineas]
+  );
+
+  const unifiedItems = catalogMisLineasRes.items;
 
   // Step 1 counts
   const categoryCounts = useMemo(() => buildMainCategoryCounts(unifiedItems), [unifiedItems]);
@@ -1304,6 +1327,20 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           )}
         </div>
       </div>
+
+      {/* Barra rápida de Mis Líneas de Trabajo en Catálogo */}
+      {onOpenMisLineasModal && (
+        <MisLineasQuickBar
+          selectedLineas={misLineas}
+          showAllLines={verTodasLasLineas}
+          onToggleShowAllLines={setVerTodasLasLineas}
+          onOpenModal={onOpenMisLineasModal}
+          tone="dark"
+          contextLabel="Catálogo"
+          hiddenCount={catalogMisLineasRes.hiddenCount}
+          idPrefix="catalogo-mis-lineas"
+        />
+      )}
 
       {/* CONTENEDOR PRINCIPAL UNIFICADO */}
       <div className="bg-white text-slate-900 border border-slate-300 rounded-[20px] p-4 sm:p-5 shadow-xl flex flex-col gap-5">
@@ -1884,9 +1921,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
                     Cargar serie directamente en el Cotizador:
                   </span>
                   <div className="flex flex-wrap gap-2">
-                    {(
-                      ['2', '3', '1400', 'europea', 'euroalum-2500', 'euroalum-2800', 'euroalum-3800'] as LineaId[]
-                    ).map((lid) => (
+                    {filterAndSortLineaIds(
+                      ['2', '3', '1400', 'europea', 'euroalum-2500', 'euroalum-2800', 'euroalum-3800'] as LineaId[],
+                      misLineas,
+                      verTodasLasLineas
+                    ).items.map((lid) => (
                       <button
                         key={lid}
                         type="button"

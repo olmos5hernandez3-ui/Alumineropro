@@ -50,8 +50,14 @@ import {
   TallerConfig,
 } from '../utils/storageHelpers';
 import { BlueprintSvg } from './BlueprintSvg';
+import { MisLineasQuickBar } from './MisLineasSelector';
 import { PanelRellenoSelector } from './PanelRellenoSelector';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
+import {
+  filterAndSortLineas,
+  getMatchedLineaIds,
+  WorkLineId,
+} from '../utils/misLineasLogic';
 
 interface Props {
   categoria: CategoriaTrabajo;
@@ -97,6 +103,8 @@ interface Props {
   onChangeWorkTab?: (tab: 'descuentos' | 'cotizacion') => void;
   onOpenGlassOptimizerFromJobs?: (piezas: LevantamientoPieza[]) => void;
   catalogVigenciaLabel?: string;
+  misLineas?: WorkLineId[];
+  onOpenMisLineasModal?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -169,6 +177,8 @@ export const TrabajoView: React.FC<Props> = ({
   onChangeWorkTab,
   onOpenGlassOptimizerFromJobs,
   catalogVigenciaLabel,
+  misLineas = [],
+  onOpenMisLineasModal,
   onShowToast,
 }) => {
   const [localWorkTab, setLocalWorkTab] = useState<'descuentos' | 'cotizacion'>('descuentos');
@@ -183,6 +193,12 @@ export const TrabajoView: React.FC<Props> = ({
   const [accTrabajoTramosOpen, setAccTrabajoTramosOpen] = useState(false);
   const [simPlaying, setSimPlaying] = useState(false);
   const [simProgress, setSimProgress] = useState(0);
+  const [verTodasLasLineas, setVerTodasLasLineas] = useState(false);
+
+  const misLineasSignature = misLineas.join(',');
+  useEffect(() => {
+    setVerTodasLasLineas(false);
+  }, [misLineasSignature]);
 
   const loadLevForCuts = (): LevantamientoDraft | null => {
     try {
@@ -334,6 +350,38 @@ export const TrabajoView: React.FC<Props> = ({
     ];
     return order.map((id) => LINEAS_CONFIG[id]).filter((l) => l.categoria === categoria);
   }, [categoria]);
+
+  const lineasFiltradasRes = useMemo(
+    () => filterAndSortLineas(lineasDeCategoria, misLineas, verTodasLasLineas),
+    [lineasDeCategoria, misLineas, verTodasLasLineas]
+  );
+
+  const matchedLineaIds = useMemo(() => getMatchedLineaIds(misLineas), [misLineas]);
+
+  const lineasParaSelect = useMemo(() => {
+    if (lineasFiltradasRes.items.some((l) => l.id === params.linea)) {
+      return lineasFiltradasRes.items;
+    }
+    const activeCfg = LINEAS_CONFIG[params.linea];
+    return activeCfg ? [activeCfg, ...lineasFiltradasRes.items] : lineasFiltradasRes.items;
+  }, [lineasFiltradasRes.items, params.linea]);
+
+  useEffect(() => {
+    if (editingPartidaId) return;
+    if (!lineasFiltradasRes.isFiltered) return;
+    if (lineasFiltradasRes.items.some((l) => l.id === params.linea)) return;
+    const firstUnlocked = lineasFiltradasRes.items.find((l) => !l.pro || proActive);
+    if (firstUnlocked) {
+      onSelectLinea(firstUnlocked.id);
+    }
+  }, [
+    editingPartidaId,
+    lineasFiltradasRes.isFiltered,
+    lineasFiltradasRes.items,
+    params.linea,
+    proActive,
+    onSelectLinea,
+  ]);
   const esEuroAlum =
     params.linea === 'euroalum-2500' ||
     params.linea === 'euroalum-2800' ||
@@ -506,6 +554,23 @@ export const TrabajoView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Barra rápida de Mis Líneas de Trabajo */}
+      {onOpenMisLineasModal && (
+        <div className="mb-3">
+          <MisLineasQuickBar
+            selectedLineas={misLineas}
+            showAllLines={verTodasLasLineas}
+            onToggleShowAllLines={setVerTodasLasLineas}
+            onOpenModal={onOpenMisLineasModal}
+            tone="dark"
+            contextLabel="Cotizador"
+            fellBackToAll={lineasFiltradasRes.fellBackToAll}
+            hiddenCount={lineasFiltradasRes.hiddenCount}
+            idPrefix="trabajo-mis-lineas"
+          />
+        </div>
+      )}
+
       {/* Insignia de Vigencia Oficial de Catálogos + selector desplegable de Línea y Serie */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -522,8 +587,9 @@ export const TrabajoView: React.FC<Props> = ({
             aria-label="Seleccionar Línea y Serie"
             className="min-h-[34px] rounded-xl border border-emerald-400/55 bg-[#0D213F] px-2.5 py-1 text-[12px] font-extrabold text-white cursor-pointer"
           >
-            {lineasDeCategoria.map((l) => (
+            {lineasParaSelect.map((l) => (
               <option key={l.id} value={l.id} className="bg-[#0B1E3B] text-white">
+                {misLineas.length > 0 && verTodasLasLineas && matchedLineaIds.has(l.id) ? '★ ' : ''}
                 {l.nombre}
                 {l.pro && !proActive ? ' (PRO)' : ''}
               </option>
@@ -542,16 +608,18 @@ export const TrabajoView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Selector de Línea (incluye EuroAlum 2500/2800/3800 y Mosquiteros en Ventanas) */}
+      {/* Selector de Línea (filtrado por Mis Líneas de Trabajo cuando están activas) */}
       <div id="work-lineas-grid" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mb-4">
-        {lineasDeCategoria.map((l) => {
+        {lineasFiltradasRes.items.map((l) => {
           const active = params.linea === l.id;
           const locked = l.pro && !proActive;
+          const isMine = misLineas.length > 0 && matchedLineaIds.has(l.id);
           return (
             <button
               key={l.id}
               type="button"
               data-line-active={active ? 'true' : 'false'}
+              data-workline-match={isMine ? 'true' : 'false'}
               aria-pressed={active}
               onClick={() => onSelectLinea(l.id)}
               className={`relative flex flex-col justify-between gap-1.5 min-h-[66px] px-3 py-2.5 rounded-[14px] text-left cursor-pointer transition-all active:scale-[0.98] ${
@@ -564,6 +632,7 @@ export const TrabajoView: React.FC<Props> = ({
             >
               <div className="flex items-start justify-between gap-1.5 w-full">
                 <span className="block text-[13px] font-extrabold leading-tight line-card-title">
+                  {verTodasLasLineas && isMine ? '★ ' : ''}
                   {l.nombre}
                 </span>
                 {active ? (

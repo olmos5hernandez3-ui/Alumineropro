@@ -307,6 +307,12 @@ import { InteractiveTutorialModal } from './components/InteractiveTutorialModal'
 import { OnboardingQuizModal } from './components/OnboardingQuizModal';
 import { UnifiedWorkshopGateModal } from './components/UnifiedWorkshopGateModal';
 import { ImageCropModal, type ImageCropResult } from './components/ImageCropModal';
+import { MisLineasModal } from './components/MisLineasSelector';
+import {
+  loadMisLineas,
+  saveMisLineas,
+  WorkLineId,
+} from './utils/misLineasLogic';
 import {
   loadOnboardingQuizDone,
   saveOnboardingQuizDone,
@@ -694,6 +700,12 @@ function AppContent() {
   }, []);
 
   const [taller, setTaller] = useState<TallerConfig>(() => loadTaller());
+  const [misLineas, setMisLineas] = useState<WorkLineId[]>(() => loadMisLineas());
+  const [misLineasModalOpen, setMisLineasModalOpen] = useState<boolean>(false);
+  const handleUpdateMisLineas = useCallback((next: WorkLineId[]) => {
+    const saved = saveMisLineas(next);
+    setMisLineas(saved);
+  }, []);
   const [categoria, setCategoria] = useState<CategoriaTrabajo>('ventanas');
   const [params, setParams] = useState<TrabajoParams>(() =>
     createInitialParams('3', loadTaller().toleranciasPorLinea)
@@ -4943,6 +4955,8 @@ function AppContent() {
             perfilFotos={perfilFotos}
             workTab={workTab}
             catalogVigenciaLabel={catalogVigenciaLabel}
+            misLineas={misLineas}
+            onOpenMisLineasModal={() => setMisLineasModalOpen(true)}
             onChangeWorkTab={(tab) => {
               if (tab !== workTab) pushNavFrame({ workTab: tab });
             }}
@@ -5217,6 +5231,8 @@ function AppContent() {
             colorMode={resolvedTheme}
             onToggleColorMode={handleToggleTheme}
             referencePrices={referencePrices}
+            misLineas={misLineas}
+            onUpdateMisLineas={handleUpdateMisLineas}
             onShowToast={showToast}
           />
         )}
@@ -5375,6 +5391,8 @@ function AppContent() {
               }}
               frequentMaterials={frequentHistorialMaterials}
               onQuickCreateFromFrequentMaterial={handleQuickCreateFromFrequentMaterial}
+              misLineas={misLineas}
+              onOpenMisLineasModal={() => setMisLineasModalOpen(true)}
               onShowToast={showToast}
             />
         )}
@@ -5415,6 +5433,8 @@ function AppContent() {
               taller={taller}
               inventario={inventario}
               obrasAprobadas={obrasAprobadas}
+              misLineas={misLineas}
+              onOpenMisLineasModal={() => setMisLineasModalOpen(true)}
               step={modStep}
               paso5Tab={modPaso5Tab}
               mosquiteroModalOpen={modMosqOpen}
@@ -5500,6 +5520,8 @@ function AppContent() {
             perfilFotos={perfilFotos}
             catalogoTab={catalogoTab}
             catalogVigenciaLabel={catalogVigenciaLabel}
+            misLineas={misLineas}
+            onOpenMisLineasModal={() => setMisLineasModalOpen(true)}
             onSelectLineaFromCatalog={(linea) => {
               setCategoria('ventanas');
               handleSelectLinea(linea);
@@ -6611,6 +6633,21 @@ function AppContent() {
         open={faqOpen}
         theme={resolvedTheme}
         onClose={requestBack}
+      />
+
+      <MisLineasModal
+        open={misLineasModalOpen}
+        selectedLineas={misLineas}
+        onClose={() => setMisLineasModalOpen(false)}
+        onSave={(next) => {
+          handleUpdateMisLineas(next);
+          showToast(
+            next.length > 0
+              ? `Mis Líneas de Trabajo guardadas (${next.length})`
+              : 'Filtro limpiado: ahora verás todas las líneas',
+            true
+          );
+        }}
       />
 
       <UnifiedWorkshopGateModal

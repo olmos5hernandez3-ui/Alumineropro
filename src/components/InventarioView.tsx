@@ -46,7 +46,14 @@ import {
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
+import { MisLineasQuickBar } from './MisLineasSelector';
 import { MisSobrantesPanel } from './MisSobrantesPanel';
+import {
+  filterAndSortLineaIds,
+  filterAndSortPerfilesCatalogo,
+  getMatchedLineaIds,
+  WorkLineId,
+} from '../utils/misLineasLogic';
 
 interface Props {
   inventario: Record<string, number>;
@@ -92,6 +99,8 @@ interface Props {
   }) => void;
   frequentMaterials?: FrequentMaterialSuggestion[];
   onQuickCreateFromFrequentMaterial?: (item: FrequentMaterialSuggestion) => void;
+  misLineas?: WorkLineId[];
+  onOpenMisLineasModal?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -226,6 +235,8 @@ export const InventarioView: React.FC<Props> = ({
   onSaveExistenciasPrices,
   frequentMaterials = [],
   onQuickCreateFromFrequentMaterial,
+  misLineas = [],
+  onOpenMisLineasModal,
   onShowToast,
 }) => {
   const [localInvTab, setLocalInvTab] = useState<'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'>('existencias');
@@ -263,6 +274,24 @@ export const InventarioView: React.FC<Props> = ({
   const [accTop3MaterialesOpen, setAccTop3MaterialesOpen] = useState(false);
   const [accResumenBodegaOpen, setAccResumenBodegaOpen] = useState(false);
   const [accObrasAprobadasOpen, setAccObrasAprobadasOpen] = useState(false);
+  const [verTodasLasLineas, setVerTodasLasLineas] = useState(false);
+
+  const misLineasSignature = misLineas.join(',');
+  useEffect(() => {
+    setVerTodasLasLineas(false);
+  }, [misLineasSignature]);
+
+  const invLineasFiltradasRes = useMemo(
+    () => filterAndSortLineaIds(INV_LINEAS, misLineas, verTodasLasLineas),
+    [misLineas, verTodasLasLineas]
+  );
+
+  const matchedInvLineaIds = useMemo(() => getMatchedLineaIds(misLineas), [misLineas]);
+
+  const perfilesFiltradosQuickRes = useMemo(
+    () => filterAndSortPerfilesCatalogo(CATALOGO_PERFILES, misLineas, verTodasLasLineas),
+    [misLineas, verTodasLasLineas]
+  );
   const [minStockThreshold, setMinStockThreshold] = useState<number>(() =>
     sanitizeInventoryMinThreshold(stockMinimoPerfiles ?? loadInventoryMinThreshold())
   );
@@ -392,7 +421,7 @@ export const InventarioView: React.FC<Props> = ({
   const quickPerfilMatches = useMemo(() => {
     const q = quickPerfilQuery.trim().toLowerCase();
     if (!q) return [];
-    return CATALOGO_PERFILES.filter((p) => {
+    return perfilesFiltradosQuickRes.items.filter((p) => {
       const hay = [
         p.nombre,
         p.id,
@@ -406,7 +435,7 @@ export const InventarioView: React.FC<Props> = ({
         .toLowerCase();
       return hay.includes(q);
     }).slice(0, 8);
-  }, [quickPerfilQuery]);
+  }, [quickPerfilQuery, perfilesFiltradosQuickRes.items]);
 
   const selectedQuickPerfil = useMemo(
     () => (quickPerfilId ? CATALOGO_PERFILES.find((p) => p.id === quickPerfilId) || null : null),
@@ -618,6 +647,17 @@ export const InventarioView: React.FC<Props> = ({
     setInvLinea(nextLinea);
   };
 
+  useEffect(() => {
+    if (!invLineasFiltradasRes.isFiltered) return;
+    if (invLineasFiltradasRes.items.length === 0) return;
+    if (!invLineasFiltradasRes.items.includes(invLinea)) {
+      setInvLinea(invLineasFiltradasRes.items[0]);
+    }
+    if (!invLineasFiltradasRes.items.includes(quickLinea)) {
+      setQuickLinea(invLineasFiltradasRes.items[0]);
+    }
+  }, [invLineasFiltradasRes.isFiltered, invLineasFiltradasRes.items, invLinea, quickLinea]);
+
   const handleSelectColor = (nextColor: ColorId) => {
     setInvColor(nextColor);
   };
@@ -803,6 +843,23 @@ export const InventarioView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Barra rápida de Mis Líneas de Trabajo en Inventario */}
+      {onOpenMisLineasModal && (
+        <div className="mb-4">
+          <MisLineasQuickBar
+            selectedLineas={misLineas}
+            showAllLines={verTodasLasLineas}
+            onToggleShowAllLines={setVerTodasLasLineas}
+            onOpenModal={onOpenMisLineasModal}
+            tone="dark"
+            contextLabel="Mi Inventario"
+            fellBackToAll={invLineasFiltradasRes.fellBackToAll}
+            hiddenCount={invLineasFiltradasRes.hiddenCount}
+            idPrefix="inv-mis-lineas"
+          />
+        </div>
+      )}
+
       {/* Acordeón colapsable (cerrado por defecto): Tus 3 Materiales Más Usados */}
       <CollapsibleAccordion
         id="acc-inv-top3-materiales"
@@ -977,6 +1034,8 @@ export const InventarioView: React.FC<Props> = ({
           onAddSobranteVidrio={(item) => onAddSobranteVidrio?.(item)}
           onUpdateSobranteVidrioQty={(id, qty) => onUpdateSobranteVidrioQty?.(id, qty)}
           onDeleteSobranteVidrio={(id) => onDeleteSobranteVidrio?.(id)}
+          misLineas={misLineas}
+          showAllLines={verTodasLasLineas}
           onShowToast={onShowToast}
         />
       ) : invTab === 'existencias' ? (
@@ -1136,8 +1195,12 @@ export const InventarioView: React.FC<Props> = ({
                       }}
                       className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2 text-[12px] font-bold text-slate-900"
                     >
-                      {INV_LINEAS.map((lid) => (
+                      {(invLineasFiltradasRes.items.includes(quickLinea)
+                        ? invLineasFiltradasRes.items
+                        : [quickLinea, ...invLineasFiltradasRes.items]
+                      ).map((lid) => (
                         <option key={lid} value={lid}>
+                          {misLineas.length > 0 && verTodasLasLineas && matchedInvLineaIds.has(lid) ? '★ ' : ''}
                           {LINEAS_CONFIG[lid].nombre}
                         </option>
                       ))}
@@ -2516,8 +2579,12 @@ export const InventarioView: React.FC<Props> = ({
                   onChange={(e) => handleSelectLinea(e.target.value as LineaId)}
                   className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2.5 text-[12.5px] font-bold bg-white text-slate-900"
                 >
-                  {INV_LINEAS.map((lid) => (
+                  {(invLineasFiltradasRes.items.includes(invLinea)
+                    ? invLineasFiltradasRes.items
+                    : [invLinea, ...invLineasFiltradasRes.items]
+                  ).map((lid) => (
                     <option key={lid} value={lid}>
+                      {misLineas.length > 0 && verTodasLasLineas && matchedInvLineaIds.has(lid) ? '★ ' : ''}
                       {LINEAS_CONFIG[lid].nombre}
                     </option>
                   ))}
@@ -2525,14 +2592,16 @@ export const InventarioView: React.FC<Props> = ({
               </div>
 
               <div id="inv-lineas-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
-                {INV_LINEAS.map((lid) => {
+                {invLineasFiltradasRes.items.map((lid) => {
                   const l = LINEAS_CONFIG[lid];
                   const active = invLinea === lid;
+                  const isMine = misLineas.length > 0 && matchedInvLineaIds.has(lid);
                   return (
                     <button
                       key={lid}
                       type="button"
                       data-line-active={active ? 'true' : 'false'}
+                      data-workline-match={isMine ? 'true' : 'false'}
                       aria-pressed={active}
                       onClick={() => handleSelectLinea(lid)}
                       className={`min-h-[54px] p-2.5 rounded-xl text-left cursor-pointer transition-all ${
@@ -2542,7 +2611,10 @@ export const InventarioView: React.FC<Props> = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-1">
-                        <span className="block text-[12px] font-extrabold leading-tight">{l.nombre}</span>
+                        <span className="block text-[12px] font-extrabold leading-tight">
+                          {verTodasLasLineas && isMine ? '★ ' : ''}
+                          {l.nombre}
+                        </span>
                         {active && (
                           <span className="line-active-badge text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-400/20 border border-emerald-300/60 text-emerald-200 shrink-0">
                             ✓
@@ -2758,7 +2830,7 @@ export const InventarioView: React.FC<Props> = ({
                     onChange={(e) => setAprPerfil(e.target.value as PerfilCatalogoId)}
                     className="flex-1 min-w-[140px] min-h-[40px] rounded-xl border border-slate-200 px-2.5 text-[12.5px] bg-white"
                   >
-                    {CATALOGO_PERFILES.map((p) => (
+                    {perfilesFiltradosQuickRes.items.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.nombre}
                       </option>
@@ -3006,7 +3078,7 @@ export const InventarioView: React.FC<Props> = ({
                   .toLowerCase()
                   .normalize('NFD')
                   .replace(/[\u0300-\u036f]/g, '');
-                const filteredCatalogoPerfiles = CATALOGO_PERFILES.filter((perfil) => {
+                const filteredCatalogoPerfiles = perfilesFiltradosQuickRes.items.filter((perfil) => {
                   if (onlyFrecuentesPerfiles) {
                     const brandedKey = makeInventarioKey(invLinea, perfil.id, invColor, activeMarcaFinal);
                     const legacyKey = makeInventarioKey(invLinea, perfil.id, invColor);

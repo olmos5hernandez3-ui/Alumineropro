@@ -58,11 +58,17 @@ import {
   resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
+import { MisLineasQuickBar } from './MisLineasSelector';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { SobrantesSugerenciasSection } from './SobrantesSugerenciasSection';
 import { analyzeSobrantesForCurrentQuote } from '../utils/sobrantesMatcher';
+import {
+  filterAndSortModulacionSeries,
+  getMatchedModulacionSerieIds,
+  WorkLineId,
+} from '../utils/misLineasLogic';
 
 interface ModulacionCortesViewProps {
   tarifasBase: Partial<Record<LineaId, number>>;
@@ -95,6 +101,8 @@ interface ModulacionCortesViewProps {
   taller?: TallerConfig;
   inventario?: Record<string, number>;
   obrasAprobadas?: ObraAprobadaApartado[];
+  misLineas?: WorkLineId[];
+  onOpenMisLineasModal?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -232,6 +240,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   taller,
   inventario = {},
   obrasAprobadas = [],
+  misLineas = [],
+  onOpenMisLineasModal,
   onShowToast,
 }) => {
   const resolvedOptCfg = useMemo(
@@ -246,6 +256,27 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [conMosquitero, setConMosquitero] = useState(false);
   const [serieId, setSerieId] = useState<ModulacionSerieId>('linea-3');
   const [sublineaId, setSublineaId] = useState<ModulacionSublineaId>('comercial-hermetica');
+  const [verTodasLasLineas, setVerTodasLasLineas] = useState<boolean>(false);
+
+  const misLineasSignature = misLineas.join(',');
+  useEffect(() => {
+    setVerTodasLasLineas(false);
+  }, [misLineasSignature]);
+
+  const seriesFiltradasRes = useMemo(
+    () => filterAndSortModulacionSeries(MODULACION_SERIES, misLineas, verTodasLasLineas),
+    [misLineas, verTodasLasLineas]
+  );
+
+  const matchedModSerieIds = useMemo(() => getMatchedModulacionSerieIds(misLineas), [misLineas]);
+
+  useEffect(() => {
+    if (!seriesFiltradasRes.isFiltered) return;
+    if (seriesFiltradasRes.items.length === 0) return;
+    if (!seriesFiltradasRes.items.some((s) => s.id === serieId)) {
+      setSerieId(seriesFiltradasRes.items[0].id);
+    }
+  }, [seriesFiltradasRes.isFiltered, seriesFiltradasRes.items, serieId]);
   const [colorSeleccionado, setColorSeleccionado] = useState<ColorId>('natural');
   const [hojasCount, setHojasCount] = useState<number | undefined>(undefined);
   const [distribucionHojas, setDistribucionHojas] = useState<string | undefined>(undefined);
@@ -1539,18 +1570,35 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
           </div>
 
           <div>
+            {onOpenMisLineasModal && (
+              <div className="mb-3">
+                <MisLineasQuickBar
+                  selectedLineas={misLineas}
+                  showAllLines={verTodasLasLineas}
+                  onToggleShowAllLines={setVerTodasLasLineas}
+                  onOpenModal={onOpenMisLineasModal}
+                  tone="light"
+                  contextLabel="Series"
+                  fellBackToAll={seriesFiltradasRes.fellBackToAll}
+                  hiddenCount={seriesFiltradasRes.hiddenCount}
+                  idPrefix="mod-mis-lineas"
+                />
+              </div>
+            )}
             <span className="block text-[12.5px] font-extrabold uppercase tracking-wide text-slate-600 mb-2">
               1. Línea o Serie
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {MODULACION_SERIES.map((s) => {
+              {seriesFiltradasRes.items.map((s) => {
                 const selected = serieId === s.id;
+                const isMine = misLineas.length > 0 && matchedModSerieIds.has(s.id);
                 return (
                   <button
                     key={s.id}
                     type="button"
                     id={`mod-serie-${s.id}`}
                     data-serie-active={selected ? 'true' : 'false'}
+                    data-workline-match={isMine ? 'true' : 'false'}
                     aria-pressed={selected}
                     onClick={() => setSerieId(s.id)}
                     className={`p-3 rounded-xl text-left cursor-pointer transition-all active:scale-95 ${
@@ -1561,7 +1609,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <strong className="text-[14px] font-extrabold text-slate-900">
-                        {selected ? `✓ ${s.nombre}` : s.nombre}
+                        {selected ? '✓ ' : verTodasLasLineas && isMine ? '★ ' : ''}
+                        {s.nombre}
                       </strong>
                       <span className="mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-white border border-slate-300 text-blue-700 shrink-0">
                         {s.espesorLabel}

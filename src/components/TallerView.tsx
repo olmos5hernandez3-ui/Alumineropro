@@ -63,8 +63,10 @@ import {
   SPECIFIC_ACABADO_IDS,
 } from '../utils/tallerTools';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
+import { MisLineasChecklist } from './MisLineasSelector';
 import { PdfHeaderCustomizer } from './PdfHeaderCustomizer';
 import { PublicidadTallerCard } from './PublicidadTallerCard';
+import { getWorkLineShortLabels, WorkLineId } from '../utils/misLineasLogic';
 
 interface Props {
   taller: TallerConfig;
@@ -95,6 +97,8 @@ interface Props {
   colorMode?: ResolvedAppTheme;
   onToggleColorMode?: () => void;
   referencePrices?: ReferencePricesDoc | null;
+  misLineas?: WorkLineId[];
+  onUpdateMisLineas?: (next: WorkLineId[]) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -152,6 +156,8 @@ export const TallerView: React.FC<Props> = ({
   colorMode = 'dark',
   onToggleColorMode: _onToggleColorMode,
   referencePrices,
+  misLineas = [],
+  onUpdateMisLineas,
   onShowToast,
 }) => {
   void _skin;
@@ -170,6 +176,7 @@ export const TallerView: React.FC<Props> = ({
   const [bulkPct, setBulkPct] = useState<string>('10');
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [lastBulkUndo, setLastBulkUndo] = useState<BulkAdjustmentUndoSnapshot | null>(null);
+  const [misLineasOpen, setMisLineasOpen] = useState(true);
   const [metricasOpen, setMetricasOpen] = useState(false);
   const [identidadOpen, setIdentidadOpen] = useState(true);
   const [bancosOpen, setBancosOpen] = useState(false);
@@ -467,6 +474,64 @@ export const TallerView: React.FC<Props> = ({
           </p>
         </div>
       </div>
+
+      {/* 0. Mis Líneas de Trabajo (Filtro rápido de taller) */}
+      {onUpdateMisLineas && (
+        <CollapsibleAccordion
+          id="acc-taller-mis-lineas"
+          title="🎯 Mis Líneas de Trabajo"
+          summary={
+            misLineas.length > 0
+              ? `Filtro activo: ${getWorkLineShortLabels(misLineas).slice(0, 4).join(', ')}${misLineas.length > 4 ? ` +${misLineas.length - 4}` : ''}`
+              : 'Marca solo las líneas y series que trabajas para filtrar el Cotizador, Inventario y Catálogo'
+          }
+          open={misLineasOpen}
+          onToggle={() => setMisLineasOpen((v) => !v)}
+          tone={accordionTone}
+          className="mb-4 shadow-xl"
+          rightAction={
+            <span
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold mono ${
+                misLineas.length > 0
+                  ? isDark
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : isDark
+                    ? 'bg-slate-800 border-slate-600 text-slate-300'
+                    : 'bg-slate-100 border-slate-300 text-slate-600'
+              }`}
+            >
+              {misLineas.length > 0 ? `${misLineas.length} activa(s)` : 'Todas'}
+            </span>
+          }
+        >
+          <div id="card-taller-mis-lineas">
+            <p
+              className={`m-0 mb-3 text-[12.5px] leading-snug ${
+                isDark ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
+              Marca con casillas únicamente las líneas o series que trabajas en tu taller. Los selectores del Cotizador, Mi Inventario y el Catálogo se filtrarán automáticamente para evitarte buscar entre cientos de perfiles que no usas.
+            </p>
+            <MisLineasChecklist
+              selectedLineas={misLineas}
+              onChangeSelected={(next) => onUpdateMisLineas(next)}
+              onSave={(next) => {
+                onUpdateMisLineas(next);
+                onShowToast(
+                  next.length > 0
+                    ? `Mis Líneas de Trabajo guardadas (${next.length})`
+                    : 'Filtro limpiado: ahora verás todas las líneas',
+                  true
+                );
+              }}
+              tone={accordionTone}
+              idPrefix="taller-mis-lineas"
+              saveLabel="Guardar Mis Líneas"
+            />
+          </div>
+        </CollapsibleAccordion>
+      )}
 
       {/* 1. Métricas de Ventas y Materiales */}
       <CollapsibleAccordion
