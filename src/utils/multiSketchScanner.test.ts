@@ -164,5 +164,5 @@ test('quick location chips, quick dispositions, Gemini piezas schema, and SW v1.
   assert.match(geminiClientSrc, /ubicacion:\s*\{/);
 
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.47';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.55';/);
 });

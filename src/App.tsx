@@ -4497,13 +4497,41 @@ function AppContent() {
       };
     };
 
-    const onControllerChange = () => {
+    let hadControllerAtMount = Boolean(navigator.serviceWorker.controller);
+
+    const triggerAutoReload = () => {
       if (swReloadingRef.current) return;
-      if (!swUserRequestedUpdateRef.current) return;
+      try {
+        const now = Date.now();
+        const last = Number(sessionStorage.getItem('aluminero_sw_auto_reload_ts') || '0');
+        if (last && now - last < 5000 && !swUserRequestedUpdateRef.current) return;
+        sessionStorage.setItem('aluminero_sw_auto_reload_ts', String(now));
+      } catch {
+        // ignore storage errors
+      }
       swReloadingRef.current = true;
       window.location.reload();
     };
+
+    const onControllerChange = () => {
+      if (!hadControllerAtMount && !swUserRequestedUpdateRef.current) {
+        hadControllerAtMount = true;
+        return;
+      }
+      triggerAutoReload();
+    };
+
+    const onSwActivatedMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.type !== 'SW_ACTIVATED') return;
+      const activatedVersion = typeof data.version === 'string' ? data.version.trim() : '';
+      if (activatedVersion && activatedVersion !== APP_VERSION) {
+        triggerAutoReload();
+      }
+    };
+
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    navigator.serviceWorker.addEventListener('message', onSwActivatedMessage);
 
     // Asegurar registro del SW y monitorear mediante navigator.serviceWorker.ready
     navigator.serviceWorker
@@ -4545,6 +4573,7 @@ function AppContent() {
       cancelled = true;
       detachUpdateFound?.();
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker.removeEventListener('message', onSwActivatedMessage);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', triggerUpdateCheck);
       window.removeEventListener('online', triggerUpdateCheck);

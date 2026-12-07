@@ -46,6 +46,7 @@ import {
   formatMXN,
   FormulaPersonalizada,
   getPerfilFotoUrl,
+  loadGlobalCatalogCache,
   PerfilFotosMap,
   TallerConfig,
 } from '../utils/storageHelpers';
@@ -72,6 +73,11 @@ import {
   type BrandCatalogPreviewSelectionItem,
   useDynamicCatalogBrands,
 } from './BrandCatalogPreviewStrip';
+import {
+  type CloudCatalogPerfilDoc,
+  resolveRealCatalogCropForProfile,
+} from '../utils/catalogFilterHelpers';
+import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
 
 interface Props {
   categoria: CategoriaTrabajo;
@@ -384,6 +390,32 @@ export const TrabajoView: React.FC<Props> = ({
     };
     window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
     return () => window.removeEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+  }, []);
+
+  const [globalCatalogPerfiles, setGlobalCatalogPerfiles] = useState<CloudCatalogPerfilDoc[]>(
+    () => loadGlobalCatalogCache()?.perfiles || []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const refreshFromCache = () => {
+      if (!active) return;
+      setGlobalCatalogPerfiles(loadGlobalCatalogCache()?.perfiles || []);
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
+    if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
+      fetchGlobalCatalogSnapshot()
+        .then((snap) => {
+          if (active && snap.perfiles.length > 0) {
+            setGlobalCatalogPerfiles(snap.perfiles);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      window.removeEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
+    };
   }, []);
 
   const handleSelectBrandInCotizador = (brandId: string) => {
@@ -1740,7 +1772,18 @@ export const TrabajoView: React.FC<Props> = ({
                               >
                                 <PerfilSectionSvg
                                   perfilId={p.perfilId}
-                                  fotoRealUrl={getPerfilFotoUrl(perfilFotos, p.perfilId, params.linea)}
+                                  fotoRealUrl={resolveRealCatalogCropForProfile({
+                                    perfilId: p.perfilId,
+                                    codigo: p.nombre,
+                                    brandId: selectedBrandId,
+                                    linea: params.linea,
+                                    cloudPerfiles: globalCatalogPerfiles,
+                                    fallbackWorkshopFotoUrl: getPerfilFotoUrl(
+                                      perfilFotos,
+                                      p.perfilId,
+                                      params.linea
+                                    ),
+                                  })}
                                   size={32}
                                 />
                               </button>

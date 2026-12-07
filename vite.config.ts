@@ -7,6 +7,75 @@ import {build, defineConfig, loadEnv, type Plugin} from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function readSharedAppVersion(): string {
+  try {
+    const src = fs.readFileSync(path.resolve(__dirname, 'src/utils/appVersion.ts'), 'utf-8');
+    const match = src.match(/export\s+const\s+APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (match && match[1]) return match[1].trim();
+  } catch {
+    // fallback if file cannot be read
+  }
+  return '1.0.55';
+}
+
+function injectVersionIntoSw(swContent: string, version: string): string {
+  return swContent.replace(
+    /^const\s+APP_VERSION\s*=\s*['"][^'"]+['"];/m,
+    `const APP_VERSION = '${version}';`
+  );
+}
+
+function createAppVersionSyncPlugin(): Plugin {
+  return {
+    name: 'aluminero-app-version-sync',
+    transformIndexHtml(html) {
+      const version = readSharedAppVersion();
+      return html
+        .replace(
+          /(<meta\s+name=["']app-version["']\s+content=["'])[^"']*(["']\s*\/?>)/i,
+          `$1v${version}$2`
+        )
+        .replace(
+          /(<link\s+rel=["']manifest["']\s+href=["']\/manifest\.json\?v=)[^"']*(["']\s*\/?>)/i,
+          `$1${version}$2`
+        );
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const cleanUrl = (req.url || '').split('?')[0];
+        if (cleanUrl !== '/sw.js') {
+          next();
+          return;
+        }
+        try {
+          const version = readSharedAppVersion();
+          const swPath = path.resolve(__dirname, 'public/sw.js');
+          const raw = fs.readFileSync(swPath, 'utf-8');
+          const synced = injectVersionIntoSw(raw, version);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(synced);
+        } catch {
+          next();
+        }
+      });
+    },
+    closeBundle(error?: Error) {
+      if (error) return;
+      const version = readSharedAppVersion();
+      const distSw = path.resolve(__dirname, 'dist/sw.js');
+      if (fs.existsSync(distSw)) {
+        const raw = fs.readFileSync(distSw, 'utf-8');
+        const synced = injectVersionIntoSw(raw, version);
+        if (synced !== raw) {
+          fs.writeFileSync(distSw, synced, 'utf-8');
+        }
+      }
+    },
+  };
+}
+
 function createSingleFilePlugin(): Plugin {
   return {
     name: 'aluminero-singlefile',
@@ -148,6 +217,7 @@ export default defineConfig(({mode}) => {
     plugins: [
       react(),
       tailwindcss(),
+      createAppVersionSyncPlugin(),
       ...(isSingleFile ? [createSingleFilePlugin()] : []),
       createStandaloneDevEndpoint(),
       // Copies src/assets into dist/ and removes unused AI Studio upload scratch files from dist/

@@ -282,8 +282,8 @@ test('incrementAndSaveCatalogVersion in storageHelpers unsticks v42 -> v43 -> v4
   }
 });
 
-test('project files reflect unstuck v43 catalog, sw.js v1.0.54, and catalogo_global rules with publico', () => {
-  assert.equal(APP_VERSION, '1.0.43');
+test('project files reflect synchronized APP_VERSION v1.0.55 in app and sw.js, and catalogo_global rules with publico', () => {
+  assert.equal(APP_VERSION, '1.0.55');
   assert.equal(CATALOG_GLOBAL_COLLECTION, 'catalogo_global');
 
   const officialJson = JSON.parse(
@@ -293,7 +293,7 @@ test('project files reflect unstuck v43 catalog, sw.js v1.0.54, and catalogo_glo
   assert.equal(officialJson.globalCollection, 'catalogo_global');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.54';/);
+  assert.match(swContent, new RegExp(`const APP_VERSION = '${APP_VERSION.replace(/\./g, '\\.')}';`));
 
   const rulesContent = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
   assert.match(rulesContent, /match \/catalogo_global\/\{docId\}/);

@@ -205,17 +205,12 @@ function slugifyBrandId(raw: string): string {
   return cleaned || 'proveedor';
 }
 
-/**
- * Normalizes brand identifiers and display names so equivalent variants group cleanly:
- * - `EXTMET`, `extrucciones-metalicas`, `extrusiones-metalicas`, `Extrusiones Metálicas (Línea Nacional)` -> `Extrusiones Metálicas`
- * - `Herralum`, `Herralum 2026` -> `Herralum`
- * - `Indalum`, `EuroAlum`, `Indalum / EuroAlum` -> `Indalum`
- * - `Cuprum`, `Panorama`, `Panorama / Cuprum` -> `Cuprum`
- * - `Perfiletto`, `Perfileto` -> `Perfiletto`
- */
-export function normalizeCatalogBrand(rawBrand: string): { brandId: string; brandLabel: string } {
-  const clean = String(rawBrand || '').trim();
-  const norm = normalizeCatalogSearchText(clean).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+function resolveSingleBrandToken(cleanToken: string): { brandId: string; brandLabel: string } | null {
+  const norm = normalizeCatalogSearchText(cleanToken)
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return null;
 
   if (
     norm === 'extmet' ||
@@ -225,7 +220,8 @@ export function normalizeCatalogBrand(rawBrand: string): { brandId: string; bran
     norm.includes('extrusiones metalicas') ||
     norm.includes('extrucciones metalicas') ||
     norm.includes('extrucciones') ||
-    /\bextmet\b/.test(norm)
+    /\bextmet\b/.test(norm) ||
+    /\balumer\b/.test(norm)
   ) {
     return {
       brandId: EXTRUSIONES_CANONICAL_BRAND_ID,
@@ -257,14 +253,80 @@ export function normalizeCatalogBrand(rawBrand: string): { brandId: string; bran
     return { brandId: 'insumos-taller', brandLabel: 'Insumos de Taller' };
   }
 
+  return null;
+}
+
+/**
+ * Normalizes brand identifiers and display names so equivalent variants group cleanly:
+ * - `EXTMET`, `extrucciones-metalicas`, `extrusiones-metalicas`, `Extrusiones Metálicas (Línea Nacional)` -> `Extrusiones Metálicas`
+ * - `Herralum`, `Herralum 2026` -> `Herralum`
+ * - `Indalum`, `EuroAlum`, `Indalum / EuroAlum` -> `Indalum`
+ * - `Cuprum`, `Panorama`, `Panorama / Cuprum` -> `Cuprum`
+ * - `Perfiletto`, `Perfileto` -> `Perfiletto`
+ *
+ * When a multi-brand string is separated by `/` (e.g. `Panorama / Cuprum / Perfiletto / Indalum / Extrusiones Metálicas`),
+ * strictly resolves the PRIMARY (leading) brand first so Cuprum or Perfiletto entries NEVER leak into Extrusiones Metálicas.
+ */
+export function normalizeCatalogBrand(rawBrand: string): { brandId: string; brandLabel: string } {
+  const clean = String(rawBrand || '').trim();
   if (!clean) {
     return { brandId: 'proveedor', brandLabel: 'Proveedor' };
   }
+
+  if (clean.includes('/')) {
+    const primarySegment = clean.split('/')[0]?.trim() || '';
+    const primaryMatch = resolveSingleBrandToken(primarySegment);
+    if (primaryMatch) return primaryMatch;
+  }
+
+  const fullMatch = resolveSingleBrandToken(clean);
+  if (fullMatch) return fullMatch;
 
   return {
     brandId: slugifyBrandId(clean),
     brandLabel: clean,
   };
+}
+
+/**
+ * Detects generic/legacy prefixed profile claves such as `Alumer 7836`, `ALM-7836`,
+ * `EXTMET-7836`, or `Panorama-Cuprum 67518` so official clean claves (`7836`) take priority.
+ */
+export function isGenericPrefixedClave(rawClave: string): boolean {
+  const clean = String(rawClave || '').trim();
+  if (!clean) return false;
+  return /^(?:alumer|alm|extmet|panorama[-\s]*cuprum|cuprum|indalum|perfiletto)(?:[-\s:]+)(?=\d)/i.test(
+    clean
+  );
+}
+
+/**
+ * Strips generic brand/legacy prefixes (`Alumer `, `ALM-`, `EXTMET-`, `Panorama-Cuprum `, etc.)
+ * before numeric profile codes so duplicates like `7836`, `Alumer 7836`, and `ALM-7836`
+ * unify cleanly under a single canonical key.
+ */
+export function canonicalizeProfileClaveForDedup(rawClave: string): string {
+  const norm = normalizeCatalogSearchText(rawClave);
+  if (!norm) return '';
+  const stripped = norm.replace(
+    /^(?:alumer|alm|extmet|panorama[-\s]*cuprum|cuprum|indalum|perfiletto)(?:[-\s:]+)(?=\d)/i,
+    ''
+  );
+  return stripped.replace(/\s+/g, '');
+}
+
+/**
+ * Returns the clean display clave when stripping redundant generic prefixes on numeric codes
+ * (e.g. `Alumer 7836` -> `7836`, `ALM-7836` -> `7836`, `Alumer 7835-1V` -> `7835-1V`).
+ */
+export function cleanOfficialProfileClaveDisplay(rawClave: string): string {
+  const clean = String(rawClave || '').trim();
+  if (!clean) return '';
+  const m = clean.match(/^(?:alumer|alm|extmet)[-\s]+(\d[a-z0-9\s-]*)$/i);
+  if (m && m[1]) {
+    return m[1].trim();
+  }
+  return clean;
 }
 
 export function formatCatalogDimensions(dim?: OfficialProfileDimensions): string | null {
@@ -751,7 +813,11 @@ function workshopPerfilToUnifiedItem(p: PerfilCatalogoItem): UnifiedCatalogItem 
     },
     mainCategory
   );
-  const clave = p.codigoRef.split('·')[0].split('/')[0].trim() || p.id.toUpperCase();
+  const rawClave = p.codigoRef.split('·')[0].split('/')[0].trim() || p.id.toUpperCase();
+  const clave =
+    brandId === EXTRUSIONES_CANONICAL_BRAND_ID
+      ? cleanOfficialProfileClaveDisplay(rawClave)
+      : rawClave;
 
   return {
     id: `base_perfil_${p.id}`,
@@ -945,7 +1011,11 @@ function panelRellenoToUnifiedItem(panel: PanelRellenoItem): UnifiedCatalogItem 
 }
 
 function makeDedupKey(brandId: string, clave: string, mainCategory: CatalogMainCategoryId): string {
-  return `${brandId}::${mainCategory}::${normalizeCatalogSearchText(clave).replace(/\s+/g, '')}`;
+  const canon =
+    mainCategory === 'perfiles'
+      ? canonicalizeProfileClaveForDedup(clave)
+      : normalizeCatalogSearchText(clave).replace(/\s+/g, '');
+  return `${brandId}::${mainCategory}::${canon || normalizeCatalogSearchText(clave).replace(/\s+/g, '')}`;
 }
 
 function scoreUnifiedItemQuality(it: UnifiedCatalogItem): number {
@@ -957,6 +1027,7 @@ function scoreUnifiedItemQuality(it: UnifiedCatalogItem): number {
   if (it.isCloud) score += 100;
   if (it.workshopPerfilId) score += 40;
   if (it.nombre && it.nombre.trim().length > 3) score += 20;
+  if (isGenericPrefixedClave(it.clave)) score -= 180;
   return score;
 }
 
@@ -971,7 +1042,7 @@ export interface BuildUnifiedCatalogOptions {
  * and Firestore cloud collections (`catalogo_global`, `catalogo_perfiles` and `catalogo_herrajes`).
  * Never hides any saved Firestore piece: misspelled brands (like `extrucciones-metalicas`
  * and `EXTMET`) are normalized under `"Extrusiones Metálicas"` and deduplicated keeping
- * the richest version (cropped image + dimensions).
+ * the richest version (cropped image + dimensions) and clean official claves (e.g. `7836` over `Alumer 7836` / `ALM-7836`).
  */
 export function buildUnifiedCatalogItems(
   baseItems: OfficialCatalogItem[] = OFFICIAL_CATALOG_2026,
@@ -1002,9 +1073,18 @@ export function buildUnifiedCatalogItems(
     const primary = candScore >= existScore ? candidate : existing;
     const secondary = candScore >= existScore ? existing : candidate;
 
+    // Prefer clean official clave (e.g. "7836") over generic prefixed claves ("Alumer 7836", "ALM-7836")
+    const chosenClave =
+      isGenericPrefixedClave(primary.clave) && !isGenericPrefixedClave(secondary.clave)
+        ? secondary.clave
+        : primary.brandId === EXTRUSIONES_CANONICAL_BRAND_ID
+          ? cleanOfficialProfileClaveDisplay(primary.clave)
+          : primary.clave;
+
     map.set(key, {
       ...secondary,
       ...primary,
+      clave: chosenClave,
       nombre: primary.nombre || secondary.nombre,
       linea: primary.linea || secondary.linea,
       serie: primary.serie || secondary.serie,
@@ -1094,9 +1174,9 @@ export function buildUnifiedCatalogItems(
     upsertItem(converted);
   }
 
-  // 7. Cross-attach real cropped images by exact normalized clave + category
-  //    so official built-in profiles also display published real crops over generic SVGs
-  const cropByCategoryClave = new Map<
+  // 7. Attach real cropped images STRICTLY within the same brand + category + canonical clave
+  //    so official built-in profiles display real PDF crops over generic SVGs without cross-brand leakage
+  const cropByBrandCategoryClave = new Map<
     string,
     { recorteUrl?: string; imageUrl?: string; imagenDataUrl?: string }
   >();
@@ -1107,11 +1187,14 @@ export function buildUnifiedCatalogItems(
       (isValidImageUrl(item.imagenDataUrl) && item.imagenDataUrl) ||
       '';
     if (!img) continue;
-    const normClave = normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
-    if (normClave.length < 2) continue;
-    const lookupKey = `${item.mainCategory}::${normClave}`;
-    if (!cropByCategoryClave.has(lookupKey)) {
-      cropByCategoryClave.set(lookupKey, {
+    const canonClave =
+      item.mainCategory === 'perfiles'
+        ? canonicalizeProfileClaveForDedup(item.clave)
+        : normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
+    if (canonClave.length < 2) continue;
+    const lookupKey = `${item.brandId}::${item.mainCategory}::${canonClave}`;
+    if (!cropByBrandCategoryClave.has(lookupKey)) {
+      cropByBrandCategoryClave.set(lookupKey, {
         recorteUrl: item.recorteUrl || img,
         imageUrl: item.imageUrl || img,
         imagenDataUrl: item.imagenDataUrl || img,
@@ -1128,8 +1211,13 @@ export function buildUnifiedCatalogItems(
         isValidImageUrl(item.imageUrl) ||
         isValidImageUrl(item.imagenDataUrl);
       if (!hasImg) {
-        const normClave = normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
-        const matched = cropByCategoryClave.get(`${item.mainCategory}::${normClave}`);
+        const canonClave =
+          item.mainCategory === 'perfiles'
+            ? canonicalizeProfileClaveForDedup(item.clave)
+            : normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
+        const matched = cropByBrandCategoryClave.get(
+          `${item.brandId}::${item.mainCategory}::${canonClave}`
+        );
         if (matched) {
           return {
             ...item,
@@ -1142,6 +1230,101 @@ export function buildUnifiedCatalogItems(
       return item;
     })
     .filter((x): x is UnifiedCatalogItem => Boolean(x));
+}
+
+/**
+ * Resolves the highest-priority real PDF catalog cropped image for a profile shown in cut lists,
+ * despiece tables, or zoom modals.
+ * Priority:
+ * 1. Exact same-brand real PDF crop from `cloudPerfiles` (`recorteUrl` / `imageUrl` / `imagenDataUrl`)
+ * 2. When `brandId` is universal/unspecified, real PDF crop matching canonical clave (preferring Extrusiones Metálicas for national lines)
+ * 3. Custom workshop photo (`fallbackWorkshopFotoUrl`)
+ * 4. `undefined` (only then does the UI fall back to generic SVG)
+ */
+export function resolveRealCatalogCropForProfile(params: {
+  perfilId?: string | null;
+  codigo?: string | null;
+  brandId?: string | null;
+  linea?: string | null;
+  cloudPerfiles?: CloudCatalogPerfilDoc[];
+  fallbackWorkshopFotoUrl?: string;
+}): string | undefined {
+  const { perfilId, codigo, brandId, cloudPerfiles = [], fallbackWorkshopFotoUrl } = params;
+
+  const candidateKeys: string[] = [];
+  const pushKey = (raw?: string | null) => {
+    if (!raw) return;
+    const base = String(raw).split('·')[0].split('/')[0].trim();
+    if (!base) return;
+    const canon = canonicalizeProfileClaveForDedup(base);
+    if (canon && canon.length >= 2 && !candidateKeys.includes(canon)) {
+      candidateKeys.push(canon);
+    }
+    const digitsMatch = canon.match(/^(\d{3,6})/);
+    if (digitsMatch && digitsMatch[1] && !candidateKeys.includes(digitsMatch[1])) {
+      candidateKeys.push(digitsMatch[1]);
+    }
+  };
+
+  pushKey(codigo);
+  if (perfilId) {
+    const workshopItem = CATALOGO_PERFILES.find((p) => p.id === perfilId);
+    if (workshopItem?.codigoRef) {
+      pushKey(workshopItem.codigoRef);
+    }
+  }
+
+  const rawBrand = String(brandId || '').trim();
+  const normBrandText = normalizeCatalogSearchText(rawBrand).replace(/[-_]+/g, ' ').trim();
+  const isUniversalBrand =
+    !normBrandText ||
+    normBrandText === 'all' ||
+    normBrandText === 'todas' ||
+    normBrandText === 'todos' ||
+    normBrandText.includes('universal') ||
+    normBrandText.includes('generico');
+  const strictBrandId = isUniversalBrand ? null : normalizeCatalogBrand(rawBrand).brandId;
+
+  if (candidateKeys.length > 0 && cloudPerfiles.length > 0) {
+    const docsWithImg = cloudPerfiles
+      .map((doc) => {
+        const img =
+          (isValidImageUrl(doc.recorteUrl) && doc.recorteUrl!.trim()) ||
+          (isValidImageUrl(doc.imageUrl) && doc.imageUrl!.trim()) ||
+          (isValidImageUrl(doc.imagenDataUrl) && doc.imagenDataUrl!.trim()) ||
+          '';
+        if (!img) return null;
+        return {
+          img,
+          brandId: normalizeCatalogBrand(doc.marca || '').brandId,
+          canonClave: canonicalizeProfileClaveForDedup(doc.clave || ''),
+        };
+      })
+      .filter((d): d is { img: string; brandId: string; canonClave: string } => Boolean(d));
+
+    // Pass 1: Strict brand match (or Extrusiones Metálicas priority when universal)
+    const preferredBrandId = strictBrandId || EXTRUSIONES_CANONICAL_BRAND_ID;
+    for (const key of candidateKeys) {
+      const exactSameBrand = docsWithImg.find(
+        (d) => d.brandId === preferredBrandId && d.canonClave === key
+      );
+      if (exactSameBrand) return exactSameBrand.img;
+    }
+
+    // Pass 2: Only when brand is universal/unspecified, allow exact canonical clave match from any brand
+    if (!strictBrandId) {
+      for (const key of candidateKeys) {
+        const anyBrand = docsWithImg.find((d) => d.canonClave === key);
+        if (anyBrand) return anyBrand.img;
+      }
+    }
+  }
+
+  if (isValidImageUrl(fallbackWorkshopFotoUrl)) {
+    return fallbackWorkshopFotoUrl!.trim();
+  }
+
+  return undefined;
 }
 
 /**
@@ -1588,7 +1771,10 @@ export function planCatalogCollectionCleanup(params: {
   for (const item of docs) {
     const { brandId, brandLabel } = inferBrandFromDoc(item);
     const clave = inferClaveFromDoc(item);
-    const normClave = normalizeCatalogSearchText(clave).replace(/\s+/g, '');
+    const normClave =
+      collectionType === 'perfiles'
+        ? canonicalizeProfileClaveForDedup(clave)
+        : normalizeCatalogSearchText(clave).replace(/\s+/g, '');
     const groupKey = `${brandId}::${normClave || item.docId.toLowerCase()}`;
     const existing = groups.get(groupKey);
     if (existing) {

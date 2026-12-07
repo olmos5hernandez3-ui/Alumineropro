@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.54';
+const APP_VERSION = '1.0.55';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -107,6 +107,17 @@ self.addEventListener('activate', (event) => {
         Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
       )
       .then(() => self.clients.claim())
+      .then(() =>
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+          for (const client of clientList) {
+            try {
+              client.postMessage({ type: 'SW_ACTIVATED', version: APP_VERSION });
+            } catch {
+              // ignore postMessage errors on closing tabs
+            }
+          }
+        })
+      )
   );
 });
 

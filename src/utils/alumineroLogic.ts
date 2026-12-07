@@ -181,8 +181,8 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-export const APP_VERSION = '1.0.43';
-export const APP_VERSION_LABEL = `v${APP_VERSION}`;
+import { APP_VERSION, APP_VERSION_LABEL } from './appVersion';
+export { APP_VERSION, APP_VERSION_LABEL };
 
 export const TRAMO_STD_CM = 610;
 export const TRAMO_STD_M = 6.1;

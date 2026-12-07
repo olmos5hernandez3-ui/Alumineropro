@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { PerfilCatalogoId } from '../utils/alumineroLogic';
 
 interface Props {
@@ -16,11 +16,20 @@ export const PerfilSectionSvg: React.FC<Props> = ({
   className = '',
   orientacion,
 }) => {
-  if (fotoRealUrl) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [fotoRealUrl]);
+
+  if (fotoRealUrl && !imgFailed) {
     return (
       <img
         src={fotoRealUrl}
         alt={`Foto real de perfil ${perfilId}`}
+        loading="lazy"
+        decoding="async"
+        onError={() => setImgFailed(true)}
         className={className}
         style={{
           width: size,

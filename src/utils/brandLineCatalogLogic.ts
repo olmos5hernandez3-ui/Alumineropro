@@ -1,5 +1,7 @@
 import type { LineaId } from './alumineroLogic';
 import {
+  canonicalizeProfileClaveForDedup,
+  isGenericPrefixedClave,
   normalizeCatalogBrand,
   normalizeCatalogSearchText,
   type UnifiedCatalogItem,
@@ -856,7 +858,8 @@ export function filterBrandLinePreviewItems(params: {
 
     const { role, priority } = classifyProfileRole(item);
     const img = resolveCatalogItemImageSrc(item);
-    const score = lineScore * 30 + priority + (img ? 60 : 0);
+    const genericPenalty = isGenericPrefixedClave(item.clave) ? -120 : 0;
+    const score = lineScore * 30 + priority + (img ? 100 : 0) + genericPenalty;
 
     perfilCandidates.push({
       entry: {
@@ -878,6 +881,7 @@ export function filterBrandLinePreviewItems(params: {
       if (!isBrandMatch(item)) continue;
       const { role, priority } = classifyProfileRole(item);
       const img = resolveCatalogItemImageSrc(item);
+      const genericPenalty = isGenericPrefixedClave(item.clave) ? -120 : 0;
       perfilCandidates.push({
         entry: {
           item,
@@ -886,18 +890,21 @@ export function filterBrandLinePreviewItems(params: {
           imageSrc: img,
           exactBrandMatch: true,
         },
-        score: priority + (img ? 60 : 0),
+        score: priority + (img ? 100 : 0) + genericPenalty,
       });
     }
   }
 
   perfilCandidates.sort((a, b) => b.score - a.score);
 
-  // Deduplicate profiles by clave + brandId while preserving priority order
+  // Deduplicate profiles by canonical clave + brandId while preserving priority order
   const seenPerfilKeys = new Set<string>();
   const perfiles: BrandPreviewCatalogItem[] = [];
   for (const cand of perfilCandidates) {
-    const key = `${cand.entry.item.brandId}:${normalizeCatalogSearchText(cand.entry.item.clave || cand.entry.item.nombre)}`;
+    const canonClave = canonicalizeProfileClaveForDedup(
+      cand.entry.item.clave || cand.entry.item.nombre
+    );
+    const key = `${cand.entry.item.brandId}:${canonClave}`;
     if (seenPerfilKeys.has(key)) continue;
     seenPerfilKeys.add(key);
     perfiles.push(cand.entry);

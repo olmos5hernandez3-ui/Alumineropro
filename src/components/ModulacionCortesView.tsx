@@ -22,6 +22,7 @@ import {
   aggregateModulacionJobs,
   buildPartidaFromModulacion,
   calcularModulacionCortes,
+  consolidateSectionCutRows,
   formatResumenPerfilesCortes,
   getPerfilesBaseModulacion,
   MODULACION_MODELOS,
@@ -38,6 +39,7 @@ import {
 } from '../utils/modulacionLogic';
 import {
   HojaState,
+  loadGlobalCatalogCache,
   ObraAprobadaApartado,
   peekNextCotizacionFolio,
   SobranteItem,
@@ -69,6 +71,16 @@ import {
   getMatchedModulacionSerieIds,
   WorkLineId,
 } from '../utils/misLineasLogic';
+import {
+  cleanOfficialProfileClaveDisplay,
+  type CloudCatalogPerfilDoc,
+  resolveRealCatalogCropForProfile,
+} from '../utils/catalogFilterHelpers';
+import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
+import {
+  loadPreferredBrand,
+  MIS_MARCA_UPDATED_EVENT,
+} from '../utils/brandLineCatalogLogic';
 
 interface ModulacionCortesViewProps {
   tarifasBase: Partial<Record<LineaId, number>>;
@@ -339,8 +351,58 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     else setLocalMosqOpen(true);
   };
 
+  const [preferredBrandId, setPreferredBrandId] = useState<string>(() => loadPreferredBrand());
+  const [globalCatalogPerfiles, setGlobalCatalogPerfiles] = useState<CloudCatalogPerfilDoc[]>(
+    () => loadGlobalCatalogCache()?.perfiles || []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const onBrandUpdated = () => {
+      if (!active) return;
+      setPreferredBrandId(loadPreferredBrand());
+    };
+    const onCatalogUpdated = () => {
+      if (!active) return;
+      setGlobalCatalogPerfiles(loadGlobalCatalogCache()?.perfiles || []);
+    };
+    window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+    window.addEventListener('aluminero:cloud-catalog-updated', onCatalogUpdated);
+    if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
+      fetchGlobalCatalogSnapshot()
+        .then((snap) => {
+          if (active && snap.perfiles.length > 0) {
+            setGlobalCatalogPerfiles(snap.perfiles);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      window.removeEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
+      window.removeEventListener('aluminero:cloud-catalog-updated', onCatalogUpdated);
+    };
+  }, []);
+
+  const getRealCropUrl = useCallback(
+    (perfilId?: string | null, codigo?: string | null) =>
+      resolveRealCatalogCropForProfile({
+        perfilId,
+        codigo,
+        brandId: preferredBrandId,
+        linea: serieId,
+        cloudPerfiles: globalCatalogPerfiles,
+      }),
+    [preferredBrandId, serieId, globalCatalogPerfiles]
+  );
+
   const openZoomPerfil = (data: PerfilZoomData) => {
-    setZoomPerfil(data);
+    const resolvedFoto = data.fotoRealUrl || getRealCropUrl(data.perfilId, data.codigo);
+    setZoomPerfil({
+      ...data,
+      codigo: data.codigo ? cleanOfficialProfileClaveDisplay(data.codigo) : data.codigo,
+      fotoRealUrl: resolvedFoto,
+    });
     onPushSubModal?.('zoomPerfil');
   };
 
@@ -884,24 +946,32 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     ]
   );
 
+  const consolidatedEffectivePerfiles = useMemo(
+    () => consolidateSectionCutRows(effectivePerfiles),
+    [effectivePerfiles]
+  );
+
   const seccionesConFilas = useMemo(
     () =>
       MODULACION_SECCIONES_META.map((sec) => ({
         ...sec,
-        rows: effectivePerfiles.filter((r) => r.seccion === sec.id),
+        rows: consolidatedEffectivePerfiles.filter((r) => r.seccion === sec.id),
       })).filter((s) => s.rows.length > 0),
-    [effectivePerfiles]
+    [consolidatedEffectivePerfiles]
   );
 
   const totalPiezasRequeridas = useMemo(
-    () => effectivePerfiles.reduce((acc, r) => acc + r.cantidad, 0),
-    [effectivePerfiles]
+    () => consolidatedEffectivePerfiles.reduce((acc, r) => acc + r.cantidad, 0),
+    [consolidatedEffectivePerfiles]
   );
 
   const totalPiezasCortadas = useMemo(
     () =>
-      effectivePerfiles.reduce((acc, r) => acc + Math.min(r.cantidad, cortadosMap[r.id] || 0), 0),
-    [effectivePerfiles, cortadosMap]
+      consolidatedEffectivePerfiles.reduce(
+        (acc, r) => acc + Math.min(r.cantidad, cortadosMap[r.id] || 0),
+        0
+      ),
+    [consolidatedEffectivePerfiles, cortadosMap]
   );
 
   const getCutCount = (rowId: string, max: number) =>
@@ -1723,7 +1793,10 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {items.map((item) => (
+                    {items.map((item) => {
+                      const itemCropUrl = getRealCropUrl(item.perfilId, item.codigo);
+                      const cleanItemCodigo = cleanOfficialProfileClaveDisplay(item.codigo);
+                      return (
                       <div
                         key={item.id}
                         className="p-3 rounded-xl border border-slate-300 bg-white flex items-center gap-3 min-w-0 overflow-hidden"
@@ -1734,10 +1807,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           onClick={() =>
                             openZoomPerfil({
                               perfilId: item.perfilId,
-                              codigo: item.codigo,
+                              codigo: cleanItemCodigo,
                               nombre: item.nombre,
                               subtitulo: `${item.cantidadLabel} · ${item.rol}`,
                               orientacion: item.orientacion,
+                              fotoRealUrl: itemCropUrl,
                             })
                           }
                           title={`Ampliar dibujo técnico de ${item.nombre}`}
@@ -1746,6 +1820,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                         >
                           <PerfilSectionSvg
                             perfilId={item.perfilId}
+                            fotoRealUrl={itemCropUrl}
                             orientacion={item.orientacion}
                             size={52}
                           />
@@ -1756,7 +1831,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                               {item.cantidadLabel}
                             </span>
                             <span className="mono text-[10.5px] font-bold text-slate-500 break-all">
-                              {item.codigo}
+                              {cleanItemCodigo}
                             </span>
                           </div>
                           <strong className="block text-[13.5px] font-extrabold text-slate-900 leading-tight break-words">
@@ -1767,7 +1842,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           </span>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -2013,10 +2089,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           .replace(/\s*\([^)]*\)\s*/g, ' ')
                           .replace(/\s+/g, ' ')
                           .trim();
+                        const rowFotoRealUrl = getRealCropUrl(row.perfilId, row.codigo);
+                        const cleanRowCodigo = cleanOfficialProfileClaveDisplay(row.codigo);
                         return (
                           <div
                             key={row.id}
                             data-preserve-light="true"
+                            data-cut-section={sec.id}
                             onClick={() => handleStepCutCount(row.id, row.cantidad, 1)}
                             role="button"
                             tabIndex={0}
@@ -2031,7 +2110,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                                 ? `${row.nombre} completado (${row.medidaCm.toFixed(1)} cm)`
                                 : `Toca para sumar +1 corte de ${row.nombre} (${row.medidaCm.toFixed(1)} cm · Corte ${row.angulo})`
                             }
-                            aria-label={`${row.codigo} ${shortNombre}: ${cutDone} de ${row.cantidad}, ${row.medidaCm.toFixed(1)} cm`}
+                            aria-label={`${cleanRowCodigo} ${shortNombre}: ${cutDone} de ${row.cantidad}, ${row.medidaCm.toFixed(1)} cm`}
                             className={`relative w-full rounded-xl border overflow-hidden cursor-pointer select-none transition-all active:scale-[0.995] ${
                               isComplete
                                 ? 'border-emerald-600 shadow-sm'
@@ -2046,145 +2125,167 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                                 backgroundColor: isComplete ? '#10B981' : '#34D399',
                               }}
                             />
-                            <div className="relative z-10 py-1.5 px-2 sm:py-2 sm:px-3 flex items-center gap-1.5 sm:gap-2 min-w-0">
-                              <button
-                                type="button"
-                                data-preserve-light="true"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openZoomPerfil({
-                                    perfilId: row.perfilId,
-                                    codigo: row.codigo,
-                                    nombre: row.nombre,
-                                    subtitulo: `${row.medidaCm.toFixed(1)} cm (${row.medidaM.toFixed(2)} m · ×${row.cantidad}) · Corte ${row.angulo}`,
-                                    orientacion: row.orientacion,
-                                  });
-                                }}
-                                title={`Ver plano técnico ampliado de ${row.nombre}`}
-                                aria-label={`Ampliar plano técnico de ${row.codigo} ${row.nombre}`}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border border-slate-300/90 hover:border-blue-600 hover:ring-2 hover:ring-blue-400/35 shrink-0 cursor-zoom-in transition-all active:scale-95"
-                                style={{ backgroundColor: '#FFFFFF' }}
-                              >
-                                <PerfilSectionSvg
-                                  perfilId={row.perfilId}
-                                  orientacion={row.orientacion}
-                                  size={20}
-                                />
-                                <span
-                                  className="mono text-[10px] sm:text-[11px] font-black leading-none whitespace-nowrap"
-                                  style={{ color: '#0F172A' }}
-                                >
-                                  {row.codigo}
-                                </span>
-                              </button>
-
-                              <span
-                                className="min-w-0 flex-1 truncate text-[12px] sm:text-[13px] font-extrabold leading-tight"
-                                style={{ color: isComplete ? '#FFFFFF' : '#0F172A' }}
-                              >
-                                {shortNombre}
-                              </span>
-
-                              <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                                <span
-                                  className="mono text-[11.5px] sm:text-[12.5px] font-black px-1.5 py-0.5 rounded-md"
-                                  style={{
-                                    backgroundColor: isComplete
-                                      ? 'rgba(255,255,255,0.22)'
-                                      : 'rgba(15,23,42,0.08)',
-                                    color: isComplete ? '#FFFFFF' : '#0F172A',
+                            <div className="relative z-10 p-2.5 sm:py-2 sm:px-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  data-preserve-light="true"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openZoomPerfil({
+                                      perfilId: row.perfilId,
+                                      codigo: cleanRowCodigo,
+                                      nombre: row.nombre,
+                                      subtitulo: `${row.medidaCm.toFixed(1)} cm (${row.medidaM.toFixed(2)} m · ×${row.cantidad}) · Corte ${row.angulo}`,
+                                      orientacion: row.orientacion,
+                                      fotoRealUrl: rowFotoRealUrl,
+                                    });
                                   }}
+                                  title={`Ver plano técnico ampliado de ${row.nombre}`}
+                                  aria-label={`Ampliar plano técnico de ${cleanRowCodigo} ${row.nombre}`}
+                                  className="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-lg border border-slate-300/90 hover:border-blue-600 hover:ring-2 hover:ring-blue-400/35 shrink-0 cursor-zoom-in transition-all active:scale-95"
+                                  style={{ backgroundColor: '#FFFFFF' }}
                                 >
-                                  {cutDone}/{row.cantidad}
-                                </span>
+                                  <PerfilSectionSvg
+                                    perfilId={row.perfilId}
+                                    fotoRealUrl={rowFotoRealUrl}
+                                    orientacion={row.orientacion}
+                                    size={24}
+                                  />
+                                  <span
+                                    className="mono text-[10.5px] sm:text-[11px] font-black leading-none whitespace-nowrap"
+                                    style={{ color: '#0F172A' }}
+                                  >
+                                    {cleanRowCodigo}
+                                  </span>
+                                </button>
+
                                 <span
-                                  className="mono text-[12px] sm:text-[13px] font-black"
-                                  style={{ color: isComplete ? '#FFFFFF' : '#1D4ED8' }}
+                                  data-cut-profile-name="true"
+                                  className="min-w-0 flex-1 whitespace-normal break-words text-[13px] sm:text-[13.5px] font-extrabold leading-snug"
+                                  style={{ color: isComplete ? '#FFFFFF' : '#0F172A' }}
                                 >
-                                  {row.medidaCm.toFixed(1)} cm
+                                  {shortNombre}
                                 </span>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleStepCutCount(row.id, row.cantidad, -1);
-                                }}
-                                disabled={cutDone <= 0}
-                                title="Restar 1 pieza (-1)"
-                                aria-label={`Restar 1 pieza cortada de ${row.nombre}`}
-                                className={`w-6 h-7 sm:w-7 sm:h-7 rounded-lg border text-[14px] font-extrabold shrink-0 flex items-center justify-center transition-all ${
-                                  cutDone > 0
-                                    ? 'cursor-pointer active:scale-90'
-                                    : 'opacity-35 cursor-not-allowed'
-                                }`}
-                                style={{
-                                  backgroundColor: isComplete
-                                    ? 'rgba(255,255,255,0.18)'
-                                    : '#F1F5F9',
-                                  borderColor: isComplete ? 'rgba(255,255,255,0.45)' : '#CBD5E1',
-                                  color: isComplete ? '#FFFFFF' : '#334155',
-                                }}
-                              >
-                                −
-                              </button>
+                              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-0.5 sm:pl-0">
+                                <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+                                  <span
+                                    className="mono text-[12px] sm:text-[12.5px] font-black px-2 py-0.5 rounded-md"
+                                    style={{
+                                      backgroundColor: isComplete
+                                        ? 'rgba(255,255,255,0.22)'
+                                        : 'rgba(15,23,42,0.08)',
+                                      color: isComplete ? '#FFFFFF' : '#0F172A',
+                                    }}
+                                  >
+                                    {cutDone}/{row.cantidad}
+                                  </span>
+                                  <span
+                                    className="mono text-[13px] sm:text-[13.5px] font-black"
+                                    style={{ color: isComplete ? '#FFFFFF' : '#1D4ED8' }}
+                                  >
+                                    {row.medidaCm.toFixed(1)} cm
+                                  </span>
+                                  <span
+                                    className="mono text-[10.5px] font-bold px-1.5 py-0.5 rounded"
+                                    style={{
+                                      backgroundColor: isComplete
+                                        ? 'rgba(255,255,255,0.16)'
+                                        : '#F1F5F9',
+                                      color: isComplete ? '#FFFFFF' : '#475569',
+                                    }}
+                                  >
+                                    {row.angulo}
+                                  </span>
+                                </div>
 
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (isComplete) handleToggleCompleteRow(row.id, row.cantidad);
-                                  else handleStepCutCount(row.id, row.cantidad, 1);
-                                }}
-                                title={
-                                  isComplete
-                                    ? 'Corte completado (tocar para reiniciar fila)'
-                                    : 'Registrar +1 corte'
-                                }
-                                aria-label={
-                                  isComplete
-                                    ? `${row.nombre} completado`
-                                    : `Sumar +1 corte de ${row.nombre}`
-                                }
-                                className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border shrink-0 flex items-center justify-center cursor-pointer transition-all active:scale-90 shadow-sm"
-                                style={{
-                                  backgroundColor: isComplete ? '#047857' : '#2563EB',
-                                  borderColor: isComplete ? '#A7F3D0' : '#1D4ED8',
-                                  color: '#FFFFFF',
-                                }}
-                              >
-                                {isComplete ? (
-                                  <svg
-                                    width="16"
-                                    height="16"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="3.2"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    aria-hidden="true"
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleStepCutCount(row.id, row.cantidad, -1);
+                                    }}
+                                    disabled={cutDone <= 0}
+                                    title="Restar 1 pieza (-1)"
+                                    aria-label={`Restar 1 pieza cortada de ${row.nombre}`}
+                                    className={`w-7 h-7 sm:w-7 sm:h-7 rounded-lg border text-[14px] font-extrabold shrink-0 flex items-center justify-center transition-all ${
+                                      cutDone > 0
+                                        ? 'cursor-pointer active:scale-90'
+                                        : 'opacity-35 cursor-not-allowed'
+                                    }`}
+                                    style={{
+                                      backgroundColor: isComplete
+                                        ? 'rgba(255,255,255,0.18)'
+                                        : '#F1F5F9',
+                                      borderColor: isComplete
+                                        ? 'rgba(255,255,255,0.45)'
+                                        : '#CBD5E1',
+                                      color: isComplete ? '#FFFFFF' : '#334155',
+                                    }}
                                   >
-                                    <polyline points="20 6 9 17 4 12" />
-                                  </svg>
-                                ) : (
-                                  <svg
-                                    width="16"
-                                    height="16"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2.1"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    aria-hidden="true"
+                                    −
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isComplete) handleToggleCompleteRow(row.id, row.cantidad);
+                                      else handleStepCutCount(row.id, row.cantidad, 1);
+                                    }}
+                                    title={
+                                      isComplete
+                                        ? 'Corte completado (tocar para reiniciar fila)'
+                                        : 'Registrar +1 corte'
+                                    }
+                                    aria-label={
+                                      isComplete
+                                        ? `${row.nombre} completado`
+                                        : `Sumar +1 corte de ${row.nombre}`
+                                    }
+                                    className="w-8 h-7 sm:w-8 sm:h-8 rounded-lg border shrink-0 flex items-center justify-center cursor-pointer transition-all active:scale-90 shadow-sm"
+                                    style={{
+                                      backgroundColor: isComplete ? '#047857' : '#2563EB',
+                                      borderColor: isComplete ? '#A7F3D0' : '#1D4ED8',
+                                      color: '#FFFFFF',
+                                    }}
                                   >
-                                    <path d="M12 2.5 L13.8 5.2 L17 4.2 L16.8 7.4 L19.8 8.2 L18 11 L20.5 13.4 L17.6 14.8 L18.4 18 L15.2 17.8 L14.4 20.8 L11.8 19 L9.4 21.3 L8.2 18.4 L5 19 L5.4 15.8 L2.6 14.8 L4.4 12.2 L2.3 9.6 L5.2 8.4 L4.8 5.2 L8 5.6 L9 2.8 L11.5 4.8 Z" />
-                                    <circle cx="11.5" cy="12" r="2.6" />
-                                  </svg>
-                                )}
-                              </button>
+                                    {isComplete ? (
+                                      <svg
+                                        width="16"
+                                        height="16"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="3.2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <polyline points="20 6 9 17 4 12" />
+                                      </svg>
+                                    ) : (
+                                      <svg
+                                        width="16"
+                                        height="16"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2.1"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path d="M12 2.5 L13.8 5.2 L17 4.2 L16.8 7.4 L19.8 8.2 L18 11 L20.5 13.4 L17.6 14.8 L18.4 18 L15.2 17.8 L14.4 20.8 L11.8 19 L9.4 21.3 L8.2 18.4 L5 19 L5.4 15.8 L2.6 14.8 L4.4 12.2 L2.3 9.6 L5.2 8.4 L4.8 5.2 L8 5.6 L9 2.8 L11.5 4.8 Z" />
+                                        <circle cx="11.5" cy="12" r="2.6" />
+                                      </svg>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
                             </div>
                           </div>
                         );
@@ -2346,6 +2447,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 {optimizacion1D.grupos.map((grupo) => {
                   const grupoColorCfg =
                     COLORES_CONFIG[grupo.color || colorSeleccionado] || COLORES_CONFIG.natural;
+                  const grupoFotoRealUrl = getRealCropUrl(grupo.perfilId, grupo.codigo);
+                  const cleanGrupoCodigo = cleanOfficialProfileClaveDisplay(grupo.codigo);
                   return (
                     <div
                       key={`${grupo.perfilId}__${grupo.color || colorSeleccionado}`}
@@ -2359,21 +2462,26 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                             onClick={() =>
                               openZoomPerfil({
                                 perfilId: grupo.perfilId,
-                                codigo: grupo.codigo,
+                                codigo: cleanGrupoCodigo,
                                 nombre: grupo.perfilNombre,
                                 subtitulo: `Cortes: ${grupo.metrosCortes.toFixed(2)} m · ${grupo.tramos610Requeridos} tramo(s) 6.10 m`,
+                                fotoRealUrl: grupoFotoRealUrl,
                               })
                             }
                             title={`Ampliar dibujo técnico de ${grupo.perfilNombre}`}
                             aria-label={`Ampliar dibujo técnico de ${grupo.perfilNombre}`}
                             className="w-10 h-10 rounded-xl bg-white border border-slate-200 hover:border-blue-500 hover:ring-2 hover:ring-blue-400/40 flex items-center justify-center p-1 shrink-0 cursor-zoom-in transition-all active:scale-95"
                           >
-                            <PerfilSectionSvg perfilId={grupo.perfilId} size={32} />
+                            <PerfilSectionSvg
+                              perfilId={grupo.perfilId}
+                              fotoRealUrl={grupoFotoRealUrl}
+                              size={32}
+                            />
                           </button>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                               <span className="mono text-[10.5px] font-extrabold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                {grupo.codigo}
+                                {cleanGrupoCodigo}
                               </span>
                               <strong className="text-[14px] font-extrabold text-slate-900 break-words">
                                 {grupo.perfilNombre}

@@ -1177,11 +1177,13 @@ export function calcularModulacionCortes(input: {
     rules: input.reglasDescuento,
   });
 
-  const perfilesRecalculados = perfilesConReglas.map((r) => ({
-    ...r,
-    medidaM: round2(r.medidaCm / 100),
-    totalMetros: round2((r.medidaCm * r.cantidad) / 100),
-  }));
+  const perfilesRecalculados = deduplicateSingleJobSectionRows(
+    perfilesConReglas.map((r) => ({
+      ...r,
+      medidaM: round2(r.medidaCm / 100),
+      totalMetros: round2((r.medidaCm * r.cantidad) / 100),
+    }))
+  );
 
   const totalAluminioM = round2(perfilesRecalculados.reduce((acc, r) => acc + r.totalMetros, 0));
   const tramos610 = Math.max(1, Math.ceil((totalAluminioM * 100) / TRAMO_STD_CM));
@@ -1200,6 +1202,80 @@ export function calcularModulacionCortes(input: {
     totalAluminioM,
     tramos610,
   };
+}
+
+/**
+ * Defensive single-job deduplication: guarantees that within a single window/door cut list,
+ * no section (`contramarco`, `hoja-fija`, `hoja-movil`, `mosquitero`) ever repeats the same
+ * profile + orientation + measure twice (e.g. duplicated Zoclo/Cerco/Traslape in `hoja-fija`).
+ */
+function deduplicateSingleJobSectionRows(
+  rows: ModulacionPerfilCorteRow[]
+): ModulacionPerfilCorteRow[] {
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const out: ModulacionPerfilCorteRow[] = [];
+  for (const row of rows) {
+    if (seenIds.has(row.id)) continue;
+    const key = `${row.seccion}::${row.perfilId}::${row.orientacion}::${round1(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
+    if (seenKeys.has(key)) continue;
+    seenIds.add(row.id);
+    seenKeys.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Consolidates cut rows inside each section (`contramarco`, `hoja-fija`, `hoja-movil`, `mosquitero`)
+ * so identical cuts (same section, profile, orientation, measure, angle, and color) are NEVER
+ * shown as duplicate rows (e.g. Zoclo/Cerco/Traslape repeated twice inside `Hoja Fija`).
+ * Exact duplicate row IDs are ignored without double-counting; distinct jobs with identical cut
+ * dimensions merge cleanly by summing `cantidad` and `totalMetros`.
+ */
+export function consolidateSectionCutRows(
+  rows: ModulacionPerfilCorteRow[]
+): ModulacionPerfilCorteRow[] {
+  const seenExactIds = new Set<string>();
+  const mergedByKey = new Map<string, ModulacionPerfilCorteRow>();
+  const order: string[] = [];
+
+  for (const row of rows) {
+    if (seenExactIds.has(row.id)) continue;
+    seenExactIds.add(row.id);
+
+    const key = `${row.seccion}::${row.perfilId}::${row.orientacion}::${round1(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
+    const existing = mergedByKey.get(key);
+    if (!existing) {
+      order.push(key);
+      mergedByKey.set(key, { ...row });
+      continue;
+    }
+
+    const nextQty = existing.cantidad + row.cantidad;
+    const nextTotalMetros = round2((existing.medidaCm * nextQty) / 100);
+    const orientPlural =
+      existing.orientacion === 'horizontal'
+        ? nextQty === 1
+          ? 'horizontal'
+          : 'horizontales'
+        : nextQty === 1
+          ? 'vertical'
+          : 'verticales';
+    const cleanBaseName = existing.nombre.split(' · #')[0].trim();
+
+    mergedByKey.set(key, {
+      ...existing,
+      nombre: cleanBaseName || existing.nombre,
+      cantidad: nextQty,
+      cantidadLabel: `x${nextQty} ${orientPlural}`,
+      totalMetros: nextTotalMetros,
+    });
+  }
+
+  return order
+    .map((k) => mergedByKey.get(k))
+    .filter((r): r is ModulacionPerfilCorteRow => Boolean(r));
 }
 
 export interface BarraCortePieza1D {
@@ -1760,7 +1836,14 @@ export function aggregateModulacionJobs(
   jobs: ModulacionMultiJobInput[],
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>
 ): ModulacionMultiJobAggregateResult {
-  const safeJobs = Array.isArray(jobs) ? jobs : [];
+  const rawJobs = Array.isArray(jobs) ? jobs : [];
+  const seenJobIds = new Set<string>();
+  const safeJobs = rawJobs.filter((j) => {
+    if (!j || !j.id) return false;
+    if (seenJobIds.has(j.id)) return false;
+    seenJobIds.add(j.id);
+    return true;
+  });
   const items: ModulacionMultiJobItemResult[] = [];
   const perfilesConsolidados: ModulacionPerfilCorteRow[] = [];
   const vidriosConsolidados: CorteVidrio[] = [];

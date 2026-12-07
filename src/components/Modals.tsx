@@ -841,7 +841,8 @@ export const FALLBACK_MANIFEST_JSON = JSON.stringify(
   2
 );
 
-export const FALLBACK_SW_JS = `const CACHE_NAME = 'aluminero-pro-v${APP_VERSION}';
+export const FALLBACK_SW_JS = `const APP_VERSION = '${APP_VERSION}';
+const CACHE_NAME = \`aluminero-pro-v\${APP_VERSION}\`;
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -891,13 +892,16 @@ function normalizePushPayload(raw) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        APP_SHELL_ASSETS.map((asset) =>
-          cache.add(new Request(asset, { cache: 'reload' })).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          APP_SHELL_ASSETS.map((asset) =>
+            cache.add(new Request(asset, { cache: 'reload' })).catch(() => {})
+          )
         )
       )
-    )
+      .then(() => self.skipWaiting())
   );
 });
 
