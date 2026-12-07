@@ -6,6 +6,7 @@ import {
   buildCatalogGlobalItemDocId,
   buildCatalogGlobalItemPayload,
   buildCatalogGlobalMetaPayload,
+  buildUpdatedOfficialCatalogJsonPayload,
   CATALOG_GLOBAL_COLLECTION,
   CATALOG_GLOBAL_META_DOC_ID,
   CATALOG_VERSION_STORAGE_KEY,
@@ -19,6 +20,10 @@ import {
 } from './catalogGlobalLogic';
 import { buildUnifiedCatalogItems } from './catalogFilterHelpers';
 import { APP_VERSION } from './alumineroLogic';
+import {
+  incrementAndSaveCatalogVersion,
+  loadLocalCatalogVersion,
+} from './storageHelpers';
 
 const ROOT = process.cwd();
 
@@ -104,7 +109,7 @@ test('resolveCatalogItemImageSrc gives absolute priority to real crops (recorteU
   assert.equal(resolveCatalogItemImageSrc({ recorteUrl: 'not-an-image' }), null);
 });
 
-test('buildCatalogGlobalItemPayload and hydrateGlobalCatalogDoc preserve WebP crop and schema compliance', () => {
+test('buildCatalogGlobalItemPayload and hydrateGlobalCatalogDoc preserve WebP crop, publico=true, and schema compliance', () => {
   const webpCrop = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
   const docId = buildCatalogGlobalItemDocId('perfil', 'Extrusiones Metálicas', '7826');
   assert.match(docId, /^[a-zA-Z0-9_-]{3,128}$/);
@@ -127,6 +132,7 @@ test('buildCatalogGlobalItemPayload and hydrateGlobalCatalogDoc preserve WebP cr
   assert.equal(payload.docId, docId);
   assert.equal(payload.docType, 'item');
   assert.equal(payload.itemType, 'perfil');
+  assert.equal(payload.publico, true);
   assert.equal(payload.catalogVersion, 43);
   assert.equal(payload.recorteUrl, webpCrop);
   assert.equal(payload.imagenDataUrl, undefined);
@@ -148,7 +154,7 @@ test('buildCatalogGlobalItemPayload and hydrateGlobalCatalogDoc preserve WebP cr
   assert.equal(unified[0].imageUrl, webpCrop);
 });
 
-test('buildCatalogGlobalMetaPayload produces valid catalog_meta document', () => {
+test('buildCatalogGlobalMetaPayload produces valid public catalog_meta document', () => {
   const meta = buildCatalogGlobalMetaPayload({
     version: 44,
     totalItems: 120,
@@ -158,13 +164,125 @@ test('buildCatalogGlobalMetaPayload produces valid catalog_meta document', () =>
   });
   assert.equal(meta.docId, 'catalog_meta');
   assert.equal(meta.docType, 'meta');
+  assert.equal(meta.publico, true);
   assert.equal(meta.version, 44);
   assert.equal(meta.totalItems, 120);
   assert.equal(meta.totalWithImages, 85);
   assert.equal(formatCatalogVersionBadge(meta.version), 'Catálogo v44');
 });
 
-test('project files reflect unstuck v43 catalog, sw.js v1.0.52, and catalogo_global rules', () => {
+test('buildUpdatedOfficialCatalogJsonPayload preserves official marcas and embeds global crops backup', () => {
+  const webpCrop = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const payload = buildUpdatedOfficialCatalogJsonPayload({
+    baseJson: {
+      catalogVersion: 42,
+      marcas: [{ id: 'cuprum', nombre: 'Cuprum' }],
+    },
+    catalogVersion: 44,
+    perfiles: [
+      {
+        docId: 'perfil_cuprum_7826',
+        marca: 'Cuprum',
+        clave: '7826',
+        nombre: 'Riel Superior 3"',
+        recorteUrl: webpCrop,
+      },
+    ],
+    herrajes: [
+      {
+        docId: 'herraje_herralum_101',
+        marca: 'Herralum',
+        clave: '101',
+        nombre: 'Jaladera H',
+      },
+    ],
+    nowMs: 1700000005000,
+  });
+
+  assert.equal(payload.catalogVersion, 44);
+  assert.equal(payload.globalCollection, 'catalogo_global');
+  assert.equal(payload.publico, true);
+  assert.equal(payload.resumenGlobal.totalItems, 2);
+  assert.equal(payload.resumenGlobal.totalRecortesWebp, 1);
+  assert.equal(payload.catalogoGlobal.perfiles.length, 1);
+  assert.equal(payload.catalogoGlobal.perfiles[0].publico, true);
+  assert.equal(payload.catalogoGlobal.perfiles[0].recorteUrl, webpCrop);
+  assert.equal(payload.catalogoGlobal.herrajes.length, 1);
+  assert.deepEqual(payload.marcas, [{ id: 'cuprum', nombre: 'Cuprum' }]);
+});
+
+test('incrementAndSaveCatalogVersion in storageHelpers unsticks v42 -> v43 -> v44 and persists publico=true', async () => {
+  const store = new Map<string, string>([[CATALOG_VERSION_STORAGE_KEY, '42']]);
+  const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    let remoteState = { version: 42, totalItems: 10, totalWithImages: 5 };
+    const writes: Array<Record<string, unknown>> = [];
+
+    const first = await incrementAndSaveCatalogVersion({
+      totalItems: 25,
+      totalWithImages: 18,
+      publishedByEmail: 'admin@example.com',
+      nowMs: 1700000100000,
+      readRemoteMeta: async () => remoteState,
+      writeRemoteMeta: async (meta) => {
+        writes.push({ ...meta });
+        remoteState = {
+          version: meta.version,
+          totalItems: meta.totalItems,
+          totalWithImages: meta.totalWithImages,
+        };
+      },
+    });
+
+    assert.equal(first.previousVersion, 42);
+    assert.equal(first.version, 43);
+    assert.equal(first.meta.publico, true);
+    assert.equal(loadLocalCatalogVersion(), 43);
+    assert.equal(store.get(CATALOG_VERSION_STORAGE_KEY), '43');
+
+    const second = await incrementAndSaveCatalogVersion({
+      totalItems: 26,
+      totalWithImages: 20,
+      publishedByEmail: 'admin@example.com',
+      nowMs: 1700000200000,
+      readRemoteMeta: async () => remoteState,
+      writeRemoteMeta: async (meta) => {
+        writes.push({ ...meta });
+        remoteState = {
+          version: meta.version,
+          totalItems: meta.totalItems,
+          totalWithImages: meta.totalWithImages,
+        };
+      },
+    });
+
+    assert.equal(second.previousVersion, 43);
+    assert.equal(second.version, 44);
+    assert.equal(second.meta.publico, true);
+    assert.equal(loadLocalCatalogVersion(), 44);
+    assert.equal(writes.length, 2);
+    assert.equal(writes[0].version, 43);
+    assert.equal(writes[1].version, 44);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    } else {
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  }
+});
+
+test('project files reflect unstuck v43 catalog, sw.js v1.0.53, and catalogo_global rules with publico', () => {
   assert.equal(APP_VERSION, '1.0.43');
   assert.equal(CATALOG_GLOBAL_COLLECTION, 'catalogo_global');
 
@@ -175,8 +293,9 @@ test('project files reflect unstuck v43 catalog, sw.js v1.0.52, and catalogo_glo
   assert.equal(officialJson.globalCollection, 'catalogo_global');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.52';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.53';/);
 
   const rulesContent = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
   assert.match(rulesContent, /match \/catalogo_global\/\{docId\}/);
+  assert.match(rulesContent, /'publico'/);
 });

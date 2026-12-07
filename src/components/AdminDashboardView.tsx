@@ -65,9 +65,11 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { AdminProveedoresTab } from './AdminProveedoresTab';
 import { AdminCatalogImporterTab } from './AdminCatalogImporterTab';
 import {
+  downloadUpdatedOfficialCatalogJson,
   fetchGlobalCatalogVersion,
   publishGlobalCatalogAndImages,
   type PublishGlobalCatalogProgress,
+  type PublishGlobalCatalogResult,
 } from '../utils/catalogCloudService';
 import {
   DEFAULT_CATALOG_VERSION,
@@ -454,6 +456,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     };
   }, []);
 
+  const [lastPublishedGlobalResult, setLastPublishedGlobalResult] =
+    useState<PublishGlobalCatalogResult | null>(null);
+  const [downloadingOfficialJson, setDownloadingOfficialJson] = useState(false);
+
   const handlePublishGlobalCatalogFromAdmin = async () => {
     if (publishGlobalBusy) return;
     setPublishGlobalBusy(true);
@@ -468,6 +474,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         onProgress: (p) => setPublishGlobalProgress(p),
       });
       setGlobalCatalogVersion(res.version);
+      setLastPublishedGlobalResult(res);
       const msg = `Catálogo v${res.version} publicado globalmente (${res.totalPublished} piezas · ${res.totalWithImages} recortes WebP) para todos los usuarios.`;
       setServerSyncFeedback({
         type: 'success',
@@ -491,6 +498,30 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     } finally {
       setPublishGlobalBusy(false);
       setPublishGlobalProgress(null);
+    }
+  };
+
+  const handleDownloadOfficialCatalogJsonFromAdmin = async () => {
+    if (downloadingOfficialJson) return;
+    setDownloadingOfficialJson(true);
+    try {
+      const exported = await downloadUpdatedOfficialCatalogJson({
+        version: lastPublishedGlobalResult?.version || globalCatalogVersion,
+        perfiles: lastPublishedGlobalResult?.perfiles,
+        herrajes: lastPublishedGlobalResult?.herrajes,
+      });
+      onShowToast(
+        `✅ Descargado catalogos-oficiales.json (v${exported.version} · ${exported.totalItems} piezas, ${exported.totalWithImages} recortes WebP).`,
+        true
+      );
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo descargar el respaldo catalogos-oficiales.json.'
+      );
+    } finally {
+      setDownloadingOfficialJson(false);
     }
   };
 
@@ -2230,7 +2261,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <span>
                 {publishGlobalBusy && publishGlobalProgress
                   ? `Publicando (${publishGlobalProgress.done}/${publishGlobalProgress.total})...`
-                  : 'Publicar catálogo e imágenes para todos los usuarios'}
+                  : 'Publicar recortes y catálogo global'}
+              </span>
+            </button>
+            <button
+              type="button"
+              id="btn-admin-download-official-catalog-json"
+              onClick={() => void handleDownloadOfficialCatalogJsonFromAdmin()}
+              disabled={publishGlobalBusy || downloadingOfficialJson}
+              title="Descargar catalogos-oficiales.json actualizado como respaldo del repositorio"
+              className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/45 bg-slate-800/90 hover:bg-slate-700 text-emerald-100 font-bold text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+            >
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                {downloadingOfficialJson ? 'Generando JSON...' : 'Respaldar JSON'}
               </span>
             </button>
             <button

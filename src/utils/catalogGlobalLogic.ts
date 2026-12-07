@@ -19,6 +19,7 @@ export const MAX_CATALOG_GLOBAL_IMAGE_CHARS = 250_000;
 export interface CatalogGlobalMetaDoc {
   docId: typeof CATALOG_GLOBAL_META_DOC_ID;
   docType: 'meta';
+  publico: true;
   version: number;
   totalItems: number;
   totalWithImages: number;
@@ -249,6 +250,7 @@ export function buildCatalogGlobalItemPayload(
   const payload: Record<string, unknown> = {
     docId: rawDocId,
     docType: 'item',
+    publico: true,
     itemType: input.itemType,
     marca,
     clave,
@@ -323,6 +325,7 @@ export function buildCatalogGlobalMetaPayload(params: {
   const payload: CatalogGlobalMetaDoc = {
     docId: CATALOG_GLOBAL_META_DOC_ID,
     docType: 'meta',
+    publico: true,
     version: safeVersion,
     totalItems: Math.max(0, Math.round(Number(params.totalItems) || 0)),
     totalWithImages: Math.max(0, Math.round(Number(params.totalWithImages) || 0)),
@@ -333,6 +336,101 @@ export function buildCatalogGlobalMetaPayload(params: {
     payload.publishedByEmail = email;
   }
   return payload;
+}
+
+/**
+ * Builds an updated `catalogos-oficiales.json` payload ready for optional repository backup,
+ * preserving existing official brand/PDF metadata (`marcas`) while bumping `catalogVersion`,
+ * marking `publico: true`, and embedding the published `catalogo_global` items and WebP crops.
+ */
+export interface OfficialCatalogJsonBackupPayload {
+  version: string;
+  catalogVersion: number;
+  globalCollection: string;
+  publico: true;
+  actualizado: string;
+  publishedAt: string;
+  resumenGlobal: {
+    totalItems: number;
+    totalPerfiles: number;
+    totalHerrajes: number;
+    totalRecortesWebp: number;
+  };
+  marcas: unknown[];
+  catalogoGlobal: {
+    perfiles: Array<CloudCatalogPerfilDoc & { itemType: 'perfil'; publico: true; catalogVersion: number }>;
+    herrajes: Array<CloudCatalogHerrajeDoc & { itemType: 'herraje'; publico: true; catalogVersion: number }>;
+  };
+  [key: string]: unknown;
+}
+
+export function buildUpdatedOfficialCatalogJsonPayload(params: {
+  baseJson?: Record<string, unknown> | null;
+  catalogVersion: number;
+  perfiles: CloudCatalogPerfilDoc[];
+  herrajes: CloudCatalogHerrajeDoc[];
+  nowMs?: number;
+}): OfficialCatalogJsonBackupPayload {
+  const safeVersion = Math.max(
+    1,
+    parseCatalogVersionNumber(params.catalogVersion) || DEFAULT_CATALOG_VERSION
+  );
+  const nowDate = new Date(params.nowMs || Date.now());
+  const yyyy = nowDate.getFullYear();
+  const mm = String(nowDate.getMonth() + 1).padStart(2, '0');
+  const base =
+    params.baseJson && typeof params.baseJson === 'object' && !Array.isArray(params.baseJson)
+      ? { ...params.baseJson }
+      : {};
+
+  const mapPerfil = (item: CloudCatalogPerfilDoc) => {
+    const crop = resolveCatalogItemImageSrc(item);
+    return {
+      ...item,
+      itemType: 'perfil' as const,
+      publico: true as const,
+      catalogVersion: safeVersion,
+      ...(crop ? { recorteUrl: crop } : {}),
+    };
+  };
+
+  const mapHerraje = (item: CloudCatalogHerrajeDoc) => {
+    const crop = resolveCatalogItemImageSrc(item);
+    return {
+      ...item,
+      itemType: 'herraje' as const,
+      publico: true as const,
+      catalogVersion: safeVersion,
+      ...(crop ? { recorteUrl: crop } : {}),
+    };
+  };
+
+  const perfilesExport = (params.perfiles || []).map(mapPerfil);
+  const herrajesExport = (params.herrajes || []).map(mapHerraje);
+  const totalRecortesWebp =
+    perfilesExport.filter((p) => Boolean(p.recorteUrl)).length +
+    herrajesExport.filter((h) => Boolean(h.recorteUrl)).length;
+
+  return {
+    version: typeof base.version === 'string' ? base.version : '2026.3',
+    ...base,
+    catalogVersion: safeVersion,
+    globalCollection: CATALOG_GLOBAL_COLLECTION,
+    publico: true,
+    actualizado: `${yyyy}-${mm}`,
+    publishedAt: nowDate.toISOString(),
+    resumenGlobal: {
+      totalItems: perfilesExport.length + herrajesExport.length,
+      totalPerfiles: perfilesExport.length,
+      totalHerrajes: herrajesExport.length,
+      totalRecortesWebp,
+    },
+    marcas: Array.isArray(base.marcas) ? base.marcas : [],
+    catalogoGlobal: {
+      perfiles: perfilesExport,
+      herrajes: herrajesExport,
+    },
+  };
 }
 
 /**

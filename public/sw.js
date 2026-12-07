@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.52';
+const APP_VERSION = '1.0.53';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',

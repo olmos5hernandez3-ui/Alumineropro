@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -1031,6 +1031,44 @@ const STEP1_ICONS: Record<CatalogMainCategoryId, React.ComponentType<{ className
 
 const INITIAL_PAGE_SIZE = 24;
 
+const CatalogCropImage: React.FC<{
+  src: string;
+  alt: string;
+  large?: boolean;
+  onError: () => void;
+}> = ({ src, alt, large = false, onError }) => {
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  return (
+    <div
+      className={`w-full ${large ? 'min-h-[160px] max-h-[290px]' : 'h-[118px]'} flex items-center justify-center bg-white rounded-xl p-1.5 overflow-hidden`}
+    >
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        data-catalog-real-crop="true"
+        onLoad={() => setLoaded(true)}
+        onError={onError}
+        className={`w-full ${large ? 'max-h-[278px]' : 'h-[106px]'} object-contain transition-opacity duration-200 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+        loading="lazy"
+      />
+    </div>
+  );
+};
+
 export const CatalogoView: React.FC<CatalogoProps> = ({
   perfilFotos,
   onUploadPerfilFoto,
@@ -1344,13 +1382,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     const realImageSrc = resolveCatalogItemImageSrc(item, customFoto, brokenImageUrls);
     if (realImageSrc) {
       return (
-        <img
+        <CatalogCropImage
           src={realImageSrc}
           alt={`${item.clave} ${item.nombre}`}
-          data-catalog-real-crop="true"
+          large={large}
           onError={() => handleImageLoadError(realImageSrc)}
-          className={`w-full ${large ? 'max-h-[290px]' : 'h-[118px]'} object-contain bg-white rounded-xl p-1.5`}
-          loading="lazy"
         />
       );
     }

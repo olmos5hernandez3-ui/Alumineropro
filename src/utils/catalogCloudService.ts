@@ -39,7 +39,7 @@ import {
 import {
   buildCatalogGlobalItemDocId,
   buildCatalogGlobalItemPayload,
-  buildCatalogGlobalMetaPayload,
+  buildUpdatedOfficialCatalogJsonPayload,
   CATALOG_GLOBAL_COLLECTION,
   CATALOG_GLOBAL_META_DOC_ID,
   computeNextCatalogVersion,
@@ -52,9 +52,10 @@ import {
   type CatalogGlobalItemInput,
 } from './catalogGlobalLogic';
 import {
+  incrementAndSaveCatalogVersion,
+  loadGlobalCatalogCache,
   loadLocalCatalogVersion,
   saveGlobalCatalogCache,
-  saveLocalCatalogVersion,
 } from './storageHelpers';
 import {
   buildDiscountRuleDocId,
@@ -998,6 +999,8 @@ export interface PublishGlobalCatalogResult {
   herrajesPublished: number;
   totalWithImages: number;
   optimizedToWebpCount: number;
+  perfiles?: CloudCatalogPerfilDoc[];
+  herrajes?: CloudCatalogHerrajeDoc[];
 }
 
 async function fetchStaticOfficialCatalogVersion(): Promise<number> {
@@ -1154,12 +1157,33 @@ export async function optimizeImageDataUrlToWebP(
         ctx.fillRect(0, 0, targetW, targetH);
         ctx.drawImage(img, 0, 0, targetW, targetH);
 
-        const qualities = [quality, 0.68, 0.52];
+        const qualities = [quality, 0.68, 0.52, 0.42];
         for (const q of qualities) {
           const webp = canvas.toDataURL('image/webp', q);
           if (webp.startsWith('data:image/webp') && webp.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS) {
             resolve({ url: webp, converted: true });
             return;
+          }
+        }
+        // Secondary compact downscale (<= 220px) so heavy scans still respect Firestore's 1 MB document limit
+        if (targetW > 220) {
+          const compactScale = 220 / targetW;
+          const compactCanvas = document.createElement('canvas');
+          compactCanvas.width = 220;
+          compactCanvas.height = Math.max(1, Math.round(targetH * compactScale));
+          const compactCtx = compactCanvas.getContext('2d');
+          if (compactCtx) {
+            compactCtx.fillStyle = '#ffffff';
+            compactCtx.fillRect(0, 0, compactCanvas.width, compactCanvas.height);
+            compactCtx.drawImage(canvas, 0, 0, compactCanvas.width, compactCanvas.height);
+            const compactWebp = compactCanvas.toDataURL('image/webp', 0.65);
+            if (
+              compactWebp.startsWith('data:image/webp') &&
+              compactWebp.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS
+            ) {
+              resolve({ url: compactWebp, converted: true });
+              return;
+            }
           }
         }
         const jpegFallback = canvas.toDataURL('image/jpeg', 0.72);
@@ -1190,44 +1214,17 @@ export async function optimizeImageDataUrlToWebP(
 
 /**
  * Increments the global catalog version (`versionActual + 1`) in `catalogo_global/catalog_meta`
- * and updates `alumpro_catalog_version` locally. Requires signed-in Admin.
+ * and updates `alumpro_catalog_version` locally via `incrementAndSaveCatalogVersion`.
  */
 export async function bumpGlobalCatalogVersion(counts?: {
   totalItems?: number;
   totalWithImages?: number;
 }): Promise<number> {
-  if (!auth.currentUser) {
-    throw new Error('AUTH_REQUIRED');
-  }
-  const currentMeta = await fetchGlobalCatalogVersion();
-  const localVer = loadLocalCatalogVersion();
-  const nextVersion = computeNextCatalogVersion(
-    currentMeta.hasCloudMeta ? currentMeta.version : 0,
-    localVer,
-    DEFAULT_CATALOG_VERSION
-  );
-  const metaPayload = buildCatalogGlobalMetaPayload({
-    version: nextVersion,
-    totalItems: counts?.totalItems ?? currentMeta.totalItems,
-    totalWithImages: counts?.totalWithImages ?? currentMeta.totalWithImages,
-    publishedByEmail: auth.currentUser.email || undefined,
-    nowMs: Date.now(),
+  const result = await incrementAndSaveCatalogVersion({
+    totalItems: counts?.totalItems,
+    totalWithImages: counts?.totalWithImages,
   });
-  try {
-    await setDoc(
-      doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID),
-      metaPayload,
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(
-      err,
-      OperationType.WRITE,
-      `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
-    );
-  }
-  saveLocalCatalogVersion(nextVersion);
-  return nextVersion;
+  return result.version;
 }
 
 /**
@@ -1417,22 +1414,25 @@ export async function publishGlobalCatalogAndImages(params?: {
     });
   }
 
-  // Write the version metadata document last so mobile clients only start downloading
-  // once all items & crops for `nextVersion` are committed in Firestore.
-  const metaPayload = buildCatalogGlobalMetaPayload({
-    version: nextVersion,
-    totalItems: allItems.length,
-    totalWithImages,
-    publishedByEmail: auth.currentUser.email || undefined,
-    nowMs,
-  });
-
+  // Write the version metadata document last via `incrementAndSaveCatalogVersion`
+  // so mobile clients only start downloading once all items & crops for `nextVersion`
+  // are committed in Firestore, and `alumpro_catalog_version` updates automatically.
+  let savedVersion = nextVersion;
+  let savedPreviousVersion = previousVersion;
   try {
-    await setDoc(
-      doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID),
-      metaPayload,
-      { merge: true }
-    );
+    const versionResult = await incrementAndSaveCatalogVersion({
+      totalItems: allItems.length,
+      totalWithImages,
+      publishedByEmail: auth.currentUser.email || undefined,
+      nowMs,
+      readRemoteMeta: async () => ({
+        version: metaInfo.hasCloudMeta ? metaInfo.version : 0,
+        totalItems: metaInfo.totalItems,
+        totalWithImages: metaInfo.totalWithImages,
+      }),
+    });
+    savedVersion = versionResult.version;
+    savedPreviousVersion = versionResult.previousVersion;
   } catch (err) {
     handleFirestoreError(
       err,
@@ -1443,13 +1443,13 @@ export async function publishGlobalCatalogAndImages(params?: {
 
   done += 1;
   onProgress?.({
-    stage: `Catálogo global v${nextVersion} publicado para todos los dispositivos`,
+    stage: `Catálogo global v${savedVersion} publicado para todos los dispositivos`,
     done: totalSteps,
     total: totalSteps,
   });
 
   saveGlobalCatalogCache({
-    version: nextVersion,
+    version: savedVersion,
     updatedAt: nowMs,
     perfiles: cachedPerfiles,
     herrajes: cachedHerrajes,
@@ -1458,19 +1458,99 @@ export async function publishGlobalCatalogAndImages(params?: {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('aluminero:cloud-catalog-updated', {
-        detail: { version: nextVersion, totalItems: allItems.length, totalWithImages },
+        detail: { version: savedVersion, totalItems: allItems.length, totalWithImages },
       })
     );
   }
 
   return {
-    version: nextVersion,
-    previousVersion,
+    version: savedVersion,
+    previousVersion: savedPreviousVersion,
     totalPublished: allItems.length,
     perfilesPublished,
     herrajesPublished,
     totalWithImages,
     optimizedToWebpCount,
+    perfiles: cachedPerfiles,
+    herrajes: cachedHerrajes,
+  };
+}
+
+/**
+ * Generates and downloads an updated `catalogos-oficiales.json` backup file
+ * containing the current `catalogVersion`, `publico: true`, base official brands,
+ * and the published global profiles/hardware with their WebP crops.
+ */
+export async function downloadUpdatedOfficialCatalogJson(options?: {
+  version?: number;
+  perfiles?: CloudCatalogPerfilDoc[];
+  herrajes?: CloudCatalogHerrajeDoc[];
+}): Promise<{ version: number; totalItems: number; totalWithImages: number }> {
+  let baseCatalog: Record<string, unknown> = {};
+  if (typeof fetch !== 'undefined') {
+    try {
+      const res = await fetch('/catalogos/catalogos-oficiales.json', { cache: 'no-cache' });
+      if (res.ok) {
+        const parsed = (await res.json()) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          baseCatalog = parsed as Record<string, unknown>;
+        }
+      }
+    } catch {
+      // Fallback to minimal structure if static base file cannot be fetched
+    }
+  }
+
+  let perfiles = options?.perfiles;
+  let herrajes = options?.herrajes;
+  let resolvedVersion =
+    typeof options?.version === 'number' && options.version > 0 ? options.version : 0;
+
+  if (!perfiles || !herrajes) {
+    const cached = loadGlobalCatalogCache();
+    if (cached && (cached.perfiles.length > 0 || cached.herrajes.length > 0)) {
+      perfiles = perfiles ?? cached.perfiles;
+      herrajes = herrajes ?? cached.herrajes;
+      if (!resolvedVersion) resolvedVersion = cached.version;
+    } else {
+      const snap = await fetchGlobalCatalogSnapshot();
+      perfiles = perfiles ?? snap.perfiles;
+      herrajes = herrajes ?? snap.herrajes;
+      if (!resolvedVersion) resolvedVersion = snap.version;
+    }
+  }
+
+  const finalVersion = Math.max(
+    DEFAULT_CATALOG_VERSION,
+    resolvedVersion || loadLocalCatalogVersion()
+  );
+
+  const payload = buildUpdatedOfficialCatalogJsonPayload({
+    baseJson: baseCatalog,
+    catalogVersion: finalVersion,
+    perfiles: perfiles || [],
+    herrajes: herrajes || [],
+    nowMs: Date.now(),
+  });
+
+  if (typeof document !== 'undefined' && typeof Blob !== 'undefined') {
+    const jsonText = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'catalogos-oficiales.json';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  return {
+    version: payload.catalogVersion,
+    totalItems: payload.resumenGlobal.totalItems,
+    totalWithImages: payload.resumenGlobal.totalRecortesWebp,
   };
 }
 

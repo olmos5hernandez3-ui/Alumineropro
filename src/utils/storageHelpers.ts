@@ -49,11 +49,16 @@ import {
 } from './safeHydration';
 
 import {
+  buildCatalogGlobalMetaPayload,
   CATALOG_GLOBAL_CACHE_STORAGE_KEY,
+  CATALOG_GLOBAL_COLLECTION,
+  CATALOG_GLOBAL_META_DOC_ID,
   CATALOG_VERSION_STORAGE_KEY,
+  computeNextCatalogVersion,
   DEFAULT_CATALOG_VERSION,
   parseCatalogVersionNumber,
   type CatalogGlobalCacheSnapshot,
+  type CatalogGlobalMetaDoc,
 } from './catalogGlobalLogic';
 
 export {
@@ -2828,6 +2833,109 @@ export function saveLocalCatalogVersion(version: number): number {
     }
   }
   return safe;
+}
+
+export interface IncrementCatalogVersionOptions {
+  totalItems?: number;
+  totalWithImages?: number;
+  publishedByEmail?: string;
+  nowMs?: number;
+  /** Optional override for reading the remote catalog meta (used by tests or callers that already fetched it). */
+  readRemoteMeta?: () => Promise<{
+    version: number;
+    totalItems?: number;
+    totalWithImages?: number;
+  } | null>;
+  /** Optional override for writing the incremented catalog meta (defaults to Firestore `catalogo_global/catalog_meta`). */
+  writeRemoteMeta?: (payload: CatalogGlobalMetaDoc) => Promise<void>;
+}
+
+/**
+ * Reads the remote/current catalog version (unstuck from legacy v42 -> v43, v44, etc.),
+ * increments it automatically (`max(remote, local, 42) + 1`), saves the updated
+ * `catalogo_global/catalog_meta` document (`publico: true`) to Firestore, and updates
+ * `alumpro_catalog_version` in `localStorage`.
+ */
+export async function incrementAndSaveCatalogVersion(
+  options: IncrementCatalogVersionOptions = {}
+): Promise<{ previousVersion: number; version: number; meta: CatalogGlobalMetaDoc }> {
+  const localVersion = loadLocalCatalogVersion();
+  let remoteVersion = 0;
+  let remoteTotalItems = 0;
+  let remoteTotalWithImages = 0;
+  let resolvedEmail = options.publishedByEmail;
+
+  if (options.readRemoteMeta) {
+    const remote = await options.readRemoteMeta();
+    if (remote) {
+      remoteVersion = parseCatalogVersionNumber(remote.version);
+      remoteTotalItems = Number(remote.totalItems) || 0;
+      remoteTotalWithImages = Number(remote.totalWithImages) || 0;
+    }
+  } else {
+    const [{ doc, getDoc }, { auth, db }] = await Promise.all([
+      import('firebase/firestore'),
+      import('../firebase'),
+    ]);
+    if (!auth.currentUser) {
+      throw new Error('AUTH_REQUIRED');
+    }
+    if (!resolvedEmail && auth.currentUser.email) {
+      resolvedEmail = auth.currentUser.email;
+    }
+    try {
+      const snap = await getDoc(doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID));
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        remoteVersion = parseCatalogVersionNumber(data.version);
+        remoteTotalItems = Number(data.totalItems) || 0;
+        remoteTotalWithImages = Number(data.totalWithImages) || 0;
+      }
+    } catch {
+      // If meta doc does not exist yet or cannot be read, fall back cleanly to baseline
+    }
+  }
+
+  const previousVersion = Math.max(remoteVersion, localVersion, DEFAULT_CATALOG_VERSION - 1);
+  const nextVersion = computeNextCatalogVersion(
+    remoteVersion,
+    localVersion,
+    DEFAULT_CATALOG_VERSION
+  );
+
+  const meta = buildCatalogGlobalMetaPayload({
+    version: nextVersion,
+    totalItems: options.totalItems ?? remoteTotalItems,
+    totalWithImages: options.totalWithImages ?? remoteTotalWithImages,
+    publishedByEmail: resolvedEmail,
+    nowMs: options.nowMs ?? Date.now(),
+  });
+
+  if (options.writeRemoteMeta) {
+    await options.writeRemoteMeta(meta);
+  } else {
+    const [{ doc, setDoc }, { auth, db, handleFirestoreError, OperationType }] = await Promise.all([
+      import('firebase/firestore'),
+      import('../firebase'),
+    ]);
+    if (!auth.currentUser) {
+      throw new Error('AUTH_REQUIRED');
+    }
+    try {
+      await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID), meta, {
+        merge: true,
+      });
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
+      );
+    }
+  }
+
+  saveLocalCatalogVersion(nextVersion);
+  return { previousVersion, version: nextVersion, meta };
 }
 
 export function loadGlobalCatalogCache(): CatalogGlobalCacheSnapshot | null {

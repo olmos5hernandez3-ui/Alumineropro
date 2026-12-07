@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   FileUp,
   FolderOpen,
   Globe,
@@ -69,6 +70,7 @@ import {
   bulkTagExtrusionesAsLineaNacional,
   cleanupCatalogResidues,
   deleteCatalogImportHistoryRecord,
+  downloadUpdatedOfficialCatalogJson,
   fetchAllDiscountRulesForAdmin,
   fetchCatalogImportHistory,
   fetchCatalogItemsForEdit,
@@ -1842,6 +1844,26 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
   };
 
+  const handleDownloadUpdatedCatalogJson = async () => {
+    try {
+      const exported = await downloadUpdatedOfficialCatalogJson({
+        version: publishGlobalResult?.version || globalCatalogVersion,
+        perfiles: publishGlobalResult?.perfiles,
+        herrajes: publishGlobalResult?.herrajes,
+      });
+      onShowToast(
+        `✅ Descargado catalogos-oficiales.json (v${exported.version} · ${exported.totalItems} piezas, ${exported.totalWithImages} recortes WebP).`,
+        true
+      );
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar el respaldo catalogos-oficiales.json.'
+      );
+    }
+  };
+
   const cropTargetItem = useMemo(
     () => (cropTargetTempId ? items.find((it) => it.tempId === cropTargetTempId) ?? null : null),
     [cropTargetTempId, items]
@@ -2096,9 +2118,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               )}
               <span>
                 {isPublishingGlobal
-                  ? 'Publicando catálogo global...'
-                  : 'Publicar catálogo e imágenes para todos los usuarios'}
+                  ? 'Publicando recortes y catálogo...'
+                  : 'Publicar recortes y catálogo global'}
               </span>
+            </button>
+            <button
+              type="button"
+              id="btn-importer-download-official-catalog-json"
+              disabled={isPublishingGlobal}
+              onClick={() => void handleDownloadUpdatedCatalogJson()}
+              title="Descargar respaldo actualizado de catalogos-oficiales.json para el repositorio"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-400/45 text-emerald-100 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Respaldar JSON</span>
             </button>
             <button
               type="button"
@@ -2164,13 +2197,24 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 {publishGlobalResult.totalWithImages} recortes WebP listos en todos los dispositivos.
               </span>
             </span>
-            <button
-              type="button"
-              onClick={() => setPublishGlobalResult(null)}
-              className="px-2 py-0.5 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 text-[11px] font-bold cursor-pointer"
-            >
-              Cerrar
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                id="btn-importer-download-published-json"
+                onClick={() => void handleDownloadUpdatedCatalogJson()}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-100 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Descargar catalogos-oficiales.json</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublishGlobalResult(null)}
+                className="px-2 py-0.5 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 text-[11px] font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         )}
 

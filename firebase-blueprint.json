@@ -934,6 +934,7 @@
       "properties": {
         "docId": { "type": "string", "minLength": 3, "maxLength": 128 },
         "docType": { "type": "string", "enum": ["meta", "item"] },
+        "publico": { "type": "boolean", "description": "Marca el documento de catálogo global como público para lectura desde cualquier dispositivo." },
         "version": { "type": "number" },
         "totalItems": { "type": "number" },
         "totalWithImages": { "type": "number" },

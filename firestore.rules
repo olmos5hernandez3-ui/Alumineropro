@@ -1215,12 +1215,13 @@ service cloud.firestore {
 
     function isValidCatalogoGlobalMetaDoc(data, docId) {
       return data.keys().hasOnly([
-          'docId', 'docType', 'version', 'totalItems', 'totalWithImages',
+          'docId', 'docType', 'publico', 'version', 'totalItems', 'totalWithImages',
           'publishedByEmail', 'updatedAt'
         ])
         && isValidReqString(data, 'docId', 3, 128)
         && data.docId == docId
         && data.docType == 'meta'
+        && (!('publico' in data) || data.publico == true)
         && data.version is int && data.version >= 1 && data.version <= 1000000
         && isValidOptNonNegNumber(data, 'totalItems')
         && isValidOptNonNegNumber(data, 'totalWithImages')
@@ -1230,7 +1231,7 @@ service cloud.firestore {
 
     function isValidCatalogoGlobalItemDoc(data, docId) {
       return data.keys().hasOnly([
-          'docId', 'docType', 'itemType', 'marca', 'clave', 'nombre',
+          'docId', 'docType', 'publico', 'itemType', 'marca', 'clave', 'nombre',
           'serie', 'linea', 'categoria', 'familia',
           'presentacion', 'acabadosColores', 'aplicacion',
           'anchoPulg', 'anchoMm', 'altoPulg', 'altoMm',
@@ -1240,6 +1241,7 @@ service cloud.firestore {
         && isValidReqString(data, 'docId', 3, 128)
         && data.docId == docId
         && data.docType == 'item'
+        && (!('publico' in data) || data.publico == true)
         && data.itemType in ['perfil', 'herraje']
         && isValidReqString(data, 'marca', 1, 120)
         && isValidReqString(data, 'clave', 1, 80)
