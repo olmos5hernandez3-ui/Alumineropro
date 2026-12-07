@@ -7,6 +7,7 @@ import {
   ChevronUp,
   FileUp,
   FolderOpen,
+  Globe,
   Loader2,
   Pause,
   Play,
@@ -72,13 +73,22 @@ import {
   fetchCatalogImportHistory,
   fetchCatalogItemsForEdit,
   fetchExistingCatalogIds,
+  fetchGlobalCatalogVersion,
   organizeAndCleanCloudCatalogs,
+  publishGlobalCatalogAndImages,
   recordCatalogImportHistory,
   saveCatalogItemsMerge,
   saveDiscountRulesMerge,
   upsertCatalogImportHistoryProgress,
   type OrganizeCleanCatalogsReport,
+  type PublishGlobalCatalogProgress,
+  type PublishGlobalCatalogResult,
 } from '../utils/catalogCloudService';
+import {
+  DEFAULT_CATALOG_VERSION,
+  formatCatalogVersionBadge,
+} from '../utils/catalogGlobalLogic';
+import { loadLocalCatalogVersion } from '../utils/storageHelpers';
 import {
   buildDiscountRuleDocId,
   DISCOUNT_RULE_ABERTURAS,
@@ -305,6 +315,30 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [fileFingerprint, setFileFingerprint] = useState<string>('');
   const [fileTotalPages, setFileTotalPages] = useState<number>(0);
+
+  // Global catalog publishing state (`catalogo_global` + auto version increment)
+  const [globalCatalogVersion, setGlobalCatalogVersion] = useState<number>(() =>
+    Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION)
+  );
+  const [isPublishingGlobal, setIsPublishingGlobal] = useState<boolean>(false);
+  const [publishGlobalProgress, setPublishGlobalProgress] =
+    useState<PublishGlobalCatalogProgress | null>(null);
+  const [publishGlobalResult, setPublishGlobalResult] =
+    useState<PublishGlobalCatalogResult | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchGlobalCatalogVersion()
+      .then((meta) => {
+        if (active) setGlobalCatalogVersion(Math.max(meta.version, DEFAULT_CATALOG_VERSION));
+      })
+      .catch(() => {
+        // Keep local floor
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Page range block selector ("Desde página" -> "Hasta página") & already-read page memory
   const [pageRangeStartInput, setPageRangeStartInput] = useState<string>('');
@@ -1772,6 +1806,42 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
   };
 
+  const handlePublishGlobalCatalogAndImages = async () => {
+    if (isPublishingGlobal || isProcessing || isSaving || isOrganizingCatalogs) return;
+    setIsPublishingGlobal(true);
+    setPublishGlobalResult(null);
+    setPublishGlobalProgress({
+      stage: 'Preparando perfiles y recortes WebP para todos los dispositivos...',
+      done: 0,
+      total: 1,
+    });
+    try {
+      const sourceFileName = selectedFiles[0]?.name || savedSession?.fileName || 'catalogo.pdf';
+      const result = await publishGlobalCatalogAndImages({
+        pendingItems: mode === 'descuentos' ? [] : items,
+        sourceFileName,
+        onProgress: (p) => setPublishGlobalProgress(p),
+      });
+      setGlobalCatalogVersion(result.version);
+      setPublishGlobalResult(result);
+      onShowToast(
+        `✅ Catálogo v${result.version} publicado globalmente: ${result.totalPublished} piezas (${result.totalWithImages} con recorte WebP) listas en todos los celulares.`,
+        true
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'AUTH_REQUIRED'
+          ? 'Inicia sesión como Administrador en Google/Firebase para publicar el catálogo global.'
+          : err instanceof Error
+            ? err.message
+            : 'No se pudo publicar el catálogo global en Firestore.';
+      onShowToast(msg);
+    } finally {
+      setIsPublishingGlobal(false);
+      setPublishGlobalProgress(null);
+    }
+  };
+
   const cropTargetItem = useMemo(
     () => (cropTargetTempId ? items.find((it) => it.tempId === cropTargetTempId) ?? null : null),
     [cropTargetTempId, items]
@@ -1989,6 +2059,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-extrabold">
+            <span
+              id="importer-global-catalog-version-badge"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[12px] font-black tabular-nums"
+            >
+              {formatCatalogVersionBadge(globalCatalogVersion)}
+            </span>
             <span className="text-slate-300 text-[12px] font-bold tabular-nums px-1">
               {loadingExistingIds
                 ? 'Sincronizando nube...'
@@ -2002,8 +2078,34 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             </span>
             <button
               type="button"
+              id="btn-importer-publish-global-catalog"
+              disabled={
+                isProcessing ||
+                isSaving ||
+                isCleaningResidues ||
+                isOrganizingCatalogs ||
+                isPublishingGlobal
+              }
+              onClick={() => void handlePublishGlobalCatalogAndImages()}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[12px] font-black inline-flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-60 transition-colors"
+            >
+              {isPublishingGlobal ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {isPublishingGlobal
+                  ? 'Publicando catálogo global...'
+                  : 'Publicar catálogo e imágenes para todos los usuarios'}
+              </span>
+            </button>
+            <button
+              type="button"
               id="btn-admin-ordenar-depurar-catalogos"
-              disabled={isProcessing || isCleaningResidues || isOrganizingCatalogs}
+              disabled={
+                isProcessing || isCleaningResidues || isOrganizingCatalogs || isPublishingGlobal
+              }
               onClick={() => void handleOrganizeAndCleanCatalogs()}
               className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[12px] font-black inline-flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-60 transition-colors"
             >
@@ -2021,7 +2123,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             <button
               type="button"
               id="btn-importer-cleanup-residues"
-              disabled={isProcessing || isCleaningResidues || isOrganizingCatalogs}
+              disabled={
+                isProcessing || isCleaningResidues || isOrganizingCatalogs || isPublishingGlobal
+              }
               onClick={() => setCleanupModalOpen(true)}
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950/80 border border-rose-400/50 text-rose-100 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
             >
@@ -2030,6 +2134,45 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             </button>
           </div>
         </div>
+
+        {/* Progreso / Resultado de Publicación Global (`catalogo_global`) */}
+        {isPublishingGlobal && publishGlobalProgress && (
+          <div
+            id="importer-publish-global-progress"
+            className="mb-4 rounded-xl border border-emerald-400/50 bg-emerald-500/10 p-3 text-emerald-100 flex items-center justify-between gap-3 text-[12.5px]"
+          >
+            <div className="flex items-center gap-2 font-bold">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-300 shrink-0" aria-hidden="true" />
+              <span>{publishGlobalProgress.stage}</span>
+            </div>
+            <span className="font-mono font-bold tabular-nums text-emerald-200">
+              {publishGlobalProgress.done} / {publishGlobalProgress.total}
+            </span>
+          </div>
+        )}
+
+        {publishGlobalResult && !isPublishingGlobal && (
+          <div
+            id="importer-publish-global-result"
+            className="mb-4 rounded-xl border border-emerald-400/50 bg-emerald-950/60 p-3 text-emerald-100 flex flex-wrap items-center justify-between gap-2 text-[12.5px]"
+          >
+            <span className="inline-flex items-center gap-2 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>
+                Publicado <strong>Catálogo v{publishGlobalResult.version}</strong> (antes v
+                {publishGlobalResult.previousVersion}): {publishGlobalResult.totalPublished} piezas ·{' '}
+                {publishGlobalResult.totalWithImages} recortes WebP listos en todos los dispositivos.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setPublishGlobalResult(null)}
+              className="px-2 py-0.5 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 text-[11px] font-bold cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
 
         {/* Progreso o Resumen de "✨ Ordenar y Depurar Catálogos" */}
         {isOrganizingCatalogs && organizeProgress && (

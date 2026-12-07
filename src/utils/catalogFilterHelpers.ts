@@ -95,6 +95,8 @@ export interface CloudCatalogPerfilDoc {
   anchoMm?: number | null;
   altoPulg?: string;
   altoMm?: number | null;
+  recorteUrl?: string;
+  imageUrl?: string;
   imagenDataUrl?: string;
   sourcePage?: number;
   sourceFile?: string;
@@ -111,6 +113,8 @@ export interface CloudCatalogHerrajeDoc {
   presentacion?: string;
   acabadosColores?: string;
   aplicacion?: string;
+  recorteUrl?: string;
+  imageUrl?: string;
   imagenDataUrl?: string;
   sourcePage?: number;
   sourceFile?: string;
@@ -122,6 +126,8 @@ export interface UnifiedCatalogItem extends Omit<OfficialCatalogItem, 'brandId'>
   mainCategory: CatalogMainCategoryId;
   subfamilia: string;
   serie?: string;
+  recorteUrl?: string;
+  imageUrl?: string;
   imagenDataUrl?: string;
   isCloud?: boolean;
   cloudDocId?: string;
@@ -634,7 +640,15 @@ export function cloudPerfilDocToUnifiedItem(
     tipo: 'perfil',
     svgArchetype: inferProfileArchetypeFromName(nombre, serie),
     dimensions,
-    imagenDataUrl: isValidImageUrl(doc.imagenDataUrl) ? doc.imagenDataUrl : undefined,
+    recorteUrl: isValidImageUrl(doc.recorteUrl) ? doc.recorteUrl : undefined,
+    imageUrl: isValidImageUrl(doc.imageUrl) ? doc.imageUrl : undefined,
+    imagenDataUrl: isValidImageUrl(doc.imagenDataUrl)
+      ? doc.imagenDataUrl
+      : isValidImageUrl(doc.recorteUrl)
+        ? doc.recorteUrl
+        : isValidImageUrl(doc.imageUrl)
+          ? doc.imageUrl
+          : undefined,
     isCloud: true,
     cloudDocId: doc.docId,
   };
@@ -694,7 +708,15 @@ export function cloudHerrajeDocToUnifiedItem(
     largoUnidad: doc.presentacion?.trim() || 'Pieza',
     tipo: mainCategory === 'vidrios_bano' ? 'cancel' : 'herraje',
     svgArchetype: inferHerrajeArchetypeFromCloud(familiaLabel || doc.categoria, nombre),
-    imagenDataUrl: isValidImageUrl(doc.imagenDataUrl) ? doc.imagenDataUrl : undefined,
+    recorteUrl: isValidImageUrl(doc.recorteUrl) ? doc.recorteUrl : undefined,
+    imageUrl: isValidImageUrl(doc.imageUrl) ? doc.imageUrl : undefined,
+    imagenDataUrl: isValidImageUrl(doc.imagenDataUrl)
+      ? doc.imagenDataUrl
+      : isValidImageUrl(doc.recorteUrl)
+        ? doc.recorteUrl
+        : isValidImageUrl(doc.imageUrl)
+          ? doc.imageUrl
+          : undefined,
     isCloud: true,
     cloudDocId: doc.docId,
     cloudCategoria: doc.categoria,
@@ -926,7 +948,9 @@ function makeDedupKey(brandId: string, clave: string, mainCategory: CatalogMainC
 
 function scoreUnifiedItemQuality(it: UnifiedCatalogItem): number {
   let score = 0;
-  if (isValidImageUrl(it.imagenDataUrl)) score += 1000;
+  if (isValidImageUrl(it.recorteUrl) || isValidImageUrl(it.imageUrl) || isValidImageUrl(it.imagenDataUrl)) {
+    score += 1000;
+  }
   if (it.dimensions && formatCatalogDimensions(it.dimensions)) score += 250;
   if (it.isCloud) score += 100;
   if (it.workshopPerfilId) score += 40;
@@ -942,7 +966,7 @@ export interface BuildUnifiedCatalogOptions {
 
 /**
  * Unifies the built-in official catalog, workshop base profiles/hardware/mesh/glass,
- * and Firestore cloud collections (`catalogo_perfiles` and `catalogo_herrajes`).
+ * and Firestore cloud collections (`catalogo_global`, `catalogo_perfiles` and `catalogo_herrajes`).
  * Never hides any saved Firestore piece: misspelled brands (like `extrucciones-metalicas`
  * and `EXTMET`) are normalized under `"Extrusiones Metálicas"` and deduplicated keeping
  * the richest version (cropped image + dimensions).
@@ -983,6 +1007,8 @@ export function buildUnifiedCatalogItems(
       linea: primary.linea || secondary.linea,
       serie: primary.serie || secondary.serie,
       subfamilia: primary.subfamilia || secondary.subfamilia,
+      recorteUrl: primary.recorteUrl || secondary.recorteUrl,
+      imageUrl: primary.imageUrl || secondary.imageUrl,
       imagenDataUrl: primary.imagenDataUrl || secondary.imagenDataUrl,
       dimensions: primary.dimensions || secondary.dimensions,
       workshopPerfilId: primary.workshopPerfilId || secondary.workshopPerfilId,
@@ -1066,7 +1092,54 @@ export function buildUnifiedCatalogItems(
     upsertItem(converted);
   }
 
-  return order.map((k) => map.get(k)!).filter(Boolean);
+  // 7. Cross-attach real cropped images by exact normalized clave + category
+  //    so official built-in profiles also display published real crops over generic SVGs
+  const cropByCategoryClave = new Map<
+    string,
+    { recorteUrl?: string; imageUrl?: string; imagenDataUrl?: string }
+  >();
+  for (const item of map.values()) {
+    const img =
+      (isValidImageUrl(item.recorteUrl) && item.recorteUrl) ||
+      (isValidImageUrl(item.imageUrl) && item.imageUrl) ||
+      (isValidImageUrl(item.imagenDataUrl) && item.imagenDataUrl) ||
+      '';
+    if (!img) continue;
+    const normClave = normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
+    if (normClave.length < 2) continue;
+    const lookupKey = `${item.mainCategory}::${normClave}`;
+    if (!cropByCategoryClave.has(lookupKey)) {
+      cropByCategoryClave.set(lookupKey, {
+        recorteUrl: item.recorteUrl || img,
+        imageUrl: item.imageUrl || img,
+        imagenDataUrl: item.imagenDataUrl || img,
+      });
+    }
+  }
+
+  return order
+    .map((k) => {
+      const item = map.get(k);
+      if (!item) return null;
+      const hasImg =
+        isValidImageUrl(item.recorteUrl) ||
+        isValidImageUrl(item.imageUrl) ||
+        isValidImageUrl(item.imagenDataUrl);
+      if (!hasImg) {
+        const normClave = normalizeCatalogSearchText(item.clave).replace(/\s+/g, '');
+        const matched = cropByCategoryClave.get(`${item.mainCategory}::${normClave}`);
+        if (matched) {
+          return {
+            ...item,
+            recorteUrl: matched.recorteUrl,
+            imageUrl: matched.imageUrl,
+            imagenDataUrl: matched.imagenDataUrl,
+          };
+        }
+      }
+      return item;
+    })
+    .filter((x): x is UnifiedCatalogItem => Boolean(x));
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   Eraser,
   ExternalLink,
   Gift,
+  Globe,
   KeyRound,
   LogIn,
   LogOut,
@@ -63,6 +64,16 @@ import {
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { AdminProveedoresTab } from './AdminProveedoresTab';
 import { AdminCatalogImporterTab } from './AdminCatalogImporterTab';
+import {
+  fetchGlobalCatalogVersion,
+  publishGlobalCatalogAndImages,
+  type PublishGlobalCatalogProgress,
+} from '../utils/catalogCloudService';
+import {
+  DEFAULT_CATALOG_VERSION,
+  formatCatalogVersionBadge,
+} from '../utils/catalogGlobalLogic';
+import { loadLocalCatalogVersion } from '../utils/storageHelpers';
 import {
   extractFirebaseAuthCode,
   formatAdminAuthDiagnostic,
@@ -403,12 +414,85 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     message: string;
     syncedAt: number;
   } | null>(null);
+  const [globalCatalogVersion, setGlobalCatalogVersion] = useState<number>(() =>
+    Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION)
+  );
+  const [publishGlobalBusy, setPublishGlobalBusy] = useState(false);
+  const [publishGlobalProgress, setPublishGlobalProgress] =
+    useState<PublishGlobalCatalogProgress | null>(null);
   const [devicesPermissionNotice, setDevicesPermissionNotice] = useState<string | null>(null);
   const lastSyncedAdminUidRef = useRef<string | null>(null);
   const onRefreshCloudRef = useRef(onRefreshCloud);
   onRefreshCloudRef.current = onRefreshCloud;
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
+
+  useEffect(() => {
+    let active = true;
+    const refreshGlobalVer = () => {
+      void fetchGlobalCatalogVersion()
+        .then((meta) => {
+          if (active) setGlobalCatalogVersion(Math.max(meta.version, DEFAULT_CATALOG_VERSION));
+        })
+        .catch(() => {
+          // Keep current local version floor
+        });
+    };
+    refreshGlobalVer();
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ version?: number }>).detail;
+      if (detail?.version && detail.version > 0) {
+        setGlobalCatalogVersion(detail.version);
+      } else {
+        refreshGlobalVer();
+      }
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('aluminero:cloud-catalog-updated', onUpdated);
+    };
+  }, []);
+
+  const handlePublishGlobalCatalogFromAdmin = async () => {
+    if (publishGlobalBusy) return;
+    setPublishGlobalBusy(true);
+    setPublishGlobalProgress({
+      stage: 'Sincronizando perfiles y recortes WebP a catalogo_global...',
+      done: 0,
+      total: 1,
+    });
+    setServerSyncFeedback(null);
+    try {
+      const res = await publishGlobalCatalogAndImages({
+        onProgress: (p) => setPublishGlobalProgress(p),
+      });
+      setGlobalCatalogVersion(res.version);
+      const msg = `Catálogo v${res.version} publicado globalmente (${res.totalPublished} piezas · ${res.totalWithImages} recortes WebP) para todos los usuarios.`;
+      setServerSyncFeedback({
+        type: 'success',
+        message: msg,
+        syncedAt: Date.now(),
+      });
+      onShowToast(`✅ ${msg}`, true);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'AUTH_REQUIRED'
+          ? 'Conecta tu cuenta Google de Administrador para publicar el catálogo global.'
+          : err instanceof Error
+            ? err.message
+            : 'No se pudo publicar el catálogo global en Firestore.';
+      setServerSyncFeedback({
+        type: 'error',
+        message: msg,
+        syncedAt: Date.now(),
+      });
+      onShowToast(msg);
+    } finally {
+      setPublishGlobalBusy(false);
+      setPublishGlobalProgress(null);
+    }
+  };
 
   const fetchDevicesFromServerDirect = async (options?: {
     silent?: boolean;
@@ -2088,6 +2172,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 >
                   v{APP_VERSION}
                 </span>
+                <span
+                  id="admin-catalog-version-badge"
+                  className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[11px] font-black tabular-nums"
+                >
+                  {formatCatalogVersionBadge(globalCatalogVersion)}
+                </span>
               </div>
               <p className="m-0 mt-1 text-[12.5px] sm:text-[13.5px] text-slate-300 leading-snug">
                 Gestión centralizada de licencias PRO, usuarios, gráficas, precios de referencia, avisos y video tutoriales
@@ -2125,6 +2215,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              id="btn-admin-publish-global-catalog"
+              onClick={() => void handlePublishGlobalCatalogFromAdmin()}
+              disabled={publishGlobalBusy}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[12px] inline-flex items-center gap-2 cursor-pointer shadow-md transition-colors disabled:opacity-60"
+            >
+              {publishGlobalBusy ? (
+                <RefreshCw className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {publishGlobalBusy && publishGlobalProgress
+                  ? `Publicando (${publishGlobalProgress.done}/${publishGlobalProgress.total})...`
+                  : 'Publicar catálogo e imágenes para todos los usuarios'}
+              </span>
+            </button>
             <button
               type="button"
               id="btn-admin-google-auth"

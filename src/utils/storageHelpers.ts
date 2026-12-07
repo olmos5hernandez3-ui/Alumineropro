@@ -48,7 +48,19 @@ import {
   safeString,
 } from './safeHydration';
 
-export { DEFAULT_CATALOG_VIGENCIA_LABEL };
+import {
+  CATALOG_GLOBAL_CACHE_STORAGE_KEY,
+  CATALOG_VERSION_STORAGE_KEY,
+  DEFAULT_CATALOG_VERSION,
+  parseCatalogVersionNumber,
+  type CatalogGlobalCacheSnapshot,
+} from './catalogGlobalLogic';
+
+export {
+  DEFAULT_CATALOG_VIGENCIA_LABEL,
+  CATALOG_VERSION_STORAGE_KEY,
+  DEFAULT_CATALOG_VERSION,
+};
 
 export const KEYS = {
   DEVICE_ID: 'aluminero_device_id_v1',
@@ -101,6 +113,8 @@ export const KEYS = {
   ADMIN_MESSAGES_CACHE: 'aluminero_admin_messages_cache_v1',
   HOME_MENU_LAYOUT: 'aluminero_home_menu_layout_v1',
   CATALOG_VIGENCIA_LABEL: 'aluminero_catalog_vigencia_v1',
+  CATALOG_VERSION: CATALOG_VERSION_STORAGE_KEY,
+  CATALOG_GLOBAL_CACHE: CATALOG_GLOBAL_CACHE_STORAGE_KEY,
   REFERRAL_5D_BONUS: 'aluminero_referral_5d_bonus_v1',
   INVENTARIO_ALERTAS: 'aluminero_inv_alertas_v1',
 };
@@ -2794,6 +2808,90 @@ export function saveRegisteredUserProfile(
   }
   return clean;
 }
+
+export function loadLocalCatalogVersion(): number {
+  if (typeof localStorage === 'undefined') return 0;
+  try {
+    return parseCatalogVersionNumber(localStorage.getItem(KEYS.CATALOG_VERSION));
+  } catch {
+    return 0;
+  }
+}
+
+export function saveLocalCatalogVersion(version: number): number {
+  const safe = parseCatalogVersionNumber(version) || DEFAULT_CATALOG_VERSION;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(KEYS.CATALOG_VERSION, String(safe));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return safe;
+}
+
+export function loadGlobalCatalogCache(): CatalogGlobalCacheSnapshot | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = safeJsonParse<Partial<CatalogGlobalCacheSnapshot> | null>(
+      localStorage.getItem(KEYS.CATALOG_GLOBAL_CACHE),
+      null
+    );
+    if (!raw || typeof raw !== 'object') return null;
+    const version = parseCatalogVersionNumber(raw.version);
+    const perfiles = Array.isArray(raw.perfiles) ? raw.perfiles : [];
+    const herrajes = Array.isArray(raw.herrajes) ? raw.herrajes : [];
+    return {
+      version: version || loadLocalCatalogVersion() || DEFAULT_CATALOG_VERSION,
+      updatedAt: Number(raw.updatedAt) || 0,
+      perfiles,
+      herrajes,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveGlobalCatalogCache(snapshot: CatalogGlobalCacheSnapshot): boolean {
+  const safeVersion = parseCatalogVersionNumber(snapshot.version) || DEFAULT_CATALOG_VERSION;
+  saveLocalCatalogVersion(safeVersion);
+  if (typeof localStorage === 'undefined') return false;
+  const payload: CatalogGlobalCacheSnapshot = {
+    version: safeVersion,
+    updatedAt: Number(snapshot.updatedAt) || Date.now(),
+    perfiles: Array.isArray(snapshot.perfiles) ? snapshot.perfiles : [],
+    herrajes: Array.isArray(snapshot.herrajes) ? snapshot.herrajes : [],
+  };
+  try {
+    localStorage.setItem(KEYS.CATALOG_GLOBAL_CACHE, JSON.stringify(payload));
+    return true;
+  } catch {
+    // If full cache with WebP data URLs exceeds localStorage quota (~5MB),
+    // strip bulky base64 strings while keeping https/relative URLs so metadata & specs still cache
+    try {
+      const compact: CatalogGlobalCacheSnapshot = {
+        ...payload,
+        perfiles: payload.perfiles.map((p) => ({
+          ...p,
+          recorteUrl: p.recorteUrl?.startsWith('data:') ? undefined : p.recorteUrl,
+          imageUrl: p.imageUrl?.startsWith('data:') ? undefined : p.imageUrl,
+          imagenDataUrl: p.imagenDataUrl?.startsWith('data:') ? undefined : p.imagenDataUrl,
+        })),
+        herrajes: payload.herrajes.map((h) => ({
+          ...h,
+          recorteUrl: h.recorteUrl?.startsWith('data:') ? undefined : h.recorteUrl,
+          imageUrl: h.imageUrl?.startsWith('data:') ? undefined : h.imageUrl,
+          imagenDataUrl: h.imagenDataUrl?.startsWith('data:') ? undefined : h.imagenDataUrl,
+        })),
+      };
+      localStorage.setItem(KEYS.CATALOG_GLOBAL_CACHE, JSON.stringify(compact));
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+}
+
 
 
 

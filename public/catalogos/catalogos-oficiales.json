@@ -1,5 +1,7 @@
 {
   "version": "2026.3",
+  "catalogVersion": 43,
+  "globalCollection": "catalogo_global",
   "actualizado": "2026-12",
   "nota": "Catálogos oficiales de referencia técnica de aluminio arquitectónico, residencial e industrial en México.",
   "marcas": [

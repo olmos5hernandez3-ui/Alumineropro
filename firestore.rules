@@ -1213,6 +1213,74 @@ service cloud.firestore {
       allow delete: if isValidId(importId) && isAdmin();
     }
 
+    function isValidCatalogoGlobalMetaDoc(data, docId) {
+      return data.keys().hasOnly([
+          'docId', 'docType', 'version', 'totalItems', 'totalWithImages',
+          'publishedByEmail', 'updatedAt'
+        ])
+        && isValidReqString(data, 'docId', 3, 128)
+        && data.docId == docId
+        && data.docType == 'meta'
+        && data.version is int && data.version >= 1 && data.version <= 1000000
+        && isValidOptNonNegNumber(data, 'totalItems')
+        && isValidOptNonNegNumber(data, 'totalWithImages')
+        && isValidOptString(data, 'publishedByEmail', 160)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidCatalogoGlobalItemDoc(data, docId) {
+      return data.keys().hasOnly([
+          'docId', 'docType', 'itemType', 'marca', 'clave', 'nombre',
+          'serie', 'linea', 'categoria', 'familia',
+          'presentacion', 'acabadosColores', 'aplicacion',
+          'anchoPulg', 'anchoMm', 'altoPulg', 'altoMm',
+          'recorteUrl', 'imageUrl', 'imagenDataUrl',
+          'catalogVersion', 'sourcePage', 'sourceFile', 'updatedAt'
+        ])
+        && isValidReqString(data, 'docId', 3, 128)
+        && data.docId == docId
+        && data.docType == 'item'
+        && data.itemType in ['perfil', 'herraje']
+        && isValidReqString(data, 'marca', 1, 120)
+        && isValidReqString(data, 'clave', 1, 80)
+        && isValidReqString(data, 'nombre', 1, 200)
+        && isValidOptString(data, 'serie', 120)
+        && isValidOptString(data, 'linea', 120)
+        && (!('categoria' in data) || data.categoria == null || data.categoria in ['herrajes', 'selladores', 'silicones', 'viniles', 'malla_mosquitera', 'accesorios'])
+        && isValidOptString(data, 'familia', 80)
+        && isValidOptString(data, 'presentacion', 120)
+        && isValidOptString(data, 'acabadosColores', 200)
+        && isValidOptString(data, 'aplicacion', 240)
+        && isValidOptString(data, 'anchoPulg', 40)
+        && isValidOptNonNegNumber(data, 'anchoMm')
+        && isValidOptString(data, 'altoPulg', 40)
+        && isValidOptNonNegNumber(data, 'altoMm')
+        && isValidOptString(data, 'recorteUrl', 260000)
+        && isValidOptString(data, 'imageUrl', 260000)
+        && isValidOptString(data, 'imagenDataUrl', 260000)
+        && isValidOptNonNegNumber(data, 'catalogVersion')
+        && isValidOptNonNegNumber(data, 'sourcePage')
+        && isValidOptString(data, 'sourceFile', 200)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    match /catalogo_global/{docId} {
+      // Public non-PII aluminum profile & hardware catalog with WebP crops and version metadata
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create: if isValidId(docId) && isAdmin() && (
+        (docId == 'catalog_meta' && isValidCatalogoGlobalMetaDoc(incoming(), docId))
+        || (docId != 'catalog_meta' && isValidCatalogoGlobalItemDoc(incoming(), docId))
+      );
+      allow update: if isValidId(docId) && isAdmin()
+        && incoming().docId == existing().docId
+        && (
+          (docId == 'catalog_meta' && isValidCatalogoGlobalMetaDoc(incoming(), docId))
+          || (docId != 'catalog_meta' && isValidCatalogoGlobalItemDoc(incoming(), docId))
+        );
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
     match /reglas_descuento_lineas/{ruleId} {
       allow get: if isValidId(ruleId) && isSignedIn();
       allow list: if isSignedIn();

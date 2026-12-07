@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -29,11 +30,32 @@ import {
 } from './catalogImporterLogic';
 import {
   formatCatalogCleanupSummary,
+  normalizeCatalogBrand,
   planCatalogCollectionCleanup,
   type CloudCatalogHerrajeDoc,
   type CloudCatalogPerfilDoc,
   type RawFirestoreCatalogDoc,
 } from './catalogFilterHelpers';
+import {
+  buildCatalogGlobalItemDocId,
+  buildCatalogGlobalItemPayload,
+  buildCatalogGlobalMetaPayload,
+  CATALOG_GLOBAL_COLLECTION,
+  CATALOG_GLOBAL_META_DOC_ID,
+  computeNextCatalogVersion,
+  DEFAULT_CATALOG_VERSION,
+  hydrateGlobalCatalogDoc,
+  isValidCatalogImageSrc,
+  MAX_CATALOG_GLOBAL_IMAGE_CHARS,
+  parseCatalogVersionNumber,
+  resolveCatalogItemImageSrc,
+  type CatalogGlobalItemInput,
+} from './catalogGlobalLogic';
+import {
+  loadLocalCatalogVersion,
+  saveGlobalCatalogCache,
+  saveLocalCatalogVersion,
+} from './storageHelpers';
 import {
   buildDiscountRuleDocId,
   buildDiscountRuleMergePayload,
@@ -45,6 +67,7 @@ export const CATALOG_PERFILES_COLLECTION = 'catalogo_perfiles';
 export const CATALOG_HERRAJES_COLLECTION = 'catalogo_herrajes';
 export const CATALOG_IMPORT_HISTORY_COLLECTION = 'historial_importaciones_catalogo';
 export const DISCOUNT_RULES_COLLECTION = 'reglas_descuento_lineas';
+export { CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID };
 
 export function getCatalogCollectionName(mode: CatalogImporterMode): string {
   if (mode === 'descuentos') return DISCOUNT_RULES_COLLECTION;
@@ -339,6 +362,13 @@ export async function saveCatalogItemsMerge(params: {
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `${colName}/${docId}`);
     }
+  }
+
+  if (saved > 0) {
+    // Automatically increment global catalog version (`versionActual + 1`) whenever catalog items are saved
+    void bumpGlobalCatalogVersion().catch(() => {
+      // Non-blocking if meta doc cannot be bumped during partial save
+    });
   }
 
   return { nuevos, actualizados, totalSaved: saved };
@@ -809,6 +839,12 @@ export async function organizeAndCleanCloudCatalogs(
   const marcasUnificadas = perfilesPlan.marcasUnificadas + herrajesPlan.marcasUnificadas;
   const actualizados = perfilesPlan.updates.length + herrajesPlan.updates.length;
 
+  if (actualizados > 0 || duplicadosEliminados > 0) {
+    void bumpGlobalCatalogVersion().catch(() => {
+      // Non-blocking if meta doc cannot be bumped
+    });
+  }
+
   return {
     duplicadosEliminados,
     marcasUnificadas,
@@ -934,3 +970,507 @@ export async function deleteDiscountRuleDoc(docId: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, `${DISCOUNT_RULES_COLLECTION}/${docId}`);
   }
 }
+
+// ============================================================================
+// PUBLIC GLOBAL CATALOG (`catalogo_global`) — WEBP CROPS & AUTO VERSIONING
+// ============================================================================
+
+export interface GlobalCatalogSnapshot {
+  version: number;
+  updatedAt: number;
+  totalItems: number;
+  totalWithImages: number;
+  perfiles: CloudCatalogPerfilDoc[];
+  herrajes: CloudCatalogHerrajeDoc[];
+}
+
+export interface PublishGlobalCatalogProgress {
+  stage: string;
+  done: number;
+  total: number;
+}
+
+export interface PublishGlobalCatalogResult {
+  version: number;
+  previousVersion: number;
+  totalPublished: number;
+  perfilesPublished: number;
+  herrajesPublished: number;
+  totalWithImages: number;
+  optimizedToWebpCount: number;
+}
+
+async function fetchStaticOfficialCatalogVersion(): Promise<number> {
+  if (typeof fetch === 'undefined') return DEFAULT_CATALOG_VERSION;
+  try {
+    const res = await fetch('/catalogos/catalogos-oficiales.json', { cache: 'no-cache' });
+    if (!res.ok) return DEFAULT_CATALOG_VERSION;
+    const data = (await res.json()) as { catalogVersion?: unknown };
+    return Math.max(
+      DEFAULT_CATALOG_VERSION,
+      parseCatalogVersionNumber(data?.catalogVersion) || DEFAULT_CATALOG_VERSION
+    );
+  } catch {
+    return DEFAULT_CATALOG_VERSION;
+  }
+}
+
+/**
+ * Reads the global catalog version from Firestore `catalogo_global/catalog_meta`
+ * (public read — works on any phone without requiring Google login).
+ * Always returns at least `DEFAULT_CATALOG_VERSION` (43) so clients never stay stuck on v42.
+ */
+export async function fetchGlobalCatalogVersion(): Promise<{
+  version: number;
+  updatedAt: number;
+  totalItems: number;
+  totalWithImages: number;
+  hasCloudMeta: boolean;
+}> {
+  const staticFloor = await fetchStaticOfficialCatalogVersion();
+  try {
+    const snap = await getDoc(doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID));
+    if (snap.exists()) {
+      const data = snap.data() as Record<string, unknown>;
+      const cloudVer = parseCatalogVersionNumber(data.version);
+      return {
+        version: Math.max(staticFloor, cloudVer),
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
+        totalItems: typeof data.totalItems === 'number' ? data.totalItems : 0,
+        totalWithImages: typeof data.totalWithImages === 'number' ? data.totalWithImages : 0,
+        hasCloudMeta: true,
+      };
+    }
+  } catch (err) {
+    console.warn('[CatalogGlobal] No se pudo leer catalogo_global/catalog_meta:', err);
+  }
+  return {
+    version: staticFloor,
+    updatedAt: 0,
+    totalItems: 0,
+    totalWithImages: 0,
+    hasCloudMeta: false,
+  };
+}
+
+/**
+ * Downloads the full public global catalog (`catalogo_global`) including all WebP image crops
+ * and metadata version. Works on ANY phone/browser with or without Firebase Auth sign-in.
+ */
+export async function fetchGlobalCatalogSnapshot(): Promise<GlobalCatalogSnapshot> {
+  const staticFloor = await fetchStaticOfficialCatalogVersion();
+  const perfiles: CloudCatalogPerfilDoc[] = [];
+  const herrajes: CloudCatalogHerrajeDoc[] = [];
+  let cloudVersion = staticFloor;
+  let updatedAt = Date.now();
+  let totalWithImages = 0;
+
+  try {
+    const q = query(collection(db, CATALOG_GLOBAL_COLLECTION), limit(2500));
+    const snap = await getDocs(q);
+    snap.forEach((d) => {
+      const data = d.data() as Record<string, unknown>;
+      if (d.id === CATALOG_GLOBAL_META_DOC_ID || data.docType === 'meta') {
+        const parsedV = parseCatalogVersionNumber(data.version);
+        if (parsedV > cloudVersion) cloudVersion = parsedV;
+        if (typeof data.updatedAt === 'number') updatedAt = data.updatedAt;
+        return;
+      }
+      const hydrated = hydrateGlobalCatalogDoc(d.id, data);
+      if (!hydrated) return;
+      if (hydrated.kind === 'perfil') {
+        if (hydrated.doc.recorteUrl) totalWithImages += 1;
+        perfiles.push(hydrated.doc);
+      } else {
+        if (hydrated.doc.recorteUrl) totalWithImages += 1;
+        herrajes.push(hydrated.doc);
+      }
+    });
+  } catch (err) {
+    console.warn('[CatalogGlobal] No se pudo descargar catalogo_global:', err);
+  }
+
+  return {
+    version: Math.max(staticFloor, cloudVersion),
+    updatedAt,
+    totalItems: perfiles.length + herrajes.length,
+    totalWithImages,
+    perfiles,
+    herrajes,
+  };
+}
+
+/**
+ * Optimizes any raster `data:image/*` crop into a lightweight WebP data URL (`<= 320px` wide)
+ * suitable for Firestore storage and instant mobile rendering. Leaves valid `https://` URLs
+ * and already-compact `data:image/webp` crops untouched.
+ */
+export async function optimizeImageDataUrlToWebP(
+  src: string,
+  maxWidth: number = 320,
+  quality: number = 0.8
+): Promise<{ url: string; converted: boolean }> {
+  const trimmed = String(src || '').trim();
+  if (!isValidCatalogImageSrc(trimmed)) {
+    return { url: '', converted: false };
+  }
+  if (!trimmed.startsWith('data:image/')) {
+    return { url: trimmed, converted: false };
+  }
+  if (
+    trimmed.startsWith('data:image/webp') &&
+    trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS
+  ) {
+    return { url: trimmed, converted: false };
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return {
+      url: trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS ? trimmed : '',
+      converted: false,
+    };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const natW = Math.max(1, img.naturalWidth || img.width || 1);
+        const natH = Math.max(1, img.naturalHeight || img.height || 1);
+        const scale = natW > maxWidth ? maxWidth / natW : 1;
+        const targetW = Math.max(1, Math.round(natW * scale));
+        const targetH = Math.max(1, Math.round(natH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({
+            url: trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS ? trimmed : '',
+            converted: false,
+          });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const qualities = [quality, 0.68, 0.52];
+        for (const q of qualities) {
+          const webp = canvas.toDataURL('image/webp', q);
+          if (webp.startsWith('data:image/webp') && webp.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS) {
+            resolve({ url: webp, converted: true });
+            return;
+          }
+        }
+        const jpegFallback = canvas.toDataURL('image/jpeg', 0.72);
+        if (jpegFallback.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS) {
+          resolve({ url: jpegFallback, converted: true });
+          return;
+        }
+        resolve({
+          url: trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS ? trimmed : '',
+          converted: false,
+        });
+      } catch {
+        resolve({
+          url: trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS ? trimmed : '',
+          converted: false,
+        });
+      }
+    };
+    img.onerror = () => {
+      resolve({
+        url: trimmed.length <= MAX_CATALOG_GLOBAL_IMAGE_CHARS ? trimmed : '',
+        converted: false,
+      });
+    };
+    img.src = trimmed;
+  });
+}
+
+/**
+ * Increments the global catalog version (`versionActual + 1`) in `catalogo_global/catalog_meta`
+ * and updates `alumpro_catalog_version` locally. Requires signed-in Admin.
+ */
+export async function bumpGlobalCatalogVersion(counts?: {
+  totalItems?: number;
+  totalWithImages?: number;
+}): Promise<number> {
+  if (!auth.currentUser) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const currentMeta = await fetchGlobalCatalogVersion();
+  const localVer = loadLocalCatalogVersion();
+  const nextVersion = computeNextCatalogVersion(
+    currentMeta.hasCloudMeta ? currentMeta.version : 0,
+    localVer,
+    DEFAULT_CATALOG_VERSION
+  );
+  const metaPayload = buildCatalogGlobalMetaPayload({
+    version: nextVersion,
+    totalItems: counts?.totalItems ?? currentMeta.totalItems,
+    totalWithImages: counts?.totalWithImages ?? currentMeta.totalWithImages,
+    publishedByEmail: auth.currentUser.email || undefined,
+    nowMs: Date.now(),
+  });
+  try {
+    await setDoc(
+      doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID),
+      metaPayload,
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
+    );
+  }
+  saveLocalCatalogVersion(nextVersion);
+  return nextVersion;
+}
+
+/**
+ * Publishes all saved cloud profiles (`catalogo_perfiles`), hardware (`catalogo_herrajes`),
+ * and optional pending PDF-importer items with WebP-optimized image crops into the public
+ * global collection `catalogo_global`, incrementing `version` automatically (`versionActual + 1`)
+ * so every phone downloads the new crops immediately on open.
+ */
+export async function publishGlobalCatalogAndImages(params?: {
+  pendingItems?: ExtractedCatalogItem[];
+  sourceFileName?: string;
+  onProgress?: (progress: PublishGlobalCatalogProgress) => void;
+}): Promise<PublishGlobalCatalogResult> {
+  if (!auth.currentUser) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  const onProgress = params?.onProgress;
+  onProgress?.({ stage: 'Leyendo catálogos y recortes actuales...', done: 0, total: 1 });
+
+  const [metaInfo, cloudPerfiles, cloudHerrajes, existingGlobal] = await Promise.all([
+    fetchGlobalCatalogVersion(),
+    fetchCloudCatalogPerfiles(),
+    fetchCloudCatalogHerrajes(),
+    fetchGlobalCatalogSnapshot(),
+  ]);
+
+  const previousVersion = Math.max(
+    metaInfo.hasCloudMeta ? metaInfo.version : 0,
+    loadLocalCatalogVersion(),
+    DEFAULT_CATALOG_VERSION - 1
+  );
+  const nextVersion = computeNextCatalogVersion(
+    metaInfo.hasCloudMeta ? metaInfo.version : 0,
+    loadLocalCatalogVersion(),
+    DEFAULT_CATALOG_VERSION
+  );
+
+  // Merge existing global items + cloud perfiles/herrajes + pending importer items
+  // Deduplicate by deterministic global docId while always keeping the richest WebP crop
+  const mergedMap = new Map<string, CatalogGlobalItemInput>();
+
+  const upsertCandidate = (cand: CatalogGlobalItemInput) => {
+    const brandNorm = normalizeCatalogBrand(cand.marca || 'Proveedor');
+    const cleanMarca = brandNorm.brandLabel || cand.marca || 'Proveedor';
+    const cleanClave = String(cand.clave || '').trim();
+    const cleanNombre = String(cand.nombre || '').trim();
+    if (!cleanClave && !cleanNombre) return;
+    const docId = buildCatalogGlobalItemDocId(cand.itemType, cleanMarca, cleanClave || cleanNombre);
+    const prev = mergedMap.get(docId);
+    const candImg = resolveCatalogItemImageSrc(cand);
+    if (!prev) {
+      mergedMap.set(docId, {
+        ...cand,
+        docId,
+        marca: cleanMarca,
+        clave: cleanClave || docId,
+        nombre: cleanNombre || `Pieza ${cleanClave}`,
+        recorteUrl: candImg || undefined,
+      });
+      return;
+    }
+    const prevImg = resolveCatalogItemImageSrc(prev);
+    mergedMap.set(docId, {
+      ...prev,
+      ...cand,
+      docId,
+      marca: cleanMarca,
+      clave: cleanClave || prev.clave,
+      nombre: cleanNombre || prev.nombre,
+      serie: cand.serie || prev.serie,
+      linea: cand.linea || prev.linea,
+      categoria: cand.categoria || prev.categoria,
+      familia: cand.familia || prev.familia,
+      presentacion: cand.presentacion || prev.presentacion,
+      acabadosColores: cand.acabadosColores || prev.acabadosColores,
+      aplicacion: cand.aplicacion || prev.aplicacion,
+      anchoPulg: cand.anchoPulg || prev.anchoPulg,
+      anchoMm: typeof cand.anchoMm === 'number' ? cand.anchoMm : prev.anchoMm,
+      altoPulg: cand.altoPulg || prev.altoPulg,
+      altoMm: typeof cand.altoMm === 'number' ? cand.altoMm : prev.altoMm,
+      recorteUrl: candImg || prevImg || undefined,
+      imageUrl: cand.imageUrl || prev.imageUrl,
+      imagenDataUrl: cand.imagenDataUrl || prev.imagenDataUrl,
+      sourcePage: cand.sourcePage || prev.sourcePage,
+      sourceFile: cand.sourceFile || prev.sourceFile,
+    });
+  };
+
+  // 1. Existing global items (never lose previously published crops)
+  for (const p of existingGlobal.perfiles) {
+    upsertCandidate({ ...p, itemType: 'perfil' });
+  }
+  for (const h of existingGlobal.herrajes) {
+    upsertCandidate({ ...h, itemType: 'herraje' });
+  }
+
+  // 2. Saved cloud collections (`catalogo_perfiles` + `catalogo_herrajes`)
+  for (const p of cloudPerfiles) {
+    upsertCandidate({ ...p, itemType: 'perfil' });
+  }
+  for (const h of cloudHerrajes) {
+    upsertCandidate({ ...h, itemType: 'herraje' });
+  }
+
+  // 3. Optional pending extracted items from PDF importer (even if not yet saved separately)
+  for (const it of params?.pendingItems || []) {
+    if (it.mode === 'descuentos') continue;
+    upsertCandidate({
+      itemType: it.mode === 'herrajes' ? 'herraje' : 'perfil',
+      marca: it.marca,
+      clave: it.clave,
+      nombre: it.nombre,
+      serie: it.serie,
+      linea: it.linea,
+      categoria: it.categoria,
+      familia: it.familia,
+      presentacion: it.presentacion,
+      acabadosColores: it.acabadosColores,
+      aplicacion: it.aplicacion,
+      anchoPulg: it.anchoPulg,
+      anchoMm: it.anchoMm,
+      altoPulg: it.altoPulg,
+      altoMm: it.altoMm,
+      imagenDataUrl: it.imagenDataUrl,
+      sourcePage: it.sourcePage,
+      sourceFile: params?.sourceFileName,
+    });
+  }
+
+  const allItems = Array.from(mergedMap.values());
+  const totalSteps = Math.max(1, allItems.length + 1);
+  const nowMs = Date.now();
+
+  let done = 0;
+  let perfilesPublished = 0;
+  let herrajesPublished = 0;
+  let totalWithImages = 0;
+  let optimizedToWebpCount = 0;
+  const cachedPerfiles: CloudCatalogPerfilDoc[] = [];
+  const cachedHerrajes: CloudCatalogHerrajeDoc[] = [];
+
+  for (const item of allItems) {
+    const rawImg = resolveCatalogItemImageSrc(item);
+    let finalCropUrl: string | undefined;
+    if (rawImg) {
+      const optimized = await optimizeImageDataUrlToWebP(rawImg, 320, 0.8);
+      if (optimized.url) {
+        finalCropUrl = optimized.url;
+        if (optimized.converted) optimizedToWebpCount += 1;
+      }
+    }
+
+    const payload = buildCatalogGlobalItemPayload(
+      {
+        ...item,
+        recorteUrl: finalCropUrl,
+        imageUrl: finalCropUrl && !finalCropUrl.startsWith('data:') ? finalCropUrl : undefined,
+        imagenDataUrl: undefined,
+      },
+      nextVersion,
+      nowMs
+    );
+    const docId = String(payload.docId);
+
+    try {
+      await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, docId), payload, { merge: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `${CATALOG_GLOBAL_COLLECTION}/${docId}`);
+    }
+
+    if (finalCropUrl) totalWithImages += 1;
+    const hydrated = hydrateGlobalCatalogDoc(docId, payload);
+    if (hydrated?.kind === 'perfil') {
+      perfilesPublished += 1;
+      cachedPerfiles.push(hydrated.doc);
+    } else if (hydrated?.kind === 'herraje') {
+      herrajesPublished += 1;
+      cachedHerrajes.push(hydrated.doc);
+    }
+
+    done += 1;
+    onProgress?.({
+      stage: `Publicando perfiles y recortes WebP (v${nextVersion})...`,
+      done,
+      total: totalSteps,
+    });
+  }
+
+  // Write the version metadata document last so mobile clients only start downloading
+  // once all items & crops for `nextVersion` are committed in Firestore.
+  const metaPayload = buildCatalogGlobalMetaPayload({
+    version: nextVersion,
+    totalItems: allItems.length,
+    totalWithImages,
+    publishedByEmail: auth.currentUser.email || undefined,
+    nowMs,
+  });
+
+  try {
+    await setDoc(
+      doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID),
+      metaPayload,
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
+    );
+  }
+
+  done += 1;
+  onProgress?.({
+    stage: `Catálogo global v${nextVersion} publicado para todos los dispositivos`,
+    done: totalSteps,
+    total: totalSteps,
+  });
+
+  saveGlobalCatalogCache({
+    version: nextVersion,
+    updatedAt: nowMs,
+    perfiles: cachedPerfiles,
+    herrajes: cachedHerrajes,
+  });
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('aluminero:cloud-catalog-updated', {
+        detail: { version: nextVersion, totalItems: allItems.length, totalWithImages },
+      })
+    );
+  }
+
+  return {
+    version: nextVersion,
+    previousVersion,
+    totalPublished: allItems.length,
+    perfilesPublished,
+    herrajesPublished,
+    totalWithImages,
+    optimizedToWebpCount,
+  };
+}
+

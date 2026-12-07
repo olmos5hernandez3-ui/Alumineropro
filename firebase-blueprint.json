@@ -926,6 +926,42 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["docId", "linea", "tipoAbertura", "perfil", "cantidadPiezas", "updatedAt"]
+    },
+    "CatalogoGlobalDoc": {
+      "title": "CatalogoGlobalDoc",
+      "description": "Documento del catálogo global público (`catalogo_global`): metadatos de versión (`catalog_meta`) o perfil/herraje con recorte WebP optimizado visible en todos los dispositivos.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "docType": { "type": "string", "enum": ["meta", "item"] },
+        "version": { "type": "number" },
+        "totalItems": { "type": "number" },
+        "totalWithImages": { "type": "number" },
+        "publishedByEmail": { "type": "string", "maxLength": 160 },
+        "itemType": { "type": "string", "enum": ["perfil", "herraje"] },
+        "marca": { "type": "string", "maxLength": 120 },
+        "clave": { "type": "string", "maxLength": 80 },
+        "nombre": { "type": "string", "maxLength": 200 },
+        "serie": { "type": "string", "maxLength": 120 },
+        "linea": { "type": "string", "maxLength": 120 },
+        "categoria": { "type": "string", "maxLength": 40 },
+        "familia": { "type": "string", "maxLength": 80 },
+        "presentacion": { "type": "string", "maxLength": 120 },
+        "acabadosColores": { "type": "string", "maxLength": 200 },
+        "aplicacion": { "type": "string", "maxLength": 240 },
+        "anchoPulg": { "type": "string", "maxLength": 40 },
+        "anchoMm": { "type": "number" },
+        "altoPulg": { "type": "string", "maxLength": 40 },
+        "altoMm": { "type": "number" },
+        "recorteUrl": { "type": "string", "maxLength": 260000 },
+        "imageUrl": { "type": "string", "maxLength": 260000 },
+        "imagenDataUrl": { "type": "string", "maxLength": 260000 },
+        "catalogVersion": { "type": "number" },
+        "sourcePage": { "type": "number" },
+        "sourceFile": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["docId", "docType", "updatedAt"]
     }
   },
   "firestore": {
@@ -1028,6 +1064,10 @@
     "/historial_importaciones_catalogo/{importId}": {
       "schema": { "$ref": "#/entities/HistorialImportacionCatalogo" },
       "description": "Historial de catálogos PDF subidos y sus huellas SHA-256 para evitar duplicados (acceso exclusivo de administrador)."
+    },
+    "/catalogo_global/{docId}": {
+      "schema": { "$ref": "#/entities/CatalogoGlobalDoc" },
+      "description": "Catálogo global público con perfiles, herrajes, recortes WebP optimizados y metadatos de versión (`catalog_meta`), visible para todos los dispositivos y editable solo por el administrador."
     },
     "/reglas_descuento_lineas/{ruleId}": {
       "schema": { "$ref": "#/entities/ReglaDescuentoLinea" },

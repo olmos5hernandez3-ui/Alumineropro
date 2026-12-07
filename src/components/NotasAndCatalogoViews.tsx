@@ -28,9 +28,14 @@ import {
 } from '../utils/alumineroLogic';
 import {
   compressImageToDataUrl,
+  DEFAULT_CATALOG_VERSION,
   getPerfilFotoUrl,
+  loadGlobalCatalogCache,
+  loadLocalCatalogVersion,
   NotaObra,
   PerfilFotosMap,
+  saveGlobalCatalogCache,
+  saveLocalCatalogVersion,
 } from '../utils/storageHelpers';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { OfficialProfileSvg } from './OfficialProfileSvg';
@@ -45,7 +50,14 @@ import { auth } from '../firebase';
 import {
   fetchCloudCatalogHerrajes,
   fetchCloudCatalogPerfiles,
+  fetchGlobalCatalogSnapshot,
+  fetchGlobalCatalogVersion,
 } from '../utils/catalogCloudService';
+import {
+  formatCatalogVersionBadge,
+  resolveCatalogItemImageSrc,
+  shouldDownloadGlobalCatalog,
+} from '../utils/catalogGlobalLogic';
 import {
   buildBrandsForCategory,
   buildMainCategoryCounts,
@@ -1032,10 +1044,23 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   misLineas = [],
   onOpenMisLineasModal,
 }) => {
-  // Unified cloud collections (merged directly into the 3-step view; never hidden)
+  // Unified cloud collections (public `catalogo_global` + signed-in `catalogo_perfiles`/`catalogo_herrajes`)
+  const [globalPerfiles, setGlobalPerfiles] = useState<CloudCatalogPerfilDoc[]>(() => {
+    const cached = loadGlobalCatalogCache();
+    return cached?.perfiles || [];
+  });
+  const [globalHerrajes, setGlobalHerrajes] = useState<CloudCatalogHerrajeDoc[]>(() => {
+    const cached = loadGlobalCatalogCache();
+    return cached?.herrajes || [];
+  });
   const [cloudPerfiles, setCloudPerfiles] = useState<CloudCatalogPerfilDoc[]>([]);
   const [cloudHerrajes, setCloudHerrajes] = useState<CloudCatalogHerrajeDoc[]>([]);
   const [cloudCatalogLoading, setCloudCatalogLoading] = useState<boolean>(false);
+  const [syncedCatalogVersion, setSyncedCatalogVersion] = useState<number>(() =>
+    Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION)
+  );
+  const [catalogAutoUpdatedNotice, setCatalogAutoUpdatedNotice] = useState<string | null>(null);
+  const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => new Set());
 
   // Official PDF links per normalized brand (loaded from public/catalogos/catalogos-oficiales.json)
   const [officialPdfByBrand, setOfficialPdfByBrand] = useState<
@@ -1071,12 +1096,72 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     }
   }, [controlledCatalogoTab, activeCategory]);
 
-  // Load Firestore cloud catalogs (`catalogo_perfiles` + `catalogo_herrajes`)
+  // Automatic global catalog synchronization (`catalogo_global` + `alumpro_catalog_version`)
+  // Works on ANY phone/browser WITHOUT requiring login or manual cache clearing!
   useEffect(() => {
     let active = true;
-    const loadCloudCatalogs = async () => {
-      if (!auth.currentUser) return;
+
+    const syncGlobalCatalogIfNeeded = async (forceDownload: boolean = false) => {
       setCloudCatalogLoading(true);
+      try {
+        const localVersion = loadLocalCatalogVersion();
+        const cached = loadGlobalCatalogCache();
+        const hasCachedItems = Boolean(
+          cached && (cached.perfiles.length > 0 || cached.herrajes.length > 0)
+        );
+        const meta = await fetchGlobalCatalogVersion();
+        if (!active) return;
+
+        const targetVersion = Math.max(meta.version, DEFAULT_CATALOG_VERSION);
+        const needsDownload =
+          forceDownload ||
+          shouldDownloadGlobalCatalog({
+            cloudVersion: targetVersion,
+            localVersion,
+            hasCachedItems,
+          });
+
+        if (needsDownload) {
+          const snapshot = await fetchGlobalCatalogSnapshot();
+          if (!active) return;
+          const appliedVersion = Math.max(snapshot.version, targetVersion, DEFAULT_CATALOG_VERSION);
+          setGlobalPerfiles(snapshot.perfiles);
+          setGlobalHerrajes(snapshot.herrajes);
+          setSyncedCatalogVersion(appliedVersion);
+          setBrokenImageUrls(new Set());
+          saveGlobalCatalogCache({
+            version: appliedVersion,
+            updatedAt: snapshot.updatedAt || Date.now(),
+            perfiles: snapshot.perfiles,
+            herrajes: snapshot.herrajes,
+          });
+          if (localVersion > 0 && appliedVersion > localVersion) {
+            setCatalogAutoUpdatedNotice(
+              `Catálogo actualizado automáticamente a v${appliedVersion}`
+            );
+          }
+        } else {
+          const resolvedVer = Math.max(localVersion, targetVersion, DEFAULT_CATALOG_VERSION);
+          setSyncedCatalogVersion(resolvedVer);
+          if (localVersion < resolvedVer) {
+            saveLocalCatalogVersion(resolvedVer);
+          }
+        }
+      } catch {
+        // Offline graceful fallback: keep cached items and ensure version floor v43
+        if (active) {
+          const localVer = loadLocalCatalogVersion();
+          const floorVer = Math.max(localVer, DEFAULT_CATALOG_VERSION);
+          setSyncedCatalogVersion(floorVer);
+          if (localVer < floorVer) saveLocalCatalogVersion(floorVer);
+        }
+      } finally {
+        if (active) setCloudCatalogLoading(false);
+      }
+    };
+
+    const loadSignedInCloudCatalogs = async () => {
+      if (!auth.currentUser) return;
       try {
         const [perfilesDocs, herrajesDocs] = await Promise.all([
           fetchCloudCatalogPerfiles(),
@@ -1085,20 +1170,23 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         if (!active) return;
         setCloudPerfiles(perfilesDocs);
         setCloudHerrajes(herrajesDocs);
-      } finally {
-        if (active) setCloudCatalogLoading(false);
+      } catch {
+        // Non-blocking
       }
     };
 
+    void syncGlobalCatalogIfNeeded(false);
+
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) void loadCloudCatalogs();
+      if (user) void loadSignedInCloudCatalogs();
     });
     const onCloudCatalogUpdated = () => {
-      void loadCloudCatalogs();
+      void syncGlobalCatalogIfNeeded(true);
+      if (auth.currentUser) void loadSignedInCloudCatalogs();
     };
     window.addEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
     if (auth.currentUser) {
-      void loadCloudCatalogs();
+      void loadSignedInCloudCatalogs();
     }
     return () => {
       active = false;
@@ -1139,10 +1227,20 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     };
   }, []);
 
-  // Single Unified Catalog Source (Official + Workshop Base + Glass Base + Firestore Cloud)
+  // Merge public global catalog (`catalogo_global`) + signed-in cloud collections (`catalogo_perfiles`/`catalogo_herrajes`)
+  const mergedCloudPerfiles = useMemo(
+    () => [...cloudPerfiles, ...globalPerfiles],
+    [cloudPerfiles, globalPerfiles]
+  );
+  const mergedCloudHerrajes = useMemo(
+    () => [...cloudHerrajes, ...globalHerrajes],
+    [cloudHerrajes, globalHerrajes]
+  );
+
+  // Single Unified Catalog Source (Official + Workshop Base + Glass Base + Global/Cloud Firestore)
   const rawUnifiedItems = useMemo(
-    () => buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, cloudPerfiles, cloudHerrajes),
-    [cloudPerfiles, cloudHerrajes]
+    () => buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, mergedCloudPerfiles, mergedCloudHerrajes),
+    [mergedCloudPerfiles, mergedCloudHerrajes]
   );
 
   const catalogMisLineasRes = useMemo(
@@ -1227,27 +1325,30 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     if (globalQuery) setGlobalQuery('');
   };
 
+  const handleImageLoadError = (failedSrc: string) => {
+    setBrokenImageUrls((prev) => {
+      if (prev.has(failedSrc)) return prev;
+      const next = new Set(prev);
+      next.add(failedSrc);
+      return next;
+    });
+  };
+
   const renderItemThumbnail = (item: UnifiedCatalogItem, large: boolean = false) => {
     const customFoto = item.workshopPerfilId
       ? getPerfilFotoUrl(perfilFotos, item.workshopPerfilId)
       : undefined;
 
-    if (customFoto) {
+    // Absolute priority: real cropped image (`recorteUrl` / `imageUrl` / `imagenDataUrl`)
+    // over custom workshop photos and generic SVG diagrams on every device.
+    const realImageSrc = resolveCatalogItemImageSrc(item, customFoto, brokenImageUrls);
+    if (realImageSrc) {
       return (
         <img
-          src={customFoto}
+          src={realImageSrc}
           alt={`${item.clave} ${item.nombre}`}
-          className={`w-full ${large ? 'max-h-[290px]' : 'h-[118px]'} object-contain bg-white rounded-xl p-1.5`}
-          loading="lazy"
-        />
-      );
-    }
-
-    if (item.imagenDataUrl) {
-      return (
-        <img
-          src={item.imagenDataUrl}
-          alt={`${item.clave} ${item.nombre}`}
+          data-catalog-real-crop="true"
+          onError={() => handleImageLoadError(realImageSrc)}
           className={`w-full ${large ? 'max-h-[290px]' : 'h-[118px]'} object-contain bg-white rounded-xl p-1.5`}
           loading="lazy"
         />
@@ -1296,12 +1397,22 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       {/* Encabezado limpio */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-white">
-            Catálogo Técnico Unificado
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-white">
+              Catálogo Técnico Unificado
+            </h1>
+            <span
+              id="catalog-synced-version-badge"
+              data-catalog-version={syncedCatalogVersion}
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[12px] font-black tabular-nums"
+            >
+              {formatCatalogVersionBadge(syncedCatalogVersion)}
+            </span>
+          </div>
           <p className="m-0 mt-0.5 text-[12.5px] text-slate-300 tabular-nums">
             {catalogVigenciaLabel || DEFAULT_CATALOG_VIGENCIA_LABEL} · {unifiedItems.length} piezas
-            {cloudCatalogLoading ? ' · Sincronizando Firestore...' : ''}
+            {cloudCatalogLoading ? ' · Sincronizando catálogo global...' : ''}
+            {catalogAutoUpdatedNotice ? ` · ${catalogAutoUpdatedNotice}` : ''}
           </p>
         </div>
 
