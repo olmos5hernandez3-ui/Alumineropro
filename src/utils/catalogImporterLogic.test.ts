@@ -14,6 +14,10 @@ import {
   CATALOG_CROP_MAX_WIDTH,
   CATALOG_CROP_PADDING_PX,
   CATALOG_DAILY_QUOTA_LIMIT,
+  CATALOG_DAILY_QUOTA_RESET_MS,
+  CATALOG_DAILY_SCAN_LIMIT,
+  CATALOG_DAILY_VOLUME_PAUSE_PCT,
+  CATALOG_DAILY_VOLUME_WARN_PCT,
   CATALOG_MAX_CONSECUTIVE_FAILURES,
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
@@ -23,11 +27,14 @@ import {
   computeCompressedCropDimensions,
   computeFileFingerprintFallback,
   computeImportMergeSummary,
+  computeMissingPageRanges,
   computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
+  createEmptyDailyCatalogQuota,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
+  evaluateDailyCatalogQuotaStatus,
   expandPageRangesToSet,
   findDuplicateCatalogImport,
   formatProcessedPageRangesLabel,
@@ -42,11 +49,13 @@ import {
   isRateLimitError,
   mergeProcessedPageRanges,
   normalizeBox2dToPixels,
+  normalizeDailyCatalogQuotaState,
   normalizeExtractedCatalogItem,
   normalizeHerrajeCategoria,
   normalizeHerrajeFamilia,
   parseRawBox2d,
   partitionCatalogImportHistory,
+  recordDailyCatalogScan,
   resolveCatalogPageRange,
   shouldTriggerCatalogAutosave,
   suggestNextPendingPage,
@@ -706,6 +715,89 @@ test('15-page autosave trigger, deterministic history doc ID, and exact 429 quot
     formatQuotaExhaustedMessage(46),
     '⚠️ Límite diario de cuota IA alcanzado (500 peticiones/día). Guarda tu avance actual y continúa mañana desde la página 46.'
   );
+});
+
+test('daily quota monitor tracks 300 scans/day, triggers yellow warning at 75%, auto-pauses at 90%, and auto-resets every 24h', () => {
+  assert.equal(CATALOG_DAILY_SCAN_LIMIT, 300);
+  assert.equal(CATALOG_DAILY_VOLUME_WARN_PCT, 75);
+  assert.equal(CATALOG_DAILY_VOLUME_PAUSE_PCT, 90);
+
+  const t0 = 1_750_000_000_000;
+  let state = createEmptyDailyCatalogQuota(t0);
+
+  // 120 scans -> 40% OK
+  state = recordDailyCatalogScan(
+    state,
+    { scans: 120, piecesExtracted: 480, payloadBytes: 24 * 1024 * 1024, estimatedTokens: 210_000 },
+    t0 + 60_000
+  );
+  const eval120 = evaluateDailyCatalogQuotaStatus(state, t0 + 60_000);
+  assert.equal(eval120.scansToday, 120);
+  assert.equal(eval120.scansRemaining, 180);
+  assert.equal(eval120.scansSummaryLabel, '120 / 300 escaneos hoy — Quedan 180');
+  assert.equal(eval120.level, 'ok');
+  assert.equal(eval120.isWarning, false);
+  assert.equal(eval120.shouldAutoPause, false);
+
+  // 225 scans -> 75% yellow warning
+  state = recordDailyCatalogScan(
+    state,
+    { scans: 105, piecesExtracted: 420, payloadBytes: 20 * 1024 * 1024, estimatedTokens: 200_000 },
+    t0 + 120_000
+  );
+  const eval225 = evaluateDailyCatalogQuotaStatus(state, t0 + 120_000);
+  assert.equal(eval225.scansToday, 225);
+  assert.equal(eval225.scansRemaining, 75);
+  assert.equal(eval225.scansPct, 75);
+  assert.equal(eval225.level, 'warning');
+  assert.equal(eval225.isWarning, true);
+  assert.equal(eval225.shouldAutoPause, false);
+
+  // 270 scans -> 90% automatic safe pause
+  state = recordDailyCatalogScan(
+    state,
+    { scans: 45, piecesExtracted: 200, payloadBytes: 10 * 1024 * 1024, estimatedTokens: 90_000 },
+    t0 + 180_000
+  );
+  const eval270 = evaluateDailyCatalogQuotaStatus(state, t0 + 180_000);
+  assert.equal(eval270.scansToday, 270);
+  assert.equal(eval270.scansRemaining, 30);
+  assert.equal(eval270.effectiveLoadPct >= 90, true);
+  assert.equal(eval270.level, 'paused');
+  assert.equal(eval270.shouldAutoPause, true);
+
+  // 24 hours later -> automatic reset to 0 / 300
+  const after24h = normalizeDailyCatalogQuotaState(state, t0 + CATALOG_DAILY_QUOTA_RESET_MS);
+  assert.equal(after24h.scansToday, 0);
+  assert.equal(after24h.piecesExtractedToday, 0);
+  assert.equal(after24h.payloadBytesToday, 0);
+  assert.equal(after24h.estimatedTokensToday, 0);
+  const evalReset = evaluateDailyCatalogQuotaStatus(after24h, t0 + CATALOG_DAILY_QUOTA_RESET_MS);
+  assert.equal(evalReset.scansSummaryLabel, '0 / 300 escaneos hoy — Quedan 300');
+  assert.equal(evalReset.level, 'ok');
+});
+
+test('computeMissingPageRanges identifies exact unread gaps (e.g. 295/316 -> Faltan págs: 19-39)', () => {
+  const herralumPartial = computeMissingPageRanges(['1-18', '40-316'], 316);
+  assert.equal(herralumPartial.totalPages, 316);
+  assert.equal(herralumPartial.processedCount, 295);
+  assert.equal(herralumPartial.missingCount, 21);
+  assert.deepEqual(herralumPartial.missingRanges, ['19-39']);
+  assert.equal(herralumPartial.chipLabel, 'Faltan págs: 19-39');
+  assert.equal(herralumPartial.firstMissingStart, 19);
+  assert.equal(herralumPartial.firstMissingEnd, 39);
+  assert.equal(herralumPartial.allProcessed, false);
+
+  const multiGap = computeMissingPageRanges(['1-10', '20-30'], 35);
+  assert.deepEqual(multiGap.missingRanges, ['11-19', '31-35']);
+  assert.equal(multiGap.chipLabel, 'Faltan págs: 11-19, 31-35');
+  assert.equal(multiGap.firstMissingStart, 11);
+  assert.equal(multiGap.firstMissingEnd, 19);
+
+  const complete = computeMissingPageRanges(['1-316'], 316);
+  assert.equal(complete.allProcessed, true);
+  assert.equal(complete.missingCount, 0);
+  assert.equal(complete.firstMissingStart, null);
 });
 
 

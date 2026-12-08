@@ -28,20 +28,26 @@ const REAL_CROP_7836 =
 const REAL_CROP_CUPRUM =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('1. Single-source APP_VERSION (1.0.55) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, index.html, and sw.js with auto-update', () => {
-  assert.equal(SHARED_APP_VERSION, '1.0.55');
+test('1. Single-source APP_VERSION (1.0.56) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, package.json, manifest.json, index.html, and sw.js with auto-update', () => {
+  assert.equal(SHARED_APP_VERSION, '1.0.56');
   assert.equal(APP_VERSION, SHARED_APP_VERSION);
-  assert.equal(APP_VERSION_LABEL, 'v1.0.55');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.56');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.55';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.56';/);
   assert.match(swContent, /self\.skipWaiting\(\)/);
   assert.match(swContent, /self\.clients\.claim\(\)/);
   assert.match(swContent, /caches\.delete\(key\)/);
 
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
+  assert.equal(pkg.version, '1.0.56');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
+  assert.equal(manifest.version, '1.0.56');
+
   const htmlContent = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.55"/);
-  assert.match(htmlContent, /manifest\.json\?v=1\.0\.55/);
+  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.56"/);
+  assert.match(htmlContent, /manifest\.json\?v=1\.0\.56/);
   assert.match(htmlContent, /controllerchange/);
 
   const drawerContent = fs.readFileSync(path.join(ROOT, 'src/components/TopBarAndDrawer.tsx'), 'utf8');

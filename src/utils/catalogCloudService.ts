@@ -1069,7 +1069,7 @@ export async function fetchGlobalCatalogSnapshot(): Promise<GlobalCatalogSnapsho
   let totalWithImages = 0;
 
   try {
-    const q = query(collection(db, CATALOG_GLOBAL_COLLECTION), limit(2500));
+    const q = query(collection(db, CATALOG_GLOBAL_COLLECTION), limit(5000));
     const snap = await getDocs(q);
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
   FileUp,
   FolderOpen,
@@ -29,6 +31,9 @@ import {
   CATALOG_CROP_EXPORT_QUALITY,
   CATALOG_CROP_MAX_WIDTH,
   CATALOG_CROP_PADDING_PX,
+  CATALOG_DAILY_SCAN_LIMIT,
+  CATALOG_DAILY_VOLUME_PAUSE_PCT,
+  CATALOG_DAILY_VOLUME_WARN_PCT,
   CATALOG_MAX_CONSECUTIVE_FAILURES,
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
@@ -37,11 +42,13 @@ import {
   computeCompressedCropDimensions,
   computeFileFingerprint,
   computeImportMergeSummary,
+  computeMissingPageRanges,
   computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
+  evaluateDailyCatalogQuotaStatus,
   exportCompressedCanvasDataUrl,
   findDuplicateCatalogImport,
   formatCatalogMedidas,
@@ -53,16 +60,21 @@ import {
   isPermanentAuthOrConfigError,
   isRateLimitError,
   loadCatalogImportSession,
+  loadDailyCatalogQuota,
   normalizeBox2dToPixels,
+  normalizeDailyCatalogQuotaState,
   normalizeExtractedCatalogItem,
   parseMedidasToDimensions,
   parseRawBox2d,
+  recordDailyCatalogScan,
   resolveCatalogPageRange,
   saveCatalogImportSession,
+  saveDailyCatalogQuota,
   shouldTriggerCatalogAutosave,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
   type CatalogImportSessionState,
+  type DailyCatalogQuotaState,
   type ExtractedCatalogItem,
   type HerrajeCategoria,
 } from '../utils/catalogImporterLogic';
@@ -403,6 +415,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [importHistory, setImportHistory] = useState<CatalogImportHistoryRecord[]>([]);
   const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
+  const [selectedHistoryRecordId, setSelectedHistoryRecordId] = useState<string | null>(null);
+
+  // Daily Quota Monitor (300 scans/day + volume 75% yellow alert + 90% automatic safe pause, 24h auto-reset)
+  const [dailyQuota, setDailyQuota] = useState<DailyCatalogQuotaState>(() =>
+    loadDailyCatalogQuota()
+  );
+  const dailyQuotaRef = useRef<DailyCatalogQuotaState>(dailyQuota);
+  const dailyQuotaWarningNotifiedRef = useRef<boolean>(false);
 
   // Manual Crop Modal & cloud items editing state
   const [cropTargetTempId, setCropTargetTempId] = useState<string | null>(null);
@@ -466,6 +486,25 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   useEffect(() => {
     importHistoryRef.current = importHistory;
   }, [importHistory]);
+
+  useEffect(() => {
+    dailyQuotaRef.current = dailyQuota;
+  }, [dailyQuota]);
+
+  // Auto-reset daily quota monitor every 24h even if the tab remains open
+  useEffect(() => {
+    const checkReset = () => {
+      const normalized = normalizeDailyCatalogQuotaState(dailyQuotaRef.current, Date.now());
+      if (normalized.windowStartMs !== dailyQuotaRef.current.windowStartMs) {
+        dailyQuotaRef.current = normalized;
+        dailyQuotaWarningNotifiedRef.current = false;
+        saveDailyCatalogQuota(normalized);
+        setDailyQuota(normalized);
+      }
+    };
+    const timer = window.setInterval(checkReset, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const loadHistoryAndExisting = useCallback(
     async (targetMode: CatalogImporterMode) => {
@@ -888,6 +927,48 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             return;
           }
 
+          // Automatic safe pause at >= 90% of daily quota (300 scans or daily volume) so quota is never exhausted
+          const preScanQuotaEval = evaluateDailyCatalogQuotaStatus(dailyQuotaRef.current);
+          if (preScanQuotaEval.shouldAutoPause) {
+            const lastDonePage = Math.max(0, pageNum - 1);
+            const safePauseMsg = `⏸️ Pausa automática segura al ${preScanQuotaEval.effectiveLoadPct}% de tu cuota diaria (${preScanQuotaEval.scansToday}/${preScanQuotaEval.scanLimit} escaneos hoy). Avance guardado en Firestore; continúa desde la página ${pageNum} al reiniciarse la cuota.`;
+            await flushAutosaveToFirestore({
+              activeMode,
+              activeMarca,
+              fileName: primaryFile.name,
+              fileSizeBytes: totalSizeBytes,
+              fileFingerprint: fingerprint,
+              totalPages: safeTotalPages,
+              upToPage: lastDonePage,
+              saveItems: true,
+            });
+            persistSessionSnapshot({
+              mode: activeMode,
+              marca: activeMarca,
+              fileName: primaryFile.name,
+              fileSizeBytes: totalSizeBytes,
+              fileFingerprint: fingerprint,
+              totalPages: safeTotalPages,
+              currentPage: lastDonePage,
+              rangeStartPage: effectiveRangeStart,
+              rangeEndPage: effectiveEndPage,
+              skippedPages: skippedRef.current,
+              failedPages: failedRef.current,
+              items: itemsRef.current,
+            });
+            setQuotaLimitAlert({
+              nextPage: pageNum,
+              message: safePauseMsg,
+              rawMessage: `AUTO_PAUSE_90_PCT (${preScanQuotaEval.effectiveLoadPct}%)`,
+            });
+            setPageRangeStartInput(String(pageNum));
+            setIsPaused(true);
+            setIsProcessing(false);
+            setStatusMessage(safePauseMsg);
+            onShowToast(safePauseMsg);
+            return;
+          }
+
           setCurrentPage(pageNum);
           setStatusMessage(
             `Procesando página ${pageNum} de ${effectiveEndPage}${rangeBadge}... (${itemsRef.current.length} piezas detectadas${
@@ -936,6 +1017,27 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
             newlyProcessedPagesRef.current.push(pageNum);
             pagesProcessedSinceAutosaveRef.current += 1;
+
+            const extractedCountOnPage =
+              activeMode === 'descuentos' ? result.rules.length : result.items.length;
+            const estimatedPayloadBytes =
+              Math.round((canvas?.width || 900) * (canvas?.height || 1200) * 0.12) +
+              result.items.reduce((acc, it) => acc + (it.imagenDataUrl?.length || 1200), 0);
+            const nextQuota = recordDailyCatalogScan(dailyQuotaRef.current, {
+              scans: 1,
+              piecesExtracted: extractedCountOnPage,
+              payloadBytes: estimatedPayloadBytes,
+            });
+            dailyQuotaRef.current = nextQuota;
+            saveDailyCatalogQuota(nextQuota);
+            setDailyQuota(nextQuota);
+            const postScanQuotaEval = evaluateDailyCatalogQuotaStatus(nextQuota);
+            if (postScanQuotaEval.isWarning && !dailyQuotaWarningNotifiedRef.current) {
+              dailyQuotaWarningNotifiedRef.current = true;
+              onShowToast(
+                `⚠️ Alerta amarilla de cuota diaria (${postScanQuotaEval.effectiveLoadPct}% · ${postScanQuotaEval.scansToday}/${postScanQuotaEval.scanLimit} escaneos). Se pausará automáticamente al llegar al ${CATALOG_DAILY_VOLUME_PAUSE_PCT}%.`
+              );
+            }
 
             if (result.skipPage) {
               skippedRef.current = Array.from(new Set([...skippedRef.current, pageNum]));
@@ -2050,6 +2152,121 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       skipPreviouslyProcessed,
     });
   }, [previewResolvedRange, currentFileMemory, skipPreviouslyProcessed]);
+
+  const dailyQuotaEval = useMemo(
+    () => evaluateDailyCatalogQuotaStatus(dailyQuota),
+    [dailyQuota]
+  );
+
+  const selectedHistoryRecord = useMemo(
+    () => importHistory.find((r) => r.id === selectedHistoryRecordId) || null,
+    [importHistory, selectedHistoryRecordId]
+  );
+
+  // Resolve missing pages summary for the active PDF or a selected/in-progress PDF from cloud history
+  const activeMissingPagesContext = useMemo(() => {
+    if (fileTotalPages > 0 && currentFileMemory?.hasPageMemory) {
+      const summary = computeMissingPageRanges(currentFileMemory.processedPages, fileTotalPages);
+      return {
+        fileName: selectedFiles[0]?.name || savedSession?.fileName || 'PDF activo',
+        marca: marca.trim() || 'Proveedor',
+        mode,
+        summary,
+        isFromHistoryOnly: false,
+      };
+    }
+
+    const candidateHistory =
+      selectedHistoryRecord ||
+      importHistory.find(
+        (rec) =>
+          rec.totalPages > 0 &&
+          Array.isArray(rec.processedPageRanges) &&
+          rec.processedPageRanges.length > 0 &&
+          (rec.processedPagesCount || 0) < rec.totalPages
+      ) ||
+      null;
+
+    if (!candidateHistory || candidateHistory.totalPages <= 0) return null;
+    const aggregated = aggregateProcessedPagesForFile(
+      importHistory,
+      candidateHistory.fileFingerprint,
+      candidateHistory.fileName,
+      candidateHistory.fileSizeBytes,
+      candidateHistory.totalPages
+    );
+    const summary = computeMissingPageRanges(
+      aggregated.hasPageMemory ? aggregated.processedPages : candidateHistory.processedPageRanges,
+      candidateHistory.totalPages
+    );
+    return {
+      fileName: candidateHistory.fileName,
+      marca: candidateHistory.marca,
+      mode: candidateHistory.mode,
+      summary,
+      isFromHistoryOnly: true,
+      historyRecord: candidateHistory,
+    };
+  }, [
+    fileTotalPages,
+    currentFileMemory,
+    selectedFiles,
+    savedSession,
+    marca,
+    mode,
+    selectedHistoryRecord,
+    importHistory,
+  ]);
+
+  const handleSelectHistoryRecord = (rec: CatalogImportHistoryRecord) => {
+    setSelectedHistoryRecordId(rec.id);
+    if (rec.marca) setMarca(rec.marca);
+    if (rec.mode) setMode(rec.mode);
+    const aggregated = aggregateProcessedPagesForFile(
+      importHistory,
+      rec.fileFingerprint,
+      rec.fileName,
+      rec.fileSizeBytes,
+      rec.totalPages
+    );
+    const missing = computeMissingPageRanges(
+      aggregated.hasPageMemory ? aggregated.processedPages : rec.processedPageRanges,
+      rec.totalPages
+    );
+    if (missing.firstMissingStart && missing.firstMissingEnd) {
+      setPageRangeStartInput(String(missing.firstMissingStart));
+      setPageRangeEndInput(String(missing.firstMissingEnd));
+      onShowToast(
+        `📄 "${rec.fileName}" (${missing.processedCount}/${rec.totalPages} leídas) · ${missing.chipLabel}. Rango listo en Paso 4.`,
+        true
+      );
+    } else {
+      onShowToast(
+        `✅ "${rec.fileName}" ya tiene todas sus páginas (${rec.totalPages}/${rec.totalPages}) registradas.`,
+        true
+      );
+    }
+  };
+
+  const handleApplyMissingRangeChip = () => {
+    if (!activeMissingPagesContext) return;
+    const { summary, fileName, isFromHistoryOnly, historyRecord } = activeMissingPagesContext;
+    if (historyRecord) {
+      setSelectedHistoryRecordId(historyRecord.id);
+      if (historyRecord.marca) setMarca(historyRecord.marca);
+      if (historyRecord.mode) setMode(historyRecord.mode);
+    }
+    if (summary.firstMissingStart && summary.firstMissingEnd) {
+      setPageRangeStartInput(String(summary.firstMissingStart));
+      setPageRangeEndInput(String(summary.firstMissingEnd));
+      onShowToast(
+        isFromHistoryOnly && selectedFiles.length === 0
+          ? `🎯 Rango ${summary.firstMissingStart}→${summary.firstMissingEnd} aplicado para "${fileName}". Selecciona el PDF en el paso 3 para continuar.`
+          : `🎯 Rango faltante ${summary.firstMissingStart}→${summary.firstMissingEnd} aplicado. Pulsa "Procesar" para continuar.`,
+        true
+      );
+    }
+  };
   const progressPct =
     fileTotalPages > 0 && effectiveRangeEnd > 0
       ? computeRangeProgressPct(currentPage, effectiveRangeStart, effectiveRangeEnd)
@@ -2479,9 +2696,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           </div>
         </div>
 
-        {/* 2. Marca / Proveedor, Carga Multipágina PDF y Selector de Rango de Páginas */}
+        {/* 2. Marca / Proveedor y 3. Carga Multipágina PDF */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-3">
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-6">
             <label
               htmlFor="inp-importer-marca"
               className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300 mb-1.5"
@@ -2505,7 +2722,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             />
           </div>
 
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-6">
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label
                 htmlFor="inp-importer-file"
@@ -2561,76 +2778,220 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               </button>
             </div>
           </div>
+        </div>
 
-          <div className="lg:col-span-4">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300">
-                4. Rango de Páginas (Desde → Hasta)
+        {/* Monitor Diario de Cuota (300 Escaneos + Avance de Volumen + Páginas Faltantes) — justo encima de 4. Rango de Páginas */}
+        <div
+          id="importer-daily-quota-monitor"
+          data-quota-level={dailyQuotaEval.level}
+          className={`mb-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+            dailyQuotaEval.level === 'paused'
+              ? 'border-rose-400/80 bg-rose-950/40 text-rose-50'
+              : dailyQuotaEval.level === 'warning'
+                ? 'border-amber-400/80 bg-amber-950/35 text-amber-50'
+                : 'border-slate-700/90 bg-slate-950/75 text-slate-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wide text-sky-300">
+                <Activity className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Monitor Diario de Cuota</span>
               </span>
-              {previewResolvedRange ? (
+              <span
+                id="importer-daily-scans-counter"
+                className={`text-[12.5px] font-black mono tabular-nums ${
+                  dailyQuotaEval.level === 'paused'
+                    ? 'text-rose-200'
+                    : dailyQuotaEval.level === 'warning'
+                      ? 'text-amber-200'
+                      : 'text-white'
+                }`}
+              >
+                {dailyQuotaEval.scansSummaryLabel}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {dailyQuotaEval.level === 'paused' ? (
                 <span
-                  id="badge-importer-active-block"
-                  className="text-[11px] font-bold text-emerald-300 mono whitespace-nowrap"
+                  id="importer-daily-quota-status-badge"
+                  className="px-2 py-0.5 rounded-md bg-rose-500/25 border border-rose-400/60 text-rose-100 font-black"
                 >
-                  {previewRangePlan
-                    ? `${previewRangePlan.pagesToProcess.length} por leer`
-                    : `Págs. ${previewResolvedRange.startPage}→${previewResolvedRange.endPage}`}
+                  ⏸️ Pausa automática segura ({CATALOG_DAILY_VOLUME_PAUSE_PCT}%+)
+                </span>
+              ) : dailyQuotaEval.level === 'warning' ? (
+                <span
+                  id="importer-daily-quota-status-badge"
+                  className="px-2 py-0.5 rounded-md bg-amber-400/25 border border-amber-300/70 text-amber-100 font-black"
+                >
+                  ⚠️ Alerta amarilla ({dailyQuotaEval.effectiveLoadPct}% · pausa al {CATALOG_DAILY_VOLUME_PAUSE_PCT}%)
                 </span>
               ) : (
-                <span className="text-[10.5px] font-semibold text-slate-400 whitespace-nowrap">
-                  Auto-guardado cada {CATALOG_AUTOSAVE_PAGE_INTERVAL} págs.
+                <span
+                  id="importer-daily-quota-status-badge"
+                  className="text-slate-400 font-semibold inline-flex items-center gap-1"
+                >
+                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{dailyQuotaEval.resetCountdownLabel} · Auto-pausa al {CATALOG_DAILY_VOLUME_PAUSE_PCT}%</span>
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-              <div className="min-w-0">
-                <label
-                  htmlFor="inp-importer-page-start"
-                  className="block text-[10px] font-bold text-slate-400 mb-0.5"
-                >
-                  Página inicial
-                </label>
-                <input
-                  id="inp-importer-page-start"
-                  type="number"
-                  min={1}
-                  max={fileTotalPages > 0 ? fileTotalPages : undefined}
-                  inputMode="numeric"
-                  disabled={isProcessing}
-                  value={pageRangeStartInput}
-                  onChange={(e) => setPageRangeStartInput(e.target.value)}
-                  placeholder="Desde (ej. 40)"
-                  title="Página inicial (Desde página)"
-                  className="w-full min-h-[38px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
-                />
-              </div>
-              <span
-                className="text-slate-400 font-black text-[13px] pb-2 select-none"
-                aria-hidden="true"
-              >
-                →
+          </div>
+
+          {/* Barra de Avance de Volumen (piezas extraídas + peso/tokens procesados) */}
+          <div className="mt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] mb-1">
+              <span className="font-bold text-slate-300 tabular-nums">
+                Avance de volumen:{' '}
+                <strong className="text-white">{dailyQuotaEval.effectiveLoadPct}%</strong>{' '}
+                <span className="text-slate-400 font-semibold">
+                  ({dailyQuotaEval.piecesExtractedToday} piezas · {dailyQuotaEval.payloadMbLabel} ·{' '}
+                  {dailyQuotaEval.tokensLabel})
+                </span>
               </span>
-              <div className="min-w-0">
-                <label
-                  htmlFor="inp-importer-page-end"
-                  className="block text-[10px] font-bold text-slate-400 mb-0.5"
+              <span className="text-[10.5px] text-slate-400 mono tabular-nums">
+                Alerta {CATALOG_DAILY_VOLUME_WARN_PCT}% · Pausa {CATALOG_DAILY_VOLUME_PAUSE_PCT}% · Límite {CATALOG_DAILY_SCAN_LIMIT}
+              </span>
+            </div>
+            <div
+              id="importer-daily-volume-bar"
+              role="progressbar"
+              aria-label="Avance diario de cuota y volumen"
+              aria-valuenow={dailyQuotaEval.effectiveLoadPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="relative w-full h-2.5 rounded-full bg-slate-800 border border-slate-700/80 overflow-hidden"
+            >
+              <div
+                className={`h-full transition-all duration-300 ${
+                  dailyQuotaEval.level === 'paused'
+                    ? 'bg-rose-500'
+                    : dailyQuotaEval.level === 'warning'
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, dailyQuotaEval.effectiveLoadPct)}%` }}
+              />
+              {/* Marcadores visuales de 75% (alerta amarilla) y 90% (pausa segura) */}
+              <span
+                aria-hidden="true"
+                title="Alerta amarilla (75%)"
+                className="absolute top-0 bottom-0 w-[2px] bg-amber-300/80"
+                style={{ left: `${CATALOG_DAILY_VOLUME_WARN_PCT}%` }}
+              />
+              <span
+                aria-hidden="true"
+                title="Pausa automática segura (90%)"
+                className="absolute top-0 bottom-0 w-[2px] bg-rose-400/90"
+                style={{ left: `${CATALOG_DAILY_VOLUME_PAUSE_PCT}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Resumen de páginas faltantes (chip interactivo para continuar ahí mismo) */}
+          {activeMissingPagesContext && (
+            <div className="mt-2 pt-2 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+              <span className="text-slate-300 truncate max-w-full sm:max-w-[62%]">
+                PDF en curso:{' '}
+                <strong className="text-white">{activeMissingPagesContext.fileName}</strong>{' '}
+                <span className="mono text-slate-400">
+                  ({activeMissingPagesContext.summary.processedCount}/
+                  {activeMissingPagesContext.summary.totalPages} leídas)
+                </span>
+              </span>
+              {activeMissingPagesContext.summary.allProcessed ? (
+                <span
+                  id="importer-missing-pages-chip"
+                  className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-extrabold text-[11px]"
                 >
-                  Página final
-                </label>
-                <input
-                  id="inp-importer-page-end"
-                  type="number"
-                  min={1}
-                  max={fileTotalPages > 0 ? fileTotalPages : undefined}
-                  inputMode="numeric"
+                  ✓ {activeMissingPagesContext.summary.chipLabel}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  id="importer-missing-pages-chip"
                   disabled={isProcessing}
-                  value={pageRangeEndInput}
-                  onChange={(e) => setPageRangeEndInput(e.target.value)}
-                  placeholder={fileTotalPages > 0 ? `Hasta (${fileTotalPages})` : 'Hasta (ej. 98)'}
-                  title="Página final (Hasta página)"
-                  className="w-full min-h-[38px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
-                />
-              </div>
+                  onClick={handleApplyMissingRangeChip}
+                  title="Haz clic para precargar el bloque faltante en el Rango de Páginas y continuar ahí mismo"
+                  className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/70 text-amber-100 font-black mono text-[11.5px] cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {activeMissingPagesContext.summary.chipLabel}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 4. Rango de Páginas (Desde -> Hasta) */}
+        <div className="mb-3 rounded-xl border border-slate-700/80 bg-slate-950/50 p-3">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="block text-[11.5px] font-extrabold uppercase tracking-wide text-slate-300">
+              4. Rango de Páginas (Desde → Hasta)
+            </span>
+            {previewResolvedRange ? (
+              <span
+                id="badge-importer-active-block"
+                className="text-[11px] font-bold text-emerald-300 mono whitespace-nowrap"
+              >
+                {previewRangePlan
+                  ? `${previewRangePlan.pagesToProcess.length} por leer`
+                  : `Págs. ${previewResolvedRange.startPage}→${previewResolvedRange.endPage}`}
+              </span>
+            ) : (
+              <span className="text-[10.5px] font-semibold text-slate-400 whitespace-nowrap">
+                Auto-guardado cada {CATALOG_AUTOSAVE_PAGE_INTERVAL} págs.
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+            <div className="min-w-0">
+              <label
+                htmlFor="inp-importer-page-start"
+                className="block text-[10px] font-bold text-slate-400 mb-0.5"
+              >
+                Página inicial
+              </label>
+              <input
+                id="inp-importer-page-start"
+                type="number"
+                min={1}
+                max={fileTotalPages > 0 ? fileTotalPages : undefined}
+                inputMode="numeric"
+                disabled={isProcessing}
+                value={pageRangeStartInput}
+                onChange={(e) => setPageRangeStartInput(e.target.value)}
+                placeholder="Desde (ej. 40)"
+                title="Página inicial (Desde página)"
+                className="w-full min-h-[38px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
+              />
+            </div>
+            <span
+              className="text-slate-400 font-black text-[13px] pb-2 select-none"
+              aria-hidden="true"
+            >
+              →
+            </span>
+            <div className="min-w-0">
+              <label
+                htmlFor="inp-importer-page-end"
+                className="block text-[10px] font-bold text-slate-400 mb-0.5"
+              >
+                Página final
+              </label>
+              <input
+                id="inp-importer-page-end"
+                type="number"
+                min={1}
+                max={fileTotalPages > 0 ? fileTotalPages : undefined}
+                inputMode="numeric"
+                disabled={isProcessing}
+                value={pageRangeEndInput}
+                onChange={(e) => setPageRangeEndInput(e.target.value)}
+                placeholder={fileTotalPages > 0 ? `Hasta (${fileTotalPages})` : 'Hasta (ej. 98)'}
+                title="Página final (Hasta página)"
+                className="w-full min-h-[38px] rounded-xl border border-slate-600 bg-slate-950/90 px-3 mono text-[12.5px] font-bold text-white placeholder:text-slate-500"
+              />
             </div>
           </div>
         </div>
@@ -3616,64 +3977,84 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                     </tr>
                   </thead>
                   <tbody>
-                    {importHistory.map((rec) => (
-                      <tr
-                        key={rec.id}
-                        className="border-b border-slate-800 hover:bg-slate-800/40"
-                      >
-                        <td className="p-2.5 font-bold text-white max-w-[220px] truncate">
-                          {rec.fileName}
-                        </td>
-                        <td className="p-2.5 font-semibold text-slate-200">{rec.marca}</td>
-                        <td className="p-2.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
-                              rec.mode === 'perfiles'
-                                ? 'bg-blue-500/20 text-blue-300 border border-blue-400/40'
-                                : rec.mode === 'descuentos'
-                                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
-                                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                            }`}
-                          >
-                            {rec.mode === 'perfiles'
-                              ? 'Perfiles'
-                              : rec.mode === 'descuentos'
-                                ? 'Descuentos PDF'
-                                : 'Herrajes/Insumos'}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-slate-300 whitespace-nowrap">
-                          {formatDateTimeEs(rec.uploadedAt)}
-                        </td>
-                        <td className="p-2.5 text-center mono font-bold">
-                          <div>{rec.totalPages}</div>
-                          {rec.processedPageRanges && rec.processedPageRanges.length > 0 && (
-                            <div
-                              className="text-[10px] font-semibold text-emerald-300 mt-0.5"
-                              title={`Rangos ya leídos: ${formatProcessedPageRangesLabel(rec.processedPageRanges, 10)}`}
+                    {importHistory.map((rec) => {
+                      const isRowSelected = selectedHistoryRecordId === rec.id;
+                      const rowMissing =
+                        rec.totalPages > 0 && rec.processedPageRanges?.length
+                          ? computeMissingPageRanges(rec.processedPageRanges, rec.totalPages)
+                          : null;
+                      return (
+                        <tr
+                          key={rec.id}
+                          onClick={() => handleSelectHistoryRecord(rec)}
+                          className={`border-b border-slate-800 cursor-pointer transition-colors ${
+                            isRowSelected
+                              ? 'bg-blue-500/15 hover:bg-blue-500/20'
+                              : 'hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <td className="p-2.5 font-bold text-white max-w-[220px] truncate">
+                            <div>{rec.fileName}</div>
+                            {rowMissing && !rowMissing.allProcessed && (
+                              <div className="text-[10.5px] font-bold text-amber-300 mono mt-0.5">
+                                {rowMissing.chipLabel}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2.5 font-semibold text-slate-200">{rec.marca}</td>
+                          <td className="p-2.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                                rec.mode === 'perfiles'
+                                  ? 'bg-blue-500/20 text-blue-300 border border-blue-400/40'
+                                  : rec.mode === 'descuentos'
+                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                              }`}
                             >
-                              {rec.processedPagesCount || 0}/{rec.totalPages} leídas (
-                              {formatProcessedPageRangesLabel(rec.processedPageRanges, 2)})
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center mono font-extrabold text-emerald-300">
-                          {rec.piezasRegistradas}
-                        </td>
-                        <td className="p-2.5 text-right">
-                          <button
-                            type="button"
-                            disabled={deletingHistoryId === rec.id}
-                            onClick={() => void handleDeleteHistoryRow(rec)}
-                            title="Eliminar solo este registro del historial (conserva las piezas del catálogo)"
-                            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Quitar</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                              {rec.mode === 'perfiles'
+                                ? 'Perfiles'
+                                : rec.mode === 'descuentos'
+                                  ? 'Descuentos PDF'
+                                  : 'Herrajes/Insumos'}
+                            </span>
+                          </td>
+                          <td className="p-2.5 text-slate-300 whitespace-nowrap">
+                            {formatDateTimeEs(rec.uploadedAt)}
+                          </td>
+                          <td className="p-2.5 text-center mono font-bold">
+                            <div>{rec.totalPages}</div>
+                            {rec.processedPageRanges && rec.processedPageRanges.length > 0 && (
+                              <div
+                                className="text-[10px] font-semibold text-emerald-300 mt-0.5"
+                                title={`Rangos ya leídos: ${formatProcessedPageRangesLabel(rec.processedPageRanges, 10)}`}
+                              >
+                                {rec.processedPagesCount || 0}/{rec.totalPages} leídas (
+                                {formatProcessedPageRangesLabel(rec.processedPageRanges, 2)})
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2.5 text-center mono font-extrabold text-emerald-300">
+                            {rec.piezasRegistradas}
+                          </td>
+                          <td className="p-2.5 text-right">
+                            <button
+                              type="button"
+                              disabled={deletingHistoryId === rec.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteHistoryRow(rec);
+                              }}
+                              title="Eliminar solo este registro del historial (conserva las piezas del catálogo)"
+                              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Quitar</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

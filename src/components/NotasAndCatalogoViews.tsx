@@ -42,7 +42,6 @@ import { OfficialProfileSvg } from './OfficialProfileSvg';
 import { PhotoPickerButtons } from './PhotoPickerButtons';
 import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
-  OFFICIAL_CATALOG_2026,
   OFFICIAL_EUROALUM_CUT_TABLES,
 } from '../utils/officialCatalog2026';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -1144,8 +1143,10 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       try {
         const localVersion = loadLocalCatalogVersion();
         const cached = loadGlobalCatalogCache();
-        const hasCachedItems = Boolean(
-          cached && (cached.perfiles.length > 0 || cached.herrajes.length > 0)
+        const hasCachedValidImages = Boolean(
+          cached &&
+            (cached.perfiles.some((p) => Boolean(resolveCatalogItemImageSrc(p))) ||
+              cached.herrajes.some((h) => Boolean(resolveCatalogItemImageSrc(h))))
         );
         const meta = await fetchGlobalCatalogVersion();
         if (!active) return;
@@ -1153,10 +1154,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         const targetVersion = Math.max(meta.version, DEFAULT_CATALOG_VERSION);
         const needsDownload =
           forceDownload ||
+          !hasCachedValidImages ||
           shouldDownloadGlobalCatalog({
             cloudVersion: targetVersion,
             localVersion,
-            hasCachedItems,
+            hasCachedItems: hasCachedValidImages,
           });
 
         if (needsDownload) {
@@ -1275,11 +1277,20 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     [cloudHerrajes, globalHerrajes]
   );
 
-  // Single Unified Catalog Source (Official + Workshop Base + Glass Base + Global/Cloud Firestore)
-  const rawUnifiedItems = useMemo(
-    () => buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, mergedCloudPerfiles, mergedCloudHerrajes),
-    [mergedCloudPerfiles, mergedCloudHerrajes]
-  );
+  // Public Catalog reads directly from published Firestore items (`catalogo_global` + signed-in cloud collections),
+  // excluding generic local example items and hiding any piece without a valid cropped image.
+  const rawUnifiedItems = useMemo(() => {
+    const cloudOnly = buildUnifiedCatalogItems([], mergedCloudPerfiles, mergedCloudHerrajes, {
+      includeWorkshopBase: false,
+      includeGlassBase: false,
+      includeHerrajesBase: false,
+      requireValidImage: true,
+    });
+    if (brokenImageUrls.size === 0) return cloudOnly;
+    return cloudOnly.filter((item) =>
+      Boolean(resolveCatalogItemImageSrc(item, undefined, brokenImageUrls))
+    );
+  }, [mergedCloudPerfiles, mergedCloudHerrajes, brokenImageUrls]);
 
   const catalogMisLineasRes = useMemo(
     () => filterAndSortUnifiedCatalog(rawUnifiedItems, misLineas, verTodasLasLineas),
@@ -1745,23 +1756,36 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
 
           {filteredItems.length === 0 ? (
             <div className="p-8 text-center rounded-2xl border border-dashed border-slate-300 bg-slate-50">
-              <p className="m-0 text-[14.5px] font-extrabold text-slate-800">
-                No se encontraron piezas con estos filtros.
-              </p>
-              <p className="m-0 mt-1 text-[12.5px] text-slate-500">
-                Prueba otra palabra en el buscador global o cambia la marca o sub-familia seleccionada.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setGlobalQuery('');
-                  setActiveBrandId('all');
-                  setActiveSubfamilia('all');
-                }}
-                className="mt-3 min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-extrabold cursor-pointer"
-              >
-                Restablecer filtros
-              </button>
+              {cloudCatalogLoading && rawUnifiedItems.length === 0 ? (
+                <>
+                  <p className="m-0 text-[14.5px] font-extrabold text-slate-800">
+                    Cargando catálogo real publicado desde Firestore...
+                  </p>
+                  <p className="m-0 mt-1 text-[12.5px] text-slate-500">
+                    Descargando perfiles y herrajes escaneados con recorte WebP.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="m-0 text-[14.5px] font-extrabold text-slate-800">
+                    No se encontraron piezas con estos filtros.
+                  </p>
+                  <p className="m-0 mt-1 text-[12.5px] text-slate-500">
+                    Prueba otra palabra en el buscador global o cambia la marca o sub-familia seleccionada.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveBrandId('all');
+                      setActiveSubfamilia('all');
+                    }}
+                    className="mt-3 min-h-[38px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-extrabold cursor-pointer"
+                  >
+                    Restablecer filtros
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <>

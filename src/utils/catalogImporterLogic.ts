@@ -1935,3 +1935,322 @@ export function clearCatalogImportSession(): void {
     // ignore
   }
 }
+
+// ---------------------------------------------------------------------------
+// Daily Quota Monitor (300 Scans + Volume: 75% warning, 90% safe auto-pause)
+// & Missing Pages Range Summary for resumed PDFs
+// ---------------------------------------------------------------------------
+
+export const CATALOG_DAILY_SCAN_LIMIT = 300;
+export const CATALOG_DAILY_QUOTA_RESET_MS = 24 * 60 * 60 * 1000;
+export const CATALOG_DAILY_VOLUME_WARN_PCT = 75;
+export const CATALOG_DAILY_VOLUME_PAUSE_PCT = 90;
+export const CATALOG_DAILY_VOLUME_TOKEN_BUDGET = 600_000;
+export const CATALOG_DAILY_VOLUME_PIECES_BUDGET = 1_500;
+export const CATALOG_DAILY_QUOTA_STORAGE_KEY = 'aluminero_catalog_daily_quota_v1';
+
+export interface DailyCatalogQuotaState {
+  version: 1;
+  windowStartMs: number;
+  scansToday: number;
+  piecesExtractedToday: number;
+  payloadBytesToday: number;
+  estimatedTokensToday: number;
+  updatedAt: number;
+}
+
+export interface DailyCatalogQuotaEvaluation {
+  scansToday: number;
+  scanLimit: number;
+  scansRemaining: number;
+  scansPct: number;
+  piecesExtractedToday: number;
+  payloadBytesToday: number;
+  payloadMbLabel: string;
+  estimatedTokensToday: number;
+  tokensLabel: string;
+  volumePct: number;
+  effectiveLoadPct: number;
+  level: 'ok' | 'warning' | 'paused';
+  isWarning: boolean;
+  shouldAutoPause: boolean;
+  resetInMs: number;
+  resetCountdownLabel: string;
+  scansSummaryLabel: string;
+}
+
+export interface MissingPagesSummary {
+  totalPages: number;
+  processedCount: number;
+  missingCount: number;
+  missingRanges: string[];
+  missingRangesShortLabel: string;
+  chipLabel: string;
+  firstMissingStart: number | null;
+  firstMissingEnd: number | null;
+  allProcessed: boolean;
+}
+
+export function createEmptyDailyCatalogQuota(nowMs: number = Date.now()): DailyCatalogQuotaState {
+  const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
+  return {
+    version: 1,
+    windowStartMs: safeNow,
+    scansToday: 0,
+    piecesExtractedToday: 0,
+    payloadBytesToday: 0,
+    estimatedTokensToday: 0,
+    updatedAt: safeNow,
+  };
+}
+
+export function normalizeDailyCatalogQuotaState(
+  raw: unknown,
+  nowMs: number = Date.now(),
+  resetMs: number = CATALOG_DAILY_QUOTA_RESET_MS
+): DailyCatalogQuotaState {
+  const safeNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
+  if (!raw || typeof raw !== 'object') {
+    return createEmptyDailyCatalogQuota(safeNow);
+  }
+  const obj = raw as Partial<DailyCatalogQuotaState>;
+  const windowStartMs =
+    typeof obj.windowStartMs === 'number' && Number.isFinite(obj.windowStartMs) && obj.windowStartMs > 0
+      ? Math.floor(obj.windowStartMs)
+      : safeNow;
+
+  // Auto-reset automatically every 24 hours (or if system clock jumped backwards significantly)
+  if (safeNow - windowStartMs >= resetMs || windowStartMs > safeNow + 60_000) {
+    return createEmptyDailyCatalogQuota(safeNow);
+  }
+
+  return {
+    version: 1,
+    windowStartMs,
+    scansToday: Math.max(0, Math.floor(Number(obj.scansToday) || 0)),
+    piecesExtractedToday: Math.max(0, Math.floor(Number(obj.piecesExtractedToday) || 0)),
+    payloadBytesToday: Math.max(0, Math.floor(Number(obj.payloadBytesToday) || 0)),
+    estimatedTokensToday: Math.max(0, Math.floor(Number(obj.estimatedTokensToday) || 0)),
+    updatedAt:
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
+        ? Math.floor(obj.updatedAt)
+        : safeNow,
+  };
+}
+
+export function loadDailyCatalogQuota(nowMs: number = Date.now()): DailyCatalogQuotaState {
+  try {
+    if (typeof localStorage === 'undefined') return createEmptyDailyCatalogQuota(nowMs);
+    const raw = localStorage.getItem(CATALOG_DAILY_QUOTA_STORAGE_KEY);
+    if (!raw) return createEmptyDailyCatalogQuota(nowMs);
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeDailyCatalogQuotaState(parsed, nowMs);
+    if (parsed && typeof parsed === 'object' && normalized.windowStartMs !== parsed.windowStartMs) {
+      localStorage.setItem(CATALOG_DAILY_QUOTA_STORAGE_KEY, JSON.stringify(normalized));
+    }
+    return normalized;
+  } catch {
+    return createEmptyDailyCatalogQuota(nowMs);
+  }
+}
+
+export function saveDailyCatalogQuota(state: DailyCatalogQuotaState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CATALOG_DAILY_QUOTA_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function estimatePageScanTokens(payloadBytes: number, extractedPieces: number): number {
+  const safeBytes = Math.max(0, Number(payloadBytes) || 0);
+  const safePieces = Math.max(0, Math.floor(Number(extractedPieces) || 0));
+  const rawEstimate = 1_150 + Math.round(safeBytes / 750) + safePieces * 140;
+  return Math.max(1_200, rawEstimate);
+}
+
+export function recordDailyCatalogScan(
+  prevState: DailyCatalogQuotaState,
+  delta: {
+    scans?: number;
+    piecesExtracted?: number;
+    payloadBytes?: number;
+    estimatedTokens?: number;
+  },
+  nowMs: number = Date.now()
+): DailyCatalogQuotaState {
+  const base = normalizeDailyCatalogQuotaState(prevState, nowMs);
+  const scansDelta = Math.max(0, Math.floor(Number(delta.scans ?? 1) || 0));
+  const piecesDelta = Math.max(0, Math.floor(Number(delta.piecesExtracted ?? 0) || 0));
+  const bytesDelta = Math.max(0, Math.floor(Number(delta.payloadBytes ?? 0) || 0));
+  const tokensDelta =
+    typeof delta.estimatedTokens === 'number' && Number.isFinite(delta.estimatedTokens)
+      ? Math.max(0, Math.floor(delta.estimatedTokens))
+      : scansDelta > 0
+        ? estimatePageScanTokens(bytesDelta, piecesDelta) * scansDelta
+        : 0;
+
+  return {
+    ...base,
+    scansToday: base.scansToday + scansDelta,
+    piecesExtractedToday: base.piecesExtractedToday + piecesDelta,
+    payloadBytesToday: base.payloadBytesToday + bytesDelta,
+    estimatedTokensToday: base.estimatedTokensToday + tokensDelta,
+    updatedAt: Math.floor(nowMs),
+  };
+}
+
+export function evaluateDailyCatalogQuotaStatus(
+  state: DailyCatalogQuotaState,
+  nowMs: number = Date.now(),
+  options?: {
+    scanLimit?: number;
+    warnPct?: number;
+    pausePct?: number;
+    tokenBudget?: number;
+    piecesBudget?: number;
+    resetMs?: number;
+  }
+): DailyCatalogQuotaEvaluation {
+  const resetMs = options?.resetMs ?? CATALOG_DAILY_QUOTA_RESET_MS;
+  const normalized = normalizeDailyCatalogQuotaState(state, nowMs, resetMs);
+  const scanLimit = Math.max(1, Math.floor(options?.scanLimit ?? CATALOG_DAILY_SCAN_LIMIT));
+  const warnPct = options?.warnPct ?? CATALOG_DAILY_VOLUME_WARN_PCT;
+  const pausePct = options?.pausePct ?? CATALOG_DAILY_VOLUME_PAUSE_PCT;
+  const tokenBudget = Math.max(1, options?.tokenBudget ?? CATALOG_DAILY_VOLUME_TOKEN_BUDGET);
+  const piecesBudget = Math.max(1, options?.piecesBudget ?? CATALOG_DAILY_VOLUME_PIECES_BUDGET);
+
+  const scansToday = normalized.scansToday;
+  const scansRemaining = Math.max(0, scanLimit - scansToday);
+  const scansPct = Math.min(100, Math.round((scansToday / scanLimit) * 100));
+
+  const piecesRatio = Math.min(1, normalized.piecesExtractedToday / piecesBudget);
+  const tokensRatio = Math.min(1, normalized.estimatedTokensToday / tokenBudget);
+  const volumePct = Math.min(100, Math.round((piecesRatio * 0.35 + tokensRatio * 0.65) * 100));
+
+  const effectiveLoadPct = Math.max(scansPct, volumePct);
+  const shouldAutoPause = effectiveLoadPct >= pausePct || scansRemaining <= 0;
+  const isWarning = !shouldAutoPause && effectiveLoadPct >= warnPct;
+  const level: 'ok' | 'warning' | 'paused' = shouldAutoPause
+    ? 'paused'
+    : isWarning
+      ? 'warning'
+      : 'ok';
+
+  const resetInMs = Math.max(0, normalized.windowStartMs + resetMs - nowMs);
+  const totalMins = Math.max(1, Math.ceil(resetInMs / 60_000));
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  const resetCountdownLabel =
+    hrs > 0 ? `Reinicio en ${hrs}h ${String(mins).padStart(2, '0')}m` : `Reinicio en ${mins}m`;
+
+  const payloadMb = normalized.payloadBytesToday / (1024 * 1024);
+  const payloadMbLabel =
+    payloadMb >= 1
+      ? `${payloadMb.toFixed(1)} MB`
+      : `${Math.max(0, Math.round(normalized.payloadBytesToday / 1024))} KB`;
+
+  const tokensLabel =
+    normalized.estimatedTokensToday >= 1000
+      ? `${(normalized.estimatedTokensToday / 1000).toFixed(1)}k tok`
+      : `${normalized.estimatedTokensToday} tok`;
+
+  return {
+    scansToday,
+    scanLimit,
+    scansRemaining,
+    scansPct,
+    piecesExtractedToday: normalized.piecesExtractedToday,
+    payloadBytesToday: normalized.payloadBytesToday,
+    payloadMbLabel,
+    estimatedTokensToday: normalized.estimatedTokensToday,
+    tokensLabel,
+    volumePct,
+    effectiveLoadPct,
+    level,
+    isWarning,
+    shouldAutoPause,
+    resetInMs,
+    resetCountdownLabel,
+    scansSummaryLabel: `${scansToday} / ${scanLimit} escaneos hoy — Quedan ${scansRemaining}`,
+  };
+}
+
+/**
+ * Computes exact missing (unread) page ranges for a partially imported PDF.
+ * Example: 316 total pages with `processedPageRanges: ['1-18', '40-316']` (`295/316` read)
+ * yields `missingRanges: ['19-39']`, `chipLabel: 'Faltan págs: 19-39'`, `firstMissingStart: 19`, `firstMissingEnd: 39`.
+ */
+export function computeMissingPageRanges(
+  processedPagesOrRanges: Set<number> | string[] | undefined,
+  totalPages: number
+): MissingPagesSummary {
+  const safeTotal = Math.max(0, Math.floor(Number(totalPages) || 0));
+  if (safeTotal <= 0) {
+    return {
+      totalPages: 0,
+      processedCount: 0,
+      missingCount: 0,
+      missingRanges: [],
+      missingRangesShortLabel: '',
+      chipLabel: '',
+      firstMissingStart: null,
+      firstMissingEnd: null,
+      allProcessed: false,
+    };
+  }
+
+  const processedSet =
+    processedPagesOrRanges instanceof Set
+      ? processedPagesOrRanges
+      : expandPageRangesToSet(processedPagesOrRanges, safeTotal);
+
+  const missing: number[] = [];
+  for (let p = 1; p <= safeTotal; p += 1) {
+    if (!processedSet.has(p)) missing.push(p);
+  }
+
+  const missingRanges = compressPagesToRanges(missing, safeTotal);
+  const processedCount = Math.max(0, safeTotal - missing.length);
+
+  if (missing.length === 0) {
+    return {
+      totalPages: safeTotal,
+      processedCount: safeTotal,
+      missingCount: 0,
+      missingRanges: [],
+      missingRangesShortLabel: 'Ninguna',
+      chipLabel: 'Todas las páginas escaneadas',
+      firstMissingStart: null,
+      firstMissingEnd: null,
+      allProcessed: true,
+    };
+  }
+
+  const visibleRanges = missingRanges.slice(0, 3);
+  const extraCount = missingRanges.length - visibleRanges.length;
+  const shortLabel =
+    extraCount > 0 ? `${visibleRanges.join(', ')} (+${extraCount})` : visibleRanges.join(', ');
+
+  const firstToken = missingRanges[0] || '';
+  const dashParts = firstToken.split('-');
+  const firstMissingStart = Number.parseInt(dashParts[0], 10) || missing[0];
+  const firstMissingEnd =
+    dashParts.length > 1
+      ? Number.parseInt(dashParts[1], 10) || firstMissingStart
+      : firstMissingStart;
+
+  return {
+    totalPages: safeTotal,
+    processedCount,
+    missingCount: missing.length,
+    missingRanges,
+    missingRangesShortLabel: shortLabel,
+    chipLabel: `Faltan págs: ${shortLabel}`,
+    firstMissingStart,
+    firstMissingEnd,
+    allProcessed: false,
+  };
+}
+

@@ -312,3 +312,60 @@ test('planCatalogCollectionCleanup normalizes brands, keeps richest duplicate (c
     `✅ Limpieza lista: ${plan.duplicadosEliminados} duplicados eliminados, ${plan.marcasUnificadas} marcas unificadas`
   );
 });
+
+test('public catalog mode excludes generic local example pieces and hides items without valid cropped images', () => {
+  const validWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const cloudPerfiles: CloudCatalogPerfilDoc[] = [
+    {
+      docId: 'extrusiones-metalicas_9073',
+      marca: 'Extrusiones Metálicas',
+      clave: '9073',
+      nombre: 'Bolsa Serie 3"',
+      serie: '3"',
+      recorteUrl: validWebp,
+    },
+    {
+      docId: 'indalum_sin_img',
+      marca: 'Indalum',
+      clave: '8888',
+      nombre: 'Perfil sin imagen',
+      serie: '2"',
+    },
+  ];
+  const cloudHerrajes: CloudCatalogHerrajeDoc[] = [
+    {
+      docId: 'herralum_2035',
+      marca: 'Herralum',
+      clave: '2035',
+      nombre: 'Bisagra Hidráulica',
+      familia: 'Bisagras',
+      categoria: 'herrajes',
+      recorteUrl: validWebp,
+    },
+    {
+      docId: 'herralum_sin_img',
+      marca: 'Herralum',
+      clave: '9999',
+      nombre: 'Herraje sin recorte',
+      familia: 'Bisagras',
+      categoria: 'herrajes',
+      recorteUrl: '',
+    },
+  ];
+
+  const publicItems = buildUnifiedCatalogItems([], cloudPerfiles, cloudHerrajes, {
+    includeWorkshopBase: false,
+    includeGlassBase: false,
+    includeHerrajesBase: false,
+    requireValidImage: true,
+  });
+
+  assert.equal(publicItems.length, 2);
+  assert.deepEqual(
+    publicItems.map((i) => i.clave).sort(),
+    ['2035', '9073']
+  );
+  assert.equal(publicItems.every((i) => Boolean(i.recorteUrl)), true);
+  assert.equal(publicItems.some((i) => i.clave === '8888' || i.clave === '9999'), false);
+});
+

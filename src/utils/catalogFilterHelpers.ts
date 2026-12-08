@@ -1035,6 +1035,8 @@ export interface BuildUnifiedCatalogOptions {
   includeWorkshopBase?: boolean;
   includeGlassBase?: boolean;
   includeHerrajesBase?: boolean;
+  /** When true, excludes any item that lacks a valid cropped image URL/data URL. */
+  requireValidImage?: boolean;
 }
 
 /**
@@ -1054,6 +1056,7 @@ export function buildUnifiedCatalogItems(
     includeWorkshopBase = true,
     includeGlassBase = true,
     includeHerrajesBase = true,
+    requireValidImage = false,
   } = options;
 
   const map = new Map<string, UnifiedCatalogItem>();
@@ -1229,7 +1232,15 @@ export function buildUnifiedCatalogItems(
       }
       return item;
     })
-    .filter((x): x is UnifiedCatalogItem => Boolean(x));
+    .filter((x): x is UnifiedCatalogItem => {
+      if (!x) return false;
+      if (!requireValidImage) return true;
+      return (
+        isValidImageUrl(x.recorteUrl) ||
+        isValidImageUrl(x.imageUrl) ||
+        isValidImageUrl(x.imagenDataUrl)
+      );
+    });
 }
 
 /**

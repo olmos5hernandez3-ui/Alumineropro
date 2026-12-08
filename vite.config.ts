@@ -15,7 +15,7 @@ function readSharedAppVersion(): string {
   } catch {
     // fallback if file cannot be read
   }
-  return '1.0.55';
+  return '1.0.56';
 }
 
 function injectVersionIntoSw(swContent: string, version: string): string {
@@ -38,6 +38,10 @@ function createAppVersionSyncPlugin(): Plugin {
         .replace(
           /(<link\s+rel=["']manifest["']\s+href=["']\/manifest\.json\?v=)[^"']*(["']\s*\/?>)/i,
           `$1${version}$2`
+        )
+        .replace(
+          /(\/sw\.js\?v=)[^'"\s)]+/gi,
+          `$1${version}`
         );
     },
     configureServer(server) {

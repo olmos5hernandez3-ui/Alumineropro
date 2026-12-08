@@ -2974,25 +2974,11 @@ export function saveGlobalCatalogCache(snapshot: CatalogGlobalCacheSnapshot): bo
     localStorage.setItem(KEYS.CATALOG_GLOBAL_CACHE, JSON.stringify(payload));
     return true;
   } catch {
-    // If full cache with WebP data URLs exceeds localStorage quota (~5MB),
-    // strip bulky base64 strings while keeping https/relative URLs so metadata & specs still cache
+    // Full catalog with WebP crops exceeded localStorage (~5MB):
+    // do NOT persist image-stripped copies that would hide real crops on next load.
+    // Remove stale cache so CatalogoView reads fresh WebP items directly from Firestore `catalogo_global`.
     try {
-      const compact: CatalogGlobalCacheSnapshot = {
-        ...payload,
-        perfiles: payload.perfiles.map((p) => ({
-          ...p,
-          recorteUrl: p.recorteUrl?.startsWith('data:') ? undefined : p.recorteUrl,
-          imageUrl: p.imageUrl?.startsWith('data:') ? undefined : p.imageUrl,
-          imagenDataUrl: p.imagenDataUrl?.startsWith('data:') ? undefined : p.imagenDataUrl,
-        })),
-        herrajes: payload.herrajes.map((h) => ({
-          ...h,
-          recorteUrl: h.recorteUrl?.startsWith('data:') ? undefined : h.recorteUrl,
-          imageUrl: h.imageUrl?.startsWith('data:') ? undefined : h.imageUrl,
-          imagenDataUrl: h.imagenDataUrl?.startsWith('data:') ? undefined : h.imagenDataUrl,
-        })),
-      };
-      localStorage.setItem(KEYS.CATALOG_GLOBAL_CACHE, JSON.stringify(compact));
+      localStorage.removeItem(KEYS.CATALOG_GLOBAL_CACHE);
     } catch {
       // ignore
     }

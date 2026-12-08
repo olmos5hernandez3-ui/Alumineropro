@@ -4533,14 +4533,53 @@ function AppContent() {
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     navigator.serviceWorker.addEventListener('message', onSwActivatedMessage);
 
+    // Purgar cachés antiguas al actualizar versión (v1.0.56+) para forzar recursos y catálogo frescos en dispositivos
+    try {
+      const lastRecordedVersion = localStorage.getItem('aluminero_last_app_version_v1');
+      if (lastRecordedVersion !== APP_VERSION) {
+        const expectedCacheName = `aluminero-pro-v${APP_VERSION}`;
+        if ('caches' in window) {
+          window.caches
+            .keys()
+            .then((keys) =>
+              Promise.all(
+                keys
+                  .filter((key) => key !== expectedCacheName)
+                  .map((key) => window.caches.delete(key))
+              )
+            )
+            .catch(() => {});
+        }
+        try {
+          localStorage.removeItem('alumpro_catalog_global_cache_v1');
+          localStorage.removeItem('alumpro_catalog_version');
+        } catch {
+          // ignore storage cleanup errors
+        }
+        localStorage.setItem('aluminero_last_app_version_v1', APP_VERSION);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     // Asegurar registro del SW y monitorear mediante navigator.serviceWorker.ready
     navigator.serviceWorker
       .getRegistration('/')
       .then((existing) => {
         if (!existing && !cancelled) {
           return navigator.serviceWorker
-            .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+            .register(`/sw.js?v=${encodeURIComponent(APP_VERSION)}`, {
+              scope: '/',
+              updateViaCache: 'none',
+            })
             .catch(() => undefined);
+        }
+        if (existing?.waiting) {
+          try {
+            existing.waiting.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
+            // ignore postMessage errors
+          }
         }
         return existing;
       })
