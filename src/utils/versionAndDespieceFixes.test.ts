@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_VERSION as SHARED_APP_VERSION, APP_VERSION_LABEL } from './appVersion';
-import { APP_VERSION, ADMIN_URL_BACKUP_SECRET } from './alumineroLogic';
+import {
+  APP_VERSION,
+  ADMIN_URL_BACKUP_SECRET,
+  calcularDespiece,
+  getToleranciasDefaultParaLinea,
+} from './alumineroLogic';
 import {
   buildUnifiedCatalogItems,
   canonicalizeProfileClaveForDedup,
@@ -20,7 +25,10 @@ import {
   aggregateModulacionJobs,
   calcularModulacionCortes,
   consolidateSectionCutRows,
+  getModulacionSeccionesMeta,
+  getPerfilesBaseModulacion,
 } from './modulacionLogic';
+import { classifyDespieceRowToDiscountPerfil } from './discountRulesLogic';
 
 const ROOT = process.cwd();
 const REAL_CROP_7836 =
@@ -28,30 +36,34 @@ const REAL_CROP_7836 =
 const REAL_CROP_CUPRUM =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('1. Single-source APP_VERSION (1.0.56) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, package.json, manifest.json, index.html, and sw.js with auto-update', () => {
-  assert.equal(SHARED_APP_VERSION, '1.0.56');
+test('1. Single-source APP_VERSION (1.0.57) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with auto-update', () => {
+  assert.equal(SHARED_APP_VERSION, '1.0.57');
   assert.equal(APP_VERSION, SHARED_APP_VERSION);
-  assert.equal(APP_VERSION_LABEL, 'v1.0.56');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.57');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.56';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.57';/);
   assert.match(swContent, /self\.skipWaiting\(\)/);
   assert.match(swContent, /self\.clients\.claim\(\)/);
   assert.match(swContent, /caches\.delete\(key\)/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.56');
+  assert.equal(pkg.version, '1.0.57');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.56');
+  assert.equal(manifest.version, '1.0.57');
 
   const htmlContent = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.56"/);
-  assert.match(htmlContent, /manifest\.json\?v=1\.0\.56/);
+  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.57"/);
+  assert.match(htmlContent, /manifest\.json\?v=1\.0\.57/);
+  assert.match(htmlContent, /sw\.js\?v=1\.0\.57/);
   assert.match(htmlContent, /controllerchange/);
 
   const drawerContent = fs.readFileSync(path.join(ROOT, 'src/components/TopBarAndDrawer.tsx'), 'utf8');
   assert.match(drawerContent, /Aluminero Pro • v\{APP_VERSION\}/);
+
+  const adminContent = fs.readFileSync(path.join(ROOT, 'src/components/AdminDashboardView.tsx'), 'utf8');
+  assert.match(adminContent, /APP_VERSION/);
 
   const appContent = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
   assert.match(appContent, /triggerAutoReload/);
@@ -298,3 +310,218 @@ test('4. Hoja Fija cut breakdown has ZERO duplicated rows (single window & multi
   assert.equal(dupIdRes.totalTrabajos, 1);
   assert.equal(dupIdRes.perfilesConsolidados.filter((r) => r.seccion === 'hoja-fija').length, 3);
 });
+
+test('5. MARCO vs CONTRAMARCO section headers: sliding windows use MARCO, doors/abatible/proyeccion keep CONTRAMARCO', () => {
+  const slidingMeta = getModulacionSeccionesMeta('win-corrediza');
+  assert.equal(slidingMeta[0].id, 'contramarco');
+  assert.equal(slidingMeta[0].titulo, 'Marco');
+  assert.equal(slidingMeta[0].subtitulo, 'Cabezal, jambas y riel perimetral del vano');
+
+  const guillotinaMeta = getModulacionSeccionesMeta('win-guillotina');
+  assert.equal(guillotinaMeta[0].titulo, 'Marco');
+  assert.equal(guillotinaMeta[0].subtitulo, 'Cabezal, jambas y riel perimetral del vano');
+
+  for (const modelId of ['door-batiente', 'door-corrediza', 'win-abatible', 'win-proyeccion', 'win-sifon'] as const) {
+    const meta = getModulacionSeccionesMeta(modelId);
+    assert.equal(meta[0].titulo, 'Contramarco', `${modelId} debe conservar el término Contramarco`);
+  }
+});
+
+test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 horizontal, 7825 x2 verticales, 7857 x1 horizontal) and ZERO 7836 in MARCO', () => {
+  const baseMarco = getPerfilesBaseModulacion('win-corrediza', false, 'fijo-corredizo', 'linea-3').filter(
+    (p) => p.seccion === 'contramarco'
+  );
+  assert.equal(baseMarco.length, 3, 'El MARCO de Línea 3" debe tener exactamente 3 piezas base');
+  assert.equal(
+    baseMarco.some((p) => /7836/.test(`${p.codigo} ${p.nombre}`)),
+    false,
+    'El perfil 7836 NO debe aparecer en el MARCO de Ventana Corrediza Línea 3"'
+  );
+
+  assert.equal(baseMarco[0].codigo, '7825');
+  assert.equal(baseMarco[0].perfilId, 'jamba');
+  assert.equal(baseMarco[0].orientacion, 'horizontal');
+  assert.equal(baseMarco[0].cantidadLabel, 'x1 horizontal');
+  assert.equal(baseMarco[0].nombre, 'Jamba Superior / Cabezal de Marco');
+  assert.equal(baseMarco[0].rol, 'Travesaño superior del marco perimetral');
+
+  assert.equal(baseMarco[1].codigo, '7825');
+  assert.equal(baseMarco[1].perfilId, 'jamba');
+  assert.equal(baseMarco[1].orientacion, 'vertical');
+  assert.equal(baseMarco[1].cantidadLabel, 'x2 verticales');
+  assert.equal(baseMarco[1].nombre, 'Jamba');
+  assert.equal(baseMarco[1].rol, 'Laterales verticales de guía y cierre del marco');
+
+  assert.equal(baseMarco[2].codigo, '7857');
+  assert.equal(baseMarco[2].perfilId, 'riel');
+  assert.equal(baseMarco[2].orientacion, 'horizontal');
+  assert.equal(baseMarco[2].cantidadLabel, 'x1 horizontal');
+  assert.equal(baseMarco[2].nombre, 'Riel');
+  assert.equal(baseMarco[2].rol, 'Pista inferior donde corren o asientan las hojas');
+
+  // Calculated cuts in Modulación
+  const calc = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 150,
+    altoCm: 120,
+  });
+  const marcoRows = calc.perfiles.filter((r) => r.seccion === 'contramarco');
+  assert.equal(marcoRows.length, 3);
+  assert.equal(marcoRows.some((r) => /7836/.test(`${r.codigo} ${r.nombre}`)), false);
+  assert.equal(marcoRows[0].codigo, '7825');
+  assert.equal(marcoRows[0].orientacion, 'horizontal');
+  assert.equal(marcoRows[0].cantidad, 1);
+  assert.equal(marcoRows[0].medidaCm, 150);
+  assert.equal(marcoRows[1].codigo, '7825');
+  assert.equal(marcoRows[1].orientacion, 'vertical');
+  assert.equal(marcoRows[1].cantidad, 2);
+  assert.equal(marcoRows[2].codigo, '7857');
+  assert.equal(marcoRows[2].orientacion, 'horizontal');
+  assert.equal(marcoRows[2].cantidad, 1);
+  assert.equal(marcoRows[2].medidaCm, 150);
+
+  // Discount classification keeps horizontal Jamba Superior on cabezal width rule, vertical Jamba on jamba height rule
+  assert.equal(
+    classifyDespieceRowToDiscountPerfil('jamba', 'Jamba Superior / Cabezal de Marco (7825)', 'horizontal'),
+    'cabezal'
+  );
+  assert.equal(classifyDespieceRowToDiscountPerfil('jamba', 'Jamba (7825)', 'vertical'), 'jamba');
+
+  // Cotizador calcularDespiece also emits 7825/7825/7857 for Línea 3" Corrediza without 7836
+  const despiece = calcularDespiece({
+    linea: '3',
+    apertura: 'corrediza',
+    anchoCm: 150,
+    altoCm: 120,
+    cantidad: 1,
+    vidrio: 'claro6',
+    color: 'natural',
+    hojas: 2,
+    sentidoPuerta: 'izq',
+    puertaIntermedio: false,
+    puertaEconomica: false,
+    invertido: false,
+    tolerancias: getToleranciasDefaultParaLinea('3'),
+  });
+  assert.equal(
+    despiece.perfiles.some((p) => /7836/.test(p.nombre)),
+    false,
+    'calcularDespiece de Ventana Corrediza Línea 3" no debe usar 7836 en el marco'
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'jamba' && p.nombre.includes('Jamba Superior / Cabezal de Marco (7825)') && p.pzas === 1)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'jamba' && p.nombre === 'Jamba (7825)' && p.pzas === 2)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'riel' && p.nombre === 'Riel (7857)' && p.pzas === 1)
+  );
+});
+
+test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritizes genuine Jamba (7825) / Riel (7857) crops by exact clave', () => {
+  const REAL_CROP_ZOCLO_7825 =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8AARAwMjDAGACwBAv8n0f0FAAAAAElFTkSuQmCC';
+  const REAL_CROP_JAMBA_7825 =
+    'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAQAcJaQAA3AA/v3AgAA=';
+  const REAL_CROP_RIEL_7857 =
+    'data:image/webp;base64,UklGRigAAABXRUJQVlA4IBwAAAAwAQCdASoCAAEAAQAcJaQAA3AA/vuUAAA=';
+
+  // Scenario A: Firestore only has Serie 2" Zoclo Puerta with clave 7825 -> MUST NOT leak into Jamba (7825)
+  const onlyZocloCloud: CloudCatalogPerfilDoc[] = [
+    {
+      docId: 'ext_zoclo_7825',
+      marca: 'Extrusiones Metálicas',
+      clave: '7825',
+      nombre: 'Zoclo Puerta',
+      serie: 'Corrediza Serie 2"',
+      linea: 'Corrediza Serie 2"',
+      recorteUrl: REAL_CROP_ZOCLO_7825,
+    },
+  ];
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: '7825',
+      perfilNombre: 'Jamba Superior / Cabezal de Marco (7825)',
+      linea: 'linea-3',
+      cloudPerfiles: onlyZocloCloud,
+    }),
+    undefined,
+    'Un recorte de Zoclo Puerta (7825) nunca debe vincularse a la Jamba (7825)'
+  );
+
+  // Scenario B: Firestore has BOTH Zoclo Puerta (7825) and real Jamba 3" (7825) + Riel (7857)
+  const mixedCloud: CloudCatalogPerfilDoc[] = [
+    ...onlyZocloCloud,
+    {
+      docId: 'ext_jamba_7825',
+      marca: 'Extrusiones Metálicas',
+      clave: '7825',
+      nombre: 'Jamba 3"',
+      serie: 'Corrediza Serie 3"',
+      linea: 'Corrediza Serie 3"',
+      recorteUrl: REAL_CROP_JAMBA_7825,
+    },
+    {
+      docId: 'ext_riel_7857',
+      marca: 'Extrusiones Metálicas',
+      clave: '7857',
+      nombre: 'Riel 3"',
+      serie: 'Corrediza Serie 3"',
+      linea: 'Corrediza Serie 3"',
+      recorteUrl: REAL_CROP_RIEL_7857,
+    },
+  ];
+
+  // Exact lookup from Modulación (codigo = '7825')
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: '7825',
+      perfilNombre: 'Jamba Superior / Cabezal de Marco',
+      linea: 'linea-3',
+      cloudPerfiles: mixedCloud,
+    }),
+    REAL_CROP_JAMBA_7825
+  );
+
+  // Exact lookup from Cotizador / Hoja de Cotización where clave is embedded in parentheses
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: 'Jamba (7825)',
+      perfilNombre: 'Jamba (7825)',
+      linea: '3',
+      cloudPerfiles: mixedCloud,
+    }),
+    REAL_CROP_JAMBA_7825
+  );
+
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'riel',
+      codigo: 'Riel (7857)',
+      perfilNombre: 'Riel (7857)',
+      linea: '3',
+      cloudPerfiles: mixedCloud,
+    }),
+    REAL_CROP_RIEL_7857
+  );
+
+  // When requesting an actual Zoclo 7825 in Serie 2", it still resolves the Zoclo crop cleanly
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'zoclo',
+      codigo: '7825',
+      perfilNombre: 'Zoclo Puerta (7825)',
+      linea: 'linea-2',
+      cloudPerfiles: mixedCloud,
+    }),
+    REAL_CROP_ZOCLO_7825
+  );
+});
+

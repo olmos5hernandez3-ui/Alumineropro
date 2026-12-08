@@ -141,21 +141,31 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 3A. JAMBA LATERAL 3" (7825) */}
+      {/* 3A. JAMBA DE MARCO 3" (7825) — Canal central de guía con ranuras T para felpa */}
       {perfilId === 'jamba' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
-          {/* Canal lateral en U con patas dobles, dos cámaras internas y topes T para felpa */}
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="jamba-7825"
+        >
+          {/* Perfil en U perimetral con canal central de guía y paredes laterales con ranuras de felpa */}
           <path
-            d="M18,26 H34 V68 H86 V26 H102 V92 H18 Z"
+            d="M16,24 H34 V40 H39 V46 H34 V70 H54 V62 H66 V70 H86 V46 H81 V40 H86 V24 H104 V94 H16 Z"
             strokeWidth={outerW}
           />
-          {/* Dos cámaras huecas internas en la base y cámaras verticales laterales */}
-          <rect x="24" y="75" width="33" height="10" rx="1.2" strokeWidth={innerW} />
-          <rect x="63" y="75" width="33" height="10" rx="1.2" strokeWidth={innerW} />
-          <rect x="23" y="32" width="5.5" height="36" rx="1" strokeWidth={innerW} />
-          <rect x="91.5" y="32" width="5.5" height="36" rx="1" strokeWidth={innerW} />
-          {/* Topes / ranuras para felpa en paredes interiores */}
-          <path d="M34,42 H38 V48 H34 M86,42 H82 V48 H86 M46,68 V63 H51 V68 M74,68 V63 H69 V68" strokeWidth={innerW} />
+          {/* Cámaras huecas estructurales en la base de apoyo */}
+          <rect x="23" y="77" width="33" height="10" rx="1.2" strokeWidth={innerW} />
+          <rect x="64" y="77" width="33" height="10" rx="1.2" strokeWidth={innerW} />
+          {/* Cámaras huecas verticales en las alas laterales de la jamba */}
+          <rect x="22" y="30" width="6" height="40" rx="1" strokeWidth={innerW} />
+          <rect x="92" y="30" width="6" height="40" rx="1" strokeWidth={innerW} />
+          {/* Ranuras interiores tipo T para alojar felpa guardapolvo en el canal central de guía */}
+          <path
+            d="M34,35 H40 V49 H34 M86,35 H80 V49 H86 M50,70 V65 H54 M70,70 V65 H66"
+            strokeWidth={innerW}
+          />
         </g>
       )}
 

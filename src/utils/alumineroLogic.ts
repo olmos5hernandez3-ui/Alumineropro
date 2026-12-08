@@ -999,19 +999,19 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
   {
     id: 'cabezal',
     familia: 'corrediza3',
-    nombre: 'Cabezal (7836)',
+    nombre: 'Cabezal de Hoja (7836)',
     codigoRef: 'Alumer 7836 · Corrediza 3"',
-    uso: 'Marco superior doble vía para ventanas corredizas 3"',
+    uso: 'Cabezal horizontal superior de hoja corrediza 3"',
     dimensiones: '76.20 × 44.45 mm · Tramo 6.10 m',
     pesoAprox: '1.15 kg/m',
-    notasTaller: 'Descuento típico entre jambas: 6.4 cm en 3" y 5.1 cm en 2".',
+    notasTaller: 'Perfil horizontal superior de hoja corrediza; el marco perimetral 3" usa Jamba (7825) arriba y a los lados.',
   },
   {
     id: 'riel',
     familia: 'corrediza3',
     nombre: 'Riel (7857)',
     codigoRef: 'Alumer 7857 · Corrediza 3"',
-    uso: 'Marco inferior doble vía donde deslizan las carretillas',
+    uso: 'Pista inferior donde corren o asientan las hojas corredizas 3"',
     dimensiones: '76.20 × 36.00 mm · Tramo 6.10 m',
     pesoAprox: '1.18 kg/m',
     notasTaller: 'Perforar desagües en el canal exterior antes de armar.',
@@ -1021,10 +1021,10 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     familia: 'corrediza3',
     nombre: 'Jamba (7825)',
     codigoRef: 'Alumer 7825 · Corrediza 3"',
-    uso: 'Marcos laterales verticales de ventanas corredizas',
+    uso: 'Jamba lateral y cabezal superior del marco perimetral para ventanas corredizas 3"',
     dimensiones: '76.20 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '0.96 kg/m',
-    notasTaller: 'Se corta a la altura total en sistemas nacionales a 90°.',
+    notasTaller: 'Se corta a Ancho exacto para la jamba superior del marco y a Alto menos descuento para las 2 jambas laterales.',
   },
   {
     id: 'cerco',
@@ -3745,36 +3745,63 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             : '1 Fijo + 1 Corredizo (O-X)'
           : `${numHojas} hojas`;
 
-      perfiles.push(
-        {
-          perfilId: 'cabezal',
-          nombre: `Cabezal (${esL3 ? '7836' : linea.toUpperCase()})`,
-          funcion: esL2 || esL3 ? 'Marco superior (Ancho exacto)' : 'Marco superior doble vía',
-          pzas: 1 * qty,
-          angulo: es45 ? '45°' : '90°',
-          medidaCm: cabezalMed,
-        },
-        {
-          perfilId: 'riel',
-          nombre: `Riel (${esL3 ? '7857' : linea.toUpperCase()})`,
-          funcion: esL2 || esL3 ? 'Marco inferior (Ancho exacto)' : 'Marco inferior doble vía',
-          pzas: 1 * qty,
-          angulo: es45 ? '45°' : '90°',
-          medidaCm: rielMed,
-        },
-        {
-          perfilId: 'jamba',
-          nombre: `Jamba (${esL3 ? '7825' : linea.toUpperCase()})`,
-          funcion: esL2
-            ? `Marcos laterales (Alto - ${adj.l2JambaAlto.toFixed(1)} cm)`
-            : esL3
-              ? `Marcos laterales (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`
+      if (esL3) {
+        perfiles.push(
+          {
+            perfilId: 'jamba',
+            nombre: 'Jamba Superior / Cabezal de Marco (7825)',
+            funcion: 'Travesaño superior del marco perimetral (Ancho exacto)',
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: cabezalMed,
+          },
+          {
+            perfilId: 'jamba',
+            nombre: 'Jamba (7825)',
+            funcion: `Laterales verticales de guía y cierre del marco (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`,
+            pzas: 2 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: jambaMed,
+          },
+          {
+            perfilId: 'riel',
+            nombre: 'Riel (7857)',
+            funcion: 'Pista inferior donde corren o asientan las hojas (Ancho exacto)',
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: rielMed,
+          }
+        );
+      } else {
+        perfiles.push(
+          {
+            perfilId: 'cabezal',
+            nombre: `Cabezal de Marco (${linea.toUpperCase()})`,
+            funcion: esL2 ? 'Travesaño superior del marco perimetral (Ancho exacto)' : 'Marco superior doble vía',
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: cabezalMed,
+          },
+          {
+            perfilId: 'riel',
+            nombre: `Riel (${linea.toUpperCase()})`,
+            funcion: esL2 ? 'Pista inferior donde corren o asientan las hojas (Ancho exacto)' : 'Marco inferior doble vía',
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: rielMed,
+          },
+          {
+            perfilId: 'jamba',
+            nombre: `Jamba (${linea.toUpperCase()})`,
+            funcion: esL2
+              ? `Laterales verticales de guía y cierre del marco (Alto - ${adj.l2JambaAlto.toFixed(1)} cm)`
               : 'Marcos laterales verticales',
-          pzas: 2 * qty,
-          angulo: es45 ? '45°' : '90°',
-          medidaCm: jambaMed,
-        }
-      );
+            pzas: 2 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: jambaMed,
+          }
+        );
+      }
 
       if (esL3 && isDosCorredizasEffective) {
         perfiles.push({

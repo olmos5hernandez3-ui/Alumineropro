@@ -24,9 +24,9 @@ import {
   calcularModulacionCortes,
   consolidateSectionCutRows,
   formatResumenPerfilesCortes,
+  getModulacionSeccionesMeta,
   getPerfilesBaseModulacion,
   MODULACION_MODELOS,
-  MODULACION_SECCIONES_META,
   MODULACION_SERIES,
   MODULACION_SUBLINEAS,
   ModulacionCategoria,
@@ -385,10 +385,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   }, []);
 
   const getRealCropUrl = useCallback(
-    (perfilId?: string | null, codigo?: string | null) =>
+    (perfilId?: string | null, codigo?: string | null, perfilNombre?: string | null) =>
       resolveRealCatalogCropForProfile({
         perfilId,
         codigo,
+        perfilNombre,
         brandId: preferredBrandId,
         linea: serieId,
         cloudPerfiles: globalCatalogPerfiles,
@@ -397,7 +398,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   );
 
   const openZoomPerfil = (data: PerfilZoomData) => {
-    const resolvedFoto = data.fotoRealUrl || getRealCropUrl(data.perfilId, data.codigo);
+    const resolvedFoto = data.fotoRealUrl || getRealCropUrl(data.perfilId, data.codigo, data.nombre);
     setZoomPerfil({
       ...data,
       codigo: data.codigo ? cleanOfficialProfileClaveDisplay(data.codigo) : data.codigo,
@@ -749,8 +750,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   );
 
   const perfilesPaso4 = useMemo(
-    () => getPerfilesBaseModulacion(modeloId, conMosquitero),
-    [modeloId, conMosquitero]
+    () => getPerfilesBaseModulacion(modeloId, conMosquitero, 'fijo-corredizo', serieId),
+    [modeloId, conMosquitero, serieId]
+  );
+
+  const seccionesMetaPaso4 = useMemo(
+    () => getModulacionSeccionesMeta(modeloId),
+    [modeloId]
   );
 
   const anchoCm = useMemo(() => {
@@ -951,14 +957,20 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     [effectivePerfiles]
   );
 
-  const seccionesConFilas = useMemo(
-    () =>
-      MODULACION_SECCIONES_META.map((sec) => ({
+  const seccionesConFilas = useMemo(() => {
+    const meta =
+      multiJobResult && multiJobResult.totalTrabajos > 0
+        ? getModulacionSeccionesMeta(
+            multiJobResult.items.map((it) => ({ modeloId: it.job.modeloId }))
+          )
+        : getModulacionSeccionesMeta(modeloId);
+    return meta
+      .map((sec) => ({
         ...sec,
         rows: consolidatedEffectivePerfiles.filter((r) => r.seccion === sec.id),
-      })).filter((s) => s.rows.length > 0),
-    [consolidatedEffectivePerfiles]
-  );
+      }))
+      .filter((s) => s.rows.length > 0);
+  }, [consolidatedEffectivePerfiles, multiJobResult, modeloId]);
 
   const totalPiezasRequeridas = useMemo(
     () => consolidatedEffectivePerfiles.reduce((acc, r) => acc + r.cantidad, 0),
@@ -1772,12 +1784,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
           </div>
 
           <div className="flex flex-col gap-4">
-            {MODULACION_SECCIONES_META.map((sec) => {
+            {seccionesMetaPaso4.map((sec) => {
               const items = perfilesPaso4.filter((item) => item.seccion === sec.id);
               if (items.length === 0) return null;
               return (
                 <div
                   key={sec.id}
+                  data-mod-section={sec.id}
                   className="rounded-2xl border border-slate-300 bg-slate-50/70 p-3.5"
                 >
                   <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -1794,7 +1807,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {items.map((item) => {
-                      const itemCropUrl = getRealCropUrl(item.perfilId, item.codigo);
+                      const itemCropUrl = getRealCropUrl(item.perfilId, item.codigo, item.nombre);
                       const cleanItemCodigo = cleanOfficialProfileClaveDisplay(item.codigo);
                       return (
                       <div
@@ -2061,7 +2074,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   >
                     <div className="bg-[#0B2545] text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
                       <div>
-                        <strong className="block text-[13.5px] font-extrabold tracking-wide">
+                        <strong className="block text-[13.5px] font-extrabold uppercase tracking-wide">
                           {sec.titulo}
                         </strong>
                         <span className="block text-[11px] text-slate-300">{sec.subtitulo}</span>
@@ -2089,7 +2102,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           .replace(/\s*\([^)]*\)\s*/g, ' ')
                           .replace(/\s+/g, ' ')
                           .trim();
-                        const rowFotoRealUrl = getRealCropUrl(row.perfilId, row.codigo);
+                        const rowFotoRealUrl = getRealCropUrl(row.perfilId, row.codigo, row.nombre);
                         const cleanRowCodigo = cleanOfficialProfileClaveDisplay(row.codigo);
                         return (
                           <div
@@ -2447,7 +2460,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 {optimizacion1D.grupos.map((grupo) => {
                   const grupoColorCfg =
                     COLORES_CONFIG[grupo.color || colorSeleccionado] || COLORES_CONFIG.natural;
-                  const grupoFotoRealUrl = getRealCropUrl(grupo.perfilId, grupo.codigo);
+                  const grupoFotoRealUrl = getRealCropUrl(grupo.perfilId, grupo.codigo, grupo.perfilNombre);
                   const cleanGrupoCodigo = cleanOfficialProfileClaveDisplay(grupo.codigo);
                   return (
                     <div

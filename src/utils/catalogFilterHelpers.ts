@@ -1243,47 +1243,239 @@ export function buildUnifiedCatalogItems(
     });
 }
 
+type RequestedProfileRole =
+  | 'jamba'
+  | 'riel'
+  | 'zoclo'
+  | 'cerco'
+  | 'traslape'
+  | 'cabezal_marco'
+  | 'mosquitero'
+  | 'junquillo'
+  | null;
+
+function inferRequestedProfileRole(
+  perfilId?: string | null,
+  perfilNombre?: string | null
+): RequestedProfileRole {
+  const idNorm = normalizeCatalogSearchText(perfilId || '');
+  const nameNorm = normalizeCatalogSearchText(perfilNombre || '');
+  const combined = `${idNorm} ${nameNorm}`.trim();
+
+  if (idNorm === 'jamba' || (nameNorm.includes('jamba') && !nameNorm.includes('zoclo'))) {
+    return 'jamba';
+  }
+  if (idNorm === 'riel' || idNorm === 'riel_mosq' || idNorm === 'alumer_7828' || nameNorm.includes('riel')) {
+    return 'riel';
+  }
+  if (
+    idNorm === 'zoclo1v' ||
+    idNorm === 'zoclo2v' ||
+    idNorm === 'cabecero' ||
+    idNorm === 'alumer_9187' ||
+    nameNorm.includes('zoclo') ||
+    nameNorm.includes('soclo')
+  ) {
+    return 'zoclo';
+  }
+  if (idNorm === 'cerco' || idNorm === 'alumer_9204' || nameNorm.includes('cerco')) {
+    return 'cerco';
+  }
+  if (idNorm === 'traslape' || nameNorm.includes('traslape')) {
+    return 'traslape';
+  }
+  if (idNorm === 'mosq_marco' || combined.includes('mosquitero')) {
+    return 'mosquitero';
+  }
+  if (idNorm === 'chambrana' || idNorm === 'alumer_9112' || idNorm === 'alumer_6370' || nameNorm.includes('junquillo')) {
+    return 'junquillo';
+  }
+  if (idNorm === 'cabezal' || nameNorm.includes('cabezal')) {
+    return 'cabezal_marco';
+  }
+  return null;
+}
+
+function isCloudDocCompatibleWithRole(
+  doc: { nombreNorm: string; serieNorm: string },
+  role: RequestedProfileRole
+): boolean {
+  if (!role) return true;
+  const n = doc.nombreNorm;
+  if (!n) return true;
+
+  if (role === 'jamba') {
+    const mentionsJamba = n.includes('jamba') || n.includes('chambrana');
+    // Reject docs explicitly labeled as Zoclo / leaf Cabezal / Cerco / Traslape / Riel / Junquillo
+    // (e.g. Serie 2" "Zoclo Puerta" with clave 7825 must NEVER appear on Jamba 7825!)
+    const isConflictingRole =
+      n.includes('zoclo') ||
+      n.includes('soclo') ||
+      n.includes('riel') ||
+      n.includes('cerco') ||
+      n.includes('traslape') ||
+      n.includes('junquillo') ||
+      n.includes('mosquitero') ||
+      (n.includes('cabezal') && !mentionsJamba && !n.includes('marco'));
+    if (isConflictingRole && !mentionsJamba) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'zoclo') {
+    const mentionsZoclo = n.includes('zoclo') || n.includes('soclo') || n.includes('cabecero');
+    if (!mentionsZoclo && (n.includes('jamba') || n.includes('riel') || n.includes('traslape'))) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'riel') {
+    const mentionsRiel = n.includes('riel') || n.includes('guia') || n.includes('pista');
+    if (!mentionsRiel && (n.includes('zoclo') || n.includes('cerco') || n.includes('traslape') || n.includes('jamba'))) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'cerco') {
+    const mentionsCerco = n.includes('cerco');
+    if (!mentionsCerco && (n.includes('riel') || n.includes('zoclo') || n.includes('jamba'))) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'traslape') {
+    const mentionsTraslape = n.includes('traslape');
+    if (!mentionsTraslape && (n.includes('riel') || n.includes('zoclo') || n.includes('jamba'))) {
+      return false;
+    }
+    return true;
+  }
+
+  return true;
+}
+
+function scoreCloudDocRoleAndLine(
+  doc: { nombreNorm: string; serieNorm: string },
+  role: RequestedProfileRole,
+  lineaNorm: string
+): number {
+  let score = 0;
+  if (role === 'jamba' && (doc.nombreNorm.includes('jamba') || doc.nombreNorm.includes('chambrana'))) {
+    score += 50;
+  } else if (role === 'riel' && doc.nombreNorm.includes('riel')) {
+    score += 50;
+  } else if (role === 'zoclo' && (doc.nombreNorm.includes('zoclo') || doc.nombreNorm.includes('cabecero'))) {
+    score += 50;
+  } else if (role === 'cerco' && doc.nombreNorm.includes('cerco')) {
+    score += 50;
+  } else if (role === 'traslape' && doc.nombreNorm.includes('traslape')) {
+    score += 50;
+  }
+
+  if (lineaNorm) {
+    const wantsL3 = lineaNorm === '3' || lineaNorm.includes('linea 3') || lineaNorm.includes('serie 3') || lineaNorm === 'linea-3';
+    const wantsL2 = lineaNorm === '2' || lineaNorm.includes('linea 2') || lineaNorm.includes('serie 2') || lineaNorm === 'linea-2';
+    const docIsL3 = /\b3\b|serie\s*3|linea\s*3/.test(doc.serieNorm);
+    const docIsL2 = /\b2\b|serie\s*2|linea\s*2/.test(doc.serieNorm);
+    if (wantsL3 && docIsL3) score += 25;
+    if (wantsL2 && docIsL2) score += 25;
+    if (wantsL3 && docIsL2 && !docIsL3) score -= 20;
+    if (wantsL2 && docIsL3 && !docIsL2) score -= 20;
+  }
+  return score;
+}
+
 /**
  * Resolves the highest-priority real PDF catalog cropped image for a profile shown in cut lists,
  * despiece tables, or zoom modals.
  * Priority:
- * 1. Exact same-brand real PDF crop from `cloudPerfiles` (`recorteUrl` / `imageUrl` / `imagenDataUrl`)
- * 2. When `brandId` is universal/unspecified, real PDF crop matching canonical clave (preferring Extrusiones Metálicas for national lines)
+ * 1. Exact same-brand real PDF crop from `cloudPerfiles` (`recorteUrl` / `imageUrl` / `imagenDataUrl`) matching exact clave + compatible profile role
+ * 2. When `brandId` is universal/unspecified, real PDF crop matching exact canonical clave + compatible role (preferring Extrusiones Metálicas for national lines)
  * 3. Custom workshop photo (`fallbackWorkshopFotoUrl`)
  * 4. `undefined` (only then does the UI fall back to generic SVG)
  */
 export function resolveRealCatalogCropForProfile(params: {
   perfilId?: string | null;
   codigo?: string | null;
+  perfilNombre?: string | null;
   brandId?: string | null;
   linea?: string | null;
   cloudPerfiles?: CloudCatalogPerfilDoc[];
   fallbackWorkshopFotoUrl?: string;
 }): string | undefined {
-  const { perfilId, codigo, brandId, cloudPerfiles = [], fallbackWorkshopFotoUrl } = params;
+  const {
+    perfilId,
+    codigo,
+    perfilNombre,
+    brandId,
+    linea,
+    cloudPerfiles = [],
+    fallbackWorkshopFotoUrl,
+  } = params;
 
   const candidateKeys: string[] = [];
+  const addKey = (k: string) => {
+    const clean = k.trim();
+    if (clean && clean.length >= 2 && !candidateKeys.includes(clean)) {
+      candidateKeys.push(clean);
+    }
+  };
   const pushKey = (raw?: string | null) => {
     if (!raw) return;
-    const base = String(raw).split('·')[0].split('/')[0].trim();
-    if (!base) return;
-    const canon = canonicalizeProfileClaveForDedup(base);
-    if (canon && canon.length >= 2 && !candidateKeys.includes(canon)) {
-      candidateKeys.push(canon);
+    const rawStr = String(raw).trim();
+    if (!rawStr) return;
+
+    // 1. Extract explicit parenthesized profile codes first (e.g. "Jamba (7825)" -> "7825", "Zoclo (7835-1V)" -> "7835-1v")
+    const parenMatches = rawStr.matchAll(/\(([^()]{2,24})\)/g);
+    for (const m of parenMatches) {
+      const inner = (m[1] || '').split('/')[0].split('·')[0].trim();
+      const innerCanon = canonicalizeProfileClaveForDedup(inner);
+      if (/^\d{3,6}(?:-?[a-z0-9]{1,4})?$/i.test(innerCanon)) {
+        addKey(innerCanon);
+        const baseDigits = innerCanon.match(/^(\d{3,6})/);
+        if (baseDigits?.[1]) addKey(baseDigits[1]);
+      }
     }
-    const digitsMatch = canon.match(/^(\d{3,6})/);
-    if (digitsMatch && digitsMatch[1] && !candidateKeys.includes(digitsMatch[1])) {
-      candidateKeys.push(digitsMatch[1]);
+
+    // 2. Clean direct code / prefixed code (e.g. "7825", "ALM-7825", "Alumer 7857 · Corrediza 3\"")
+    const base = rawStr.split('·')[0].split('/')[0].trim();
+    if (base) {
+      const canon = canonicalizeProfileClaveForDedup(base);
+      if (canon && !/[()]/.test(base)) {
+        addKey(canon);
+      }
+      const digitsStart = canon.match(/^(\d{3,6})/);
+      if (digitsStart?.[1]) {
+        addKey(digitsStart[1]);
+      }
+      // 3. Embedded 4-5 digit official profile code (e.g. "Riel 7857")
+      const embeddedDigits = base.match(/\b(\d{4,6}(?:-[a-z0-9]{1,3})?)\b/i);
+      if (embeddedDigits?.[1]) {
+        const embCanon = canonicalizeProfileClaveForDedup(embeddedDigits[1]);
+        addKey(embCanon);
+        const embBase = embCanon.match(/^(\d{4,6})/);
+        if (embBase?.[1]) addKey(embBase[1]);
+      }
     }
   };
 
   pushKey(codigo);
+  if (perfilNombre) {
+    pushKey(perfilNombre);
+  }
   if (perfilId) {
     const workshopItem = CATALOGO_PERFILES.find((p) => p.id === perfilId);
     if (workshopItem?.codigoRef) {
       pushKey(workshopItem.codigoRef);
     }
   }
+
+  const requestedRole = inferRequestedProfileRole(perfilId, perfilNombre || codigo);
+  const lineaNorm = normalizeCatalogSearchText(linea || '');
 
   const rawBrand = String(brandId || '').trim();
   const normBrandText = normalizeCatalogSearchText(rawBrand).replace(/[-_]+/g, ' ').trim();
@@ -1309,24 +1501,58 @@ export function resolveRealCatalogCropForProfile(params: {
           img,
           brandId: normalizeCatalogBrand(doc.marca || '').brandId,
           canonClave: canonicalizeProfileClaveForDedup(doc.clave || ''),
+          nombreNorm: normalizeCatalogSearchText(doc.nombre || ''),
+          serieNorm: normalizeCatalogSearchText(`${doc.serie || ''} ${doc.linea || ''}`),
         };
       })
-      .filter((d): d is { img: string; brandId: string; canonClave: string } => Boolean(d));
+      .filter(
+        (
+          d
+        ): d is {
+          img: string;
+          brandId: string;
+          canonClave: string;
+          nombreNorm: string;
+          serieNorm: string;
+        } => Boolean(d)
+      )
+      .filter((d) => isCloudDocCompatibleWithRole(d, requestedRole));
+
+    const pickBest = (
+      candidates: Array<{
+        img: string;
+        brandId: string;
+        canonClave: string;
+        nombreNorm: string;
+        serieNorm: string;
+      }>
+    ): string | undefined => {
+      if (candidates.length === 0) return undefined;
+      if (candidates.length === 1) return candidates[0].img;
+      const sorted = [...candidates].sort(
+        (a, b) =>
+          scoreCloudDocRoleAndLine(b, requestedRole, lineaNorm) -
+          scoreCloudDocRoleAndLine(a, requestedRole, lineaNorm)
+      );
+      return sorted[0].img;
+    };
 
     // Pass 1: Strict brand match (or Extrusiones Metálicas priority when universal)
     const preferredBrandId = strictBrandId || EXTRUSIONES_CANONICAL_BRAND_ID;
     for (const key of candidateKeys) {
-      const exactSameBrand = docsWithImg.find(
+      const sameBrandMatches = docsWithImg.filter(
         (d) => d.brandId === preferredBrandId && d.canonClave === key
       );
-      if (exactSameBrand) return exactSameBrand.img;
+      const best = pickBest(sameBrandMatches);
+      if (best) return best;
     }
 
     // Pass 2: Only when brand is universal/unspecified, allow exact canonical clave match from any brand
     if (!strictBrandId) {
       for (const key of candidateKeys) {
-        const anyBrand = docsWithImg.find((d) => d.canonClave === key);
-        if (anyBrand) return anyBrand.img;
+        const anyBrandMatches = docsWithImg.filter((d) => d.canonClave === key);
+        const best = pickBest(anyBrandMatches);
+        if (best) return best;
       }
     }
   }

@@ -66,11 +66,13 @@ export type ModulacionSeccionId =
   | 'hoja-movil'
   | 'mosquitero';
 
-export const MODULACION_SECCIONES_META: Array<{
+export interface ModulacionSeccionMeta {
   id: ModulacionSeccionId;
   titulo: string;
   subtitulo: string;
-}> = [
+}
+
+export const MODULACION_SECCIONES_META: ModulacionSeccionMeta[] = [
   {
     id: 'contramarco',
     titulo: 'Contramarco',
@@ -92,6 +94,89 @@ export const MODULACION_SECCIONES_META: Array<{
     subtitulo: 'Bastidor de malla y riel guía mosquitero',
   },
 ];
+
+/**
+ * Devuelve los encabezados de sección adecuados según el tipo de abertura:
+ * - Ventanas corredizas (Línea 2", Línea 3", Panorama, etc.): `Marco` ("Cabezal, jambas y riel perimetral del vano").
+ * - Ventanas fijas: `Marco` ("Marco perimetral fijo al vano").
+ * - Puertas y ventanas abatibles / proyectables: `Contramarco` ("Cabezal, jambas y riel o umbral fijo al vano").
+ */
+export function getModulacionSeccionesMeta(
+  modeloOrContext?:
+    | ModulacionModeloId
+    | {
+        modeloId?: ModulacionModeloId;
+        categoria?: ModulacionCategoria;
+        esCorrediza?: boolean;
+        esFija?: boolean;
+      }
+    | Array<{ modeloId: ModulacionModeloId }>
+): ModulacionSeccionMeta[] {
+  const resolveSingle = (
+    item?:
+      | ModulacionModeloId
+      | {
+          modeloId?: ModulacionModeloId;
+          categoria?: ModulacionCategoria;
+          esCorrediza?: boolean;
+          esFija?: boolean;
+        }
+  ): { isSlidingWindow: boolean; isFixedWindow: boolean } => {
+    if (!item) return { isSlidingWindow: false, isFixedWindow: false };
+    const modeloId = typeof item === 'string' ? item : item.modeloId;
+    const found = modeloId ? MODULACION_MODELOS.find((m) => m.id === modeloId) : undefined;
+    const categoria =
+      (typeof item === 'object' && item.categoria) || found?.categoria || 'ventanas';
+    const esCorrediza =
+      typeof item === 'object' && typeof item.esCorrediza === 'boolean'
+        ? item.esCorrediza
+        : Boolean(found?.esCorrediza);
+    const esFija =
+      typeof item === 'object' && typeof item.esFija === 'boolean'
+        ? item.esFija
+        : Boolean(found?.esFija);
+    return {
+      isSlidingWindow: categoria === 'ventanas' && esCorrediza,
+      isFixedWindow: categoria === 'ventanas' && esFija,
+    };
+  };
+
+  let useMarco = false;
+  let marcoSubtitulo = 'Cabezal, jambas y riel perimetral del vano';
+
+  if (Array.isArray(modeloOrContext)) {
+    if (modeloOrContext.length > 0) {
+      const resolvedList = modeloOrContext.map((entry) => resolveSingle(entry.modeloId));
+      const allSlidingWindows = resolvedList.every((r) => r.isSlidingWindow);
+      const allFrameOnlyWindows = resolvedList.every((r) => r.isSlidingWindow || r.isFixedWindow);
+      if (allSlidingWindows) {
+        useMarco = true;
+        marcoSubtitulo = 'Cabezal, jambas y riel perimetral del vano';
+      } else if (allFrameOnlyWindows) {
+        useMarco = true;
+        marcoSubtitulo = 'Cabezal, jambas y riel perimetral del vano';
+      }
+    }
+  } else if (modeloOrContext) {
+    const r = resolveSingle(modeloOrContext);
+    if (r.isSlidingWindow) {
+      useMarco = true;
+      marcoSubtitulo = 'Cabezal, jambas y riel perimetral del vano';
+    } else if (r.isFixedWindow) {
+      useMarco = true;
+      marcoSubtitulo = 'Marco perimetral fijo al vano';
+    }
+  }
+
+  return MODULACION_SECCIONES_META.map((sec) => {
+    if (sec.id !== 'contramarco' || !useMarco) return sec;
+    return {
+      ...sec,
+      titulo: 'Marco',
+      subtitulo: marcoSubtitulo,
+    };
+  });
+}
 
 export interface ModulacionModeloConfig {
   id: ModulacionModeloId;
@@ -487,58 +572,106 @@ export interface PerfilBaseModulacion {
 export function getPerfilesBaseModulacion(
   modeloId: ModulacionModeloId,
   conMosquitero: boolean,
-  configuracionHojas: ConfiguracionHojasCorrediza = 'fijo-corredizo'
+  configuracionHojas: ConfiguracionHojasCorrediza = 'fijo-corredizo',
+  serieId: ModulacionSerieId = 'linea-3'
 ): PerfilBaseModulacion[] {
   const modelo = MODULACION_MODELOS.find((m) => m.id === modeloId) || MODULACION_MODELOS[0];
   const isDoor = modelo.categoria === 'puertas';
   const isFija = modelo.esFija;
   const isGuillotina = modelo.id === 'win-guillotina';
+  const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
+  const isVentanaCorredizaL3 = modelo.id === 'win-corrediza' && serieId === 'linea-3';
   const isDosCorredizas = modelo.esCorrediza && !isGuillotina && configuracionHojas === 'dos-corredizas';
 
-  const base: PerfilBaseModulacion[] = [
-    {
-      id: 'contramarco',
-      seccion: 'contramarco',
-      codigo: PROFILE_CODES.cabezal,
-      perfilId: 'cabezal',
-      nombre: 'Contramarco (Cabezal)',
-      rol: 'Marco superior perimetral del vano',
-      orientacion: 'horizontal',
-      cantidad: 1,
-      cantidadLabel: 'x1 horizontal',
-      calcRule: 'contramarco',
-    },
-    {
-      id: 'jamba',
-      seccion: 'contramarco',
-      codigo: PROFILE_CODES.jamba,
-      perfilId: 'jamba',
-      nombre: 'Jamba',
-      rol: 'Laterales verticales de guía y cierre del marco',
-      orientacion: 'vertical',
-      cantidad: 2,
-      cantidadLabel: 'x2 verticales',
-      calcRule: 'jamba',
-    },
-    {
-      id: 'riel',
-      seccion: 'contramarco',
-      codigo: PROFILE_CODES.riel,
-      perfilId: 'riel',
-      nombre: isFija
-        ? 'Riel / Base inferior'
-        : isDoor && !modelo.esCorrediza
-          ? 'Umbral / Riel inferior'
-          : 'Riel',
-      rol: isFija
-        ? 'Base horizontal inferior de asiento en el vano'
-        : 'Pista inferior donde corren o asientan las hojas',
-      orientacion: 'horizontal',
-      cantidad: 1,
-      cantidadLabel: 'x1 horizontal',
-      calcRule: 'riel',
-    },
-  ];
+  const base: PerfilBaseModulacion[] = isVentanaCorredizaL3
+    ? [
+        {
+          id: 'contramarco',
+          seccion: 'contramarco',
+          codigo: '7825',
+          perfilId: 'jamba',
+          nombre: 'Jamba Superior / Cabezal de Marco',
+          rol: 'Travesaño superior del marco perimetral',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'contramarco',
+        },
+        {
+          id: 'jamba',
+          seccion: 'contramarco',
+          codigo: '7825',
+          perfilId: 'jamba',
+          nombre: 'Jamba',
+          rol: 'Laterales verticales de guía y cierre del marco',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'jamba',
+        },
+        {
+          id: 'riel',
+          seccion: 'contramarco',
+          codigo: '7857',
+          perfilId: 'riel',
+          nombre: 'Riel',
+          rol: 'Pista inferior donde corren o asientan las hojas',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'riel',
+        },
+      ]
+    : [
+        {
+          id: 'contramarco',
+          seccion: 'contramarco',
+          codigo: PROFILE_CODES.cabezal,
+          perfilId: 'cabezal',
+          nombre: isVentanaCorrediza
+            ? 'Cabezal de Marco'
+            : isFija
+              ? 'Marco Superior'
+              : 'Contramarco (Cabezal)',
+          rol: isVentanaCorrediza
+            ? 'Travesaño superior del marco perimetral'
+            : 'Marco superior perimetral del vano',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'contramarco',
+        },
+        {
+          id: 'jamba',
+          seccion: 'contramarco',
+          codigo: PROFILE_CODES.jamba,
+          perfilId: 'jamba',
+          nombre: 'Jamba',
+          rol: 'Laterales verticales de guía y cierre del marco',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'jamba',
+        },
+        {
+          id: 'riel',
+          seccion: 'contramarco',
+          codigo: PROFILE_CODES.riel,
+          perfilId: 'riel',
+          nombre: isFija
+            ? 'Riel / Base inferior'
+            : isDoor && !modelo.esCorrediza
+              ? 'Umbral / Riel inferior'
+              : 'Riel',
+          rol: isFija
+            ? 'Base horizontal inferior de asiento en el vano'
+            : 'Pista inferior donde corren o asientan las hojas',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'riel',
+        },
+      ];
 
   const zocloPerfil: PerfilCatalogoId = isDoor ? 'zoclo2v' : 'zoclo1v';
 
@@ -1011,7 +1144,8 @@ export function calcularModulacionCortes(input: {
     perfiles = getPerfilesBaseModulacion(
       modelo.id,
       input.conMosquitero,
-      input.configuracionHojas || 'fijo-corredizo'
+      input.configuracionHojas || 'fijo-corredizo',
+      serie.id
     ).map((item) => {
       let medidaCm = 0;
       let formulaTexto = '';

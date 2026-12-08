@@ -4533,7 +4533,7 @@ function AppContent() {
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     navigator.serviceWorker.addEventListener('message', onSwActivatedMessage);
 
-    // Purgar cachés antiguas al actualizar versión (v1.0.56+) para forzar recursos y catálogo frescos en dispositivos
+    // Purgar cachés antiguas al actualizar versión (v1.0.57+) para forzar recursos y catálogo frescos en dispositivos
     try {
       const lastRecordedVersion = localStorage.getItem('aluminero_last_app_version_v1');
       if (lastRecordedVersion !== APP_VERSION) {

@@ -33,6 +33,7 @@ import {
   HojaState,
   issueNextCotizacionFolio,
   loadClientes,
+  loadGlobalCatalogCache,
   ObraAprobadaApartado,
   PartidaObraExtended,
   peekNextCotizacionFolio,
@@ -43,6 +44,11 @@ import {
   TallerConfig,
   upsertCliente,
 } from '../utils/storageHelpers';
+import {
+  resolveRealCatalogCropForProfile,
+  type CloudCatalogPerfilDoc,
+} from '../utils/catalogFilterHelpers';
+import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
 import {
   computeQuoteMaterialPlan,
   type DeduccionResumen,
@@ -339,6 +345,32 @@ export const HojaCotizacionView: React.FC<Props> = ({
     }
     return map;
   }, [obrasAprobadas]);
+
+  const [globalCatalogPerfiles, setGlobalCatalogPerfiles] = useState<CloudCatalogPerfilDoc[]>(
+    () => loadGlobalCatalogCache()?.perfiles || []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const refreshFromCache = () => {
+      if (!active) return;
+      setGlobalCatalogPerfiles(loadGlobalCatalogCache()?.perfiles || []);
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
+    if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
+      fetchGlobalCatalogSnapshot()
+        .then((snap) => {
+          if (active && snap.perfiles.length > 0) {
+            setGlobalCatalogPerfiles(snap.perfiles);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      window.removeEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
+    };
+  }, []);
 
   const consolidado = useMemo(
     () => consolidarMaterialesObra(hoja.partidas, inventario, comprometidosMap, sobrantes),
@@ -1440,7 +1472,18 @@ export const HojaCotizacionView: React.FC<Props> = ({
                                 >
                                   <PerfilSectionSvg
                                     perfilId={row.perfilId}
-                                    fotoRealUrl={getPerfilFotoUrl(perfilFotos, row.perfilId, row.linea)}
+                                    fotoRealUrl={resolveRealCatalogCropForProfile({
+                                      perfilId: row.perfilId,
+                                      codigo: row.perfilNombre,
+                                      perfilNombre: row.perfilNombre,
+                                      linea: row.linea,
+                                      cloudPerfiles: globalCatalogPerfiles,
+                                      fallbackWorkshopFotoUrl: getPerfilFotoUrl(
+                                        perfilFotos,
+                                        row.perfilId,
+                                        row.linea
+                                      ),
+                                    })}
                                     size={26}
                                   />
                                 </div>

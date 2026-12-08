@@ -556,15 +556,24 @@ export function doesRuleMatchLineaAndAbertura(
 
 export function classifyDespieceRowToDiscountPerfil(
   perfilId: string,
-  nombre: string
+  nombre: string,
+  orientacion?: 'horizontal' | 'vertical'
 ): DiscountRulePerfil | null {
   const hay = normToken(`${perfilId} ${nombre}`);
   if (hay.includes('mosquiter')) return 'mosquitero';
   if (hay.includes('junquillo')) return 'junquillo';
   if (hay.includes('traslape')) return 'traslape';
   if (hay.includes('zoclo') || hay.includes('soclo')) return 'zoclo';
-  if (hay.includes('jamba')) return 'jamba';
   if (hay.includes('riel')) return 'riel';
+  if (
+    (orientacion === 'horizontal' &&
+      (hay.includes('cabezal') || hay.includes('cabecero') || hay.includes('superior'))) ||
+    hay.includes('cabezal de marco') ||
+    (hay.includes('jamba superior') && hay.includes('cabezal'))
+  ) {
+    return 'cabezal';
+  }
+  if (hay.includes('jamba')) return 'jamba';
   if (hay.includes('cabezal') || hay.includes('cabecero')) return 'cabezal';
   if (hay.includes('cerco')) return 'cerco';
   if (hay.includes('hoja')) return 'hoja';
@@ -628,7 +637,7 @@ export function applyCloudDiscountRulesToPerfiles<T extends DiscountApplicableRo
   const numHojas = Math.max(1, Number(context.numHojas) || 2);
 
   const updated = perfiles.map((row) => {
-    const key = classifyDespieceRowToDiscountPerfil(row.perfilId, row.nombre);
+    const key = classifyDespieceRowToDiscountPerfil(row.perfilId, row.nombre, row.orientacion);
     if (!key) return row;
     const rule = byPerfil.get(key);
     if (!rule) return row;

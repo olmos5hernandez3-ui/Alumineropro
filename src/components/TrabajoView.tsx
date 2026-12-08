@@ -1775,6 +1775,7 @@ export const TrabajoView: React.FC<Props> = ({
                                   fotoRealUrl={resolveRealCatalogCropForProfile({
                                     perfilId: p.perfilId,
                                     codigo: p.nombre,
+                                    perfilNombre: p.nombre,
                                     brandId: selectedBrandId,
                                     linea: params.linea,
                                     cloudPerfiles: globalCatalogPerfiles,
