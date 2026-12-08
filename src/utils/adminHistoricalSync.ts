@@ -3,6 +3,7 @@ import {
   isColleaguePromoPlan,
   isFreeTestProRecord,
   normalizeDeviceIdInput,
+  normalizeEstadoMexico,
 } from './alumineroLogic';
 import { toFiniteTimestamp } from './safeHydration';
 import type { AdminKeyRecord } from './storageHelpers';
@@ -850,7 +851,10 @@ export function mergeAndDeduplicateHistoricalRecords(
     const linkedEmail = sorted.find((r) => r.email)?.email || '';
     const ownerUid = sorted.find((r) => r.uid)?.uid || '';
     const tallerWhatsapp = sorted.find((r) => r.tallerWhatsapp)?.tallerWhatsapp || '';
-    const estado = sorted.find((r) => r.estado)?.estado || '';
+    const estado =
+      sorted.map((r) => normalizeEstadoMexico(r.estado)).find(Boolean) ||
+      sorted.find((r) => r.estado)?.estado ||
+      '';
     const municipio = sorted.find((r) => r.municipio)?.municipio || '';
     const ubicacion = sorted.find((r) => r.ubicacion)?.ubicacion || '';
     const deviceLabel =

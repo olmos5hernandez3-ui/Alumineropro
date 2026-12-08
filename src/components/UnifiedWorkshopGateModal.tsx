@@ -24,6 +24,10 @@ import {
   PRE_CUT_WARNING_TEXT,
 } from '../utils/alumineroLogic';
 import type { TallerConfig } from '../utils/storageHelpers';
+import {
+  REGISTER_ESTADO_BENEFIT_NOTE,
+  validateRegistrationEstado,
+} from '../utils/userEstadoLogic';
 import type { LegalDocType } from './LegalModal';
 
 export interface UnifiedWorkshopGateModalProps {
@@ -34,7 +38,7 @@ export interface UnifiedWorkshopGateModalProps {
   googleAuthLoading?: boolean;
   googleAuthError?: string | null;
   onOpenLegalDoc?: (doc: Exclude<LegalDocType, null>) => void;
-  onContinueWithGoogle: () => Promise<void> | void;
+  onContinueWithGoogle: (selectedEstado?: string) => Promise<void> | void;
   onSaveManual: (data: {
     nombre: string;
     correo: string;
@@ -88,7 +92,8 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
   const cleanMunicipio = municipio.trim();
   const cleanUbicacion = formatEstadoMunicipio(cleanEstado, cleanMunicipio);
   const isEmailValid = EMAIL_RE.test(cleanCorreo);
-  const canSubmitManual = accepted && cleanNombre.length >= 2 && isEmailValid;
+  const isEstadoValid = Boolean(cleanEstado);
+  const canSubmitManual = accepted && cleanNombre.length >= 2 && isEmailValid && isEstadoValid;
   const canUseGoogle = accepted && !googleAuthLoading;
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -107,12 +112,20 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
       setFormError('Ingresa un correo electrónico válido (ej. taller@correo.com).');
       return;
     }
+    const estadoCheck = validateRegistrationEstado(estado);
+    if (!estadoCheck.ok || !estadoCheck.estado) {
+      setFormError(
+        estadoCheck.error ||
+          'Selecciona tu Estado de la República Mexicana para continuar.'
+      );
+      return;
+    }
     setFormError(null);
     onSaveManual({
       nombre: cleanNombre,
       correo: cleanCorreo,
       tel: cleanTel,
-      estado: cleanEstado,
+      estado: estadoCheck.estado,
       municipio: cleanMunicipio,
       ubicacion: cleanUbicacion,
       termsAcceptedAt: Date.now(),
@@ -269,7 +282,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
               type="button"
               id="btn-unified-gate-google"
               disabled={!canUseGoogle}
-              onClick={() => onContinueWithGoogle()}
+              onClick={() => onContinueWithGoogle(cleanEstado || undefined)}
               className="w-full min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-400 disabled:border-slate-600 disabled:cursor-not-allowed text-slate-900 font-extrabold text-[14px] flex items-center justify-center gap-2.5 cursor-pointer shadow-md border border-slate-200 transition-colors"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0" aria-hidden="true">
@@ -349,6 +362,43 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
               />
             </div>
 
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="sel-unified-taller-estado"
+                className="flex items-center gap-1.5 text-[12px] font-extrabold text-slate-200 mb-1"
+              >
+                <MapPin className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>Estado (República Mexicana) *</span>
+              </label>
+              <select
+                id="sel-unified-taller-estado"
+                required
+                aria-required="true"
+                aria-describedby="unified-estado-benefit-note"
+                value={estado}
+                onChange={(e) => {
+                  setEstado(normalizeEstadoMexico(e.target.value) || '');
+                  if (formError) setFormError(null);
+                }}
+                className={`w-full min-h-[42px] px-3 rounded-xl border bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none ${
+                  !cleanEstado ? 'border-amber-400/70' : 'border-slate-600'
+                }`}
+              >
+                <option value="">Selecciona tu estado (obligatorio)...</option>
+                {ESTADOS_MEXICO.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+              <p
+                id="unified-estado-benefit-note"
+                className="m-0 mt-1.5 px-2.5 py-2 rounded-lg border border-emerald-400/30 bg-emerald-950/35 text-[11.5px] leading-snug text-emerald-100 font-semibold"
+              >
+                {REGISTER_ESTADO_BENEFIT_NOTE}
+              </p>
+            </div>
+
             <div>
               <label
                 htmlFor="inp-unified-taller-whatsapp"
@@ -369,29 +419,6 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
 
             <div>
               <label
-                htmlFor="sel-unified-taller-estado"
-                className="flex items-center gap-1.5 text-[12px] font-extrabold text-slate-200 mb-1"
-              >
-                <MapPin className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                <span>Estado (República Mexicana)</span>
-              </label>
-              <select
-                id="sel-unified-taller-estado"
-                value={estado}
-                onChange={(e) => setEstado(normalizeEstadoMexico(e.target.value) || '')}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-600 bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none"
-              >
-                <option value="">Selecciona tu estado...</option>
-                {ESTADOS_MEXICO.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
                 htmlFor="inp-unified-taller-ciudad"
                 className="flex items-center gap-1.5 text-[12px] font-extrabold text-slate-200 mb-1"
               >
@@ -403,7 +430,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
                 type="text"
                 value={municipio}
                 onChange={(e) => setMunicipio(e.target.value)}
-                placeholder="Ej. Guadalajara, Cuernavaca, Monterrey..."
+                placeholder="Ej. Guadalajara, Cuernavaca..."
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-600 bg-slate-900 text-white text-[13.5px] font-semibold focus:border-sky-400 focus:outline-none"
               />
             </div>

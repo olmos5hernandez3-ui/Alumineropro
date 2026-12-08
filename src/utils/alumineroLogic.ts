@@ -25,14 +25,19 @@ export type VidrioId = 'claro4' | 'claro6' | 'filtrasol6' | 'tintex6';
 export {
   ESTADOS_MEXICO,
   TODO_MEXICO_FILTER,
+  SIN_ESTADO_FILTER,
+  SIN_ESTADO_LABEL,
   isValidEstadoMexico,
   normalizeEstadoMexico,
   inferEstadoFromUbicacion,
   formatEstadoMunicipio,
+  buildUsersByEstadoAudit,
   countWorkshopsByEstado,
   type EstadoMexico,
   type EstadoFilterValue,
   type EstadoWorkshopCount,
+  type UsersByEstadoAuditRow,
+  type UsersByEstadoAuditResult,
 } from './mexicoStates';
 
 export type AperturaVentanaId =

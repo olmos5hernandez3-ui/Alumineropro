@@ -3370,6 +3370,68 @@ export async function fetchTallerProfileFromCloud(): Promise<{
   }
 }
 
+export async function fetchCurrentUserCloudEstado(): Promise<{
+  checked: boolean;
+  estado: string;
+}> {
+  const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
+  if (!uid || !isFirebaseSignedIn()) {
+    return { checked: true, estado: '' };
+  }
+
+  const candidates = [
+    doc(db, 'usuarios', uid),
+    doc(db, 'talleres', uid),
+    doc(db, 'users', uid),
+  ];
+
+  for (const ref of candidates) {
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) continue;
+      const d = snap.data() as Record<string, unknown>;
+      const rawEstado = typeof d.estado === 'string' ? d.estado.trim() : '';
+      if (rawEstado) {
+        return { checked: true, estado: rawEstado };
+      }
+    } catch {
+      // Ignore offline/missing doc errors and continue checking fallback collections
+    }
+  }
+
+  return { checked: true, estado: '' };
+}
+
+export async function updateUserProfileEstadoInCloud(params: {
+  estado: string;
+  ubicacion?: string;
+}): Promise<boolean> {
+  const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
+  const cleanEstado = String(params.estado || '').trim().slice(0, 60);
+  if (!uid || !isFirebaseSignedIn() || !cleanEstado) return false;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) return false;
+    const now = Date.now();
+    await setDoc(
+      userRef,
+      {
+        estado: cleanEstado,
+        ...(params.ubicacion?.trim()
+          ? { ubicacion: params.ubicacion.trim().slice(0, 200) }
+          : {}),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return false;
+    return false;
+  }
+}
+
 export async function saveHomeMenuLayoutToCloud(
   deviceId: string,
   homeMenuLayout: unknown

@@ -104,9 +104,9 @@ import {
   buildHistorialMaterialsPieData,
   buildMonthlyQuotesSeries,
   buildTopMaterialsSeries,
+  buildUsersByEstadoAudit,
   buildWhatsAppDirectUrl,
   CloudDeviceRecord,
-  countWorkshopsByEstado,
   DEFAULT_REFERENCE_PRICES,
   ESTADOS_MEXICO,
   filterAdminRecordsByResetBaseline,
@@ -132,6 +132,8 @@ import {
   PLANS,
   ReferencePriceItem,
   ReferencePricesDoc,
+  SIN_ESTADO_FILTER,
+  SIN_ESTADO_LABEL,
   TODO_MEXICO_FILTER,
   TUTORIAL_VIDEO_CATEGORIES,
   TutorialVideoCategoryId,
@@ -1260,10 +1262,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [backupData.historial]
   );
 
-  // Contador de talleres activos por Estado (32 Estados de México)
+  // Auditoría normalizada al 100% de Usuarios por Estado (32 Estados de México + "Sin estado asignado")
   const workshopsByEstado = useMemo(
     () =>
-      countWorkshopsByEstado(
+      buildUsersByEstadoAudit(
         auditUsers.map((u) => ({
           estado: u.estado,
           ubicacion: u.ubicacion,
@@ -1282,11 +1284,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       if (planFilter === '90d' && u.tier !== '90d') return false;
       if (planFilter === '365d' && u.tier !== '365d') return false;
       if (planFilter === 'bloqueados' && u.tier !== 'bloqueado') return false;
-      if (estadoFilter === 'SIN_ESTADO' && Boolean(u.estado)) return false;
+
+      const resolvedUserEstado =
+        normalizeEstadoMexico(u.estado) || inferEstadoFromUbicacion(u.ubicacion);
+      if (estadoFilter === SIN_ESTADO_FILTER && Boolean(resolvedUserEstado)) return false;
       if (
         estadoFilter !== TODO_MEXICO_FILTER &&
-        estadoFilter !== 'SIN_ESTADO' &&
-        u.estado !== estadoFilter
+        estadoFilter !== SIN_ESTADO_FILTER &&
+        resolvedUserEstado !== estadoFilter
       ) {
         return false;
       }
@@ -1297,6 +1302,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         u.clienteRaw.toLowerCase().includes(q) ||
         u.linkedEmail.toLowerCase().includes(q) ||
         u.planLabel.toLowerCase().includes(q) ||
+        resolvedUserEstado.toLowerCase().includes(q) ||
         u.estado.toLowerCase().includes(q) ||
         u.municipio.toLowerCase().includes(q)
       );
@@ -3298,25 +3304,39 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               })}
             </div>
 
-            {/* Contador y filtro de Talleres por Estado (32 Estados de México) */}
+            {/* Auditoría y desglose 100% normalizado de Usuarios por Estado (32 Estados de México + Sin estado asignado) */}
             <div
               id="admin-talleres-por-estado"
-              className="mb-4 p-3 rounded-xl border border-slate-700/80 bg-slate-950/70 flex flex-col gap-2.5"
+              className="mb-4 p-3.5 rounded-xl border border-slate-700/80 bg-slate-950/75 flex flex-col gap-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[12px] font-extrabold text-sky-200">
-                  <MapPin className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
-                  <span>Talleres por Estado ({workshopsByEstado.byEstado.length} estados con actividad)</span>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-extrabold text-sky-200">
+                    <MapPin className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+                    <span>
+                      Usuarios por Estado ({workshopsByEstado.byEstado.length} estados con actividad)
+                    </span>
+                    <span
+                      id="admin-estado-audit-summary"
+                      className="px-2 py-0.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[10.5px] font-bold mono"
+                    >
+                      {workshopsByEstado.assignedCount} con estado + {workshopsByEstado.unassignedCount}{' '}
+                      sin estado = {workshopsByEstado.totalUsers} (100%)
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Variantes normalizadas (CDMX/Ciudad de México, Edomex/Estado de México, acentos y mayúsculas) · Ningún usuario queda oculto
+                  </span>
                 </div>
                 <select
                   id="sel-admin-estado-filter"
-                  aria-label="Filtrar talleres por Estado de México"
+                  aria-label="Filtrar usuarios por Estado de México"
                   value={estadoFilter}
                   onChange={(e) => setEstadoFilter(e.target.value)}
                   className="min-h-[36px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-white text-[12px] font-bold"
                 >
                   <option value={TODO_MEXICO_FILTER}>
-                    Todo México ({auditUsers.length})
+                    Todo México ({workshopsByEstado.totalUsers})
                   </option>
                   {ESTADOS_MEXICO.map((st) => {
                     const c = workshopsByEstado.countsMap[st] || 0;
@@ -3326,51 +3346,130 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       </option>
                     );
                   })}
-                  {workshopsByEstado.unassignedCount > 0 && (
-                    <option value="SIN_ESTADO">
-                      Sin estado especificado ({workshopsByEstado.unassignedCount})
-                    </option>
-                  )}
+                  <option value={SIN_ESTADO_FILTER}>
+                    {SIN_ESTADO_LABEL} ({workshopsByEstado.unassignedCount})
+                  </option>
                 </select>
               </div>
 
-              {workshopsByEstado.byEstado.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEstadoFilter(TODO_MEXICO_FILTER)}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
-                      estadoFilter === TODO_MEXICO_FILTER
-                        ? 'border-sky-400 bg-sky-500/25 text-white'
+              {/* Accesos rápidos de filtro incluyendo explícitamente "Sin estado asignado" */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEstadoFilter(TODO_MEXICO_FILTER)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                    estadoFilter === TODO_MEXICO_FILTER
+                      ? 'border-sky-400 bg-sky-500/25 text-white'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  Todo México · <span className="mono">{workshopsByEstado.totalUsers}</span>
+                </button>
+                {workshopsByEstado.byEstado.map((item) => {
+                  const active = estadoFilter === item.estado;
+                  return (
+                    <button
+                      key={item.estado}
+                      type="button"
+                      onClick={() =>
+                        setEstadoFilter(active ? TODO_MEXICO_FILTER : item.estado)
+                      }
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                        active
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {item.estado} · <span className="mono text-sky-300">{item.count}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  id="btn-admin-filter-sin-estado"
+                  onClick={() =>
+                    setEstadoFilter(
+                      estadoFilter === SIN_ESTADO_FILTER ? TODO_MEXICO_FILTER : SIN_ESTADO_FILTER
+                    )
+                  }
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                    estadoFilter === SIN_ESTADO_FILTER
+                      ? 'border-amber-400 bg-amber-500/30 text-amber-100'
+                      : workshopsByEstado.unassignedCount > 0
+                        ? 'border-amber-500/45 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
                         : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    Todo México · {auditUsers.length}
-                  </button>
-                  {workshopsByEstado.byEstado.map((item) => {
-                    const active = estadoFilter === item.estado;
-                    return (
-                      <button
-                        key={item.estado}
-                        type="button"
-                        onClick={() =>
-                          setEstadoFilter(active ? TODO_MEXICO_FILTER : item.estado)
-                        }
-                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
-                          active
-                            ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
-                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-                        }`}
-                      >
-                        {item.estado} · <span className="mono text-sky-300">{item.count}</span>
-                      </button>
-                    );
-                  })}
+                  }`}
+                >
+                  {SIN_ESTADO_LABEL} ·{' '}
+                  <span className="mono">{workshopsByEstado.unassignedCount}</span>
+                </button>
+              </div>
+
+              {/* Tabla de auditoría completa por estado (Suma = 100% del total registrado) */}
+              {workshopsByEstado.totalUsers > 0 && (
+                <div
+                  id="admin-usuarios-por-estado-table"
+                  className="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden"
+                >
+                  <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-800/80">
+                    {workshopsByEstado.rows.map((row) => {
+                      const active = estadoFilter === row.key;
+                      const barWidth =
+                        workshopsByEstado.totalUsers > 0
+                          ? Math.max(row.count > 0 ? 3 : 0, Math.round((row.count / workshopsByEstado.totalUsers) * 100))
+                          : 0;
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onClick={() =>
+                            setEstadoFilter(active ? TODO_MEXICO_FILTER : row.key)
+                          }
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer border-0 ${
+                            active
+                              ? 'bg-sky-500/20'
+                              : row.isUnassigned
+                                ? 'bg-amber-950/20 hover:bg-amber-950/35'
+                                : 'bg-transparent hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 flex flex-col gap-1">
+                            <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold">
+                              <span
+                                className={`truncate ${
+                                  row.isUnassigned ? 'text-amber-200 font-extrabold' : 'text-slate-100'
+                                }`}
+                              >
+                                {row.label}
+                              </span>
+                              <span className="mono text-[11.5px] font-extrabold text-white shrink-0">
+                                {row.count}{' '}
+                                <span className="text-slate-400 font-semibold">
+                                  ({row.percentage}%)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  row.isUnassigned ? 'bg-amber-400' : 'bg-sky-400'
+                                }`}
+                                style={{ width: `${barWidth}%` }}
+                              />
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="px-3 py-2 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between text-[11px] font-extrabold text-slate-300">
+                    <span>Total auditado (Estados + {SIN_ESTADO_LABEL})</span>
+                    <span className="mono text-emerald-300">
+                      {workshopsByEstado.rows.reduce((sum, r) => sum + r.count, 0)} /{' '}
+                      {workshopsByEstado.totalUsers} (100%)
+                    </span>
+                  </div>
                 </div>
-              ) : (
-                <p className="m-0 text-[11.5px] text-slate-400">
-                  Cuando los talleres seleccionen su Estado de México en el registro o en Mi Taller, aquí verás el conteo activo por entidad.
-                </p>
               )}
             </div>
 
@@ -4383,6 +4482,117 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Gráfica Geográfica: Usuarios por Estado (Normalizados + Sin estado asignado = 100%) */}
+          <div
+            id="admin-chart-usuarios-por-estado"
+            className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 sm:p-6 shadow-md"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="m-0 text-[16px] font-extrabold text-white flex items-center gap-2">
+                  <MapPin className="w-4.5 h-4.5 text-sky-400 shrink-0" aria-hidden="true" />
+                  <span>Usuarios por Estado (Auditoría Geográfica 100%)</span>
+                </h3>
+                <p className="m-0 mt-0.5 text-[12px] text-slate-400">
+                  Normaliza CDMX/Ciudad de México, Edomex/Estado de México, mayúsculas y acentos · Incluye explícitamente{' '}
+                  <strong className="text-amber-300">{SIN_ESTADO_LABEL}</strong>
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[11.5px] font-extrabold mono">
+                {workshopsByEstado.assignedCount} con estado + {workshopsByEstado.unassignedCount}{' '}
+                sin estado = {workshopsByEstado.totalUsers}
+              </span>
+            </div>
+
+            {workshopsByEstado.totalUsers === 0 ? (
+              <div className="py-8 text-center text-slate-400 text-[13px]">
+                Aún no hay usuarios registrados para auditar por estado.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div className="lg:col-span-7 w-full" style={{ height: Math.max(240, Math.min(460, workshopsByEstado.rows.length * 34 + 40)) }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={workshopsByEstado.rows}
+                      layout="vertical"
+                      margin={{ top: 6, right: 20, left: 10, bottom: 6 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        allowDecimals={false}
+                        tick={{ fill: '#94a3b8', fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="label"
+                        width={145}
+                        tick={{ fill: '#e2e8f0', fontSize: 11.5, fontWeight: 700 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          border: '1px solid rgba(148,163,184,0.3)',
+                          borderRadius: '12px',
+                          color: '#f8fafc',
+                          fontSize: '12px',
+                        }}
+                        formatter={(value, _name, item) => {
+                          const pctVal = (item?.payload as { percentage?: number } | undefined)?.percentage ?? 0;
+                          return [`${Number(value || 0)} usuarios (${pctVal}%)`, 'Registrados'];
+                        }}
+                      />
+                      <Bar dataKey="count" name="Usuarios" radius={[0, 6, 6, 0]} maxBarSize={22} isAnimationActive={false}>
+                        {workshopsByEstado.rows.map((entry) => (
+                          <Cell
+                            key={entry.key}
+                            fill={entry.isUnassigned ? '#f59e0b' : '#38bdf8'}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col gap-1.5 max-h-[380px] overflow-y-auto pr-1">
+                  {workshopsByEstado.rows.map((row) => (
+                    <div
+                      key={row.key}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                        row.isUnassigned
+                          ? 'bg-amber-950/35 border-amber-500/45'
+                          : 'bg-slate-950/75 border-slate-800'
+                      }`}
+                    >
+                      <span
+                        className={`text-[12px] font-bold truncate ${
+                          row.isUnassigned ? 'text-amber-200' : 'text-slate-100'
+                        }`}
+                      >
+                        {row.label}
+                      </span>
+                      <span className="mono text-[12px] font-extrabold text-white shrink-0">
+                        {row.count}{' '}
+                        <span className="text-slate-400 font-semibold">({row.percentage}%)</span>
+                      </span>
+                    </div>
+                  ))}
+                  <div className="mt-1 flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-[12px] font-extrabold text-emerald-200">
+                    <span>Total verificado</span>
+                    <span className="mono">
+                      {workshopsByEstado.rows.reduce((sum, r) => sum + r.count, 0)} /{' '}
+                      {workshopsByEstado.totalUsers} (100%)
+                    </span>
+                  </div>
                 </div>
               </div>
             )}
