@@ -562,14 +562,21 @@ export function classifyDespieceRowToDiscountPerfil(
   const hay = normToken(`${perfilId} ${nombre}`);
   if (hay.includes('mosquiter')) return 'mosquitero';
   if (hay.includes('junquillo')) return 'junquillo';
+  if (hay.includes('intermedio') || hay.includes('9082') || hay.includes('9382')) return null;
   if (hay.includes('traslape')) return 'traslape';
   if (hay.includes('zoclo') || hay.includes('soclo')) return 'zoclo';
   if (hay.includes('riel')) return 'riel';
   if (
+    (hay.includes('cabezal') && hay.includes('hoja')) ||
+    (hay.includes('7836') && !hay.includes('marco'))
+  ) {
+    return 'zoclo';
+  }
+  if (
     (orientacion === 'horizontal' &&
       (hay.includes('cabezal') || hay.includes('cabecero') || hay.includes('superior'))) ||
     hay.includes('cabezal de marco') ||
-    (hay.includes('jamba superior') && hay.includes('cabezal'))
+    hay.includes('jamba superior')
   ) {
     return 'cabezal';
   }

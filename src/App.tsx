@@ -4533,7 +4533,7 @@ function AppContent() {
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     navigator.serviceWorker.addEventListener('message', onSwActivatedMessage);
 
-    // Purgar cachés antiguas al actualizar versión (v1.0.57+) para forzar recursos y catálogo frescos en dispositivos
+    // Purgar cachés antiguas al actualizar versión (v1.0.58+) para forzar recursos y catálogo frescos en dispositivos
     try {
       const lastRecordedVersion = localStorage.getItem('aluminero_last_app_version_v1');
       if (lastRecordedVersion !== APP_VERSION) {
@@ -4551,6 +4551,11 @@ function AppContent() {
             .catch(() => {});
         }
         try {
+          navigator.serviceWorker.controller?.postMessage({ type: 'PURGE_OLD_CACHES' });
+        } catch {
+          // ignore postMessage errors
+        }
+        try {
           localStorage.removeItem('alumpro_catalog_global_cache_v1');
           localStorage.removeItem('alumpro_catalog_version');
         } catch {
@@ -4562,17 +4567,32 @@ function AppContent() {
       // ignore storage errors
     }
 
-    // Asegurar registro del SW y monitorear mediante navigator.serviceWorker.ready
+    // Asegurar registro del SW actualizado y monitorear mediante navigator.serviceWorker.ready
+    const targetSwUrl = `/sw.js?v=${encodeURIComponent(APP_VERSION)}`;
     navigator.serviceWorker
       .getRegistration('/')
       .then((existing) => {
-        if (!existing && !cancelled) {
+        const activeScriptUrl =
+          existing?.active?.scriptURL || existing?.waiting?.scriptURL || existing?.installing?.scriptURL || '';
+        const needsVersionedRegister = !existing || !activeScriptUrl.includes(`v=${APP_VERSION}`);
+        if (needsVersionedRegister && !cancelled) {
           return navigator.serviceWorker
-            .register(`/sw.js?v=${encodeURIComponent(APP_VERSION)}`, {
+            .register(targetSwUrl, {
               scope: '/',
               updateViaCache: 'none',
             })
-            .catch(() => undefined);
+            .then((reg) => {
+              if (reg?.waiting) {
+                try {
+                  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                } catch {
+                  // ignore postMessage errors
+                }
+              }
+              reg?.update().catch(() => {});
+              return reg;
+            })
+            .catch(() => existing);
         }
         if (existing?.waiting) {
           try {
@@ -4581,6 +4601,7 @@ function AppContent() {
             // ignore postMessage errors
           }
         }
+        existing?.update().catch(() => {});
         return existing;
       })
       .catch(() => undefined);

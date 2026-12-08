@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.57';
+const APP_VERSION = '1.0.58';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 const APP_SHELL_ASSETS = [
   '/',
@@ -126,6 +126,16 @@ self.addEventListener('message', (event) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+  if (msg.type === 'PURGE_OLD_CACHES') {
+    event.waitUntil(
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        )
+    );
     return;
   }
   if (msg.type === 'SHOW_QUOTE_REMINDER') {

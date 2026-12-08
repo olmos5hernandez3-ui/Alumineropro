@@ -1249,7 +1249,9 @@ type RequestedProfileRole =
   | 'zoclo'
   | 'cerco'
   | 'traslape'
+  | 'cabezal_hoja'
   | 'cabezal_marco'
+  | 'intermedio'
   | 'mosquitero'
   | 'junquillo'
   | null;
@@ -1267,6 +1269,15 @@ function inferRequestedProfileRole(
   }
   if (idNorm === 'riel' || idNorm === 'riel_mosq' || idNorm === 'alumer_7828' || nameNorm.includes('riel')) {
     return 'riel';
+  }
+  if (
+    idNorm === 'alumer_9382' ||
+    idNorm === 'alumer_9382c' ||
+    idNorm === 'alumer_9183' ||
+    nameNorm.includes('intermedio') ||
+    nameNorm.includes('peinazo')
+  ) {
+    return 'intermedio';
   }
   if (
     idNorm === 'zoclo1v' ||
@@ -1291,7 +1302,10 @@ function inferRequestedProfileRole(
     return 'junquillo';
   }
   if (idNorm === 'cabezal' || nameNorm.includes('cabezal')) {
-    return 'cabezal_marco';
+    if (nameNorm.includes('contramarco') || nameNorm.includes('marco')) {
+      return 'cabezal_marco';
+    }
+    return 'cabezal_hoja';
   }
   return null;
 }
@@ -1325,7 +1339,50 @@ function isCloudDocCompatibleWithRole(
 
   if (role === 'zoclo') {
     const mentionsZoclo = n.includes('zoclo') || n.includes('soclo') || n.includes('cabecero');
-    if (!mentionsZoclo && (n.includes('jamba') || n.includes('riel') || n.includes('traslape'))) {
+    if (
+      !mentionsZoclo &&
+      (n.includes('jamba') ||
+        n.includes('riel') ||
+        n.includes('traslape') ||
+        n.includes('cerco') ||
+        n.includes('cabezal') ||
+        n.includes('intermedio'))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'cabezal_hoja') {
+    const mentionsCabezal = n.includes('cabezal');
+    if (
+      !mentionsCabezal &&
+      (n.includes('jamba') ||
+        n.includes('riel') ||
+        n.includes('zoclo') ||
+        n.includes('soclo') ||
+        n.includes('cerco') ||
+        n.includes('traslape') ||
+        n.includes('intermedio') ||
+        n.includes('junquillo'))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  if (role === 'intermedio') {
+    const mentionsIntermedio = n.includes('intermedio') || n.includes('peinazo');
+    if (
+      !mentionsIntermedio &&
+      (n.includes('jamba') ||
+        n.includes('riel') ||
+        n.includes('zoclo') ||
+        n.includes('soclo') ||
+        n.includes('cerco') ||
+        n.includes('traslape') ||
+        n.includes('cabezal'))
+    ) {
       return false;
     }
     return true;
@@ -1369,6 +1426,13 @@ function scoreCloudDocRoleAndLine(
   } else if (role === 'riel' && doc.nombreNorm.includes('riel')) {
     score += 50;
   } else if (role === 'zoclo' && (doc.nombreNorm.includes('zoclo') || doc.nombreNorm.includes('cabecero'))) {
+    score += 50;
+  } else if (role === 'cabezal_hoja' && doc.nombreNorm.includes('cabezal')) {
+    score += 50;
+  } else if (
+    role === 'intermedio' &&
+    (doc.nombreNorm.includes('intermedio') || doc.nombreNorm.includes('peinazo'))
+  ) {
     score += 50;
   } else if (role === 'cerco' && doc.nombreNorm.includes('cerco')) {
     score += 50;

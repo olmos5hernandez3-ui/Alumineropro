@@ -59,20 +59,27 @@ export const PerfilSectionSvg: React.FC<Props> = ({
       {/* Fondo blanco limpio estilo catálogo técnico CAD */}
       <rect x="0" y="0" width="120" height="120" rx="8" fill="#FFFFFF" />
 
-      {/* 1A. CONTRAMARCO / CABEZAL CORREDIZO DOBLE VÍA (7836) */}
+      {/* 1A. CABEZAL DE HOJA CORREDIZA (7836 — 25.40 × 36.12 mm) */}
       {perfilId === 'cabezal' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
-          {/* Contorno exterior con pestañas superiores de asiento y patas de doble vía */}
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="cabezal-hoja-7836"
+        >
+          {/* Perfil compacto superior de hoja: cabeza cerrada con ranura superior para felpa y canal inferior en U para vidrio */}
           <path
-            d="M12,24 H108 V31 H102 V88 H96 V83 H92 V88 H88 V44 H65 V84 H55 V44 H32 V88 H28 V83 H24 V88 H18 V31 H12 Z"
+            d="M36,24 H52 V28 H48 V32 H72 V28 H68 V24 H84 V98 H76 V74 H44 V98 H36 Z"
             strokeWidth={outerW}
           />
-          {/* Cámaras huecas internas en la cabeza superior */}
-          <rect x="23" y="29" width="23" height="9" rx="1.2" strokeWidth={innerW} />
-          <rect x="50" y="29" width="20" height="9" rx="1.2" strokeWidth={innerW} />
-          <rect x="74" y="29" width="23" height="9" rx="1.2" strokeWidth={innerW} />
-          {/* Topes/aletas de felpa interiores en las guías */}
-          <path d="M32,68 H36 M55,68 H51 M65,68 H69 M88,68 H84" strokeWidth={innerW} />
+          {/* Cámara hueca estructural superior con vena central de armado para tornillo */}
+          <path
+            d="M43,38 H77 V52 H72 A3.6,3.6 0 1 0 72,59.2 H77 V67 H43 V59.2 H48 A3.6,3.6 0 1 0 48,52 H43 Z"
+            strokeWidth={innerW}
+          />
+          {/* Dientes de retención de vinil en el canal inferior receptor de vidrio */}
+          <path d="M44,82 H48 M76,82 H72 M44,91 H48 M76,91 H72" strokeWidth={innerW} />
         </g>
       )}
 
@@ -94,9 +101,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 2A. RIEL CORREDIZO DOBLE VÍA (7857) */}
+      {/* 2A. RIEL CORREDIZO DOBLE VÍA (7857 — 76.20 × 25.40 mm) */}
       {perfilId === 'riel' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="riel-7857"
+        >
           {/* Base con pestañas inferiores de asiento, cámaras huecas y dos guías superiores para ruedas */}
           <path
             d="M12,89 V82 H18 V50 H24 V66 H38 V33 C38,29.5 44,29.5 44,33 V66 H56 V56 H64 V66 H76 V33 C76,29.5 82,29.5 82,33 V66 H96 V50 H102 V82 H108 V89 Z"
@@ -128,9 +141,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 2C. RIEL ADICIONAL 3ª VÍA (7828) */}
+      {/* 2C. RIEL ADICIONAL 3ª VÍA (7828 — 38.10 × 25.40 mm) */}
       {perfilId === 'alumer_7828' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="riel-adicional-7828"
+        >
           <path
             d="M28,90 V83 H34 V52 H40 V68 H56 V32 C56,28.5 64,28.5 64,32 V68 H80 V56 H86 V83 H92 V90 Z"
             strokeWidth={outerW}
@@ -184,7 +203,13 @@ export const PerfilSectionSvg: React.FC<Props> = ({
 
       {/* 4A. CERCO CHAPA CORREDIZA (7847) */}
       {perfilId === 'cerco' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="cerco-7847"
+        >
           {/* Cuerpo rectangular hueco + compartimento lateral derecho para cerradura + canal receptor de vidrio a la izquierda */}
           <path
             d="M18,28 H38 V36 H25 V84 H38 V92 H18 Z"
@@ -238,7 +263,13 @@ export const PerfilSectionSvg: React.FC<Props> = ({
 
       {/* 5A. TRASLAPE CENTRAL (7848) */}
       {perfilId === 'traslape' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="traslape-7848"
+        >
           {/* Canal de vidrio izquierdo + cuerpo hueco + aleta gancho de enganche a la derecha */}
           <path
             d="M20,30 H38 V38 H27 V82 H38 V90 H20 Z"
@@ -258,9 +289,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 5B. INTERMEDIOS CORREDIZA (9382, 9382 C) */}
+      {/* 5B. INTERMEDIOS CORREDIZA (9082, 9082 C) */}
       {(perfilId === 'alumer_9382' || perfilId === 'alumer_9382c') && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg={perfilId === 'alumer_9382c' ? 'intermedio-9082c' : 'intermedio-9082'}
+        >
           {/* Perfil en H con canales U superior e inferior para vidrio y cámara central con vena */}
           <path
             d="M32,16 H40 V35 H80 V16 H88 V104 H80 V85 H40 V104 H32 Z"
@@ -275,9 +312,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 6A. ZOCLO / CABECERO DE HOJA (7835) */}
+      {/* 6A. ZOCLO INFERIOR DE HOJA (7835 — 25.40 × 59.59 mm) */}
       {perfilId === 'cabecero' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="zoclo-7835"
+        >
           {/* Cuerpo hueco vertical con canal superior en U para vidrio y venas semicirculares internas */}
           <path
             d="M30,18 H38 V40 H82 V18 H90 V98 H30 Z"
@@ -314,7 +357,13 @@ export const PerfilSectionSvg: React.FC<Props> = ({
 
       {/* 6C. ZOCLO 2 VENAS / ZOCLO PP PUERTA (7842, 9187) */}
       {(perfilId === 'zoclo2v' || perfilId === 'alumer_9187') && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg={perfilId === 'zoclo2v' ? 'zoclo-2v-7842' : 'zoclo-pp-9187'}
+        >
           {/* Cuerpo robusto alto + canal U superior vidrio + 2 venas semicirculares internas en 3 cámaras */}
           <path
             d="M28,12 H36 V31 H84 V12 H92 V106 H84 V99 H36 V106 H28 Z"

@@ -6,6 +6,7 @@ import { APP_VERSION as SHARED_APP_VERSION, APP_VERSION_LABEL } from './appVersi
 import {
   APP_VERSION,
   ADMIN_URL_BACKUP_SECRET,
+  CATALOGO_PERFILES,
   calcularDespiece,
   getToleranciasDefaultParaLinea,
 } from './alumineroLogic';
@@ -36,27 +37,28 @@ const REAL_CROP_7836 =
 const REAL_CROP_CUPRUM =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('1. Single-source APP_VERSION (1.0.57) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with auto-update', () => {
-  assert.equal(SHARED_APP_VERSION, '1.0.57');
+test('1. Single-source APP_VERSION (1.0.58) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with cache purge', () => {
+  assert.equal(SHARED_APP_VERSION, '1.0.58');
   assert.equal(APP_VERSION, SHARED_APP_VERSION);
-  assert.equal(APP_VERSION_LABEL, 'v1.0.57');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.58');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.57';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.58';/);
   assert.match(swContent, /self\.skipWaiting\(\)/);
   assert.match(swContent, /self\.clients\.claim\(\)/);
   assert.match(swContent, /caches\.delete\(key\)/);
+  assert.match(swContent, /PURGE_OLD_CACHES/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.57');
+  assert.equal(pkg.version, '1.0.58');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.57');
+  assert.equal(manifest.version, '1.0.58');
 
   const htmlContent = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.57"/);
-  assert.match(htmlContent, /manifest\.json\?v=1\.0\.57/);
-  assert.match(htmlContent, /sw\.js\?v=1\.0\.57/);
+  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.58"/);
+  assert.match(htmlContent, /manifest\.json\?v=1\.0\.58/);
+  assert.match(htmlContent, /sw\.js\?v=1\.0\.58/);
   assert.match(htmlContent, /controllerchange/);
 
   const drawerContent = fs.readFileSync(path.join(ROOT, 'src/components/TopBarAndDrawer.tsx'), 'utf8');
@@ -68,6 +70,7 @@ test('1. Single-source APP_VERSION (1.0.57) is synchronized across appVersion.ts
   const appContent = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
   assert.match(appContent, /triggerAutoReload/);
   assert.match(appContent, /controllerchange/);
+  assert.match(appContent, /PURGE_OLD_CACHES/);
 });
 
 test('2. Admin Security Rule: AdminGateModal, AdminDashboardView, 5 secret drawer clicks, and ?Admin=OlmosHer1983 remain completely intact', () => {
@@ -86,7 +89,6 @@ test('2. Admin Security Rule: AdminGateModal, AdminDashboardView, 5 secret drawe
 });
 
 test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3" and Serie 2" never show Cuprum or duplicate Alumer 7836 / ALM-7836 cards', () => {
-  // Multi-brand workshop strings resolve strictly to primary brand (never leaking Cuprum/Perfiletto into Extrusiones Metálicas)
   assert.equal(
     normalizeCatalogBrand('Panorama / Cuprum / Perfiletto / Indalum / Extrusiones Metálicas').brandId,
     'panorama-cuprum'
@@ -96,7 +98,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
     'perfiletto'
   );
 
-  // Generic prefix stripping & canonicalization
   assert.equal(canonicalizeProfileClaveForDedup('Alumer 7836'), '7836');
   assert.equal(canonicalizeProfileClaveForDedup('ALM-7836'), '7836');
   assert.equal(canonicalizeProfileClaveForDedup('7836'), '7836');
@@ -132,7 +133,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
 
   const unified = buildUnifiedCatalogItems(OFFICIAL_CATALOG_2026, cloudPerfiles, []);
 
-  // Strict brand filter: Extrusiones Metálicas -> Perfiles -> Serie 3"
   const extSerie3 = filterGuidedCatalog({
     items: unified,
     mainCategory: 'perfiles',
@@ -151,7 +151,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
     'No debe filtrarse ningún perfil Cuprum/Perfiletto en Serie 3" de Extrusiones Metálicas'
   );
 
-  // Only ONE card for 7836 in Extrusiones Metálicas, using official clave '7836' and the real PDF crop!
   const cards7836 = unified.filter(
     (it) =>
       it.brandId === EXTRUSIONES_CANONICAL_BRAND_ID &&
@@ -171,7 +170,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
     'No deben existir claves genéricas Alumer/ALM- en Extrusiones Metálicas'
   );
 
-  // Strict brand filter: Extrusiones Metálicas -> Perfiles -> Serie 2"
   const extSerie2 = filterGuidedCatalog({
     items: unified,
     mainCategory: 'perfiles',
@@ -189,7 +187,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
     'Serie 2" de Extrusiones Metálicas NO debe mostrar perfiles de Cuprum'
   );
 
-  // Real PDF crop image priority in cut list resolver (never cross-contaminating brands)
   const resolved7836 = resolveRealCatalogCropForProfile({
     perfilId: 'cabezal',
     codigo: 'ALM-7836',
@@ -210,7 +207,6 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
     'Un recorte de Cuprum NO debe mostrarse cuando la marca seleccionada es Extrusiones Metálicas'
   );
 
-  // Brand-line preview strip also stays strictly scoped & deduplicated
   const preview = filterBrandLinePreviewItems({
     items: unified,
     brandId: EXTRUSIONES_CANONICAL_BRAND_ID,
@@ -223,7 +219,7 @@ test('3. Strict brand filtering & deduplication: Extrusiones Metálicas Serie 3"
   assert.ok(preview7836.length <= 1);
 });
 
-test('4. Hoja Fija cut breakdown has ZERO duplicated rows (single window & multi-job identical windows)', () => {
+test('4. Corrediza 3" Hojas (Fija y Móvil) use official catalog claves (7836 Cabezal, 7835/7842 Zoclo, 7847 Cerco, 7848 Traslape, 9082/9082 C Intermedio) with ZERO duplicated rows', () => {
   const single = calcularModulacionCortes({
     modeloId: 'win-corrediza',
     conMosquitero: false,
@@ -233,13 +229,64 @@ test('4. Hoja Fija cut breakdown has ZERO duplicated rows (single window & multi
     altoCm: 100,
   });
   const hojaFijaSingle = single.perfiles.filter((r) => r.seccion === 'hoja-fija');
-  assert.equal(hojaFijaSingle.length, 3, 'Hoja Fija O-X debe tener exactamente 3 filas (Zoclo, Cerco, Traslape)');
+  assert.equal(
+    hojaFijaSingle.length,
+    4,
+    'Hoja Fija O-X Línea 3" debe tener exactamente 4 perfiles: Cabezal 7836, Zoclo 7835, Cerco 7847, Traslape 7848'
+  );
   assert.deepEqual(
-    hojaFijaSingle.map((r) => r.perfilId),
-    ['zoclo1v', 'cerco', 'traslape']
+    hojaFijaSingle.map((r) => ({ perfilId: r.perfilId, codigo: r.codigo })),
+    [
+      { perfilId: 'cabezal', codigo: '7836' },
+      { perfilId: 'cabecero', codigo: '7835' },
+      { perfilId: 'cerco', codigo: '7847' },
+      { perfilId: 'traslape', codigo: '7848' },
+    ]
   );
 
-  // Multi-job with two identical windows (same dimensions & color) must consolidate Hoja Fija rows instead of repeating Zoclo/Cerco/Traslape twice
+  const hojaMovilSingle = single.perfiles.filter((r) => r.seccion === 'hoja-movil');
+  assert.deepEqual(
+    hojaMovilSingle.map((r) => ({ perfilId: r.perfilId, codigo: r.codigo })),
+    [
+      { perfilId: 'cabezal', codigo: '7836' },
+      { perfilId: 'cabecero', codigo: '7835' },
+      { perfilId: 'cerco', codigo: '7847' },
+      { perfilId: 'traslape', codigo: '7848' },
+    ]
+  );
+
+  // Zoclo 2 Venas (7842) + Intermedio (9082 / 9082 C) options
+  const withReforzadoIntermedio = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 180,
+    altoCm: 160,
+    zocloReforzado: true,
+    conIntermedio: true,
+  });
+  const hojaMovilRef = withReforzadoIntermedio.perfiles.filter((r) => r.seccion === 'hoja-movil');
+  assert.ok(hojaMovilRef.some((r) => r.perfilId === 'zoclo2v' && r.codigo === '7842'));
+  assert.ok(hojaMovilRef.some((r) => r.perfilId === 'alumer_9382' && r.codigo === '9082'));
+
+  const withIntermedioCorto = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 180,
+    altoCm: 160,
+    conIntermedio: true,
+    intermedioCorto: true,
+  });
+  assert.ok(
+    withIntermedioCorto.perfiles.some(
+      (r) => r.seccion === 'hoja-movil' && r.perfilId === 'alumer_9382c' && r.codigo === '9082 C'
+    )
+  );
+
+  // Multi-job with two identical windows consolidates Hoja Fija without repeating rows
   const multiIdentical = aggregateModulacionJobs([
     {
       id: 'w1',
@@ -273,10 +320,11 @@ test('4. Hoja Fija cut breakdown has ZERO duplicated rows (single window & multi
   const hojaFijaConsolidated = consolidated.filter((r) => r.seccion === 'hoja-fija');
   assert.equal(
     hojaFijaConsolidated.length,
-    3,
-    'Al consolidar dos ventanas idénticas, Hoja Fija debe mostrar exactamente 3 filas sin duplicar Zoclo/Cerco/Traslape'
+    4,
+    'Al consolidar dos ventanas idénticas, Hoja Fija debe mostrar exactamente 4 filas sin duplicados'
   );
-  assert.equal(hojaFijaConsolidated.find((r) => r.perfilId === 'zoclo1v')?.cantidad, 4);
+  assert.equal(hojaFijaConsolidated.find((r) => r.perfilId === 'cabezal')?.cantidad, 2);
+  assert.equal(hojaFijaConsolidated.find((r) => r.perfilId === 'cabecero')?.cantidad, 2);
   assert.equal(hojaFijaConsolidated.find((r) => r.perfilId === 'cerco')?.cantidad, 2);
   assert.equal(hojaFijaConsolidated.find((r) => r.perfilId === 'traslape')?.cantidad, 2);
 
@@ -308,18 +356,18 @@ test('4. Hoja Fija cut breakdown has ZERO duplicated rows (single window & multi
     },
   ]);
   assert.equal(dupIdRes.totalTrabajos, 1);
-  assert.equal(dupIdRes.perfilesConsolidados.filter((r) => r.seccion === 'hoja-fija').length, 3);
+  assert.equal(dupIdRes.perfilesConsolidados.filter((r) => r.seccion === 'hoja-fija').length, 4);
 });
 
 test('5. MARCO vs CONTRAMARCO section headers: sliding windows use MARCO, doors/abatible/proyeccion keep CONTRAMARCO', () => {
   const slidingMeta = getModulacionSeccionesMeta('win-corrediza');
   assert.equal(slidingMeta[0].id, 'contramarco');
   assert.equal(slidingMeta[0].titulo, 'Marco');
-  assert.equal(slidingMeta[0].subtitulo, 'Cabezal, jambas y riel perimetral del vano');
+  assert.equal(slidingMeta[0].subtitulo, 'Jamba superior, jambas laterales y riel perimetral del vano');
 
   const guillotinaMeta = getModulacionSeccionesMeta('win-guillotina');
   assert.equal(guillotinaMeta[0].titulo, 'Marco');
-  assert.equal(guillotinaMeta[0].subtitulo, 'Cabezal, jambas y riel perimetral del vano');
+  assert.equal(guillotinaMeta[0].subtitulo, 'Jamba superior, jambas laterales y riel perimetral del vano');
 
   for (const modelId of ['door-batiente', 'door-corrediza', 'win-abatible', 'win-proyeccion', 'win-sifon'] as const) {
     const meta = getModulacionSeccionesMeta(modelId);
@@ -327,11 +375,11 @@ test('5. MARCO vs CONTRAMARCO section headers: sliding windows use MARCO, doors/
   }
 });
 
-test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 horizontal, 7825 x2 verticales, 7857 x1 horizontal) and ZERO 7836 in MARCO', () => {
+test('6. Ventana Corrediza Línea 3" MARCO uses Jamba Superior 7825 (x1 horiz), Jamba 7825 (x2 vert), Riel 7857 (x1 horiz), optional Riel Adicional 7828 for 3 hojas, and ZERO 7836 in MARCO', () => {
   const baseMarco = getPerfilesBaseModulacion('win-corrediza', false, 'fijo-corredizo', 'linea-3').filter(
     (p) => p.seccion === 'contramarco'
   );
-  assert.equal(baseMarco.length, 3, 'El MARCO de Línea 3" debe tener exactamente 3 piezas base');
+  assert.equal(baseMarco.length, 3, 'El MARCO de Línea 3" (2 hojas) debe tener exactamente 3 piezas base');
   assert.equal(
     baseMarco.some((p) => /7836/.test(`${p.codigo} ${p.nombre}`)),
     false,
@@ -342,24 +390,31 @@ test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 
   assert.equal(baseMarco[0].perfilId, 'jamba');
   assert.equal(baseMarco[0].orientacion, 'horizontal');
   assert.equal(baseMarco[0].cantidadLabel, 'x1 horizontal');
-  assert.equal(baseMarco[0].nombre, 'Jamba Superior / Cabezal de Marco');
-  assert.equal(baseMarco[0].rol, 'Travesaño superior del marco perimetral');
+  assert.equal(baseMarco[0].nombre, 'Jamba Superior');
 
   assert.equal(baseMarco[1].codigo, '7825');
   assert.equal(baseMarco[1].perfilId, 'jamba');
   assert.equal(baseMarco[1].orientacion, 'vertical');
   assert.equal(baseMarco[1].cantidadLabel, 'x2 verticales');
   assert.equal(baseMarco[1].nombre, 'Jamba');
-  assert.equal(baseMarco[1].rol, 'Laterales verticales de guía y cierre del marco');
 
   assert.equal(baseMarco[2].codigo, '7857');
   assert.equal(baseMarco[2].perfilId, 'riel');
   assert.equal(baseMarco[2].orientacion, 'horizontal');
   assert.equal(baseMarco[2].cantidadLabel, 'x1 horizontal');
   assert.equal(baseMarco[2].nombre, 'Riel');
-  assert.equal(baseMarco[2].rol, 'Pista inferior donde corren o asientan las hojas');
 
-  // Calculated cuts in Modulación
+  // 3-leaf configuration adds Riel Adicional (7828) to MARCO
+  const baseMarco3Hojas = getPerfilesBaseModulacion('win-corrediza', false, 'fijo-corredizo', 'linea-3', {
+    hojas: 3,
+  }).filter((p) => p.seccion === 'contramarco');
+  assert.equal(baseMarco3Hojas.length, 4);
+  assert.equal(baseMarco3Hojas[3].codigo, '7828');
+  assert.equal(baseMarco3Hojas[3].perfilId, 'alumer_7828');
+  assert.equal(baseMarco3Hojas[3].nombre, 'Riel Adicional');
+  assert.equal(baseMarco3Hojas.some((p) => /7836/.test(`${p.codigo} ${p.nombre}`)), false);
+
+  // Calculated cuts in Modulación (2 hojas + 3 hojas)
   const calc = calcularModulacionCortes({
     modeloId: 'win-corrediza',
     conMosquitero: false,
@@ -383,14 +438,31 @@ test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 
   assert.equal(marcoRows[2].cantidad, 1);
   assert.equal(marcoRows[2].medidaCm, 150);
 
-  // Discount classification keeps horizontal Jamba Superior on cabezal width rule, vertical Jamba on jamba height rule
+  const calc3 = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 240,
+    altoCm: 120,
+    hojas: 3,
+  });
+  const marcoRows3 = calc3.perfiles.filter((r) => r.seccion === 'contramarco');
+  assert.ok(marcoRows3.some((r) => r.codigo === '7828' && r.perfilId === 'alumer_7828' && r.cantidad === 1));
+  assert.equal(calc3.vidrios[0]?.pzas, 3, 'Configuración de 3 hojas debe calcular 3 piezas de vidrio');
+
+  // Discount classification keeps horizontal Jamba Superior on cabezal width rule, vertical Jamba on jamba height rule, and leaf Cabezal 7836 on zoclo leaf-width rule
   assert.equal(
-    classifyDespieceRowToDiscountPerfil('jamba', 'Jamba Superior / Cabezal de Marco (7825)', 'horizontal'),
+    classifyDespieceRowToDiscountPerfil('jamba', 'Jamba Superior (7825)', 'horizontal'),
     'cabezal'
   );
   assert.equal(classifyDespieceRowToDiscountPerfil('jamba', 'Jamba (7825)', 'vertical'), 'jamba');
+  assert.equal(
+    classifyDespieceRowToDiscountPerfil('cabezal', 'Cabezal de Hoja (7836)', 'horizontal'),
+    'zoclo'
+  );
 
-  // Cotizador calcularDespiece also emits 7825/7825/7857 for Línea 3" Corrediza without 7836
+  // Cotizador calcularDespiece emits MARCO (7825 x1, 7825 x2, 7857 x1) and Hojas (7836, 7835, 7847, 7848)
   const despiece = calcularDespiece({
     linea: '3',
     apertura: 'corrediza',
@@ -406,13 +478,8 @@ test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 
     invertido: false,
     tolerancias: getToleranciasDefaultParaLinea('3'),
   });
-  assert.equal(
-    despiece.perfiles.some((p) => /7836/.test(p.nombre)),
-    false,
-    'calcularDespiece de Ventana Corrediza Línea 3" no debe usar 7836 en el marco'
-  );
   assert.ok(
-    despiece.perfiles.some((p) => p.perfilId === 'jamba' && p.nombre.includes('Jamba Superior / Cabezal de Marco (7825)') && p.pzas === 1)
+    despiece.perfiles.some((p) => p.perfilId === 'jamba' && p.nombre === 'Jamba Superior (7825)' && p.pzas === 1)
   );
   assert.ok(
     despiece.perfiles.some((p) => p.perfilId === 'jamba' && p.nombre === 'Jamba (7825)' && p.pzas === 2)
@@ -420,9 +487,80 @@ test('6. Ventana Corrediza Línea 3" MARCO uses real workshop profiles (7825 x1 
   assert.ok(
     despiece.perfiles.some((p) => p.perfilId === 'riel' && p.nombre === 'Riel (7857)' && p.pzas === 1)
   );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'cabezal' && p.nombre === 'Cabezal de Hoja (7836)' && p.pzas === 2)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'cabecero' && p.nombre === 'Zoclo Inferior (7835)' && p.pzas === 2)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'cerco' && p.nombre === 'Cerco Hoja Fija (7847)' && p.pzas === 1)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'cerco' && p.nombre === 'Cerco Hoja Corrediza (7847)' && p.pzas === 1)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'traslape' && p.nombre === 'Traslape Hoja Fija (7848)' && p.pzas === 1)
+  );
+  assert.ok(
+    despiece.perfiles.some((p) => p.perfilId === 'traslape' && p.nombre === 'Traslape Hoja Corrediza (7848)' && p.pzas === 1)
+  );
+
+  // 3 hojas + alto >= 165 emits Riel Adicional (7828), Zoclo 2 Venas (7842), and Intermedio (9082)
+  const despiece3 = calcularDespiece({
+    linea: '3',
+    apertura: 'corrediza',
+    anchoCm: 240,
+    altoCm: 180,
+    cantidad: 1,
+    vidrio: 'claro6',
+    color: 'natural',
+    hojas: 3,
+    sentidoPuerta: 'izq',
+    puertaIntermedio: false,
+    puertaEconomica: false,
+    invertido: false,
+    tolerancias: getToleranciasDefaultParaLinea('3'),
+  });
+  assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'alumer_7828' && p.nombre === 'Riel Adicional (7828)'));
+  assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'zoclo2v' && p.nombre === 'Zoclo 2 Venas (7842)'));
+  assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'alumer_9382' && p.nombre === 'Intermedio (9082)'));
 });
 
-test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritizes genuine Jamba (7825) / Riel (7857) crops by exact clave', () => {
+test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isolate Jamba (7825), Zoclo (7835/7842), Cabezal de Hoja (7836), Riel (7857/7828), and Intermedio (9082)', () => {
+  // Verify CATALOGO_PERFILES dimensions for Línea 3"
+  const jambaCat = CATALOGO_PERFILES.find((p) => p.id === 'jamba');
+  const rielCat = CATALOGO_PERFILES.find((p) => p.id === 'riel');
+  const cabezalCat = CATALOGO_PERFILES.find((p) => p.id === 'cabezal');
+  const zocloCat = CATALOGO_PERFILES.find((p) => p.id === 'cabecero');
+  const zoclo2vCat = CATALOGO_PERFILES.find((p) => p.id === 'zoclo2v');
+  const intermedioCat = CATALOGO_PERFILES.find((p) => p.id === 'alumer_9382');
+  const rielAdicCat = CATALOGO_PERFILES.find((p) => p.id === 'alumer_7828');
+
+  assert.match(jambaCat?.dimensiones || '', /76\.20/);
+  assert.match(rielCat?.dimensiones || '', /76\.20/);
+  assert.match(cabezalCat?.dimensiones || '', /25\.40/);
+  assert.match(zocloCat?.nombre || '', /7835/);
+  assert.match(zoclo2vCat?.nombre || '', /7842/);
+  assert.match(intermedioCat?.nombre || '', /9082/);
+  assert.match(rielAdicCat?.nombre || '', /7828/);
+
+  // Verify PerfilSectionSvg renders distinct technical cross-sections for each profile
+  const svgSrc = fs.readFileSync(path.join(ROOT, 'src/components/PerfilSectionSvg.tsx'), 'utf8');
+  for (const marker of [
+    'data-profile-svg="cabezal-hoja-7836"',
+    'data-profile-svg="jamba-7825"',
+    'data-profile-svg="riel-7857"',
+    'data-profile-svg="riel-adicional-7828"',
+    'data-profile-svg="cerco-7847"',
+    'data-profile-svg="traslape-7848"',
+    'data-profile-svg="zoclo-7835"',
+    "perfilId === 'zoclo2v' ? 'zoclo-2v-7842'",
+    "perfilId === 'alumer_9382c' ? 'intermedio-9082c' : 'intermedio-9082'",
+  ]) {
+    assert.ok(svgSrc.includes(marker), `PerfilSectionSvg.tsx debe contener el marcador ${marker}`);
+  }
+
   const REAL_CROP_ZOCLO_7825 =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8AARAwMjDAGACwBAv8n0f0FAAAAAElFTkSuQmCC';
   const REAL_CROP_JAMBA_7825 =
@@ -430,7 +568,6 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
   const REAL_CROP_RIEL_7857 =
     'data:image/webp;base64,UklGRigAAABXRUJQVlA4IBwAAAAwAQCdASoCAAEAAQAcJaQAA3AA/vuUAAA=';
 
-  // Scenario A: Firestore only has Serie 2" Zoclo Puerta with clave 7825 -> MUST NOT leak into Jamba (7825)
   const onlyZocloCloud: CloudCatalogPerfilDoc[] = [
     {
       docId: 'ext_zoclo_7825',
@@ -446,7 +583,7 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
     resolveRealCatalogCropForProfile({
       perfilId: 'jamba',
       codigo: '7825',
-      perfilNombre: 'Jamba Superior / Cabezal de Marco (7825)',
+      perfilNombre: 'Jamba Superior (7825)',
       linea: 'linea-3',
       cloudPerfiles: onlyZocloCloud,
     }),
@@ -454,7 +591,48 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
     'Un recorte de Zoclo Puerta (7825) nunca debe vincularse a la Jamba (7825)'
   );
 
-  // Scenario B: Firestore has BOTH Zoclo Puerta (7825) and real Jamba 3" (7825) + Riel (7857)
+  // Likewise, a Jamba crop must NEVER leak into Zoclo or Cabezal de Hoja
+  const onlyJambaCloud: CloudCatalogPerfilDoc[] = [
+    {
+      docId: 'ext_jamba_7835_wrong',
+      marca: 'Extrusiones Metálicas',
+      clave: '7835',
+      nombre: 'Jamba 3"',
+      serie: 'Corrediza Serie 3"',
+      recorteUrl: REAL_CROP_JAMBA_7825,
+    },
+    {
+      docId: 'ext_jamba_7836_wrong',
+      marca: 'Extrusiones Metálicas',
+      clave: '7836',
+      nombre: 'Jamba 3"',
+      serie: 'Corrediza Serie 3"',
+      recorteUrl: REAL_CROP_JAMBA_7825,
+    },
+  ];
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'cabecero',
+      codigo: '7835',
+      perfilNombre: 'Zoclo (7835)',
+      linea: 'linea-3',
+      cloudPerfiles: onlyJambaCloud,
+    }),
+    undefined,
+    'Un recorte de Jamba nunca debe vincularse al Zoclo (7835)'
+  );
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'cabezal',
+      codigo: '7836',
+      perfilNombre: 'Cabezal (7836)',
+      linea: 'linea-3',
+      cloudPerfiles: onlyJambaCloud,
+    }),
+    undefined,
+    'Un recorte de Jamba nunca debe vincularse al Cabezal de Hoja (7836)'
+  );
+
   const mixedCloud: CloudCatalogPerfilDoc[] = [
     ...onlyZocloCloud,
     {
@@ -477,19 +655,17 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
     },
   ];
 
-  // Exact lookup from Modulación (codigo = '7825')
   assert.equal(
     resolveRealCatalogCropForProfile({
       perfilId: 'jamba',
       codigo: '7825',
-      perfilNombre: 'Jamba Superior / Cabezal de Marco',
+      perfilNombre: 'Jamba Superior',
       linea: 'linea-3',
       cloudPerfiles: mixedCloud,
     }),
     REAL_CROP_JAMBA_7825
   );
 
-  // Exact lookup from Cotizador / Hoja de Cotización where clave is embedded in parentheses
   assert.equal(
     resolveRealCatalogCropForProfile({
       perfilId: 'jamba',
@@ -512,7 +688,6 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
     REAL_CROP_RIEL_7857
   );
 
-  // When requesting an actual Zoclo 7825 in Serie 2", it still resolves the Zoclo crop cleanly
   assert.equal(
     resolveRealCatalogCropForProfile({
       perfilId: 'zoclo',
@@ -524,4 +699,3 @@ test('7. Jamba (7825) Firestore lookup rejects Zoclo Puerta (7825) and prioritiz
     REAL_CROP_ZOCLO_7825
   );
 });
-

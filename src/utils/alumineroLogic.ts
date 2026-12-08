@@ -995,24 +995,24 @@ export interface PerfilCatalogoItem {
 }
 
 export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
-  // ================= LÍNEA CORREDIZA 3" (ALUMER) =================
+  // ================= LÍNEA CORREDIZA 3" (LÍNEA NACIONAL) =================
   {
     id: 'cabezal',
     familia: 'corrediza3',
     nombre: 'Cabezal de Hoja (7836)',
-    codigoRef: 'Alumer 7836 · Corrediza 3"',
-    uso: 'Cabezal horizontal superior de hoja corrediza 3"',
-    dimensiones: '76.20 × 44.45 mm · Tramo 6.10 m',
-    pesoAprox: '1.15 kg/m',
-    notasTaller: 'Perfil horizontal superior de hoja corrediza; el marco perimetral 3" usa Jamba (7825) arriba y a los lados.',
+    codigoRef: '7836 · Corrediza 3"',
+    uso: 'Horizontal superior de hoja corrediza y fija Línea 3"',
+    dimensiones: '25.40 × 36.12 mm · Tramo 6.10 m',
+    pesoAprox: '0.68 kg/m',
+    notasTaller: 'Perfil horizontal superior exclusivo de hoja (7836). No va en el Marco perimetral (el Marco 3" usa Jamba 7825 y Riel 7857).',
   },
   {
     id: 'riel',
     familia: 'corrediza3',
     nombre: 'Riel (7857)',
-    codigoRef: 'Alumer 7857 · Corrediza 3"',
-    uso: 'Pista inferior donde corren o asientan las hojas corredizas 3"',
-    dimensiones: '76.20 × 36.00 mm · Tramo 6.10 m',
+    codigoRef: '7857 · Corrediza 3"',
+    uso: 'Pista inferior de 3" (76.20 mm) donde corren o asientan las hojas corredizas',
+    dimensiones: '76.20 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '1.18 kg/m',
     notasTaller: 'Perforar desagües en el canal exterior antes de armar.',
   },
@@ -1020,19 +1020,19 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     id: 'jamba',
     familia: 'corrediza3',
     nombre: 'Jamba (7825)',
-    codigoRef: 'Alumer 7825 · Corrediza 3"',
-    uso: 'Jamba lateral y cabezal superior del marco perimetral para ventanas corredizas 3"',
-    dimensiones: '76.20 × 25.40 mm · Tramo 6.10 m',
+    codigoRef: '7825 · Corrediza 3"',
+    uso: 'Jamba Superior (x1 horizontal) y Jambas laterales (x2 verticales) del Marco perimetral 3"',
+    dimensiones: '76.20 × 31.75 mm · Tramo 6.10 m',
     pesoAprox: '0.96 kg/m',
-    notasTaller: 'Se corta a Ancho exacto para la jamba superior del marco y a Alto menos descuento para las 2 jambas laterales.',
+    notasTaller: 'Marco perimetral 3" (76.20 mm): se corta a Ancho exacto para la Jamba Superior y a Alto menos descuento para las 2 jambas laterales. No confundir con Zoclo 7835.',
   },
   {
     id: 'cerco',
     familia: 'corrediza3',
     nombre: 'Cerco (7847)',
-    codigoRef: 'Alumer 7847 · Corrediza 3"',
-    uso: 'Perfil vertical exterior de hoja donde se aloja jaladera o chapa',
-    dimensiones: '44.00 × 28.50 mm · Tramo 6.10 m',
+    codigoRef: '7847 · Corrediza 3"',
+    uso: 'Perfil vertical lateral de hoja donde se aloja jaladera o chapa',
+    dimensiones: '51.69 × 27.23 mm · Tramo 6.10 m',
     pesoAprox: '0.88 kg/m',
     notasTaller: 'Troquelar o barrenar caja de jaladera a 95–105 cm del piso.',
   },
@@ -1040,61 +1040,61 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     id: 'traslape',
     familia: 'corrediza3',
     nombre: 'Traslape (7848)',
-    codigoRef: 'Alumer 7848 · Corrediza 3"',
-    uso: 'Perfil vertical central donde empalman hoja fija y corrediza',
-    dimensiones: '44.00 × 28.50 mm · Tramo 6.10 m',
+    codigoRef: '7848 · Corrediza 3"',
+    uso: 'Perfil vertical de cruce central donde empalman hoja fija y corrediza',
+    dimensiones: '51.69 × 34.93 mm · Tramo 6.10 m',
     pesoAprox: '0.85 kg/m',
     notasTaller: 'Colocar felpa guardapolvo en la vena de empalme.',
   },
   {
     id: 'cabecero',
     familia: 'corrediza3',
-    nombre: 'Zoclo / Cabecero (7835)',
-    codigoRef: 'Alumer 7835 · Corrediza 3"',
-    uso: 'Horizontales superior (cabecero) e inferior de hoja corrediza',
-    dimensiones: '48.00 × 28.50 mm · Tramo 6.10 m',
+    nombre: 'Zoclo (7835)',
+    codigoRef: '7835 · Corrediza 3"',
+    uso: 'Horizontal inferior (zoclo) de hoja corrediza y fija Línea 3"',
+    dimensiones: '25.40 × 59.59 mm · Tramo 6.10 m',
     pesoAprox: '0.82 kg/m',
-    notasTaller: 'Se ajusta con pija #10 × 1 1/2" directo a cercos y traslapes.',
+    notasTaller: 'Horizontal inferior estándar de hoja ventana 3" (7835). No confundir con Jamba de Marco (7825) ni con Cabezal de Hoja (7836).',
   },
   {
     id: 'zoclo2v',
     familia: 'corrediza3',
     nombre: 'Zoclo 2 Venas (7842)',
-    codigoRef: 'Alumer 7842 · Corrediza 3"',
-    uso: 'Zoclo inferior reforzado de 2 venas para hojas grandes o puerta',
-    dimensiones: '76.20 × 31.75 mm · Tramo 6.10 m',
+    codigoRef: '7842 · Corrediza 3"',
+    uso: 'Horizontal inferior reforzado de 2 venas para hojas grandes o puerta corrediza 3"',
+    dimensiones: '25.40 × 76.20 mm · Tramo 6.10 m',
     pesoAprox: '1.32 kg/m',
-    notasTaller: 'Doble vena para fijación reforzada en ventanales de piso a techo.',
+    notasTaller: 'Doble vena para fijación reforzada en ventanales altos y puertas corredizas.',
   },
   {
     id: 'alumer_9382',
     familia: 'corrediza3',
-    nombre: 'Intermedio (9382)',
-    codigoRef: 'Alumer 9382 · Corrediza 3"',
-    uso: 'Divisor horizontal intermedio para hojas divididas en 3"',
-    dimensiones: '44.45 × 28.50 mm · Tramo 6.10 m',
+    nombre: 'Intermedio (9082)',
+    codigoRef: '9082 · Corrediza 3"',
+    uso: 'Divisor horizontal intermedio para hojas con división en Línea 3"',
+    dimensiones: '35.94 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '0.86 kg/m',
-    notasTaller: 'Permite dividir vidrios altos para mayor rigidez estructural.',
+    notasTaller: 'Permite dividir vidrios altos en hojas corredizas y fijas para mayor rigidez.',
   },
   {
     id: 'alumer_9382c',
     familia: 'corrediza3',
-    nombre: 'Intermedio Corto (9382 C)',
-    codigoRef: 'Alumer 9382 C · Corrediza 3"',
-    uso: 'Intermedio compacto de vista esbelta para retícula en hojas',
-    dimensiones: '31.75 × 28.50 mm · Tramo 6.10 m',
+    nombre: 'Intermedio Corto (9082 C)',
+    codigoRef: '9082 C · Corrediza 3"',
+    uso: 'Divisor intermedio compacto de vista esbelta para retícula en hojas Línea 3"',
+    dimensiones: '31.24 × 24.00 mm · Tramo 6.10 m',
     pesoAprox: '0.72 kg/m',
-    notasTaller: 'Recomendado cuando se busca menor obstrucción visual de luz.',
+    notasTaller: 'Recomendado cuando se busca división intermedia con menor obstrucción visual.',
   },
   {
     id: 'alumer_7828',
     familia: 'corrediza3',
     nombre: 'Riel Adicional (7828)',
-    codigoRef: 'Alumer 7828 · Corrediza 3"',
-    uso: 'Tercer carril / extensión para ventanas de 3 vías o mosquitero',
-    dimensiones: '38.10 × 36.00 mm · Tramo 6.10 m',
+    codigoRef: '7828 · Corrediza 3"',
+    uso: 'Tercer carril / riel adicional para configuraciones de 3 hojas o doble corrediza 3"',
+    dimensiones: '38.10 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '0.68 kg/m',
-    notasTaller: 'Se acopla al cabezal/riel principal cuando se requiere una vía extra.',
+    notasTaller: 'Se acopla al Riel (7857) en configuraciones de 3 hojas o doble corrediza.',
   },
   {
     id: 'zoclo1v',
@@ -2993,7 +2993,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       if (puertaIntermedio || rellenoEfectivo === 'mixta_duela') {
         perfiles.push({
           perfilId: 'alumer_9382',
-          nombre: 'Peinazo Intermedio (9382)',
+          nombre: 'Peinazo Intermedio (9082)',
           funcion: `División central (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
           pzas: numHojasPuerta * qty,
           angulo: '90°',
@@ -3749,8 +3749,8 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         perfiles.push(
           {
             perfilId: 'jamba',
-            nombre: 'Jamba Superior / Cabezal de Marco (7825)',
-            funcion: 'Travesaño superior del marco perimetral (Ancho exacto)',
+            nombre: 'Jamba Superior (7825)',
+            funcion: 'Marco superior perimetral 3" / 76.20 mm (Ancho exacto)',
             pzas: 1 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: cabezalMed,
@@ -3758,7 +3758,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
           {
             perfilId: 'jamba',
             nombre: 'Jamba (7825)',
-            funcion: `Laterales verticales de guía y cierre del marco (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`,
+            funcion: `Laterales verticales del marco 3" (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`,
             pzas: 2 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: jambaMed,
@@ -3766,7 +3766,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
           {
             perfilId: 'riel',
             nombre: 'Riel (7857)',
-            funcion: 'Pista inferior donde corren o asientan las hojas (Ancho exacto)',
+            funcion: 'Pista inferior del marco 3" / 76.20 mm (Ancho exacto)',
             pzas: 1 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: rielMed,
@@ -3803,11 +3803,14 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         );
       }
 
-      if (esL3 && isDosCorredizasEffective) {
+      if (esL3 && (isDosCorredizasEffective || numHojas === 3)) {
         perfiles.push({
           perfilId: 'alumer_7828',
           nombre: 'Riel Adicional (7828)',
-          funcion: `Doble corrediza 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`,
+          funcion:
+            numHojas === 3
+              ? `Marco 3ª vía para configuración de 3 hojas 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`
+              : `Doble corrediza 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`,
           pzas: 1 * qty,
           angulo: '90°',
           medidaCm: round1(Math.max(10, A - adj.l3RielAdicionalAncho)),
@@ -3889,34 +3892,62 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         );
       }
 
-      perfiles.push(
-        {
-          perfilId: 'cabecero',
-          nombre: isDosCorredizas2H
-            ? `Cabezal de Hoja Corrediza (${esL3 ? '7835' : linea.toUpperCase()})`
-            : `Cabezal de Hoja (${esL3 ? '7835' : linea.toUpperCase()})`,
-          funcion: `${zocloFormulaNote} · ${config2HLabel}`,
-          pzas: numHojas * qty,
-          angulo: es45 ? '45°' : '90°',
-          medidaCm: hojaHoriz,
-        },
-        {
-          perfilId: 'zoclo2v',
-          nombre: isDosCorredizas2H
-            ? `Zoclo Inferior Corrediza (${esL3 ? '7842' : linea.toUpperCase()})`
-            : `Zoclo Inferior (${esL3 ? '7842' : linea.toUpperCase()})`,
-          funcion: `${zocloFormulaNote} · ${config2HLabel}`,
-          pzas: numHojas * qty,
-          angulo: es45 ? '45°' : '90°',
-          medidaCm: hojaHoriz,
-        }
-      );
+      if (esL3) {
+        const useZoclo2Venas = H >= 150 || isDosCorredizasEffective;
+        perfiles.push(
+          {
+            perfilId: 'cabezal',
+            nombre: isDosCorredizas2H
+              ? 'Cabezal de Hoja Corrediza (7836)'
+              : 'Cabezal de Hoja (7836)',
+            funcion: `Horizontal superior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
+            pzas: numHojas * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: hojaHoriz,
+          },
+          {
+            perfilId: useZoclo2Venas ? 'zoclo2v' : 'cabecero',
+            nombre: useZoclo2Venas
+              ? isDosCorredizas2H
+                ? 'Zoclo 2 Venas Corrediza (7842)'
+                : 'Zoclo 2 Venas (7842)'
+              : 'Zoclo Inferior (7835)',
+            funcion: `Horizontal inferior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
+            pzas: numHojas * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: hojaHoriz,
+          }
+        );
+      } else {
+        perfiles.push(
+          {
+            perfilId: 'cabecero',
+            nombre: isDosCorredizas2H
+              ? `Cabezal de Hoja Corrediza (${linea.toUpperCase()})`
+              : `Cabezal de Hoja (${linea.toUpperCase()})`,
+            funcion: `${zocloFormulaNote} · ${config2HLabel}`,
+            pzas: numHojas * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: hojaHoriz,
+          },
+          {
+            perfilId: 'zoclo2v',
+            nombre: isDosCorredizas2H
+              ? `Zoclo Inferior Corrediza (${linea.toUpperCase()})`
+              : `Zoclo Inferior (${linea.toUpperCase()})`,
+            funcion: `${zocloFormulaNote} · ${config2HLabel}`,
+            pzas: numHojas * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: hojaHoriz,
+          }
+        );
+      }
 
       if (H >= 165 && esL3) {
         perfiles.push({
           perfilId: 'alumer_9382',
-          nombre: 'Intermedio (9382)',
-          funcion: 'Divisor horizontal de hojas (>165 cm)',
+          nombre: 'Intermedio (9082)',
+          funcion: 'Divisor horizontal intermedio de hojas (>165 cm · 9082)',
           pzas: numHojas * qty,
           angulo: '90°',
           medidaCm: hojaHoriz,

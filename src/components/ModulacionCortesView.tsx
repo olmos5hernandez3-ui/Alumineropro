@@ -292,6 +292,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [colorSeleccionado, setColorSeleccionado] = useState<ColorId>('natural');
   const [hojasCount, setHojasCount] = useState<number | undefined>(undefined);
   const [distribucionHojas, setDistribucionHojas] = useState<string | undefined>(undefined);
+  const [intermedioL3Mode, setIntermedioL3Mode] = useState<'none' | '9082' | '9082c'>('none');
+  const [zocloL3Reforzado, setZocloL3Reforzado] = useState<boolean>(false);
 
   const [unidad, setUnidad] = useState<'cm' | 'm'>('cm');
   const [anchoInput, setAnchoInput] = useState<string>('120');
@@ -750,8 +752,14 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   );
 
   const perfilesPaso4 = useMemo(
-    () => getPerfilesBaseModulacion(modeloId, conMosquitero, 'fijo-corredizo', serieId),
-    [modeloId, conMosquitero, serieId]
+    () =>
+      getPerfilesBaseModulacion(modeloId, conMosquitero, 'fijo-corredizo', serieId, {
+        hojas: hojasCount,
+        conIntermedio: intermedioL3Mode !== 'none',
+        intermedioCorto: intermedioL3Mode === '9082c',
+        zocloReforzado: zocloL3Reforzado,
+      }),
+    [modeloId, conMosquitero, serieId, hojasCount, intermedioL3Mode, zocloL3Reforzado]
   );
 
   const seccionesMetaPaso4 = useMemo(
@@ -780,6 +788,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       ajusteDescuentos,
       ...(typeof hojasCount === 'number' && hojasCount >= 1 ? { hojas: hojasCount } : {}),
       ...(distribucionHojas ? { distribucionHojas } : {}),
+      conIntermedio: intermedioL3Mode !== 'none',
+      intermedioCorto: intermedioL3Mode === '9082c',
+      zocloReforzado: zocloL3Reforzado,
     });
     return {
       ...base,
@@ -798,6 +809,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     ajusteDescuentos,
     hojasCount,
     distribucionHojas,
+    intermedioL3Mode,
+    zocloL3Reforzado,
   ]);
 
   const lineaCompatible: LineaId =
@@ -1782,6 +1795,100 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               {selectedSublinea.nombre})
             </p>
           </div>
+
+          {modeloId === 'win-corrediza' && serieId === 'linea-3' && (
+            <div
+              id="mod-l3-config-bar"
+              className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 flex flex-wrap items-center gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                  Hojas:
+                </span>
+                <button
+                  type="button"
+                  id="btn-l3-hojas-2"
+                  onClick={() => setHojasCount(2)}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    (hojasCount ?? 2) !== 3
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  2 hojas (O-X)
+                </button>
+                <button
+                  type="button"
+                  id="btn-l3-hojas-3"
+                  onClick={() => setHojasCount(3)}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    hojasCount === 3
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  3 hojas (+ Riel 7828)
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                  Zoclo:
+                </span>
+                <button
+                  type="button"
+                  id="btn-l3-zoclo-7835"
+                  onClick={() => setZocloL3Reforzado(false)}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    !zocloL3Reforzado
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  Zoclo 7835
+                </button>
+                <button
+                  type="button"
+                  id="btn-l3-zoclo-7842"
+                  onClick={() => setZocloL3Reforzado(true)}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    zocloL3Reforzado
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  Zoclo 2 Venas 7842
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                  División:
+                </span>
+                {(
+                  [
+                    { id: 'none', label: 'Sin intermedio' },
+                    { id: '9082', label: 'Intermedio 9082' },
+                    { id: '9082c', label: 'Intermedio 9082 C' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    id={`btn-l3-intermedio-${opt.id}`}
+                    onClick={() => setIntermedioL3Mode(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                      intermedioL3Mode === opt.id
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-col gap-4">
             {seccionesMetaPaso4.map((sec) => {
