@@ -35,3 +35,9 @@ export const PortalProveedoresView = lazy(() =>
 export const BolsaMaterialesView = lazy(() =>
   import('./BolsaMaterialesView').then((m) => ({ default: m.BolsaMaterialesView }))
 );
+export const CatalogoView = lazy(() =>
+  import('./NotasAndCatalogoViews').then((m) => ({ default: m.CatalogoView }))
+);
+export const NotasView = lazy(() =>
+  import('./NotasAndCatalogoViews').then((m) => ({ default: m.NotasView }))
+);

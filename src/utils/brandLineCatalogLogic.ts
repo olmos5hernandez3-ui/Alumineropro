@@ -4,10 +4,10 @@ import {
   isGenericPrefixedClave,
   normalizeCatalogBrand,
   normalizeCatalogSearchText,
+  OFFICIAL_BRANDS_2026,
   type UnifiedCatalogItem,
-} from './catalogFilterHelpers';
+} from './catalogMetadata';
 import { resolveCatalogItemImageSrc } from './catalogGlobalLogic';
-import { OFFICIAL_BRANDS_2026 } from './officialCatalog2026';
 import type { WorkLineId } from './misLineasLogic';
 
 export const MIS_MARCA_STORAGE_KEY = 'alumpro_mis_marca';

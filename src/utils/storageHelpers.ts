@@ -21,7 +21,7 @@ import {
   ToleranciasCorte,
 } from './alumineroLogic';
 import type { CotizacionReminder } from './pushReminders';
-import { DEFAULT_CATALOG_VIGENCIA_LABEL } from './officialCatalog2026';
+import { DEFAULT_CATALOG_VIGENCIA_LABEL } from './catalogMetadata';
 import {
   formatEstadoMunicipio,
   inferEstadoFromUbicacion,

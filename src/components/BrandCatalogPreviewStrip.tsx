@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Layers, Maximize2, Plus, Wrench, X } from 'lucide-react';
-import { OFFICIAL_CATALOG_2026, formatOfficialDimensionsLabel } from '../utils/officialCatalog2026';
-import { buildUnifiedCatalogItems, type UnifiedCatalogItem } from '../utils/catalogFilterHelpers';
+import { Check, ChevronDown, Layers, Loader2, Maximize2, Plus, Wrench, X } from 'lucide-react';
+import {
+  formatOfficialDimensionsLabel,
+  type UnifiedCatalogItem,
+} from '../utils/catalogMetadata';
 import { loadGlobalCatalogCache } from '../utils/storageHelpers';
 import {
   buildAvailableBrandOptions,
@@ -16,6 +18,31 @@ import { PerfilSectionSvg } from './PerfilSectionSvg';
 
 let cachedOfficialJsonMarcas: OfficialBrandJsonEntry[] | null = null;
 let officialJsonFetchPromise: Promise<OfficialBrandJsonEntry[]> | null = null;
+
+interface LazyCatalogDeps {
+  OFFICIAL_CATALOG_2026: typeof import('../utils/officialCatalog2026').OFFICIAL_CATALOG_2026;
+  buildUnifiedCatalogItems: typeof import('../utils/catalogFilterHelpers').buildUnifiedCatalogItems;
+}
+
+let cachedLazyCatalogDeps: LazyCatalogDeps | null = null;
+let lazyCatalogDepsPromise: Promise<LazyCatalogDeps> | null = null;
+
+function loadCatalogDepsOnDemand(): Promise<LazyCatalogDeps> {
+  if (cachedLazyCatalogDeps) return Promise.resolve(cachedLazyCatalogDeps);
+  if (!lazyCatalogDepsPromise) {
+    lazyCatalogDepsPromise = Promise.all([
+      import('../utils/officialCatalog2026'),
+      import('../utils/catalogFilterHelpers'),
+    ]).then(([officialMod, filterMod]) => {
+      cachedLazyCatalogDeps = {
+        OFFICIAL_CATALOG_2026: officialMod.OFFICIAL_CATALOG_2026,
+        buildUnifiedCatalogItems: filterMod.buildUnifiedCatalogItems,
+      };
+      return cachedLazyCatalogDeps;
+    });
+  }
+  return lazyCatalogDepsPromise;
+}
 
 function fetchOfficialJsonMarcasOnce(): Promise<OfficialBrandJsonEntry[]> {
   if (cachedOfficialJsonMarcas) return Promise.resolve(cachedOfficialJsonMarcas);
@@ -135,6 +162,9 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
   selectActionLabel = 'Seleccionar para esta partida',
 }) => {
   const isDark = tone === 'dark';
+  const [expanded, setExpanded] = useState(() => selectedKeys.length > 0 || Boolean(cachedLazyCatalogDeps));
+  const [catalogDeps, setCatalogDeps] = useState<LazyCatalogDeps | null>(() => cachedLazyCatalogDeps);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState<'perfiles' | 'herrajes'>('perfiles');
   const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => new Set());
   const [zoomEntry, setZoomEntry] = useState<BrandPreviewCatalogItem | null>(null);
@@ -147,6 +177,22 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
   }, []);
 
   useEffect(() => {
+    if (!expanded || catalogDeps) return;
+    let active = true;
+    setLoadingCatalog(true);
+    loadCatalogDepsOnDemand()
+      .then((deps) => {
+        if (active) setCatalogDeps(deps);
+      })
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [expanded, catalogDeps]);
+
+  useEffect(() => {
     if (!zoomEntry) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setZoomEntry(null);
@@ -156,9 +202,10 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
   }, [zoomEntry]);
 
   const unifiedItems = useMemo<UnifiedCatalogItem[]>(() => {
+    if (!catalogDeps) return [];
     const cached = loadGlobalCatalogCache();
-    return buildUnifiedCatalogItems(
-      OFFICIAL_CATALOG_2026,
+    return catalogDeps.buildUnifiedCatalogItems(
+      catalogDeps.OFFICIAL_CATALOG_2026,
       cached?.perfiles || [],
       cached?.herrajes || [],
       {
@@ -167,7 +214,7 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
         includeHerrajesBase: true,
       }
     );
-  }, [cloudRev]);
+  }, [catalogDeps, cloudRev]);
 
   const preview = useMemo(
     () =>
@@ -184,6 +231,54 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
 
   const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
   const visibleList = activeSubTab === 'perfiles' ? preview.perfiles : preview.herrajes;
+
+  if (!expanded) {
+    return (
+      <div
+        id={`${idPrefix}-strip-collapsed`}
+        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
+          isDark
+            ? 'border-sky-400/25 bg-[#0B172A]/85 text-slate-100'
+            : 'border-slate-200 bg-slate-50/95 text-slate-900'
+        }`}
+      >
+        <div className="min-w-0">
+          <div className={`text-[11.5px] font-extrabold leading-tight ${isDark ? 'text-sky-200' : 'text-slate-800'}`}>
+            Catálogo visual de perfiles y herrajes (+1,500 pzs bajo demanda)
+          </div>
+          <div className={`text-[10.5px] leading-snug ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            Toca para cargar las piezas compatibles de esta línea sin frenar el cotizador.
+          </div>
+        </div>
+        <button
+          type="button"
+          id={`${idPrefix}-expand-btn`}
+          onClick={() => setExpanded(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+        >
+          <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Ver perfiles</span>
+          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
+  if (loadingCatalog || !catalogDeps) {
+    return (
+      <div
+        id={`${idPrefix}-strip-loading`}
+        className={`rounded-xl border px-3 py-3 flex items-center justify-center gap-2 text-[12px] font-bold ${
+          isDark
+            ? 'border-sky-400/25 bg-[#0B172A]/85 text-sky-200'
+            : 'border-slate-200 bg-slate-50 text-slate-700'
+        }`}
+      >
+        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+        <span>Cargando catálogo técnico bajo demanda...</span>
+      </div>
+    );
+  }
 
   const markBroken = (url: string) => {
     setBrokenUrls((prev) => {

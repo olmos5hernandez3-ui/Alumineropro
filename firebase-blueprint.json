@@ -965,6 +965,19 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["docId", "docType", "updatedAt"]
+    },
+    "VisitaEstado": {
+      "title": "VisitaEstado",
+      "description": "Contador agregado de visitas automáticas por Estado de México detectadas silenciosamente al abrir la aplicación (sin PII).",
+      "type": "object",
+      "properties": {
+        "estadoId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "estado": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "visitas": { "type": "number" },
+        "ultimaVisita": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["estadoId", "estado", "visitas", "ultimaVisita", "updatedAt"]
     }
   },
   "firestore": {
@@ -1075,6 +1088,10 @@
     "/reglas_descuento_lineas/{ruleId}": {
       "schema": { "$ref": "#/entities/ReglaDescuentoLinea" },
       "description": "Reglas técnicas de descuento por línea, abertura y perfil (ID determinístico linea_tipoAbertura_perfil; lectura autenticada, escritura solo admin)."
+    },
+    "/visitas_por_estado/{estadoId}": {
+      "schema": { "$ref": "#/entities/VisitaEstado" },
+      "description": "Conteo agregado de visitas automáticas por Estado de México (incremento +1 silencioso por sesión sin PII; lectura y borrado exclusivos de administrador)."
     }
   }
 }

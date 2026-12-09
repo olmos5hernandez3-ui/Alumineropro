@@ -19,4 +19,7 @@ if (typeof window !== 'undefined') {
   window.requestAnimationFrame(() => {
     window.__alumineroHideLoader?.();
   });
+  window.setTimeout(() => {
+    window.__alumineroHideLoader?.();
+  }, 3000);
 }

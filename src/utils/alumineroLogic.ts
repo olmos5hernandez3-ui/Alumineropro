@@ -407,7 +407,7 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
     categoria: 'ventanas',
     nombre: 'Línea 2"',
     desc: 'Tradicional 50.8 mm',
-    pro: true,
+    pro: false,
     tarifaBaseDefault: 2250,
     toleranciasDefault: { marcoH: 5.1, hojaV: 4.0, hojaH: 16, vidAncho: 5.0, vidAlto: 15.5 },
   },
@@ -2018,6 +2018,7 @@ export function getOfficialShareUrl(): string {
 export function isFeatureProRequired(linea: LineaId, apertura: AperturaVentanaId, cantidad = 1): boolean {
   const freeLinea =
     linea === '3' ||
+    linea === '2' ||
     linea === 'euroalum-2500' ||
     linea === 'euroalum-2800' ||
     linea === 'euroalum-3800';

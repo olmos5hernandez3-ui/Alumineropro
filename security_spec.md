@@ -10,11 +10,13 @@
   - `config/{configId}`, `adminKeys/{keyId}`, `revokedKeys/{keyCode}`, `blockedDevices/{deviceId}`, `admins/{adminUid}`: Lectura y escritura exclusivas de `isAdmin()`.
   - `tutorial_videos/{videoId}`, `reference_prices/{docId}`, `admin_messages/{messageId}`, `catalogo_perfiles/{docId}`, `catalogo_herrajes/{docId}`, `reglas_descuento_lineas/{ruleId}`: Lectura solo para usuarios autenticados (`isSignedIn()`); creación, edición y borrado exclusivos de `isAdmin()`.
   - `historial_importaciones_catalogo/{importId}`: Lectura y escritura exclusivas de `isAdmin()`.
+  - `visitas_por_estado/{estadoId}`: Contadores agregados anónimos sin PII. Lectura (`get`/`list`) y borrado exclusivos de `isAdmin()`. Creación pública restringida estrictamente a `visitas == 1` con esquema validado (`estadoId`, `estado`, `visitas`, `ultimaVisita`, `updatedAt`); actualización pública restringida estrictamente a incremento unitario (`incoming().visitas == existing().visitas + 1`) manteniendo inmutables `estadoId` y `estado`.
 
 ## 2. Invariantes de Datos (Data Invariants)
 1. Todos los IDs de documento cumplen `isValidId(id)` (`^[a-zA-Z0-9_-]{3,128}$`).
 2. Ningún documento acepta campos fantasma (`keys().hasOnly(...)` en creación y `affectedKeys().hasOnly(...)` en actualización).
 3. Toda cadena de texto valida tipo (`is string`) y límite de tamaño (`.size() <= maxLength`); URLs de tutoriales exigen `^https://.*`.
 4. Los arreglos (`activeDays`, `items`) tienen tamaño acotado y validación de tipo del primer elemento.
-5. Campos inmutables (`uid`, `ownerUid`, `deviceId`, `firstSeenAt`, `id`, `createdAt`, `email`) no pueden alterarse tras la creación.
+5. Campos inmutables (`uid`, `ownerUid`, `deviceId`, `firstSeenAt`, `id`, `createdAt`, `email`, `estadoId`, `estado`) no pueden alterarse tras la creación.
 6. Todas las marcas de tiempo se validan en rango temporal coherente contra `request.time.toMillis()`.
+

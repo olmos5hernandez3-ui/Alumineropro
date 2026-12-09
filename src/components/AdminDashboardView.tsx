@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -63,7 +63,15 @@ import {
 } from '../firebase';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { AdminProveedoresTab } from './AdminProveedoresTab';
-import { AdminCatalogImporterTab } from './AdminCatalogImporterTab';
+import {
+  buildEstadoTrafficRanking,
+  fetchVisitasPorEstadoCloud,
+  type EstadoVisitRecord,
+} from '../utils/estadoVisitTracker';
+
+const LazyAdminCatalogImporterTab = React.lazy(() =>
+  import('./AdminCatalogImporterTab').then((m) => ({ default: m.AdminCatalogImporterTab }))
+);
 import {
   downloadUpdatedOfficialCatalogJson,
   fetchGlobalCatalogVersion,
@@ -183,6 +191,7 @@ import {
   filterUnifiedAdminDevices,
   formatDeviceLastSeenLabel,
   identifySafeTestCleanupPlan,
+  isExplicitOrPatternTestDevice,
   loadLocalDeviceRegistry,
   mergeConsolidatedIntoLocalRegistry,
   removeDevicesFromLocalRegistry,
@@ -1272,6 +1281,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         }))
       ),
     [auditUsers]
+  );
+
+  // Tráfico Real por Estado (Visitantes Automáticos desde Firestore `visitas_por_estado` + espejo local)
+  const [estadoVisitsRecords, setEstadoVisitsRecords] = useState<EstadoVisitRecord[]>([]);
+  const [estadoVisitsSource, setEstadoVisitsSource] = useState<'cloud' | 'local'>('local');
+  const [estadoVisitsLoading, setEstadoVisitsLoading] = useState<boolean>(false);
+
+  const loadEstadoVisitsTraffic = useCallback(async () => {
+    setEstadoVisitsLoading(true);
+    try {
+      const res = await fetchVisitasPorEstadoCloud();
+      setEstadoVisitsRecords(res.records);
+      setEstadoVisitsSource(res.source);
+    } finally {
+      setEstadoVisitsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEstadoVisitsTraffic();
+  }, [loadEstadoVisitsTraffic, firebaseUser?.uid]);
+
+  const estadoTrafficSummary = useMemo(
+    () => buildEstadoTrafficRanking(estadoVisitsRecords),
+    [estadoVisitsRecords]
   );
 
   // Filtered audit users
@@ -3214,6 +3248,88 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             )}
             </div>
           </CollapsibleAccordion>
+
+          {/* 2.5. Tráfico Real por Estado (Visitantes Automáticos) — siempre visible */}
+          <section
+            id="admin-trafico-real-estado"
+            aria-label="Tráfico Real por Estado (Visitantes Automáticos)"
+            className="p-4 sm:p-5 rounded-2xl border border-emerald-500/45 bg-slate-900/95 shadow-lg flex flex-col gap-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex flex-wrap items-center gap-2 text-[14px] font-extrabold text-emerald-300">
+                  <MapPin className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>Tráfico Real por Estado (Visitantes Automáticos)</span>
+                  <span
+                    id="admin-trafico-real-total-badge"
+                    className="px-2 py-0.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold mono"
+                  >
+                    {estadoTrafficSummary.totalVisitas} visita(s) · {estadoTrafficSummary.totalEstados} estado(s)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md border border-slate-700 bg-slate-950 text-slate-300 text-[10.5px] font-bold">
+                    {estadoVisitsSource === 'cloud' ? 'Firestore en vivo' : 'Registro local'}
+                  </span>
+                </div>
+                <span className="text-[11.5px] text-slate-400">
+                  Detección silenciosa automática al entrar (cero fricción, sin doble conteo por sesión) ordenada de mayor a menor.
+                </span>
+              </div>
+              <button
+                type="button"
+                id="btn-refresh-trafico-estado"
+                disabled={estadoVisitsLoading}
+                onClick={() => void loadEstadoVisitsTraffic()}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-emerald-500/40 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200 text-[11.5px] font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${estadoVisitsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{estadoVisitsLoading ? 'Actualizando...' : 'Actualizar tráfico'}</span>
+              </button>
+            </div>
+
+            {estadoTrafficSummary.rows.length === 0 ? (
+              <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/70 text-[12px] text-slate-400">
+                Aún no hay visitas automáticas registradas por estado. Cada visitante nuevo sumará automáticamente al entrar a la app.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {estadoTrafficSummary.rows.map((row, idx) => (
+                  <div
+                    key={row.estadoId}
+                    data-estado-traffic-row={row.estadoId}
+                    className="flex flex-col gap-1.5 px-3 py-2 rounded-xl border border-slate-800/90 bg-slate-950/75"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-5 h-5 rounded-md bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-black mono inline-flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="font-extrabold text-white truncate">{row.estado}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-[11.5px]">
+                        <span className="font-black text-emerald-300 mono">
+                          {row.visitas} {row.visitas === 1 ? 'visita' : 'visitas'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300 font-bold mono text-[10.5px]">
+                          {row.percentage.toFixed(1)}%
+                        </span>
+                        {row.ultimaVisita > 0 && (
+                          <span className="hidden sm:inline text-[10.5px] text-slate-400 mono">
+                            {formatDeviceLastSeenLabel(row.ultimaVisita)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all duration-300"
+                        style={{ width: `${Math.max(4, Math.min(100, row.relativeBarPct))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {/* 3. Sección Inferior: Relación y Auditoría Detallada de Usuarios */}
           <CollapsibleAccordion
@@ -5911,7 +6027,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       )}
 
       {activeTab === 'importador' && (
-        <AdminCatalogImporterTab onShowToast={onShowToast} />
+        <React.Suspense
+          fallback={
+            <div className="p-8 rounded-2xl border border-slate-700/80 bg-slate-900/90 text-center text-slate-300 text-[13px] font-bold">
+              Cargando escáner PDF e importador de catálogos bajo demanda...
+            </div>
+          }
+        >
+          <LazyAdminCatalogImporterTab onShowToast={onShowToast} />
+        </React.Suspense>
       )}
 
       {/* ==================== TAB: MENSAJES / AVISOS ==================== */}
@@ -6343,14 +6467,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   onClick={async () => {
                     setCleanupTestDevicesBusy(true);
                     try {
+                      const removeDevSet = new Set(plan.removableDeviceIds);
+                      const removeKeySet = new Set(plan.removableAdminKeyIds);
+                      const fakeUsuarioUids = (serverUsuariosList || [])
+                        .filter((u) => {
+                          if (u.uid === (firebaseUser?.uid || '')) return false;
+                          const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
+                          if (normDev && normDev === normalizeDeviceIdInput(deviceId)) return false;
+                          if (normDev && removeDevSet.has(normDev)) return true;
+                          return isExplicitOrPatternTestDevice({
+                            deviceId: u.deviceId || u.uid || '',
+                            tallerNombre: u.tallerNombre,
+                            cliente: u.nombreCompleto,
+                            telefono: u.telefono,
+                          });
+                        })
+                        .map((u) => u.uid);
+                      const fakeUsuarioUidSet = new Set(fakeUsuarioUids);
+
                       const res = await cleanupTestDevicesCloud({
                         deviceIds: plan.removableDeviceIds,
                         adminKeyIds: plan.removableAdminKeyIds,
+                        usuarioUids: fakeUsuarioUids,
                         keepDeviceId: deviceId,
                         keepUid: firebaseUser?.uid || null,
                       });
-                      const removeDevSet = new Set(plan.removableDeviceIds);
-                      const removeKeySet = new Set(plan.removableAdminKeyIds);
                       // Limpiar registros temporales locales y telemetría de prueba del Admin
                       purgeLocalTestDeviceRecords({
                         deviceIds: plan.removableDeviceIds,
@@ -6378,14 +6519,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           ? prev.filter(
                               (u) =>
                                 u.uid === (firebaseUser?.uid || '') ||
-                                !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || ''))
+                                (!fakeUsuarioUidSet.has(u.uid) &&
+                                  !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || '')))
                             )
                           : prev
                       );
                       setNowTick(Date.now());
                       const summaryParts: string[] = [];
                       const removedRecordsCount =
-                        plan.removableDeviceIds.length + plan.removableAdminKeyIds.length;
+                        plan.removableDeviceIds.length +
+                        plan.removableAdminKeyIds.length +
+                        fakeUsuarioUids.filter((uid) => !removeDevSet.has(normalizeDeviceIdInput(uid))).length;
                       if (removedRecordsCount > 0) {
                         summaryParts.push(`${removedRecordsCount} registro(s) de prueba`);
                       }

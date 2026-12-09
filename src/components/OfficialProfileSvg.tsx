@@ -1,8 +1,8 @@
 import React from 'react';
-import {
+import type {
   OfficialProfileDimensions,
   OfficialSvgArchetype,
-} from '../utils/officialCatalog2026';
+} from '../utils/catalogMetadata';
 
 interface Props {
   archetype: OfficialSvgArchetype;

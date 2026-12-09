@@ -130,6 +130,7 @@ interface Props {
   catalogVigenciaLabel?: string;
   misLineas?: WorkLineId[];
   onOpenMisLineasModal?: () => void;
+  onRequireRegistration?: (label: string, onAllowed: () => void) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -204,6 +205,7 @@ export const TrabajoView: React.FC<Props> = ({
   catalogVigenciaLabel,
   misLineas = [],
   onOpenMisLineasModal,
+  onRequireRegistration,
   onShowToast,
 }) => {
   const [localWorkTab, setLocalWorkTab] = useState<'descuentos' | 'cotizacion'>('descuentos');
@@ -341,10 +343,20 @@ export const TrabajoView: React.FC<Props> = ({
     [onSelectLinea, onChangeParams, onChangeAreaText, onChangeEtiquetaPieza, onShowToast]
   );
 
-  const handleExportPdfTecnico = useCallback(async () => {
+  const runExportPdfTecnico = useCallback(async () => {
     const { generarPdfTecnico } = await import('../utils/pdfExport');
     await generarPdfTecnico(params, despiece, cot, taller);
   }, [params, despiece, cot, taller]);
+
+  const handleExportPdfTecnico = useCallback(() => {
+    if (onRequireRegistration) {
+      onRequireRegistration('Descargar PDF de despiece y presupuesto', () => {
+        void runExportPdfTecnico();
+      });
+      return;
+    }
+    void runExportPdfTecnico();
+  }, [onRequireRegistration, runExportPdfTecnico]);
 
   const lineaCfg = LINEAS_CONFIG[params.linea];
   const colorCfg = COLORES_CONFIG[params.color];

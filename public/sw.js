@@ -1,5 +1,6 @@
-const APP_VERSION = '1.0.62';
+const APP_VERSION = '1.0.63';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
+// Keep precache lean so install never blocks boot; catalog JSON stays supported offline
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -10,33 +11,6 @@ const APP_SHELL_ASSETS = [
   '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
   '/catalogos/catalogos-oficiales.json',
-  '/avatars/robot.png',
-  '/avatars/castor.png',
-  '/avatars/buho.png',
-  '/avatars/gatito.png',
-  '/avatars/perrito.png',
-  '/avatars/puerquito.png',
-  '/avatars/gallito.png',
-  '/avatars/oso.png',
-  '/avatars/perezoso.png',
-  '/avatars/conejita.png',
-  '/avatars/zorro.png',
-  '/avatars/lobo.png',
-  '/avatars/changuito.png',
-  '/assets/sounds/gato-miau.mp3',
-  '/assets/sounds/gato-ronroneo.mp3',
-  '/assets/sounds/perro.mp3',
-  '/assets/sounds/cerdo.mp3',
-  '/assets/sounds/gallo.mp3',
-  '/assets/sounds/castor.mp3',
-  '/assets/sounds/buho.mp3',
-  '/assets/sounds/oso.mp3',
-  '/assets/sounds/perezoso.mp3',
-  '/assets/sounds/conejo.mp3',
-  '/assets/sounds/zorro.mp3',
-  '/assets/sounds/lobo.mp3',
-  '/assets/sounds/robot.mp3',
-  '/assets/sounds/changuito.mp3',
 ];
 
 function normalizePushPayload(raw) {
@@ -84,6 +58,39 @@ function normalizePushPayload(raw) {
   };
 }
 
+async function purgeOldCaches() {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)));
+}
+
+/**
+ * Estrategia NetworkFirst: intenta red primero (con caché actualizada al vuelo)
+ * y recurre a caché únicamente si la red falla o está offline.
+ */
+async function networkFirst(request, cacheKeyOverride, fetchInit) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const response = await fetch(
+      fetchInit ? request.url : request,
+      fetchInit || undefined
+    );
+    if (response && (response.ok || response.type === 'opaque')) {
+      const targetKey = cacheKeyOverride || request;
+      cache.put(targetKey, response.clone()).catch(() => {});
+    }
+    return response;
+  } catch {
+    const cached =
+      (await cache.match(request)) ||
+      (cacheKeyOverride ? await cache.match(cacheKeyOverride) : undefined);
+    if (cached) return cached;
+    if (request.mode === 'navigate') {
+      return (await cache.match('/index.html')) || (await cache.match('/')) || Response.error();
+    }
+    return Response.error();
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -101,11 +108,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-      )
+    purgeOldCaches()
       .then(() => self.clients.claim())
       .then(() =>
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -129,13 +132,7 @@ self.addEventListener('message', (event) => {
     return;
   }
   if (msg.type === 'PURGE_OLD_CACHES') {
-    event.waitUntil(
-      caches
-        .keys()
-        .then((keys) =>
-          Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-        )
-    );
+    event.waitUntil(purgeOldCaches());
     return;
   }
   if (msg.type === 'SHOW_QUOTE_REMINDER') {
@@ -225,85 +222,45 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // No cachear rutas de API en tiempo real, SSE, descarga standalone ni rutas internas de dev Vite
+  // No interceptar APIs en tiempo real, geolocalización silenciosa, SSE ni rutas internas de dev Vite
   if (
-    url.origin === self.location.origin &&
-    (url.pathname.startsWith('/api/') ||
-      url.pathname === '/__aluminero_single.html' ||
-      url.pathname.startsWith('/@vite') ||
-      url.pathname.startsWith('/@react-refresh') ||
-      url.pathname.startsWith('/@fs/') ||
-      url.pathname.startsWith('/src/') ||
-      url.pathname.startsWith('/node_modules/'))
+    url.hostname === 'ipwho.is' ||
+    (url.origin === self.location.origin &&
+      (url.pathname.startsWith('/api/') ||
+        url.pathname === '/__aluminero_single.html' ||
+        url.pathname.startsWith('/@vite') ||
+        url.pathname.startsWith('/@react-refresh') ||
+        url.pathname.startsWith('/@fs/') ||
+        url.pathname.startsWith('/src/') ||
+        url.pathname.startsWith('/node_modules/')))
   ) {
     return;
   }
 
-  // Fuentes de Google y CDN de JSZip: Cache-first con respaldo de red
+  // Navegación SPA y index.html: NetworkFirst con respaldo offline
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      networkFirst(request, '/index.html', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      })
+    );
+    return;
+  }
+
+  // Fuentes de Google y CDNs confiables: NetworkFirst con respaldo en caché
   if (
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com' ||
     url.hostname === 'cdnjs.cloudflare.com' ||
     url.hostname === 'cdn.jsdelivr.net'
   ) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
-        if (cached) return cached;
-        try {
-          const response = await fetch(request);
-          if (response && (response.ok || response.type === 'opaque')) {
-            cache.put(request, response.clone()).catch(() => {});
-          }
-          return response;
-        } catch {
-          return cached || Response.error();
-        }
-      })
-    );
+    event.respondWith(networkFirst(request));
     return;
   }
 
-  // Navegación SPA y index.html: Network-First con respaldo offline
-  // Usar request.url (no Request con mode:'navigate' + init) para evitar TypeError en Chromium
-  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
-    event.respondWith(
-      fetch(request.url, { cache: 'no-store', credentials: 'same-origin' })
-        .then((response) => {
-          if (response && response.ok && url.origin === self.location.origin) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          return (
-            (await cache.match(request)) ||
-            (await cache.match('/index.html')) ||
-            (await cache.match('/'))
-          );
-        })
-    );
-    return;
-  }
-
-  // Todos los recursos de la app del mismo origen (.js, .css, assets, imágenes): Network-First con fallback offline
+  // Todos los recursos de la app del mismo origen (.js, .css, assets, json, imágenes): NetworkFirst
   if (url.origin === self.location.origin) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = await cache.match(request);
-          return cached || Response.error();
-        })
-    );
+    event.respondWith(networkFirst(request));
   }
 });

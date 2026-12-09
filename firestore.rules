@@ -1293,5 +1293,44 @@ service cloud.firestore {
         && incoming().docId == existing().docId;
       allow delete: if isValidId(ruleId) && isAdmin();
     }
+
+    // =========================================================================
+    // 7. TRAFICO AUTOMATICO POR ESTADO (CONTEO ANONIMO SIN PII)
+    // =========================================================================
+    function isValidVisitaEstadoDoc(data, estadoId) {
+      return data.keys().hasAll(['estadoId', 'estado', 'visitas', 'ultimaVisita', 'updatedAt'])
+        && data.keys().hasOnly(['estadoId', 'estado', 'visitas', 'ultimaVisita', 'updatedAt'])
+        && isValidReqString(data, 'estadoId', 3, 64)
+        && data.estadoId == estadoId
+        && data.estadoId.matches('^[a-z0-9_]+$')
+        && isValidReqString(data, 'estado', 2, 64)
+        && data.visitas is int
+        && data.visitas >= 1
+        && data.visitas <= 100000000
+        && isValidTimestampMs(data.ultimaVisita)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    match /visitas_por_estado/{estadoId} {
+      allow get: if isValidId(estadoId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(estadoId)
+        && isValidVisitaEstadoDoc(incoming(), estadoId)
+        && (isAdmin() || incoming().visitas == 1);
+      allow update: if isValidId(estadoId)
+        && isValidVisitaEstadoDoc(incoming(), estadoId)
+        && incoming().estadoId == existing().estadoId
+        && incoming().estado == existing().estado
+        && (
+          isAdmin()
+          || (
+            incoming().visitas == existing().visitas + 1
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estadoId', 'estado', 'visitas', 'ultimaVisita', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(estadoId) && isAdmin();
+    }
   }
 }

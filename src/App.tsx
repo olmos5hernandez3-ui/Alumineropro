@@ -323,7 +323,6 @@ import {
 import {
   loadOnboardingQuizDone,
   saveOnboardingQuizDone,
-  shouldShowOnboardingQuiz,
 } from './utils/onboardingQuizLogic';
 import {
   AdminModal,
@@ -343,7 +342,6 @@ import { ReferralGiftRewardModal } from './components/ReferralGiftRewardModal';
 import {
   loadOnboardingTourCompleted,
   saveOnboardingTourCompleted,
-  shouldAutoStartOnboardingTour,
 } from './utils/onboardingTour';
 
 const NAVIDENA_SNOW_FLAKES = [
@@ -371,16 +369,22 @@ const NAVIDENA_TWINKLES = [
 import {
   AdminDashboardView,
   BolsaMaterialesView,
+  CatalogoView,
   HistorialCotizacionesView,
   HojaCotizacionView,
   InventarioView,
   LevantamientoRapido,
   ModulacionCortesView,
+  NotasView,
   PortalProveedoresView,
   TallerView,
   VideoTutorialesView,
   VidrioOptimizerView,
 } from './components/lazyViews';
+import {
+  getCachedDetectedEstado,
+  trackSilentEstadoVisitOnce,
+} from './utils/estadoVisitTracker';
 import { AnnualCelebrationOverlay } from './components/AnnualCelebrationOverlay';
 import { FloatingInstallButton } from './components/FloatingInstallButton';
 import { CalculadoraModal } from './components/CalculadoraModal';
@@ -407,7 +411,6 @@ import {
   sanitizeTallerPartial,
 } from './utils/safeHydration';
 import { AntesDespuesModal } from './components/AntesDespuesModal';
-import { CatalogoView, NotasView } from './components/NotasAndCatalogoViews';
 import { AvisoPrivacidadView, TerminosCondicionesView } from './components/LegalViews';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { HelpFaqModal } from './components/HelpFaqModal';
@@ -588,7 +591,34 @@ function AppContent() {
     );
   });
 
-  const [currentView, setCurrentView] = useState<ScreenId>('menu');
+  const initialLandingView: ScreenId = (() => {
+    if (typeof window === 'undefined') return 'trabajo';
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('view') === 'menu') return 'menu';
+    } catch {
+      // ignore
+    }
+    return 'trabajo';
+  })();
+
+  const [detectedVisitorEstado, setDetectedVisitorEstado] = useState<string>(() =>
+    getCachedDetectedEstado()
+  );
+
+  useEffect(() => {
+    let active = true;
+    void trackSilentEstadoVisitOnce().then((res) => {
+      if (active && res.estadoMexico) {
+        setDetectedVisitorEstado(res.estadoMexico);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const [currentView, setCurrentView] = useState<ScreenId>(initialLandingView);
   useEffect(() => {
     recordLocalSectionVisit(currentView);
   }, [currentView]);
@@ -602,9 +632,14 @@ function AppContent() {
       | 'modulacion'
       | 'vidrio'
       | 'trabajo-ventanas'
-      | 'trabajo-puertas';
+      | 'trabajo-puertas'
+      | 'inventario'
+      | 'bolsa'
+      | 'proveedores'
+      | 'custom-action';
     label: string;
   }>(null);
+  const pendingGateCallbackRef = useRef<(() => void) | null>(null);
   const [modStep, setModStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [modPaso5Tab, setModPaso5Tab] = useState<'cortes' | 'tramos'>('cortes');
   const [modMosqOpen, setModMosqOpen] = useState<boolean>(false);
@@ -615,17 +650,18 @@ function AppContent() {
   );
   const [perfilModalId, setPerfilModalId] = useState<PerfilCatalogoId | null>(null);
   const [navTransitionDir, setNavTransitionDir] = useState<NavTransitionDir>('none');
-  const [displayedView, setDisplayedView] = useState<ScreenId>('menu');
+  const [displayedView, setDisplayedView] = useState<ScreenId>(initialLandingView);
   const [screenTransitionPhase, setScreenTransitionPhase] =
     useState<ScreenTransitionPhase>('idle');
   const screenExitTimerRef = useRef<number | null>(null);
   const screenEnterRafRef = useRef<number | null>(null);
   const screenEnterRaf2Ref = useRef<number | null>(null);
 
+  const initialFrame: NavFrame = { ...BASE_FRAME, view: initialLandingView };
   const navFramesRef = useRef<NavFrame[]>(
     initialReferralActive && !proActive && Boolean(savedColleagueReferral)
-      ? [BASE_FRAME, { ...BASE_FRAME, depth: 1, globalModals: ['referralWelcome'] }]
-      : [BASE_FRAME]
+      ? [initialFrame, { ...initialFrame, depth: 1, globalModals: ['referralWelcome'] }]
+      : [initialFrame]
   );
   const pendingInternalBackSyncRef = useRef<number>(0);
   const closeSubModalRef = useRef<(() => void) | null>(null);
@@ -993,52 +1029,17 @@ function AppContent() {
     }
   }, [homeMenuTier]);
 
-  // Cuestionario rápido de bienvenida (3 pasos, solo la primera vez para usuarios nuevos)
-  const [onboardingQuizDone, setOnboardingQuizDone] = useState<boolean>(() =>
-    loadOnboardingQuizDone()
-  );
-
-  const onboardingQuizOpen = useMemo(
-    () =>
-      shouldShowOnboardingQuiz({
-        quizDone: onboardingQuizDone,
-        proActive,
-        isVitalicio: isVitalicioLicense(licencia),
-        hasRegisteredAccount: Boolean(registeredUserProfile),
-        hasFirebaseUser: Boolean(firebaseUser),
-        isAdminFlow: Boolean(licencia?.adminAssigned || adminShortcutOnBoot),
-        hasBlockingOverlay:
-          accessBlocked ||
-          isReferralWelcomeShowing ||
-          globalModals.length > 0 ||
-          annualCelebrationOpen ||
-          referralGiftModalOpen,
-        search: typeof window !== 'undefined' ? window.location.search : '',
-      }),
-    [
-      onboardingQuizDone,
-      proActive,
-      licencia,
-      registeredUserProfile,
-      firebaseUser,
-      adminShortcutOnBoot,
-      accessBlocked,
-      isReferralWelcomeShowing,
-      globalModals.length,
-      annualCelebrationOpen,
-      referralGiftModalOpen,
-    ]
-  );
+  // Entrada 100% directa sin modales bloqueantes ni cuestionarios de bienvenida al abrir la app
+  const [, setOnboardingQuizDone] = useState<boolean>(() => loadOnboardingQuizDone());
+  const onboardingQuizOpen = false;
 
   const handleSkipOnboardingQuiz = useCallback(() => {
     saveOnboardingQuizDone(true);
     setOnboardingQuizDone(true);
   }, []);
 
-  // Tour guiado paso a paso (solo primera vez que un usuario nuevo entra al menú principal)
-  const [onboardingTourCompleted, setOnboardingTourCompleted] = useState<boolean>(() =>
-    loadOnboardingTourCompleted()
-  );
+  // Tour guiado paso a paso (solo bajo demanda manual desde ayuda; nunca bloquea al abrir)
+  const [, setOnboardingTourCompleted] = useState<boolean>(() => loadOnboardingTourCompleted());
   const [onboardingTourOpen, setOnboardingTourOpen] = useState(false);
 
   const handleCompleteOnboardingTour = useCallback(() => {
@@ -1046,49 +1047,6 @@ function AppContent() {
     setOnboardingTourCompleted(true);
     setOnboardingTourOpen(false);
   }, []);
-
-  useEffect(() => {
-    const needsEstadoModalNow =
-      Boolean(registeredUserProfile || firebaseUser?.uid) &&
-      !normalizeEstadoMexico(taller.estado) &&
-      !normalizeEstadoMexico(cloudProfileEstado);
-    const canAutoStart = shouldAutoStartOnboardingTour({
-      completed: onboardingTourCompleted,
-      currentView: displayedView,
-      splashVisible: false,
-      hasBlockingModal:
-        onboardingQuizOpen ||
-        accessBlocked ||
-        isReferralWelcomeShowing ||
-        globalModals.length > 0 ||
-        annualCelebrationOpen ||
-        referralGiftModalOpen ||
-        needsEstadoModalNow,
-      reorderMode: homeReorderMode,
-    });
-    if (!canAutoStart) {
-      setOnboardingTourOpen(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setOnboardingTourOpen(true);
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [
-    onboardingQuizOpen,
-    onboardingTourCompleted,
-    displayedView,
-    accessBlocked,
-    isReferralWelcomeShowing,
-    globalModals.length,
-    annualCelebrationOpen,
-    referralGiftModalOpen,
-    registeredUserProfile,
-    firebaseUser?.uid,
-    taller.estado,
-    cloudProfileEstado,
-    homeReorderMode,
-  ]);
 
   const handleChangeHomeMenuLayout = useCallback((next: HomeMenuLayout) => {
     const saved = saveHomeMenuLayout(next);
@@ -2704,7 +2662,8 @@ function AppContent() {
       (registeredUserProfile !== null ||
         firebaseUser !== null ||
         tallerOnboardingComplete ||
-        (taller.nombre.trim().length >= 2 && Boolean(taller.correo?.trim())))
+        (taller.nombre.trim().length >= 2 &&
+          (Boolean(taller.correo?.trim()) || (taller.tel || '').replace(/\D/g, '').length >= 8)))
   );
 
   const needsFirstTimeWorkshopGate = !isUserRegisteredAndAccepted;
@@ -2718,7 +2677,17 @@ function AppContent() {
         | 'vidrio'
         | 'trabajo-ventanas'
         | 'trabajo-puertas'
+        | 'inventario'
+        | 'bolsa'
+        | 'proveedores'
+        | 'custom-action'
     ) => {
+      if (tool === 'custom-action') {
+        const cb = pendingGateCallbackRef.current;
+        pendingGateCallbackRef.current = null;
+        if (cb) cb();
+        return;
+      }
       if (tool === 'levantamiento') {
         window.__alumLev?.open();
       } else if (tool === 'hoja') {
@@ -2731,6 +2700,12 @@ function AppContent() {
         enterTrabajoDirect('ventanas');
       } else if (tool === 'trabajo-puertas') {
         enterTrabajoDirect('puertas');
+      } else if (tool === 'inventario') {
+        navigateTo('inventario');
+      } else if (tool === 'bolsa') {
+        navigateTo('bolsa');
+      } else if (tool === 'proveedores') {
+        navigateTo('proveedores');
       }
     },
     [navigateTo, enterTrabajoDirect]
@@ -2744,10 +2719,14 @@ function AppContent() {
         | 'modulacion'
         | 'vidrio'
         | 'trabajo-ventanas'
-        | 'trabajo-puertas',
+        | 'trabajo-puertas'
+        | 'inventario'
+        | 'bolsa'
+        | 'proveedores',
       label: string
     ) => {
       if (needsFirstTimeWorkshopGate) {
+        pendingGateCallbackRef.current = null;
         setUnifiedGateTarget({ tool, label });
         return;
       }
@@ -2756,19 +2735,38 @@ function AppContent() {
     [needsFirstTimeWorkshopGate, executeActiveTool]
   );
 
+  const requestRegistrationForAction = useCallback(
+    (label: string, onAllowed: () => void) => {
+      if (needsFirstTimeWorkshopGate) {
+        pendingGateCallbackRef.current = onAllowed;
+        setUnifiedGateTarget({ tool: 'custom-action', label });
+        return;
+      }
+      onAllowed();
+    },
+    [needsFirstTimeWorkshopGate]
+  );
+
   const handleEntrarTrabajo = (cat: CategoriaTrabajo) => {
-    if (cat === 'puertas' && !proActive) {
-      openGlobalModal('pro');
+    if (cat === 'puertas') {
+      if (needsFirstTimeWorkshopGate) {
+        requestActiveToolAccess('trabajo-puertas', 'Cotización y Cortes (Puertas)');
+        return;
+      }
+      if (!proActive) {
+        openGlobalModal('pro');
+        return;
+      }
+      enterTrabajoDirect('puertas');
       return;
     }
-    requestActiveToolAccess(
-      cat === 'puertas' ? 'trabajo-puertas' : 'trabajo-ventanas',
-      cat === 'puertas' ? 'Cotización y Cortes (Puertas)' : 'Cotización y Cortes (Ventanas)'
-    );
+    // Entrada 100% libre al cotizador/despiece de ventanas (Línea 2" y 3")
+    enterTrabajoDirect('ventanas');
   };
 
   const handleEntrarHoja = () => {
-    requestActiveToolAccess('hoja', 'Hoja de Cotización');
+    // Permite armar partidas libremente y solicita registro solo al descargar PDF o guardar proyecto
+    navigateTo('hoja');
   };
 
   const frequentHistorialMaterials = useMemo(() => {
@@ -3044,6 +3042,12 @@ function AppContent() {
   const handleEntrarInventario = (
     tab?: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'
   ) => {
+    if (needsFirstTimeWorkshopGate) {
+      requestRegistrationForAction('Inventario de Taller', () => {
+        navigateTo('inventario', tab ? { invTab: tab } : undefined);
+      });
+      return;
+    }
     navigateTo('inventario', tab ? { invTab: tab } : undefined);
   };
 
@@ -3980,6 +3984,9 @@ function AppContent() {
           // Para usuarios estándar (no administrador), las reglas de Firestore restringen la lectura global de /devices
         }
 
+        if (!proActive && !promoColegaUsage.promo_colega_usada) {
+          handleActivateWelcome3DaysTrial();
+        }
         if (unifiedGateTarget?.tool) {
           const targetTool = unifiedGateTarget.tool;
           setUnifiedGateTarget(null);
@@ -4600,7 +4607,7 @@ function AppContent() {
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     navigator.serviceWorker.addEventListener('message', onSwActivatedMessage);
 
-    // Purgar cachés antiguas al actualizar versión (v1.0.62+) para forzar recursos y catálogo frescos en dispositivos
+    // Purgar cachés antiguas al actualizar versión (v1.0.63+) para forzar recursos y catálogo frescos en dispositivos
     try {
       const lastRecordedVersion = localStorage.getItem('aluminero_last_app_version_v1');
       if (lastRecordedVersion !== APP_VERSION) {
@@ -5060,6 +5067,14 @@ function AppContent() {
                 requestActiveToolAccess('vidrio', 'Optimizar Cortes (Vidrio 2D)');
                 return;
               }
+              if (view === 'bolsa') {
+                requestActiveToolAccess('bolsa', 'Bolsa de Materiales');
+                return;
+              }
+              if (view === 'proveedores') {
+                requestActiveToolAccess('proveedores', 'Portal de Proveedores');
+                return;
+              }
               navigateTo(view);
             }}
             onOpenAntesDespues={() => openGlobalModal('antesDespues')}
@@ -5133,25 +5148,28 @@ function AppContent() {
             onAgregarObra={handleAgregarObra}
             onCancelarEdicion={() => setEditingPartidaId(null)}
             onGuardarHistorial={() => {
-              const ref =
-                referencia.trim() || `${LINEAS_CONFIG[params.linea].nombre} ${params.anchoCm}×${params.altoCm}`;
-              setHistorial((prev) => [
-                {
-                  id: `h-${Date.now()}`,
-                  referencia: ref,
-                  fecha: new Date().toLocaleDateString('es-MX'),
-                  linea: params.linea,
-                  anchoCm: params.anchoCm,
-                  altoCm: params.altoCm,
-                  color: params.color,
-                  cantidad: params.cantidad,
-                  total: cot.totalFinal,
-                },
-                ...prev,
-              ]);
-              setReferencia('');
-              showToast('Cotización guardada en historial', true);
+              requestRegistrationForAction('Guardar proyecto en historial', () => {
+                const ref =
+                  referencia.trim() || `${LINEAS_CONFIG[params.linea].nombre} ${params.anchoCm}×${params.altoCm}`;
+                setHistorial((prev) => [
+                  {
+                    id: `h-${Date.now()}`,
+                    referencia: ref,
+                    fecha: new Date().toLocaleDateString('es-MX'),
+                    linea: params.linea,
+                    anchoCm: params.anchoCm,
+                    altoCm: params.altoCm,
+                    color: params.color,
+                    cantidad: params.cantidad,
+                    total: cot.totalFinal,
+                  },
+                  ...prev,
+                ]);
+                setReferencia('');
+                showToast('Cotización guardada en historial', true);
+              });
             }}
+            onRequireRegistration={requestRegistrationForAction}
             onGoHoja={handleEntrarHoja}
             onOpenPro={() => openGlobalModal('pro')}
             onOpenPerfilModal={openPerfilModal}
@@ -5225,6 +5243,7 @@ function AppContent() {
             isVitalicio={isVitalicioLicense(licencia)}
             deviceId={deviceId}
             isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
+            onRequireRegistration={requestRegistrationForAction}
             onOpenProModal={() => openGlobalModal('pro')}
             onUpdateHoja={(patch) => setHoja((prev) => ({ ...prev, ...patch }))}
             onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
@@ -6812,11 +6831,13 @@ function AppContent() {
         blocking={false}
         targetToolLabel={unifiedGateTarget?.label || 'Cotización y Cortes'}
         taller={taller}
+        detectedEstado={detectedVisitorEstado}
         googleAuthLoading={googleAuthLoading}
         googleAuthError={googleAuthError}
         onOpenLegalDoc={(docType) => setLegalModalDoc(docType)}
         onContinueWithGoogle={handleConnectGoogle}
         onClose={() => {
+          pendingGateCallbackRef.current = null;
           setUnifiedGateTarget(null);
         }}
         onSaveManual={({ nombre, correo, tel, estado, municipio, ubicacion, termsAcceptedAt }) => {
@@ -6932,7 +6953,11 @@ function AppContent() {
 
           const targetTool = unifiedGateTarget?.tool;
           setUnifiedGateTarget(null);
-          showToast(`¡Bienvenido, ${nombre}! Registro guardado en la nube.`, true);
+          if (!proActive && !promoColegaUsage.promo_colega_usada) {
+            handleActivateWelcome3DaysTrial();
+          } else {
+            showToast(`¡Bienvenido, ${nombre}! Registro guardado en la nube.`, true);
+          }
           if (targetTool) {
             executeActiveTool(targetTool);
           }

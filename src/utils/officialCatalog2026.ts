@@ -3,142 +3,25 @@
 // Extrusiones Metálicas y Herralum (tramo estándar 6.10 m salvo indicación).
 
 import { EXTRUSIONES_METALICAS_NACIONAL_ITEMS } from './extrusionesNacionalData';
+import {
+  formatOfficialDimensionsLabel,
+  type OfficialBrandId,
+  type OfficialCatalogItem,
+  type OfficialItemTipo,
+  type OfficialSvgArchetype,
+} from './catalogMetadata';
 
-export type OfficialBrandId =
-  | 'panorama-cuprum'
-  | 'perfiletto'
-  | 'indalum-euroalum'
-  | 'extrusiones-metalicas'
-  | 'herralum';
-
-export type OfficialItemTipo = 'perfil' | 'herraje' | 'cancel';
-
-export type OfficialSvgArchetype =
-  | 'bolsa'
-  | 'bolsa-lisa'
-  | 'bolsa-corta'
-  | 'escalonado'
-  | 'tapa'
-  | 'tapa-lisa'
-  | 'junquillo'
-  | 'esquinero'
-  | 'union'
-  | 'riel'
-  | 'cabezal'
-  | 'jamba'
-  | 'cerco'
-  | 'traslape'
-  | 'zoclo'
-  | 'zoclo-herculite'
-  | 'hoja-euro'
-  | 'marco-batiente'
-  | 'louver'
-  | 'celosia'
-  | 'fachada'
-  | 'fachada-macho'
-  | 'fachada-hembra'
-  | 'bano'
-  | 'mosquitero'
-  | 'goteron'
-  | 'portavidrio'
-  | 'angulo'
-  | 'solera'
-  | 'tee'
-  | 'duela'
-  | 'moldura'
-  | 'tubo-redondo'
-  | 'tubo-cuadrado'
-  | 'tubo-rectangular'
-  | 'pasamanos-oval'
-  | 'carretilla'
-  | 'chapa'
-  | 'cierre-embutido'
-  | 'escuadra'
-  | 'vinil'
-  | 'bisagra'
-  | 'manilla'
-  | 'cancel-bano';
-
-export interface OfficialProfileDimensions {
-  anchoIn?: string;
-  anchoMm?: string;
-  altoIn?: string;
-  altoMm?: string;
-  diametroIn?: string;
-  diametroMm?: string;
-  notaCota?: string;
-}
-
-export function formatOfficialDimensionsLabel(dim?: OfficialProfileDimensions): string | null {
-  if (!dim) return null;
-  if (dim.diametroIn && dim.diametroMm) {
-    return `Ø ${dim.diametroIn} ${dim.diametroMm}`;
-  }
-  if (dim.anchoIn && dim.anchoMm && dim.altoIn && dim.altoMm) {
-    const base = `${dim.anchoIn} ${dim.anchoMm} × ${dim.altoIn} ${dim.altoMm}`;
-    return dim.notaCota ? `${base} (${dim.notaCota})` : base;
-  }
-  return null;
-}
-
-export interface OfficialCatalogItem {
-  id: string;
-  brandId: OfficialBrandId;
-  brandLabel: string;
-  linea: string;
-  subcategoria: string;
-  clave: string;
-  nombre: string;
-  tipo: OfficialItemTipo;
-  largoUnidad: string;
-  uso: string;
-  svgArchetype: OfficialSvgArchetype;
-  dimensions?: OfficialProfileDimensions;
-}
-
-export interface OfficialBrandMeta {
-  id: OfficialBrandId;
-  nombre: string;
-  subtitulo: string;
-  accentClass: string;
-}
-
-export const DEFAULT_CATALOG_VIGENCIA_LABEL =
-  'Catálogos Oficiales Vigentes 2026 • Próxima Actualización Anual: 2027';
-
-export const OFFICIAL_BRANDS_2026: OfficialBrandMeta[] = [
-  {
-    id: 'panorama-cuprum',
-    nombre: 'Panorama / Cuprum',
-    subtitulo: 'Línea Nacional y Arquitectónica (Fijos, Corredizas, Serie 1400, Baño, Louvers, Fachada)',
-    accentClass: 'from-blue-600 to-indigo-700',
-  },
-  {
-    id: 'perfiletto',
-    nombre: 'Perfiletto',
-    subtitulo: 'Perfiletto Aluminum — U-Light/C-Light, 2", 3" y Series Europeas S-35 a S-100',
-    accentClass: 'from-sky-600 to-blue-700',
-  },
-  {
-    id: 'indalum-euroalum',
-    nombre: 'Indalum / EuroAlum',
-    subtitulo: 'Línea Tradicional, Industrial, EuroAlum 2500–4500 y Herrajes Oficiales A-2501 a A-5091',
-    accentClass: 'from-emerald-600 to-teal-700',
-  },
-  {
-    id: 'extrusiones-metalicas',
-    nombre: 'Extrusiones Metálicas',
-    subtitulo:
-      'Línea Nacional completa (Bolsa 1 1/2" a 3", Corredizas 1 3/8" a 3", Baños, Puerta, Sifón, Ángulos, Duelas, Tubos, Fachada y Unitizada 350) + Línea Española',
-    accentClass: 'from-amber-600 to-orange-700',
-  },
-  {
-    id: 'herralum',
-    nombre: 'Herralum 2026',
-    subtitulo: 'Catálogo Oficial 2026 — Carretillas, Chapas, Cierres, Escuadras Monticelli, Viniles y Canceles',
-    accentClass: 'from-slate-700 to-slate-900',
-  },
-];
+export {
+  DEFAULT_CATALOG_VIGENCIA_LABEL,
+  OFFICIAL_BRANDS_2026,
+  formatOfficialDimensionsLabel,
+  type OfficialBrandId,
+  type OfficialBrandMeta,
+  type OfficialCatalogItem,
+  type OfficialItemTipo,
+  type OfficialProfileDimensions,
+  type OfficialSvgArchetype,
+} from './catalogMetadata';
 
 type CompactEntry = [
   clave: string,

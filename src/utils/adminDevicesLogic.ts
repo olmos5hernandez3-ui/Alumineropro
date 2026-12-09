@@ -289,20 +289,59 @@ export function removeDevicesFromLocalRegistry(deviceIds: string[]): CloudDevice
   return next;
 }
 
+const TIMESTAMP_LIKE_KEYS = new Set([
+  'updatedAt',
+  'createdAt',
+  'timestamp',
+  'lastUpdated',
+  'lastSeenAt',
+  'firstSeenAt',
+]);
+
+/**
+ * Cuenta eventos locales de telemetría usando `.length` de entradas/secciones registradas
+ * y NUNCA suma marcas de tiempo (epoch ms como `updatedAt`).
+ */
+export function countLocalTelemetryEventsFromRaw(raw: string | null): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed) return 0;
+    if (Array.isArray(parsed)) {
+      return parsed.length;
+    }
+    if (typeof parsed !== 'object') return 0;
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.events)) {
+      return obj.events.length;
+    }
+    const sectionVisits =
+      obj.sectionVisits && typeof obj.sectionVisits === 'object' && !Array.isArray(obj.sectionVisits)
+        ? Object.keys(obj.sectionVisits as Record<string, unknown>).filter(
+            (k) => !TIMESTAMP_LIKE_KEYS.has(k)
+          )
+        : [];
+    const dailyHourlyHits =
+      obj.dailyHourlyHits && typeof obj.dailyHourlyHits === 'object' && !Array.isArray(obj.dailyHourlyHits)
+        ? Object.keys(obj.dailyHourlyHits as Record<string, unknown>).filter(
+            (k) => !TIMESTAMP_LIKE_KEYS.has(k)
+          )
+        : [];
+    if (sectionVisits.length > 0 || dailyHourlyHits.length > 0) {
+      return sectionVisits.length + dailyHourlyHits.length;
+    }
+    const nonTimestampKeys = Object.keys(obj).filter((k) => !TIMESTAMP_LIKE_KEYS.has(k));
+    return nonTimestampKeys.length;
+  } catch {
+    return 0;
+  }
+}
+
 export function clearAdminLocalTelemetry(): number {
   if (typeof window === 'undefined') return 0;
   try {
     const raw = window.localStorage.getItem(SECTION_ANALYTICS_STORAGE_KEY);
-    let hits = 0;
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object') {
-        hits = Object.values(parsed).reduce<number>((sum, val) => {
-          const n = Number(val);
-          return sum + (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
-        }, 0);
-      }
-    }
+    const hits = countLocalTelemetryEventsFromRaw(raw);
     window.localStorage.removeItem(SECTION_ANALYTICS_STORAGE_KEY);
     return hits;
   } catch {
@@ -314,29 +353,56 @@ export function countLocalTelemetryHits(): number {
   if (typeof window === 'undefined') return 0;
   try {
     const raw = window.localStorage.getItem(SECTION_ANALYTICS_STORAGE_KEY);
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return 0;
-    return Object.values(parsed).reduce<number>((sum, val) => {
-      const n = Number(val);
-      return sum + (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
-    }, 0);
+    return countLocalTelemetryEventsFromRaw(raw);
   } catch {
     return 0;
   }
 }
 
 const TEST_DEVICE_PATTERN = /(^|[-_\s])(TEST|DEMO|QA|PRUEBA|SANDBOX|SIMULAD|DUMMY|TEMP|MOCK|AUTO[-_]?TEST|DEV[-_]?LOCAL)/i;
+const FAKE_DEMO_WORKSHOP_NAMES = [
+  'taller demo',
+  'aluminio del norte',
+  'aluminios sincronizados',
+];
+const FAKE_DEMO_DEVICE_IDS = new Set(['ALM-ADMIN01']);
+const FAKE_DEMO_PHONE_DIGITS = ['12345678', '87654321'];
+
+function normalizePlainTextForTestMatch(raw?: string | null): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function isExplicitOrPatternTestDevice(params: {
   deviceId: string;
   tallerNombre?: string;
   cliente?: string;
+  telefono?: string;
   isTest?: boolean;
 }): boolean {
   if (params.isTest === true) return true;
+  const normId = normalizeDeviceIdInput(params.deviceId || '');
+  if (normId && FAKE_DEMO_DEVICE_IDS.has(normId)) return true;
+
   const hay = `${params.deviceId || ''} ${params.tallerNombre || ''} ${params.cliente || ''}`.trim();
-  return TEST_DEVICE_PATTERN.test(hay);
+  if (TEST_DEVICE_PATTERN.test(hay)) return true;
+
+  const normNames = `${normalizePlainTextForTestMatch(params.tallerNombre)} ${normalizePlainTextForTestMatch(params.cliente)}`.trim();
+  if (normNames && FAKE_DEMO_WORKSHOP_NAMES.some((fake) => normNames.includes(fake))) {
+    return true;
+  }
+
+  const rawPhonePool = `${params.telefono || ''} ${params.cliente || ''}`;
+  const digitsOnly = rawPhonePool.replace(/\D/g, '');
+  if (digitsOnly && FAKE_DEMO_PHONE_DIGITS.some((seq) => digitsOnly.includes(seq))) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -846,6 +912,7 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         deviceId: normId,
         tallerNombre: tallerNombreClean,
         cliente: rawCliente,
+        telefono: `${dev?.tallerWhatsapp || ''} ${telefonoDisplay || ''}`.trim(),
         isTest: dev?.isTest,
       });
 

@@ -153,6 +153,7 @@ interface Props {
   deviceId?: string;
   onOpenProModal?: () => void;
   isAdmin?: boolean;
+  onRequireRegistration?: (label: string, onAllowed: () => void) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -197,6 +198,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   deviceId = '',
   onOpenProModal,
   isAdmin = false,
+  onRequireRegistration,
   onShowToast,
 }) => {
   const [costSavingLoading, setCostSavingLoading] = useState(false);
@@ -243,7 +245,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
     dNow.getMonth() + 1
   ).padStart(2, '0')}/${dNow.getFullYear()}`;
 
-  const handleOpenPdfPreview = () => {
+  const openPdfPreviewDirect = () => {
     if (hoja.partidas.length === 0) {
       onShowToast('Agrega piezas antes de ver o generar el PDF');
       return;
@@ -259,7 +261,19 @@ export const HojaCotizacionView: React.FC<Props> = ({
     setPdfPreviewOpen(true);
   };
 
-  const handleOpenInteractiveQuote = () => {
+  const handleOpenPdfPreview = () => {
+    if (hoja.partidas.length === 0) {
+      onShowToast('Agrega piezas antes de ver o generar el PDF');
+      return;
+    }
+    if (onRequireRegistration) {
+      onRequireRegistration('Descargar PDF de presupuesto', openPdfPreviewDirect);
+      return;
+    }
+    openPdfPreviewDirect();
+  };
+
+  const openInteractiveQuoteDirect = () => {
     if (hoja.partidas.length === 0) {
       onShowToast('Agrega al menos una partida para enviar la Cotización Interactiva');
       return;
@@ -336,6 +350,18 @@ export const HojaCotizacionView: React.FC<Props> = ({
         );
       }
     });
+  };
+
+  const handleOpenInteractiveQuote = () => {
+    if (hoja.partidas.length === 0) {
+      onShowToast('Agrega al menos una partida para enviar la Cotización Interactiva');
+      return;
+    }
+    if (onRequireRegistration) {
+      onRequireRegistration('Enviar Cotización Interactiva', openInteractiveQuoteDirect);
+      return;
+    }
+    openInteractiveQuoteDirect();
   };
 
   const comprometidosMap = useMemo(() => {
@@ -1133,51 +1159,58 @@ export const HojaCotizacionView: React.FC<Props> = ({
                     onShowToast('Agrega al menos una partida para guardar la cotización');
                     return;
                   }
-                  const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
-                  if (clienteNombre !== 'Cliente General') {
-                    const updatedClients = upsertCliente({
-                      nombre: clienteNombre,
-                      telefono: hoja.clienteTel || contratoCliente.telefono,
-                      direccion: hoja.clienteDir || contratoCliente.direccion,
-                    });
-                    setClientesGuardados(updatedClients);
+                  const runSave = () => {
+                    const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
+                    if (clienteNombre !== 'Cliente General') {
+                      const updatedClients = upsertCliente({
+                        nombre: clienteNombre,
+                        telefono: hoja.clienteTel || contratoCliente.telefono,
+                        direccion: hoja.clienteDir || contratoCliente.direccion,
+                      });
+                      setClientesGuardados(updatedClients);
+                    }
+                    const issuedFolio = issueNextCotizacionFolio();
+                    const materialesResumen = consolidado.map((row) => ({
+                      id: `${row.perfilId}__${row.linea}`,
+                      nombre: row.perfilNombre,
+                      codigo: row.perfilId,
+                      linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
+                      cantidad: row.tramosRequeridos || 1,
+                      unidad: 'tramos',
+                    }));
+                    if (onEmitirCotizacionConReserva) {
+                      onEmitirCotizacionConReserva({
+                        folio: issuedFolio,
+                        fecha: todayLabel,
+                        cliente: clienteNombre,
+                        telefono: hoja.clienteTel || contratoCliente.telefono,
+                        direccion: hoja.clienteDir || contratoCliente.direccion,
+                        total: grandTotal,
+                        plan: quoteMaterialPlan,
+                        materiales: materialesResumen,
+                      });
+                    } else {
+                      recordCotizacionGuardada({
+                        folio: issuedFolio,
+                        fecha: todayLabel,
+                        cliente: clienteNombre,
+                        telefono: hoja.clienteTel || contratoCliente.telefono,
+                        direccion: hoja.clienteDir || contratoCliente.direccion,
+                        total: grandTotal,
+                        piezasCount: hoja.partidas.length,
+                        materiales: materialesResumen,
+                        estado: 'enviada',
+                      });
+                      onShowToast(`🟡 Cotización #${issuedFolio} guardada en espera`, true);
+                    }
+                    window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                    setCurrentFolio(peekNextCotizacionFolio());
+                  };
+                  if (onRequireRegistration) {
+                    onRequireRegistration('Guardar cotización del proyecto', runSave);
+                    return;
                   }
-                  const issuedFolio = issueNextCotizacionFolio();
-                  const materialesResumen = consolidado.map((row) => ({
-                    id: `${row.perfilId}__${row.linea}`,
-                    nombre: row.perfilNombre,
-                    codigo: row.perfilId,
-                    linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
-                    cantidad: row.tramosRequeridos || 1,
-                    unidad: 'tramos',
-                  }));
-                  if (onEmitirCotizacionConReserva) {
-                    onEmitirCotizacionConReserva({
-                      folio: issuedFolio,
-                      fecha: todayLabel,
-                      cliente: clienteNombre,
-                      telefono: hoja.clienteTel || contratoCliente.telefono,
-                      direccion: hoja.clienteDir || contratoCliente.direccion,
-                      total: grandTotal,
-                      plan: quoteMaterialPlan,
-                      materiales: materialesResumen,
-                    });
-                  } else {
-                    recordCotizacionGuardada({
-                      folio: issuedFolio,
-                      fecha: todayLabel,
-                      cliente: clienteNombre,
-                      telefono: hoja.clienteTel || contratoCliente.telefono,
-                      direccion: hoja.clienteDir || contratoCliente.direccion,
-                      total: grandTotal,
-                      piezasCount: hoja.partidas.length,
-                      materiales: materialesResumen,
-                      estado: 'enviada',
-                    });
-                    onShowToast(`🟡 Cotización #${issuedFolio} guardada en espera`, true);
-                  }
-                  window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
-                  setCurrentFolio(peekNextCotizacionFolio());
+                  runSave();
                 }}
                 className="w-full min-h-[48px] px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border-2 border-amber-400 font-extrabold text-[13px] cursor-pointer shadow-sm"
               >
@@ -1192,47 +1225,54 @@ export const HojaCotizacionView: React.FC<Props> = ({
                     onShowToast('Agrega al menos una partida para aprobar la cotización');
                     return;
                   }
-                  const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
-                  const issuedFolio = issueNextCotizacionFolio();
-                  const materialesResumen = consolidado.map((row) => ({
-                    id: `${row.perfilId}__${row.linea}`,
-                    nombre: row.perfilNombre,
-                    codigo: row.perfilId,
-                    linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
-                    cantidad: row.tramosRequeridos || 1,
-                    unidad: 'tramos',
-                  }));
-                  let savedEntry: CotizacionGuardada | null = null;
-                  if (onEmitirCotizacionConReserva) {
-                    savedEntry = onEmitirCotizacionConReserva({
-                      folio: issuedFolio,
-                      fecha: todayLabel,
-                      cliente: clienteNombre,
-                      telefono: hoja.clienteTel || contratoCliente.telefono,
-                      direccion: hoja.clienteDir || contratoCliente.direccion,
-                      total: grandTotal,
-                      plan: quoteMaterialPlan,
-                      materiales: materialesResumen,
-                    });
-                  } else {
-                    const list = recordCotizacionGuardada({
-                      folio: issuedFolio,
-                      fecha: todayLabel,
-                      cliente: clienteNombre,
-                      total: grandTotal,
-                      piezasCount: hoja.partidas.length,
-                      materiales: materialesResumen,
-                      estado: 'aprobada',
-                    });
-                    savedEntry = list.find((c) => c.folio === issuedFolio) || null;
+                  const runApprove = () => {
+                    const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
+                    const issuedFolio = issueNextCotizacionFolio();
+                    const materialesResumen = consolidado.map((row) => ({
+                      id: `${row.perfilId}__${row.linea}`,
+                      nombre: row.perfilNombre,
+                      codigo: row.perfilId,
+                      linea: LINEAS_CONFIG[row.linea]?.nombre || row.linea,
+                      cantidad: row.tramosRequeridos || 1,
+                      unidad: 'tramos',
+                    }));
+                    let savedEntry: CotizacionGuardada | null = null;
+                    if (onEmitirCotizacionConReserva) {
+                      savedEntry = onEmitirCotizacionConReserva({
+                        folio: issuedFolio,
+                        fecha: todayLabel,
+                        cliente: clienteNombre,
+                        telefono: hoja.clienteTel || contratoCliente.telefono,
+                        direccion: hoja.clienteDir || contratoCliente.direccion,
+                        total: grandTotal,
+                        plan: quoteMaterialPlan,
+                        materiales: materialesResumen,
+                      });
+                    } else {
+                      const list = recordCotizacionGuardada({
+                        folio: issuedFolio,
+                        fecha: todayLabel,
+                        cliente: clienteNombre,
+                        total: grandTotal,
+                        piezasCount: hoja.partidas.length,
+                        materiales: materialesResumen,
+                        estado: 'aprobada',
+                      });
+                      savedEntry = list.find((c) => c.folio === issuedFolio) || null;
+                    }
+                    let resumen: DeduccionResumen | null = null;
+                    if (savedEntry && onAprobarCotizacionActual) {
+                      resumen = onAprobarCotizacionActual(savedEntry);
+                    }
+                    window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                    setCurrentFolio(peekNextCotizacionFolio());
+                    setCotizacionAprobadaDirecta({ folio: issuedFolio, resumen });
+                  };
+                  if (onRequireRegistration) {
+                    onRequireRegistration('Aprobar y guardar proyecto', runApprove);
+                    return;
                   }
-                  let resumen: DeduccionResumen | null = null;
-                  if (savedEntry && onAprobarCotizacionActual) {
-                    resumen = onAprobarCotizacionActual(savedEntry);
-                  }
-                  window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
-                  setCurrentFolio(peekNextCotizacionFolio());
-                  setCotizacionAprobadaDirecta({ folio: issuedFolio, resumen });
+                  runApprove();
                 }}
                 className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500 font-black text-[13.5px] cursor-pointer shadow-lg"
               >

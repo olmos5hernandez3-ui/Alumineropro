@@ -4539,6 +4539,7 @@ export interface CleanupTestDevicesCloudResult {
 export async function cleanupTestDevicesCloud(params: {
   deviceIds: string[];
   adminKeyIds?: string[];
+  usuarioUids?: string[];
   keepDeviceId: string;
   keepUid?: string | null;
 }): Promise<CleanupTestDevicesCloudResult> {
@@ -4554,8 +4555,15 @@ export async function cleanupTestDevicesCloud(params: {
   const safeKeyIds = Array.from(
     new Set((params.adminKeyIds || []).map((id) => String(id || '').trim()).filter(Boolean))
   );
+  const safeUsuarioUids = Array.from(
+    new Set(
+      (params.usuarioUids || [])
+        .map((uid) => String(uid || '').trim())
+        .filter((uid) => Boolean(uid) && uid !== keepUidClean && uid !== keepDevNorm)
+    )
+  );
 
-  if (safeDeviceIds.length === 0 && safeKeyIds.length === 0) {
+  if (safeDeviceIds.length === 0 && safeKeyIds.length === 0 && safeUsuarioUids.length === 0) {
     return { deletedDevices: 0, deletedKeys: 0, deletedUsuarios: 0, cloudSynced: true };
   }
 
@@ -4566,6 +4574,7 @@ export async function cleanupTestDevicesCloud(params: {
   let deletedDevices = 0;
   let deletedKeys = 0;
   let deletedUsuarios = 0;
+  const deletedUsuarioIdSet = new Set<string>();
 
   for (const rawDevId of safeDeviceIds) {
     const docId = toSafeDocId(rawDevId);
@@ -4587,10 +4596,22 @@ export async function cleanupTestDevicesCloud(params: {
     if (docId !== keepUidClean) {
       try {
         await deleteDoc(doc(db, 'usuarios', docId));
+        deletedUsuarioIdSet.add(docId);
         deletedUsuarios += 1;
       } catch {
         // ignore if doc does not exist
       }
+    }
+  }
+
+  for (const uid of safeUsuarioUids) {
+    if (deletedUsuarioIdSet.has(uid) || uid === keepUidClean) continue;
+    try {
+      await deleteDoc(doc(db, 'usuarios', uid));
+      deletedUsuarioIdSet.add(uid);
+      deletedUsuarios += 1;
+    } catch {
+      // ignore if doc does not exist
     }
   }
 

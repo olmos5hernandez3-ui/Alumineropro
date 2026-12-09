@@ -15,7 +15,7 @@ function readSharedAppVersion(): string {
   } catch {
     // fallback if file cannot be read
   }
-  return '1.0.62';
+  return '1.0.63';
 }
 
 function injectVersionIntoSw(swContent: string, version: string): string {
@@ -263,7 +263,9 @@ export default defineConfig(({mode}) => {
                   !dep.includes('vendor-pdf') &&
                   !dep.includes('vendor-charts') &&
                   !dep.includes('AdminDashboardView') &&
-                  !dep.includes('VideoTutorialesView')
+                  !dep.includes('VideoTutorialesView') &&
+                  !dep.includes('chunk-catalogo') &&
+                  !dep.includes('chunk-pdf-scanner')
               );
             },
           },
@@ -288,8 +290,18 @@ export default defineConfig(({mode}) => {
                   }
                   return undefined;
                 }
+                if (id.includes('/components/AdminCatalogImporterTab')) {
+                  return 'chunk-pdf-scanner';
+                }
                 if (id.includes('/components/AdminDashboardView')) {
                   return 'chunk-admin';
+                }
+                if (
+                  id.includes('/utils/officialCatalog2026') ||
+                  id.includes('/utils/extrusionesNacionalData') ||
+                  id.includes('/components/NotasAndCatalogoViews')
+                ) {
+                  return 'chunk-catalogo';
                 }
                 if (
                   id.includes('/components/HojaCotizacionView') ||

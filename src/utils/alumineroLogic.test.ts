@@ -258,10 +258,10 @@ test('2. Base de datos de perfiles Alumer incluye Fijo 3", Corrediza 3", Puerta 
 });
 
 test('3. Los 7 tipos de apertura de ventana y Cancel para Baño calculan su despiece y respetan regla PRO', () => {
-  // Regla PRO: solo 1a pieza de Corrediza en Línea 3" es gratuita
+  // Regla PRO: 1a pieza de Corrediza en Línea 3" y Línea 2" es gratuita
   assert.equal(isFeatureProRequired('3', 'corrediza', 1), false);
   assert.equal(isFeatureProRequired('3', 'corrediza', 2), true);
-  assert.equal(isFeatureProRequired('2', 'corrediza', 1), true);
+  assert.equal(isFeatureProRequired('2', 'corrediza', 1), false);
   assert.equal(isFeatureProRequired('cancel-bano', 'corrediza', 1), true);
 
   const nuevasAperturas: AperturaVentanaId[] = [
