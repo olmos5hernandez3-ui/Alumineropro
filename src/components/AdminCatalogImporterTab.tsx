@@ -47,6 +47,7 @@ import {
   computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
+  deduplicateCatalogItemsByPageAndKey,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
   evaluateDailyCatalogQuotaStatus,
@@ -58,6 +59,7 @@ import {
   getPdfWorkerCdnUrl,
   HERRAJE_FAMILIAS,
   inferHerrajeCategoriaFromFamilia,
+  isExtrusionCatalogBrand,
   isPermanentAuthOrConfigError,
   isRateLimitError,
   loadCatalogImportSession,
@@ -684,14 +686,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           }
           pagePreviewMapRef.current.set(pageNum, dataUrl);
 
-          const mapped: ExtractedCatalogItem[] = json.items
+          const allowAutoClassify =
+            activeMode === 'herrajes' && !isExtrusionCatalogBrand(activeMarca);
+
+          const mappedRaw: ExtractedCatalogItem[] = json.items
             .map((raw, idx): ExtractedCatalogItem | null => {
               let boxRaw = parseRawBox2d(raw.box_2d);
               // Single-item page fallback so a full-page photo/drawing never falls back to "Sin img"
               if (!boxRaw && json.items.length === 1) {
                 boxRaw = [40, 40, 960, 960];
               }
-              const classifiedMode = classifyCatalogExtractedItemMode(raw, activeMode);
+              const classifiedMode =
+                activeMode === 'perfiles' || isExtrusionCatalogBrand(activeMarca)
+                  ? 'perfiles'
+                  : classifyCatalogExtractedItemMode(raw, activeMode, { marca: activeMarca });
               const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, classifiedMode);
               return normalizeExtractedCatalogItem(raw, {
                 mode: activeMode,
@@ -700,10 +708,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 index: idx,
                 box_2d: boxRaw,
                 imagenDataUrl: cropped,
-                autoClassify: true,
+                autoClassify: allowAutoClassify,
               });
             })
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
+
+          const mapped = deduplicateCatalogItemsByPageAndKey(mappedRaw).items;
 
           return { skipPage: mapped.length === 0, items: mapped, rules: [] };
         } catch (err) {
@@ -1117,8 +1127,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               unsavedRulesBufferRef.current = [...unsavedRulesBufferRef.current, ...result.rules];
               setDiscountRules([...discountRulesRef.current]);
             } else if (result.items.length > 0) {
-              itemsRef.current = [...itemsRef.current, ...result.items];
-              unsavedItemsBufferRef.current = [...unsavedItemsBufferRef.current, ...result.items];
+              itemsRef.current = deduplicateCatalogItemsByPageAndKey([
+                ...itemsRef.current,
+                ...result.items,
+              ]).items;
+              unsavedItemsBufferRef.current = deduplicateCatalogItemsByPageAndKey([
+                ...unsavedItemsBufferRef.current,
+                ...result.items,
+              ]).items;
               setItems([...itemsRef.current]);
             }
           } catch (pageErr) {
@@ -1656,19 +1672,25 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     setCurrentPage(savedSession.currentPage);
     setSkippedPages(savedSession.skippedPages || []);
     setFailedPages(savedSession.failedPages || []);
-    const restoredItems = (savedSession.items || [])
-      .map((it, idx) =>
-        normalizeExtractedCatalogItem(it as unknown as Record<string, unknown>, {
-          mode: it.mode || savedSession.mode,
-          marca: it.marca || savedSession.marca || 'Proveedor',
+    const restoredRaw = (savedSession.items || [])
+      .map((it, idx) => {
+        const itemMarca = it.marca || savedSession.marca || 'Proveedor';
+        const effectiveMode =
+          savedSession.mode === 'perfiles' || isExtrusionCatalogBrand(itemMarca)
+            ? 'perfiles'
+            : it.mode || savedSession.mode;
+        return normalizeExtractedCatalogItem(it as unknown as Record<string, unknown>, {
+          mode: effectiveMode,
+          marca: itemMarca,
           pageNumber: Math.max(1, Number(it.sourcePage) || 1),
           index: idx,
           tempId: it.tempId || `restored_${idx}_${Date.now()}`,
           box_2d: it.box_2d,
           imagenDataUrl: it.imagenDataUrl,
-        })
-      )
+        });
+      })
       .filter((x): x is ExtractedCatalogItem => Boolean(x));
+    const restoredItems = deduplicateCatalogItemsByPageAndKey(restoredRaw).items;
     setItems(restoredItems);
     setIsPaused(savedSession.currentPage < restoredRangeEnd);
     setStatusMessage(
@@ -1745,10 +1767,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             marca: activeMarca,
             clave,
             nombre: 'Nuevo perfil',
-            serie: '3"',
-            medidas: '',
-            anchoPulg: '',
-            anchoMm: null,
+            serie: 'Corrediza Serie 3"',
+            medidas: '3" [76.2 mm]',
+            anchoPulg: '3"',
+            anchoMm: 76.2,
             altoPulg: '',
             altoMm: null,
             sourcePage: Math.max(1, currentPage || 1),
@@ -1796,7 +1818,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         );
         return;
       }
-      setItems(cloudItems);
+      setItems(deduplicateCatalogItemsByPageAndKey(cloudItems).items);
       if (!marca.trim() && cloudItems[0]?.marca) {
         setMarca(cloudItems[0].marca);
       }
@@ -3654,7 +3676,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               Revisión Previa Editable (Fusión Inteligente sin Duplicar)
             </h3>
             <p className="m-0 text-[12px] text-slate-400 mt-0.5">
-              ID único <code className="text-sky-300">marca_clave</code> · Nunca borra la colección y conserva precios o márgenes personalizados previos.
+              ID único <code className="text-sky-300">marca_clave</code> · Deduplicación automática por página · Nunca borra la colección y conserva precios o márgenes personalizados previos.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -3902,7 +3924,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                         onChange={(e) =>
                           handleUpdateItemField(item.tempId, 'serie', e.target.value)
                         }
-                        placeholder='Ej. 3", 2", Serie 1400...'
+                        placeholder='Ej. Bolsa Serie 1 1/2", Corrediza Serie 3"...'
                         className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] font-semibold text-white placeholder:text-slate-500"
                       />
                     </div>

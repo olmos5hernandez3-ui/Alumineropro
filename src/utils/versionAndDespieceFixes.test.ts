@@ -39,28 +39,28 @@ const REAL_CROP_7836 =
 const REAL_CROP_CUPRUM =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('1. Single-source APP_VERSION (1.0.60) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with cache purge & interactive .ap-loader-logo', () => {
-  assert.equal(SHARED_APP_VERSION, '1.0.60');
+test('1. Single-source APP_VERSION (1.0.61) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with cache purge & interactive .ap-loader-logo', () => {
+  assert.equal(SHARED_APP_VERSION, '1.0.61');
   assert.equal(APP_VERSION, SHARED_APP_VERSION);
-  assert.equal(APP_VERSION_LABEL, 'v1.0.60');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.61');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.60';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.61';/);
   assert.match(swContent, /self\.skipWaiting\(\)/);
   assert.match(swContent, /self\.clients\.claim\(\)/);
   assert.match(swContent, /caches\.delete\(key\)/);
   assert.match(swContent, /PURGE_OLD_CACHES/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.60');
+  assert.equal(pkg.version, '1.0.61');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.60');
+  assert.equal(manifest.version, '1.0.61');
 
   const htmlContent = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.60"/);
-  assert.match(htmlContent, /manifest\.json\?v=1\.0\.60/);
-  assert.match(htmlContent, /sw\.js\?v=1\.0\.60/);
+  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.61"/);
+  assert.match(htmlContent, /manifest\.json\?v=1\.0\.61/);
+  assert.match(htmlContent, /sw\.js\?v=1\.0\.61/);
   assert.match(htmlContent, /controllerchange/);
   // .ap-loader-logo hover scale + glow + immediate onClick dismissal
   assert.match(htmlContent, /\.ap-loader-logo:hover/);
@@ -80,8 +80,20 @@ test('1. Single-source APP_VERSION (1.0.60) is synchronized across appVersion.ts
   assert.match(appContent, /PURGE_OLD_CACHES/);
 });
 
-test('2. Admin Security Rule: AdminGateModal, AdminDashboardView, 5 secret drawer clicks, and ?Admin=OlmosHer1983 remain completely intact', () => {
+test('2. Admin Security Rule: AdminGateModal, AdminDashboardView, 5 secret drawer clicks, ?Admin=OlmosHer1983, password 1983, and master recovery PIN Olmos0310 remain intact', async () => {
+  const {
+    ADMIN_ACCESS_PASSWORD,
+    ADMIN_MASTER_RECOVERY_PIN,
+    verifyAdminAccessCredential,
+    verifyRecoveryPin,
+  } = await import('./alumineroLogic');
+
   assert.equal(ADMIN_URL_BACKUP_SECRET, 'OlmosHer1983');
+  assert.equal(ADMIN_ACCESS_PASSWORD, '1983');
+  assert.equal(ADMIN_MASTER_RECOVERY_PIN, 'Olmos0310');
+  assert.deepEqual(verifyAdminAccessCredential('1983'), { ok: true, viaRecoveryPin: false });
+  assert.deepEqual(verifyAdminAccessCredential('Olmos0310'), { ok: false, viaRecoveryPin: false });
+  assert.equal(verifyRecoveryPin('Olmos0310'), true);
   assert.equal(fs.existsSync(path.join(ROOT, 'src/components/AdminGateModal.tsx')), true);
   assert.equal(fs.existsSync(path.join(ROOT, 'src/components/AdminDashboardView.tsx')), true);
 

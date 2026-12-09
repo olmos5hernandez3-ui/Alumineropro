@@ -33,10 +33,12 @@ import {
   computeRetryDelayMs,
   computeSafePdfRenderScale,
   createEmptyDailyCatalogQuota,
+  deduplicateCatalogItemsByPageAndKey,
   detectBlankPageFromRgba,
   evaluateConsecutiveFailureState,
   evaluateDailyCatalogQuotaStatus,
   expandPageRangesToSet,
+  extractDimensionalCalloutsFromText,
   findDuplicateCatalogImport,
   formatProcessedPageRangesLabel,
   formatQuotaExhaustedMessage,
@@ -44,6 +46,7 @@ import {
   HERRAJE_FAMILIAS,
   inferHerrajeCategoriaFromFamilia,
   isDecorativeSideBannerBox2d,
+  isExtrusionCatalogBrand,
   isFailedZeroPiecesHistoryRecord,
   isLikelyIndexOrNoiseCatalogItem,
   isPermanentAuthOrConfigError,
@@ -54,11 +57,14 @@ import {
   normalizeExtractedCatalogItem,
   normalizeHerrajeCategoria,
   normalizeHerrajeFamilia,
+  normalizeProfileMedidasString,
   parseRawBox2d,
   partitionCatalogImportHistory,
   partitionCatalogItemsByMode,
+  PROFILE_MEDIDAS_FALLBACK,
   recordDailyCatalogScan,
   resolveCatalogPageRange,
+  sanitizeProfileSerieSystemName,
   shouldTriggerCatalogAutosave,
   suggestNextPendingPage,
   type CatalogImportHistoryRecord,
@@ -802,9 +808,9 @@ test('computeMissingPageRanges identifies exact unread gaps (e.g. 295/316 -> Fal
   assert.equal(complete.firstMissingStart, null);
 });
 
-test('multi-profile PDF page extraction (2-7+ items per sheet) preserves every individual crop and auto-classifies Perfiles de Aluminio vs Herrajes e Insumos', () => {
-  // Simulate a single PDF page containing 7 distinct drawn items: 4 extruded aluminum profiles + 3 hardware items
-  const rawPageItems: Array<Record<string, unknown>> = [
+test('multi-profile PDF page extraction keeps all extrusion catalog pieces as Perfiles de Aluminio while Mode B hardware catalogs classify Herrajes e Insumos', () => {
+  // Mode A: Extrusion catalog page with 7 items (including tricky profile names like Tope, Clip, Adaptador de Vinil, Recibidor de Cerradura)
+  const rawExtrusionPageItems: Array<Record<string, unknown>> = [
     {
       tipoDetectado: 'perfil',
       etiqueta: '7518 CHAMBRANA',
@@ -831,7 +837,6 @@ test('multi-profile PDF page extraction (2-7+ items per sheet) preserves every i
       box_2d: [80, 680, 310, 950],
     },
     {
-      // Chambrana con mosquitero must stay in Perfiles de Aluminio (NOT Herrajes)
       clave: '7862',
       nombre: 'CHAMBRANA CON MOSQUITERO',
       serie: 'Corrediza Serie 3"',
@@ -840,27 +845,35 @@ test('multi-profile PDF page extraction (2-7+ items per sheet) preserves every i
       box_2d: [380, 50, 620, 320],
     },
     {
-      // Even when importer started in 'perfiles' mode, carretillas / jaladeras / viniles / felpas route to Herrajes
-      clave: 'CAR-22',
-      nombre: 'Carretilla doble reforzada de acero para hoja corrediza',
-      presentacion: 'pieza',
+      // Even if Gemini mistakenly tagged an extrusion piece as 'herraje' or its name mentions tope/clip/vinil/cerradura,
+      // extrusion catalog items in Mode A MUST stay classified as Perfiles de Aluminio
+      tipoDetectado: 'herraje',
+      clave: '9088',
+      nombre: 'TOPE DE PUERTA EXTRUIDO',
+      serie: 'Bolsa Serie 1 1/2"',
+      medidas: '1 1/2" [38.1 mm] x 3/4" [19.05 mm]',
       box_2d: [380, 360, 620, 640],
     },
     {
-      clave: 'VIN-10',
-      nombre: 'Vinil pata de cabra + felpa 7x5 mm',
-      presentacion: 'rollo 50 m',
+      tipoDetectado: 'herraje',
+      clave: '9089',
+      nombre: 'CLIP ADAPTADOR DE VINIL',
+      serie: 'Bolsa Serie 1 1/2"',
+      anchoMm: 38.1,
+      altoMm: 19.05,
       box_2d: [380, 680, 620, 950],
     },
     {
-      clave: 'JAL-405',
-      nombre: 'Jaladera embutida con cerradura para ventana corrediza',
-      presentacion: 'juego',
+      tipoDetectado: 'herraje',
+      clave: '9090',
+      nombre: 'RECIBIDOR DE CERRADURA',
+      serie: 'Corrediza Serie 3"',
+      medidas: '3" [76.2 mm] x 1" [25.4 mm]',
       box_2d: [680, 50, 920, 320],
     },
   ];
 
-  const normalized = rawPageItems
+  const normalizedExtrusion = rawExtrusionPageItems
     .map((raw, idx) => {
       const box = parseRawBox2d(raw.box_2d);
       assert.ok(box, `El elemento ${idx} debe conservar box_2d individual`);
@@ -877,46 +890,222 @@ test('multi-profile PDF page extraction (2-7+ items per sheet) preserves every i
     })
     .filter((x): x is ExtractedCatalogItem => Boolean(x));
 
-  assert.equal(normalized.length, 7, 'Debe extraer TODOS los 7 elementos individuales de la página sin detenerse en 1');
+  assert.equal(normalizedExtrusion.length, 7, 'Debe extraer TODOS los 7 elementos individuales de la página sin detenerse en 1');
 
-  const { perfiles, herrajes } = partitionCatalogItemsByMode(normalized);
-  assert.deepEqual(
-    perfiles.map((p) => p.clave),
-    ['7518', '9953', '11044', '7862'],
-    'Perfiles extruidos con medidas pulg/mm y barra 6.10 m van a Perfiles de Aluminio'
-  );
+  const { perfiles, herrajes } = partitionCatalogItemsByMode(normalizedExtrusion);
+  assert.equal(perfiles.length, 7, 'TODAS las piezas de catálogos de extrusión deben clasificarse como Perfiles de Aluminio');
+  assert.equal(herrajes.length, 0, 'Ninguna pieza de catálogo de extrusión debe reclasificarse como Herrajes');
   assert.ok(perfiles.every((p) => p.largoBarra === '6.10 m'));
-  assert.deepEqual(
-    herrajes.map((h) => h.clave),
-    ['CAR-22', 'VIN-10', 'JAL-405'],
-    'Carretillas, viniles/felpas y jaladeras/cerraduras van automáticamente a Herrajes e Insumos'
-  );
-  assert.equal(herrajes[0].familia, 'Carretillas');
-  assert.equal(herrajes[1].familia, 'Viniles');
-  assert.equal(herrajes[2].familia, 'Jaladeras');
+  assert.ok(perfiles.every((p) => Boolean(p.medidas && p.medidas.trim().length > 0)));
 
-  // Direct classifier checks for edge cases
+  // Extrusion catalog brand recognition
+  assert.equal(isExtrusionCatalogBrand('Extrusiones Metálicas'), true);
+  assert.equal(isExtrusionCatalogBrand('Cuprum'), true);
+  assert.equal(isExtrusionCatalogBrand('Indalum'), true);
+  assert.equal(isExtrusionCatalogBrand('Alumer'), true);
+  assert.equal(isExtrusionCatalogBrand('Herralum'), false);
+  assert.equal(isExtrusionCatalogBrand('Bruken'), false);
+
+  // Mode B (Herralum) still classifies hardware as 'herrajes' and explicit 6.10 m aluminum rails as 'perfiles'
   assert.equal(
     classifyCatalogExtractedItemMode(
       { clave: '9957', nombre: 'Riel 3"', medidas: '3" [76.2 mm]', largoBarra: '6.10 m' },
-      'herrajes'
+      'herrajes',
+      { marca: 'Herralum' }
     ),
     'perfiles'
   );
   assert.equal(
     classifyCatalogExtractedItemMode(
       { clave: 'FLP-75', nombre: 'Felpa gris 7x5 con aleta central', presentacion: 'rollo 100 m' },
-      'perfiles'
+      'herrajes',
+      { marca: 'Herralum' }
     ),
     'herrajes'
   );
   assert.equal(
     classifyCatalogExtractedItemMode(
       { clave: 'CER-30', nombre: 'Cerradura de gancho para puerta corrediza' },
-      'perfiles'
+      'herrajes',
+      { marca: 'Herralum' }
     ),
     'herrajes'
   );
+  // Extrusion brand even if passed with fallbackMode='herrajes' stays 'perfiles'
+  assert.equal(
+    classifyCatalogExtractedItemMode(
+      { clave: '9088', nombre: 'Tope con felpa' },
+      'herrajes',
+      { marca: 'Extrusiones Metálicas' }
+    ),
+    'perfiles'
+  );
+});
+
+test('Mode A profile parser extracts drawing/table dimensions exclusively into medidas (never empty) and keeps only clean system name in SERIE / LÍNEA', () => {
+  // 1. Dimensions leaked into `serie` alongside system name -> separated cleanly
+  const fromMixedSerie = normalizeExtractedCatalogItem(
+    {
+      clave: '9073',
+      nombre: 'BOLSA',
+      serie: 'Bolsa Serie 1 1/2" · 1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]',
+      medidas: '',
+    },
+    { mode: 'perfiles', marca: 'Extrusiones Metálicas', pageNumber: 4, index: 0 }
+  );
+  assert.ok(fromMixedSerie);
+  assert.equal(fromMixedSerie.serie, 'Bolsa Serie 1 1/2"');
+  assert.equal(fromMixedSerie.medidas, '1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]');
+  assert.equal(fromMixedSerie.anchoPulg, '1 1/2"');
+  assert.equal(fromMixedSerie.anchoMm, 38.1);
+  assert.equal(fromMixedSerie.altoPulg, '1 3/4"');
+  assert.equal(fromMixedSerie.altoMm, 44.45);
+
+  // 2. Parenthesized mm dimensions inside `serie` -> stripped from serie, formatted into Pulg [mm] in medidas
+  const fromParenSerie = normalizeExtractedCatalogItem(
+    {
+      clave: '7857',
+      nombre: 'RIEL',
+      serie: 'Corrediza Serie 3" (76.2 mm x 38.1 mm)',
+    },
+    { mode: 'perfiles', marca: 'Cuprum', pageNumber: 7, index: 1 }
+  );
+  assert.ok(fromParenSerie);
+  assert.equal(fromParenSerie.serie, 'Corrediza Serie 3"');
+  assert.equal(fromParenSerie.medidas, '3" [76.2 mm] x 1 1/2" [38.1 mm]');
+  assert.equal(fromParenSerie.anchoMm, 76.2);
+  assert.equal(fromParenSerie.altoMm, 38.1);
+
+  // 3. Gemini dumped ONLY dimensions into `serie`, with clean system name in `linea`
+  const fromDimsOnlyInSerie = normalizeExtractedCatalogItem(
+    {
+      clave: '9075',
+      nombre: 'TAPA BOLSA',
+      serie: '1 1/2" [38.1 mm] x 1 1/4" [31.75 mm]',
+      linea: 'Bolsa Serie 1 1/2"',
+      medidas: '',
+    },
+    { mode: 'perfiles', marca: 'Extrusiones Metálicas', pageNumber: 4, index: 2 }
+  );
+  assert.ok(fromDimsOnlyInSerie);
+  assert.equal(fromDimsOnlyInSerie.serie, 'Bolsa Serie 1 1/2"');
+  assert.equal(fromDimsOnlyInSerie.medidas, '1 1/2" [38.1 mm] x 1 1/4" [31.75 mm]');
+
+  // 4. Gemini omitted `medidas` completely, leaving only `serie: 'Bolsa Serie 1 1/2"'` -> medidas is NOT empty
+  const fromMissingMedidasWithSerie = normalizeExtractedCatalogItem(
+    {
+      clave: '9076',
+      nombre: 'ESCALONADO',
+      serie: 'Bolsa Serie 1 1/2"',
+      medidas: '',
+    },
+    { mode: 'perfiles', marca: 'Extrusiones Metálicas', pageNumber: 4, index: 3 }
+  );
+  assert.ok(fromMissingMedidasWithSerie);
+  assert.equal(fromMissingMedidasWithSerie.serie, 'Bolsa Serie 1 1/2"');
+  assert.equal(fromMissingMedidasWithSerie.medidas, '1 1/2" [38.1 mm]');
+  assert.equal(fromMissingMedidasWithSerie.anchoPulg, '1 1/2"');
+  assert.equal(fromMissingMedidasWithSerie.anchoMm, 38.1);
+
+  // 5. Completely unannotated profile -> medidas falls back to non-empty sentinel, Firestore payload avoids garbage in anchoPulg
+  const fromUnannotated = normalizeExtractedCatalogItem(
+    {
+      clave: '8801',
+      nombre: 'MOLDURA ESPECIAL',
+      serie: 'Línea Española',
+      medidas: '',
+    },
+    { mode: 'perfiles', marca: 'Indalum', pageNumber: 9, index: 0 }
+  );
+  assert.ok(fromUnannotated);
+  assert.equal(fromUnannotated.serie, 'Línea Española');
+  assert.equal(fromUnannotated.medidas, PROFILE_MEDIDAS_FALLBACK);
+  const unannotatedPayload = buildCatalogMergePayload(fromUnannotated, 1700000000000);
+  assert.equal(unannotatedPayload.anchoPulg, '');
+
+  // 6. Direct helper checks
+  assert.equal(normalizeProfileMedidasString('76.2 x 38.1 mm'), '3" [76.2 mm] x 1 1/2" [38.1 mm]');
+  assert.equal(normalizeProfileMedidasString('1 1/2" x 1 3/4"'), '1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]');
+  assert.equal(extractDimensionalCalloutsFromText('Bolsa Serie 1 1/2"'), '');
+  assert.equal(sanitizeProfileSerieSystemName('Corrediza Serie 3" · 76.2 x 38.1 mm'), 'Corrediza Serie 3"');
+});
+
+test('deduplicateCatalogItemsByPageAndKey automatically deduplicates marca + clave within the same page while merging richest crop, medidas, and serie', () => {
+  const realCrop = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  const rawList: ExtractedCatalogItem[] = [
+    {
+      tempId: 'p4_0',
+      docId: buildCatalogDocId('Extrusiones Metálicas', '9073'),
+      mode: 'perfiles',
+      marca: 'Extrusiones Metálicas',
+      clave: '9073',
+      nombre: 'Bolsa',
+      serie: 'Bolsa Serie 1 1/2"',
+      medidas: '1 1/2" [38.1 mm]',
+      anchoPulg: '1 1/2"',
+      anchoMm: 38.1,
+      imagenDataUrl: realCrop,
+      box_2d: [100, 100, 350, 350],
+      sourcePage: 4,
+    },
+    {
+      // Duplicate marca + clave on SAME page 4 (e.g. from specification table) with richer 2D medidas & no image
+      tempId: 'p4_1',
+      docId: buildCatalogDocId('extrusiones metalicas', '9073'),
+      mode: 'perfiles',
+      marca: 'extrusiones metalicas',
+      clave: '9073',
+      nombre: 'Pieza 9073',
+      serie: '',
+      medidas: '1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]',
+      anchoPulg: '1 1/2"',
+      anchoMm: 38.1,
+      altoPulg: '1 3/4"',
+      altoMm: 44.45,
+      sourcePage: 4,
+    },
+    {
+      // Different clave on SAME page 4 -> kept
+      tempId: 'p4_2',
+      docId: buildCatalogDocId('Extrusiones Metálicas', '9075'),
+      mode: 'perfiles',
+      marca: 'Extrusiones Metálicas',
+      clave: '9075',
+      nombre: 'Tapa Bolsa',
+      serie: 'Bolsa Serie 1 1/2"',
+      medidas: '1 1/2" [38.1 mm] x 1 1/4" [31.75 mm]',
+      sourcePage: 4,
+    },
+    {
+      // Same marca + clave on DIFFERENT page 8 -> kept (in-page deduplication only)
+      tempId: 'p8_0',
+      docId: buildCatalogDocId('Extrusiones Metálicas', '9073'),
+      mode: 'perfiles',
+      marca: 'Extrusiones Metálicas',
+      clave: '9073',
+      nombre: 'Bolsa',
+      serie: 'Bolsa Serie 1 1/2"',
+      medidas: '1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]',
+      sourcePage: 8,
+    },
+  ];
+
+  const deduped = deduplicateCatalogItemsByPageAndKey(rawList);
+  assert.equal(deduped.removedDuplicatesCount, 1);
+  assert.equal(deduped.items.length, 3);
+
+  const merged9073Page4 = deduped.items[0];
+  assert.equal(merged9073Page4.clave, '9073');
+  assert.equal(merged9073Page4.sourcePage, 4);
+  assert.equal(merged9073Page4.nombre, 'Bolsa', 'Conservar nombre limpio en lugar de genérico');
+  assert.equal(merged9073Page4.serie, 'Bolsa Serie 1 1/2"');
+  assert.equal(merged9073Page4.imagenDataUrl, realCrop, 'Conservar recorte de imagen válido');
+  assert.equal(
+    merged9073Page4.medidas,
+    '1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]',
+    'Fusionar acotaciones más completas de la tabla/plano'
+  );
+  assert.equal(merged9073Page4.altoMm, 44.45);
 });
 
 

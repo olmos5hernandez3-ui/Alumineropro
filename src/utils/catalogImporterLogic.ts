@@ -1124,6 +1124,296 @@ export function splitProfileCodeAndName(
   };
 }
 
+export const PROFILE_MEDIDAS_FALLBACK = 'Sin acotación (verificar plano)';
+
+export function isPlaceholderMedidas(raw?: string | null): boolean {
+  const clean = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (!clean) return true;
+  return /^(?:sin\s+acotaci[oó]n|por\s+verificar|n\/a|na|sin\s+dato|sin\s+medidas|-+)$/i.test(
+    clean.replace(/\([^)]*\)/g, '').trim()
+  );
+}
+
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+export function parseInchFractionToDecimal(raw: string): number | null {
+  const clean = cleanInchToken(raw).replace(',', '.');
+  if (!clean) return null;
+
+  const mixed = clean.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixed) {
+    const whole = Number(mixed[1]);
+    const num = Number(mixed[2]);
+    const den = Number(mixed[3]);
+    if (Number.isFinite(whole) && Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      return whole + num / den;
+    }
+  }
+
+  const frac = clean.match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (frac) {
+    const num = Number(frac[1]);
+    const den = Number(frac[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      return num / den;
+    }
+  }
+
+  const dec = clean.match(/^(\d+(?:\.\d+)?)$/);
+  if (dec) {
+    const val = Number(dec[1]);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+
+  return null;
+}
+
+export function formatMmToStandardInch(mm: number): string {
+  if (!Number.isFinite(mm) || mm <= 0) return '';
+  const exactInches = mm / 25.4;
+  const sixteenths = Math.round(exactInches * 16);
+  if (sixteenths > 0) {
+    const snappedInches = sixteenths / 16;
+    if (Math.abs(snappedInches * 25.4 - mm) <= 0.35) {
+      const whole = Math.floor(sixteenths / 16);
+      const rem = sixteenths % 16;
+      if (rem === 0) return String(whole);
+      const d = gcdInt(rem, 16);
+      const fracStr = `${rem / d}/${16 / d}`;
+      return whole > 0 ? `${whole} ${fracStr}` : fracStr;
+    }
+  }
+  return String(Math.round(exactInches * 100) / 100);
+}
+
+function buildFormattedDimensionSide(pulgRaw: unknown, mmRaw: unknown): string {
+  const pulg = cleanInchToken(pulgRaw);
+  let mm = parseOptionalMmNumber(mmRaw);
+
+  if (pulg && mm !== null && mm > 0) {
+    return `${pulg}" [${mm} mm]`;
+  }
+  if (pulg) {
+    const dec = parseInchFractionToDecimal(pulg);
+    if (dec !== null && dec > 0) {
+      mm = Math.round(dec * 25.4 * 100) / 100;
+      return `${pulg}" [${mm} mm]`;
+    }
+    return `${pulg}"`;
+  }
+  if (mm !== null && mm > 0) {
+    const inferredPulg = formatMmToStandardInch(mm);
+    return inferredPulg ? `${inferredPulg}" [${mm} mm]` : `[${mm} mm]`;
+  }
+  return '';
+}
+
+/**
+ * Normalizes a dimensional string from technical drawings or tables into the standard
+ * `Pulg [mm]` display format (e.g. `3" [76.2 mm] x 1 1/2" [38.1 mm]`).
+ */
+export function normalizeProfileMedidasString(raw: string): string {
+  const clean = String(raw || '')
+    .replace(/[”″]/g, '"')
+    .replace(/\u00d7/g, 'x')
+    .replace(/\(\s*(\d+(?:[.,]\d+)?)\s*mm\s*\)/gi, '[$1 mm]')
+    .replace(/(\d+(?:[.,]\d+)?)\s*mm\b/gi, '$1 mm')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || isPlaceholderMedidas(clean)) return '';
+
+  // Preserve complex multi-annotation strings (3+ dimensions or extra wall-thickness notes)
+  if (/\b(?:esp\.?|espesor|cal\.?|calibre|peso|kg\/m|per[ií]metro)\b/i.test(clean)) {
+    return clean;
+  }
+
+  const parts = clean
+    .split(/\s*[x×]\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length === 1 || parts.length === 2) {
+    const hasGlobalMmOnly =
+      parts.length === 2 &&
+      !/["”″]|pulg/i.test(clean) &&
+      /\bmm\b/i.test(parts[1]) &&
+      !/\bmm\b/i.test(parts[0]) &&
+      /^\d+(?:[.,]\d+)?$/.test(parts[0]);
+
+    const parseOne = (part: string, treatBareNumberAsMm: boolean): string => {
+      const mmMatch =
+        part.match(/\[\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\]/i) ||
+        part.match(/(\d+(?:[.,]\d+)?)\s*mm\b/i);
+      let mm = mmMatch ? parseOptionalMmNumber(mmMatch[1]) : null;
+      const withoutMm = part
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\d+(?:[.,]\d+)?\s*mm\b/gi, '')
+        .trim();
+
+      let pulg = '';
+      if (treatBareNumberAsMm && mm === null && /^\d+(?:[.,]\d+)?$/.test(withoutMm)) {
+        mm = parseOptionalMmNumber(withoutMm);
+      } else {
+        const pulgMatch = withoutMm.match(/^(\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?)\s*(?:"|pulg\.?|in\.?)?$/i);
+        if (pulgMatch) {
+          pulg = pulgMatch[1].trim();
+        }
+      }
+
+      if (!pulg && mm === null) return '';
+      return buildFormattedDimensionSide(pulg, mm);
+    };
+
+    const side1 = parseOne(parts[0], hasGlobalMmOnly);
+    const side2 = parts[1] ? parseOne(parts[1], false) : '';
+
+    if (parts.length === 2 && side1 && side2) {
+      return `${side1} x ${side2}`;
+    }
+    if (parts.length === 1 && side1) {
+      return side1;
+    }
+  }
+
+  return clean;
+}
+
+const EMBEDDED_DIMENSION_PATTERNS: RegExp[] = [
+  // Two-sided Pulg [mm] x Pulg [mm] or Pulg (mm) x Pulg (mm)
+  /\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]\s*[\[(]\s*\d+(?:[.,]\d+)?\s*mm\s*[\])]\s*[x×]\s*\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]\s*[\[(]\s*\d+(?:[.,]\d+)?\s*mm\s*[\])]/i,
+  // Two-sided mm x mm (e.g. 76.2 mm x 38.1 mm, [76.2 mm] x [38.1 mm], 76.2 x 38.1 mm)
+  /\[?\s*\d+(?:[.,]\d+)?\s*(?:mm)?\s*\]?\s*[x×]\s*\[?\s*\d+(?:[.,]\d+)?\s*mm\s*\]?/i,
+  // Two-sided inch x inch (e.g. 3" x 1 1/2", 1 1/2" x 1 3/4")
+  /\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]\s*[x×]\s*\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]/i,
+  // Single-sided Pulg [mm] or Pulg (mm)
+  /\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]\s*[\[(]\s*\d+(?:[.,]\d+)?\s*mm\s*[\])]/i,
+  // Single-sided [mm] or (mm) or plain mm (e.g. [38.1 mm], (44.45 mm), 38.1 mm)
+  /[\[(]\s*\d+(?:[.,]\d+)?\s*mm\s*[\])]|\b\d+(?:[.,]\d+)?\s*mm\b/i,
+];
+
+/**
+ * Extracts explicit dimensional callouts (Pulg [mm], mm x mm, A" x B", etc.) that may have
+ * leaked into `serie`, `etiqueta`, `nombre`, or `presentacion`, WITHOUT misinterpreting clean
+ * system names such as `"Bolsa Serie 1 1/2\""` or `"Corrediza Serie 3\""`.
+ */
+export function extractDimensionalCalloutsFromText(text?: string | null): string {
+  const raw = String(text || '')
+    .replace(/[”″]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+
+  // Remove "6.10 m" bar length mentions so we only extract profile cross-section callouts
+  const withoutBarLen = raw.replace(/\b(?:largo\s*[:=]?\s*)?6[.,]10\s*m\b/gi, '').trim();
+  for (const pattern of EMBEDDED_DIMENSION_PATTERNS) {
+    const match = withoutBarLen.match(pattern);
+    if (match && match[0]) {
+      const normalized = normalizeProfileMedidasString(match[0]);
+      if (normalized) return normalized;
+    }
+  }
+  return '';
+}
+
+function inferNominalInchFromSystemText(text?: string | null): string {
+  const raw = String(text || '')
+    .replace(/[”″]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  const match = raw.match(/\b(\d+(?:\s+\d+\/\d+|\/\d+|\.\d+)?)\s*"/);
+  if (match && match[1]) {
+    return buildFormattedDimensionSide(match[1], null);
+  }
+  return '';
+}
+
+/**
+ * Strips any leaked dimensional callouts (e.g. `1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]`,
+ * `(76.2 mm x 38.1 mm)`, `[38.1 mm]`) from `SERIE / LÍNEA` so that `serie` holds ONLY
+ * the clean architectural system name (e.g. `Bolsa Serie 1 1/2"`, `Corrediza Serie 3"`).
+ */
+export function sanitizeProfileSerieSystemName(
+  rawSerie: string,
+  fallbackHints?: {
+    linea?: string;
+    sistema?: string;
+    categoria?: string;
+    nombre?: string;
+    anchoPulg?: string;
+  }
+): string {
+  const stripDimsFromCandidate = (candidate?: string): string => {
+    let text = String(candidate || '')
+      .replace(/[”″]/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) return '';
+
+    for (const pattern of EMBEDDED_DIMENSION_PATTERNS) {
+      text = text.replace(new RegExp(pattern.source, 'gi'), ' ');
+    }
+
+    // Remove empty parentheses/brackets and dangling punctuation/separators left after stripping dims
+    text = text
+      .replace(/\(\s*[,;:\-|/·]*\s*\)/g, ' ')
+      .replace(/\[\s*[,;:\-|/·]*\s*\]/g, ' ')
+      .replace(/\b(?:medidas?|cotas?|dimensiones?|acotaci[oó]n(?:es)?)\s*[:=-]?\s*/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s·\-–—|:,/;()\[\]]+|[\s·\-–—|:,/;(\[]+$/g, '')
+      .replace(/\s*\)\s*$/, '')
+      .trim();
+
+    // Reject remnants that are only bare unit words or numbers without inch/system meaning
+    if (!text || /^(?:x|mm|cm|m|pulg|in|de|del|para)$/i.test(text)) {
+      return '';
+    }
+    return text;
+  };
+
+  const candidates = [
+    rawSerie,
+    fallbackHints?.sistema,
+    fallbackHints?.linea,
+    fallbackHints?.categoria,
+  ];
+  for (const cand of candidates) {
+    const cleaned = stripDimsFromCandidate(cand);
+    if (cleaned) return cleaned;
+  }
+
+  // Fallback: infer a clean system label if Gemini dumped only dimensions into `serie`
+  const baseInch = cleanInchToken(fallbackHints?.anchoPulg);
+  if (baseInch) {
+    const normNombre = normalizeFamiliaSearchToken(fallbackHints?.nombre || '');
+    if (normNombre.includes('bolsa')) {
+      return `Bolsa Serie ${baseInch}"`;
+    }
+    if (
+      normNombre.includes('corrediz') ||
+      normNombre.includes('riel') ||
+      normNombre.includes('traslape') ||
+      normNombre.includes('cerco')
+    ) {
+      return `Corrediza Serie ${baseInch}"`;
+    }
+    return `Serie ${baseInch}"`;
+  }
+
+  return '';
+}
+
 /**
  * Formats dimensions into the standard editable `Pulg [mm]` display string:
  * e.g. `3" [76.2 mm] x 1 1/2" [38.1 mm]`.
@@ -1132,33 +1422,31 @@ export function formatCatalogMedidas(fields: {
   medidas?: unknown;
   dimensiones?: unknown;
   cotas?: unknown;
+  acotaciones?: unknown;
+  acotacion?: unknown;
+  medidasPlano?: unknown;
+  medidasTabla?: unknown;
   anchoPulg?: unknown;
   anchoMm?: unknown;
   altoPulg?: unknown;
   altoMm?: unknown;
 }): string {
-  const direct = firstNonEmptyString(fields.medidas, fields.dimensiones, fields.cotas);
-  if (direct) {
-    return direct.replace(/\s+/g, ' ').trim();
+  const direct = firstNonEmptyString(
+    fields.medidas,
+    fields.dimensiones,
+    fields.cotas,
+    fields.acotaciones,
+    fields.acotacion,
+    fields.medidasPlano,
+    fields.medidasTabla
+  );
+  if (direct && !isPlaceholderMedidas(direct)) {
+    const normalizedDirect = normalizeProfileMedidasString(direct);
+    if (normalizedDirect) return normalizedDirect;
   }
 
-  const buildSide = (pulgRaw: unknown, mmRaw: unknown): string => {
-    const pulg = cleanInchToken(pulgRaw);
-    const mm = parseOptionalMmNumber(mmRaw);
-    if (pulg && mm !== null && mm > 0) {
-      return `${pulg}" [${mm} mm]`;
-    }
-    if (pulg) {
-      return `${pulg}"`;
-    }
-    if (mm !== null && mm > 0) {
-      return `[${mm} mm]`;
-    }
-    return '';
-  };
-
-  const ancho = buildSide(fields.anchoPulg, fields.anchoMm);
-  const alto = buildSide(fields.altoPulg, fields.altoMm);
+  const ancho = buildFormattedDimensionSide(fields.anchoPulg, fields.anchoMm);
+  const alto = buildFormattedDimensionSide(fields.altoPulg, fields.altoMm);
   if (ancho && alto) return `${ancho} x ${alto}`;
   return ancho || alto || '';
 }
@@ -1178,7 +1466,7 @@ export function parseMedidasToDimensions(medidas: string): {
     .replace(/[”″]/g, '"')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!clean) {
+  if (!clean || isPlaceholderMedidas(clean)) {
     return { anchoPulg: '', anchoMm: null, altoPulg: '', altoMm: null };
   }
 
@@ -1187,10 +1475,22 @@ export function parseMedidasToDimensions(medidas: string): {
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const parseSide = (part?: string): { pulg: string; mm: number | null } => {
+  const hasSharedTrailingMm =
+    parts.length === 2 &&
+    !/["”″]|pulg/i.test(clean) &&
+    /\bmm\b/i.test(parts[1]) &&
+    !/\bmm\b/i.test(parts[0]) &&
+    /^\d+(?:[.,]\d+)?$/.test(parts[0]);
+
+  const parseSide = (
+    part?: string,
+    bareIsMm: boolean = false
+  ): { pulg: string; mm: number | null } => {
     if (!part) return { pulg: '', mm: null };
     let mm: number | null = null;
-    const bracketMm = part.match(/\[\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\]/i);
+    const bracketMm =
+      part.match(/\[\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\]/i) ||
+      part.match(/\(\s*(\d+(?:[.,]\d+)?)\s*mm\s*\)/i);
     if (bracketMm) {
       mm = parseOptionalMmNumber(bracketMm[1]);
     } else {
@@ -1202,16 +1502,34 @@ export function parseMedidasToDimensions(medidas: string): {
 
     const withoutMm = part
       .replace(/\[[^\]]*\]/g, '')
+      .replace(/\(\s*\d+(?:[.,]\d+)?\s*mm\s*\)/gi, '')
       .replace(/\d+(?:[.,]\d+)?\s*mm\b/gi, '')
       .trim();
+
+    if (bareIsMm && mm === null && /^\d+(?:[.,]\d+)?$/.test(withoutMm)) {
+      mm = parseOptionalMmNumber(withoutMm);
+      const inferred = mm !== null && mm > 0 ? formatMmToStandardInch(mm) : '';
+      return { pulg: inferred ? `${inferred}"` : '', mm };
+    }
+
     const pulgMatch = withoutMm.match(/(\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?)\s*"?/);
-    const pulg = pulgMatch ? `${pulgMatch[1].trim()}"` : '';
+    let pulg = pulgMatch ? `${pulgMatch[1].trim()}"` : '';
+
+    if (pulg && mm === null) {
+      const dec = parseInchFractionToDecimal(pulg);
+      if (dec !== null && dec > 0) {
+        mm = Math.round(dec * 25.4 * 100) / 100;
+      }
+    } else if (!pulg && mm !== null && mm > 0) {
+      const inferred = formatMmToStandardInch(mm);
+      if (inferred) pulg = `${inferred}"`;
+    }
 
     return { pulg, mm };
   };
 
-  const first = parseSide(parts[0]);
-  const second = parseSide(parts[1]);
+  const first = parseSide(parts[0], hasSharedTrailingMm);
+  const second = parseSide(parts[1], false);
 
   if (!first.pulg && first.mm === null && !second.pulg && second.mm === null) {
     return {
@@ -1240,6 +1558,19 @@ function isGenericPlaceholderName(name: string, clave: string): boolean {
 
 export type CatalogAutoClassifiedMode = 'perfiles' | 'herrajes';
 
+/**
+ * Identifies aluminum extrusion catalog brands (e.g. Extrusiones Metálicas, Cuprum,
+ * Indalum, Alumer, Eurovent, Panorama, Perfiletto, Alucomex, Línea Nacional) whose
+ * pieces must always stay classified as Perfiles de Aluminio.
+ */
+export function isExtrusionCatalogBrand(marca?: unknown): boolean {
+  const norm = normalizeFamiliaSearchToken(String(marca || ''));
+  if (!norm) return false;
+  return /\b(?:extrusiones?\s*metalicas?|extmet|cuprum|indalum|alumer|eurovent|euroalum|perfiletto|panorama|alucomex|vasalum|aluk|technal|aluminios?\s+nacional|linea\s+nacional|perfileria|extrusion|extrusora)\b/i.test(
+    norm
+  );
+}
+
 const HARDWARE_STRONG_RE =
   /\b(?:carretilla|carretillas|rodaja|rodajas|rodamiento|balero|tandem|jaladera|jaladeras|manija|manijas|manilla|tirador|pomo|cerradura|cerraduras|chapa|chapas|seguro|seguros|cerrojo|pasador|picaporte|cilindro|vinil|viniles|felpa|felpas|empaque|empaques|burlete|epdm|cola\s+de\s+rata|bisagra|bisagras|pivote|pivotes|cierrapuerta|gozne|sellador|selladores|silicon|silicones|poliuretano|sellante|escuadra|escuadras|esquinero|conector|conectores|clipo|clip|abrazadera|sujetador|arana|tornillo|tornillos|pija|pijas|remache|taquete|broche|tope|guia\s+de\s+piso|guia\s+superior|tela\s+mosquitera|malla\s+mosquitera|barra\s+antipanico|toallero|kit\s+corredizo|herraje|herrajes)\b/i;
 
@@ -1251,13 +1582,25 @@ const BAR_610_RE =
 
 /**
  * Deterministically classifies an extracted PDF catalog piece into:
- * - `'perfiles'` (Perfiles de Aluminio): extruded aluminum profile with dimensions in pulg/mm and/or 6.10 m bar.
- * - `'herrajes'` (Herrajes e Insumos): hardware & accessories (carretillas, jaladeras, cerraduras, viniles, felpas, etc.).
+ * - `'perfiles'` (Perfiles de Aluminio): ALWAYS preserved for Mode A (`fallbackMode === 'perfiles'`)
+ *   and for aluminum extrusion catalog brands (Extrusiones Metálicas, Cuprum, Indalum, Alumer, etc.),
+ *   as well as extruded aluminum profiles (pulg/mm, 6.10 m bar) appearing in Mode B catalogs.
+ * - `'herrajes'` (Herrajes e Insumos): hardware & accessories in Mode B catalogs.
  */
 export function classifyCatalogExtractedItemMode(
   raw: Record<string, unknown>,
-  fallbackMode: CatalogImporterMode = 'perfiles'
+  fallbackMode: CatalogImporterMode = 'perfiles',
+  options?: { marca?: string }
 ): CatalogAutoClassifiedMode {
+  // Mode A (Perfiles de Aluminio) & extrusion manufacturers keep ALL pieces as Perfiles de Aluminio
+  if (fallbackMode === 'perfiles') {
+    return 'perfiles';
+  }
+  const brandHint = options?.marca || firstNonEmptyString(raw?.marca);
+  if (isExtrusionCatalogBrand(brandHint)) {
+    return 'perfiles';
+  }
+
   const defaultMode: CatalogAutoClassifiedMode =
     fallbackMode === 'herrajes' ? 'herrajes' : 'perfiles';
   if (!raw || typeof raw !== 'object') return defaultMode;
@@ -1311,13 +1654,10 @@ export function classifyCatalogExtractedItemMode(
     );
 
   // 1. Hardware/accessory items win unless the primary name is unmistakably an extruded profile
-  //    (e.g. "Chambrana con Mosquitero" or "Riel con Mosquitero" has no HARDWARE_STRONG_RE match
-  //    because we specifically require "tela mosquitera" / "malla mosquitera").
   if (hasHardwareKeyword && !hasExtrudedProfileKeyword) {
     return 'herrajes';
   }
   if (hasHardwareKeyword && hasExtrudedProfileKeyword) {
-    // Disambiguate cases like "Carretilla para cerco ventana" vs "Riel para carretilla"
     const normTitle = normalizeFamiliaSearchToken(`${nombre} ${etiqueta}`);
     const hwMatch = normTitle.match(HARDWARE_STRONG_RE);
     const profMatch = normTitle.match(EXTRUDED_PROFILE_STRONG_RE);
@@ -1370,14 +1710,151 @@ export function partitionCatalogItemsByMode(items: ExtractedCatalogItem[]): {
   return { perfiles, herrajes };
 }
 
+function scoreCatalogMedidasQuality(item: Pick<ExtractedCatalogItem, 'medidas' | 'anchoPulg' | 'anchoMm' | 'altoPulg' | 'altoMm'>): number {
+  const m = String(item.medidas || '').trim();
+  if (!m || isPlaceholderMedidas(m)) {
+    if (item.anchoPulg || item.anchoMm || item.altoPulg || item.altoMm) return 1;
+    return 0;
+  }
+  const hasTwoSides = /[x×]/i.test(m);
+  const hasBothUnits = /["”″]/.test(m) && /\bmm\b/i.test(m);
+  if (hasTwoSides && hasBothUnits) return 5;
+  if (hasTwoSides) return 4;
+  if (hasBothUnits) return 3;
+  return 2;
+}
+
+function mergeDuplicateCatalogReviewItems(
+  existing: ExtractedCatalogItem,
+  incoming: ExtractedCatalogItem
+): ExtractedCatalogItem {
+  const keepPerfiles =
+    existing.mode === 'perfiles' ||
+    incoming.mode === 'perfiles' ||
+    isExtrusionCatalogBrand(existing.marca) ||
+    isExtrusionCatalogBrand(incoming.marca);
+
+  const existingHasImg = hasValidCatalogImage(existing.imagenDataUrl);
+  const incomingHasImg = hasValidCatalogImage(incoming.imagenDataUrl);
+  const useIncomingImg = !existingHasImg && incomingHasImg;
+
+  const existingMedidasScore = scoreCatalogMedidasQuality(existing);
+  const incomingMedidasScore = scoreCatalogMedidasQuality(incoming);
+  const useIncomingMedidas = incomingMedidasScore > existingMedidasScore;
+
+  const existingSerie = String(existing.serie || '').trim();
+  const incomingSerie = String(incoming.serie || '').trim();
+  const chosenSerie =
+    !existingSerie
+      ? incomingSerie
+      : incomingSerie.length > existingSerie.length && !extractDimensionalCalloutsFromText(incomingSerie)
+        ? incomingSerie
+        : existingSerie;
+
+  const existingGeneric = isGenericPlaceholderName(existing.nombre, existing.clave);
+  const incomingGeneric = isGenericPlaceholderName(incoming.nombre, incoming.clave);
+  const chosenNombre =
+    existingGeneric && !incomingGeneric
+      ? incoming.nombre
+      : !existingGeneric && incomingGeneric
+        ? existing.nombre
+        : existing.nombre || incoming.nombre;
+
+  const mergedMedidas = useIncomingMedidas ? incoming.medidas : existing.medidas;
+  const mergedAnchoPulg =
+    (useIncomingMedidas ? incoming.anchoPulg : existing.anchoPulg) ||
+    existing.anchoPulg ||
+    incoming.anchoPulg ||
+    '';
+  const mergedAnchoMm =
+    (useIncomingMedidas ? incoming.anchoMm : existing.anchoMm) ??
+    existing.anchoMm ??
+    incoming.anchoMm ??
+    null;
+  const mergedAltoPulg =
+    (useIncomingMedidas ? incoming.altoPulg : existing.altoPulg) ||
+    existing.altoPulg ||
+    incoming.altoPulg ||
+    '';
+  const mergedAltoMm =
+    (useIncomingMedidas ? incoming.altoMm : existing.altoMm) ??
+    existing.altoMm ??
+    incoming.altoMm ??
+    null;
+
+  return {
+    ...existing,
+    docId: buildCatalogDocId(existing.marca || incoming.marca, existing.clave || incoming.clave),
+    mode: keepPerfiles ? 'perfiles' : existing.mode,
+    nombre: chosenNombre,
+    serie: chosenSerie,
+    linea: existing.linea || incoming.linea,
+    medidas: mergedMedidas,
+    anchoPulg: mergedAnchoPulg,
+    anchoMm: mergedAnchoMm,
+    altoPulg: mergedAltoPulg,
+    altoMm: mergedAltoMm,
+    largoBarra: existing.largoBarra || incoming.largoBarra,
+    categoria: existing.categoria || incoming.categoria,
+    familia: existing.familia || incoming.familia,
+    presentacion: existing.presentacion || incoming.presentacion,
+    acabadosColores: existing.acabadosColores || incoming.acabadosColores,
+    aplicacion: existing.aplicacion || incoming.aplicacion,
+    imagenDataUrl: useIncomingImg ? incoming.imagenDataUrl : existing.imagenDataUrl,
+    box_2d: useIncomingImg ? incoming.box_2d || existing.box_2d : existing.box_2d || incoming.box_2d,
+  };
+}
+
+/**
+ * Automatically deduplicates extracted items by `marca + clave` (`buildCatalogDocId`)
+ * within the same `sourcePage`, preserving first-seen order and merging the richest
+ * image, `medidas`, `serie`, and `nombre` fields so "Revisión Previa Editable" never
+ * shows duplicate cards for the same profile on the same page.
+ */
+export function deduplicateCatalogItemsByPageAndKey(
+  items: ExtractedCatalogItem[]
+): {
+  items: ExtractedCatalogItem[];
+  removedDuplicatesCount: number;
+} {
+  const result: ExtractedCatalogItem[] = [];
+  const indexByPageKey = new Map<string, number>();
+  let removedDuplicatesCount = 0;
+
+  for (const item of items || []) {
+    if (!item) continue;
+    const docId = buildCatalogDocId(item.marca, item.clave);
+    const pageNum = Math.max(1, Math.floor(Number(item.sourcePage) || 1));
+    const pageKey = `${pageNum}::${docId}`;
+    const existingIdx = indexByPageKey.get(pageKey);
+    if (existingIdx !== undefined) {
+      result[existingIdx] = mergeDuplicateCatalogReviewItems(result[existingIdx], {
+        ...item,
+        docId,
+        sourcePage: pageNum,
+      });
+      removedDuplicatesCount += 1;
+    } else {
+      indexByPageKey.set(pageKey, result.length);
+      result.push({
+        ...item,
+        docId,
+        sourcePage: pageNum,
+      });
+    }
+  }
+
+  return { items: result, removedDuplicatesCount };
+}
+
 /**
  * Normalizes any raw Gemini Vision catalog item into a standard `ExtractedCatalogItem`:
  * - Maps all field variants (`clave/codigo/code/id`, `nombre/name/descripcion/description/titulo`,
- *   `serie/linea/categoria`, `medidas` or `anchoPulg`/`anchoMm`/`altoPulg`/`altoMm`).
+ *   `serie/linea/sistema/categoria`, `medidas` or `anchoPulg`/`anchoMm`/`altoPulg`/`altoMm`).
  * - Splits combined bottom-of-drawing labels like `9073 BOLSA` into `clave: "9073"`, `nombre: "Bolsa"`.
- * - When `context.autoClassify` is true, automatically classifies extruded profiles (pulg/mm, 6.10 m)
- *   into `'perfiles'` and hardware/accessories (carretillas, jaladeras, cerraduras, viniles, felpas)
- *   into `'herrajes'`.
+ * - In Mode A (`perfiles`) and for extrusion catalog brands, keeps all pieces classified as
+ *   `'perfiles'` (Perfiles de Aluminio), places dimensional callouts exclusively in `medidas`
+ *   (never empty), and keeps `serie` strictly as the clean system name.
  */
 export function normalizeExtractedCatalogItem(
   raw: Record<string, unknown>,
@@ -1394,9 +1871,14 @@ export function normalizeExtractedCatalogItem(
 ): ExtractedCatalogItem | null {
   if (!raw || typeof raw !== 'object') return null;
 
-  const resolvedMode: CatalogImporterMode =
-    context.autoClassify && context.mode !== 'descuentos'
-      ? classifyCatalogExtractedItemMode(raw, context.mode)
+  const forcePerfiles =
+    context.mode === 'perfiles' ||
+    (context.mode !== 'descuentos' && isExtrusionCatalogBrand(context.marca));
+
+  const resolvedMode: CatalogImporterMode = forcePerfiles
+    ? 'perfiles'
+    : context.autoClassify && context.mode !== 'descuentos'
+      ? classifyCatalogExtractedItemMode(raw, context.mode, { marca: context.marca })
       : context.mode;
 
   if (isLikelyIndexOrNoiseCatalogItem(raw, resolvedMode)) return null;
@@ -1463,41 +1945,136 @@ export function normalizeExtractedCatalogItem(
   if (!clave && !nombre) return null;
 
   const safeClave = clave || `P${context.pageNumber}-${context.index + 1}`;
-  const safeNombre = nombre || `Pieza ${safeClave}`;
+  let safeNombre = nombre || `Pieza ${safeClave}`;
   const docId = buildCatalogDocId(context.marca, safeClave);
   const tempId = context.tempId || `p${context.pageNumber}_${context.index}_${Date.now()}`;
 
-  const serie = firstNonEmptyString(raw.serie, raw.linea, raw.categoria);
+  const rawSerieField = firstNonEmptyString(
+    raw.serie,
+    raw.sistema,
+    raw.linea,
+    raw.encabezadoSerie,
+    raw.categoria
+  );
 
   let anchoPulg = cleanInchToken(raw.anchoPulg ?? raw.ancho_pulg);
   let altoPulg = cleanInchToken(raw.altoPulg ?? raw.alto_pulg);
   if (anchoPulg) anchoPulg = `${anchoPulg}"`;
   if (altoPulg) altoPulg = `${altoPulg}"`;
 
-  let anchoMm = parseOptionalMmNumber(raw.anchoMm ?? raw.ancho_mm);
-  let altoMm = parseOptionalMmNumber(raw.altoMm ?? raw.alto_mm);
+  let anchoMm = parseOptionalMmNumber(raw.anchoMm ?? raw.ancho_mm ?? raw.ancho);
+  let altoMm = parseOptionalMmNumber(raw.altoMm ?? raw.alto_mm ?? raw.alto);
 
-  const medidas = formatCatalogMedidas({
+  // If raw.ancho / raw.alto contained inch notation (e.g. `1 1/2"`), avoid misreading as mm
+  if (typeof raw.ancho === 'string' && /["”″]|\/|pulg/i.test(raw.ancho)) {
+    if (!anchoPulg) {
+      const cleaned = cleanInchToken(raw.ancho);
+      if (cleaned) anchoPulg = `${cleaned}"`;
+    }
+    if (raw.anchoMm === undefined && raw.ancho_mm === undefined) {
+      anchoMm = null;
+    }
+  }
+  if (typeof raw.alto === 'string' && /["”″]|\/|pulg/i.test(raw.alto)) {
+    if (!altoPulg) {
+      const cleaned = cleanInchToken(raw.alto);
+      if (cleaned) altoPulg = `${cleaned}"`;
+    }
+    if (raw.altoMm === undefined && raw.alto_mm === undefined) {
+      altoMm = null;
+    }
+  }
+
+  let medidas = formatCatalogMedidas({
     medidas: raw.medidas,
     dimensiones: raw.dimensiones,
     cotas: raw.cotas,
+    acotaciones: raw.acotaciones,
+    acotacion: raw.acotacion,
+    medidasPlano: raw.medidasPlano,
+    medidasTabla: raw.medidasTabla,
     anchoPulg,
     anchoMm,
     altoPulg,
     altoMm,
   });
 
-  // Backfill structured dimensions when Gemini returned a combined `medidas` string
-  if (medidas && !anchoPulg && anchoMm === null && !altoPulg && altoMm === null) {
-    const parsedDims = parseMedidasToDimensions(medidas);
-    anchoPulg = parsedDims.anchoPulg;
-    anchoMm = parsedDims.anchoMm;
-    altoPulg = parsedDims.altoPulg;
-    altoMm = parsedDims.altoMm;
-  }
-
   if (resolvedMode === 'perfiles') {
-    const explicitLinea = firstNonEmptyString(raw.linea);
+    // Extract any dimensional callouts that leaked into serie, etiqueta, nombre, or auxiliary fields
+    if (!medidas) {
+      const leakedFromFields = [
+        rawSerieField,
+        firstNonEmptyString(raw.linea),
+        etiqueta,
+        safeNombre,
+        firstNonEmptyString(raw.presentacion, raw.presentation),
+        firstNonEmptyString(raw.aplicacion, raw.uso),
+        firstNonEmptyString(raw.notas, raw.especificaciones),
+      ];
+      for (const candidateText of leakedFromFields) {
+        const extracted = extractDimensionalCalloutsFromText(candidateText);
+        if (extracted) {
+          medidas = extracted;
+          break;
+        }
+      }
+    }
+
+    // If dimensions leaked into `safeNombre` (e.g. `Bolsa 1 1/2" [38.1 mm] x 1 3/4" [44.5 mm]`), keep nombre clean
+    const dimsInNombre = extractDimensionalCalloutsFromText(safeNombre);
+    if (dimsInNombre) {
+      let cleanedNombre = safeNombre;
+      for (const pattern of EMBEDDED_DIMENSION_PATTERNS) {
+        cleanedNombre = cleanedNombre.replace(new RegExp(pattern.source, 'gi'), ' ');
+      }
+      cleanedNombre = cleanedNombre
+        .replace(/\(\s*\)|\[\s*\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s·\-–—|:,/]+|[\s·\-–—|:,/]+$/g, '')
+        .trim();
+      if (cleanedNombre && !isGenericPlaceholderName(cleanedNombre, safeClave)) {
+        safeNombre = formatCatalogProfileName(cleanedNombre);
+      }
+    }
+
+    // Backfill structured dimensions from extracted `medidas` before finalizing `serie`
+    if (medidas && !isPlaceholderMedidas(medidas)) {
+      const parsedDims = parseMedidasToDimensions(medidas);
+      if (!anchoPulg && parsedDims.anchoPulg) anchoPulg = parsedDims.anchoPulg;
+      if (anchoMm === null && parsedDims.anchoMm !== null) anchoMm = parsedDims.anchoMm;
+      if (!altoPulg && parsedDims.altoPulg) altoPulg = parsedDims.altoPulg;
+      if (altoMm === null && parsedDims.altoMm !== null) altoMm = parsedDims.altoMm;
+    }
+
+    // Sanitize `SERIE / LÍNEA` so it contains ONLY the system name (never drawing/table callouts)
+    const cleanSerie = sanitizeProfileSerieSystemName(rawSerieField, {
+      sistema: firstNonEmptyString(raw.sistema, raw.encabezadoSerie),
+      linea: firstNonEmptyString(raw.linea),
+      categoria: firstNonEmptyString(raw.categoria),
+      nombre: safeNombre,
+      anchoPulg,
+    });
+
+    // Guarantee `medidas` is NEVER empty in Mode A: derive nominal inch [mm] from clean system name or fallback
+    if (!medidas || isPlaceholderMedidas(medidas)) {
+      const nominalFromSerie =
+        inferNominalInchFromSystemText(cleanSerie) ||
+        inferNominalInchFromSystemText(firstNonEmptyString(raw.linea, raw.sistema)) ||
+        inferNominalInchFromSystemText(safeNombre);
+      if (nominalFromSerie) {
+        medidas = nominalFromSerie;
+        const parsedNominal = parseMedidasToDimensions(medidas);
+        if (!anchoPulg && parsedNominal.anchoPulg) anchoPulg = parsedNominal.anchoPulg;
+        if (anchoMm === null && parsedNominal.anchoMm !== null) anchoMm = parsedNominal.anchoMm;
+      } else {
+        medidas = PROFILE_MEDIDAS_FALLBACK;
+      }
+    }
+
+    const rawExplicitLinea = firstNonEmptyString(raw.linea);
+    const cleanExplicitLinea = rawExplicitLinea
+      ? sanitizeProfileSerieSystemName(rawExplicitLinea)
+      : '';
     const largoBarra = firstNonEmptyString(raw.largoBarra, raw.largo_barra) || '6.10 m';
     return {
       tempId,
@@ -1506,8 +2083,8 @@ export function normalizeExtractedCatalogItem(
       marca: context.marca,
       clave: safeClave,
       nombre: safeNombre,
-      serie,
-      ...(explicitLinea ? { linea: explicitLinea } : {}),
+      serie: cleanSerie,
+      ...(cleanExplicitLinea ? { linea: cleanExplicitLinea } : {}),
       medidas,
       anchoPulg,
       anchoMm,
@@ -1519,6 +2096,15 @@ export function normalizeExtractedCatalogItem(
       sourcePage: context.pageNumber,
       ...(context.autoClassify ? { autoClassified: true } : {}),
     };
+  }
+
+  // Backfill structured dimensions for non-perfiles if returned as combined string
+  if (medidas && !anchoPulg && anchoMm === null && !altoPulg && altoMm === null) {
+    const parsedDims = parseMedidasToDimensions(medidas);
+    anchoPulg = parsedDims.anchoPulg;
+    anchoMm = parsedDims.anchoMm;
+    altoPulg = parsedDims.altoPulg;
+    altoMm = parsedDims.altoMm;
   }
 
   const presentacion = firstNonEmptyString(raw.presentacion, raw.presentation);
@@ -1557,7 +2143,7 @@ export function normalizeExtractedCatalogItem(
     marca: context.marca,
     clave: safeClave,
     nombre: safeNombre,
-    serie: familia || serie,
+    serie: familia || rawSerieField,
     familia: familia || undefined,
     medidas: medidasHerraje,
     categoria,

@@ -4937,6 +4937,7 @@ export function parseNotaACotizacion(nota: {
 
 export const ADMIN_ACCESS_PASSWORD = '1983';
 export const ADMIN_RECOVERY_PIN = '202699';
+export const ADMIN_MASTER_RECOVERY_PIN = 'Olmos0310';
 
 export function verifyAdminPassword(candidate: string, customOverride?: string | null): boolean {
   const cleanCandidate = String(candidate || '').trim();
@@ -4948,7 +4949,8 @@ export function verifyAdminPassword(candidate: string, customOverride?: string |
 }
 
 export function verifyRecoveryPin(pin: string): boolean {
-  return String(pin || '').trim() === ADMIN_RECOVERY_PIN;
+  const cleanPin = String(pin || '').trim();
+  return cleanPin === ADMIN_RECOVERY_PIN || cleanPin === ADMIN_MASTER_RECOVERY_PIN;
 }
 
 export function verifyAdminAccessCredential(
@@ -4960,7 +4962,7 @@ export function verifyAdminAccessCredential(
   if (verifyAdminPassword(cleanCandidate, customOverride)) {
     return { ok: true, viaRecoveryPin: false };
   }
-  if (verifyRecoveryPin(cleanCandidate)) {
+  if (cleanCandidate === ADMIN_RECOVERY_PIN) {
     return { ok: true, viaRecoveryPin: true };
   }
   return { ok: false, viaRecoveryPin: false };
