@@ -32,6 +32,10 @@ import {
   applyCloudDiscountRulesToPerfiles,
   type DiscountRuleRecord,
 } from './discountRulesLogic';
+import {
+  resolveSlidingBrandKey,
+  resolveSlidingBrandProfileSet,
+} from './brandSlidingProfiles';
 
 export type ModulacionCategoria = 'ventanas' | 'puertas';
 
@@ -575,6 +579,7 @@ export interface ModulacionCorredizaOptions {
   conIntermedio?: boolean;
   intermedioCorto?: boolean;
   zocloReforzado?: boolean;
+  brandId?: string | null;
 }
 
 export function getPerfilesBaseModulacion(
@@ -590,125 +595,189 @@ export function getPerfilesBaseModulacion(
   const isGuillotina = modelo.id === 'win-guillotina';
   const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
   const isVentanaCorredizaL3 = modelo.id === 'win-corrediza' && serieId === 'linea-3';
+  const isVentanaCorredizaL2 = modelo.id === 'win-corrediza' && serieId === 'linea-2';
   const isDosCorredizas = modelo.esCorrediza && !isGuillotina && configuracionHojas === 'dos-corredizas';
   const hojas = Math.max(2, Math.min(4, Number.isFinite(options.hojas) && (options.hojas || 0) >= 2 ? Math.floor(options.hojas!) : 2));
 
-  const base: PerfilBaseModulacion[] = isVentanaCorredizaL3
-    ? [
-        {
-          id: 'contramarco',
-          seccion: 'contramarco',
-          codigo: '7825',
-          perfilId: 'jamba',
-          nombre: 'Jamba Superior',
-          rol: 'Travesaño superior del marco perimetral 3" (76.20 mm)',
-          orientacion: 'horizontal',
-          cantidad: 1,
-          cantidadLabel: 'x1 horizontal',
-          calcRule: 'contramarco',
-        },
-        {
-          id: 'jamba',
-          seccion: 'contramarco',
-          codigo: '7825',
-          perfilId: 'jamba',
-          nombre: 'Jamba',
-          rol: 'Laterales verticales de guía y cierre del marco 3" (76.20 mm)',
-          orientacion: 'vertical',
-          cantidad: 2,
-          cantidadLabel: 'x2 verticales',
-          calcRule: 'jamba',
-        },
-        {
-          id: 'riel',
-          seccion: 'contramarco',
-          codigo: '7857',
-          perfilId: 'riel',
-          nombre: 'Riel',
-          rol: 'Pista inferior de 3" (76.20 mm) donde corren o asientan las hojas',
-          orientacion: 'horizontal',
-          cantidad: 1,
-          cantidadLabel: 'x1 horizontal',
-          calcRule: 'riel',
-        },
-        ...(hojas === 3 || isDosCorredizas
-          ? [
-              {
-                id: 'riel_adicional',
-                seccion: 'contramarco' as const,
-                codigo: '7828',
-                perfilId: 'alumer_7828' as const,
-                nombre: 'Riel Adicional',
-                rol:
-                  hojas === 3
-                    ? 'Tercera vía / riel adicional de 3" para configuración de 3 hojas'
-                    : 'Riel adicional de 3" para doble hoja corrediza (X-X)',
-                orientacion: 'horizontal' as const,
-                cantidad: 1,
-                cantidadLabel: 'x1 horizontal',
-                calcRule: 'riel_adicional' as const,
-              },
-            ]
-          : []),
-      ]
-    : [
-        {
-          id: 'contramarco',
-          seccion: 'contramarco',
-          codigo: PROFILE_CODES.cabezal,
-          perfilId: 'cabezal',
-          nombre: isVentanaCorrediza
-            ? 'Cabezal de Marco'
-            : isFija
-              ? 'Marco Superior'
-              : 'Contramarco (Cabezal)',
-          rol: isVentanaCorrediza
-            ? 'Travesaño superior del marco perimetral'
-            : 'Marco superior perimetral del vano',
-          orientacion: 'horizontal',
-          cantidad: 1,
-          cantidadLabel: 'x1 horizontal',
-          calcRule: 'contramarco',
-        },
-        {
-          id: 'jamba',
-          seccion: 'contramarco',
-          codigo: PROFILE_CODES.jamba,
-          perfilId: 'jamba',
-          nombre: 'Jamba',
-          rol: 'Laterales verticales de guía y cierre del marco',
-          orientacion: 'vertical',
-          cantidad: 2,
-          cantidadLabel: 'x2 verticales',
-          calcRule: 'jamba',
-        },
-        {
-          id: 'riel',
-          seccion: 'contramarco',
-          codigo: PROFILE_CODES.riel,
-          perfilId: 'riel',
-          nombre: isFija
-            ? 'Riel / Base inferior'
-            : isDoor && !modelo.esCorrediza
-              ? 'Umbral / Riel inferior'
-              : 'Riel',
-          rol: isFija
-            ? 'Base horizontal inferior de asiento en el vano'
-            : 'Pista inferior donde corren o asientan las hojas',
-          orientacion: 'horizontal',
-          cantidad: 1,
-          cantidadLabel: 'x1 horizontal',
-          calcRule: 'riel',
-        },
-      ];
+  const slidingBrandL3 = isVentanaCorredizaL3
+    ? resolveSlidingBrandProfileSet({
+        brandId: options.brandId,
+        serie: '3',
+        conMosquitero,
+        zocloReforzado: options.zocloReforzado,
+      })
+    : null;
+
+  const slidingBrandL2 = isVentanaCorredizaL2
+    ? resolveSlidingBrandProfileSet({
+        brandId: options.brandId,
+        serie: '2',
+        conMosquitero,
+        zocloReforzado: options.zocloReforzado,
+      })
+    : null;
+
+  const useExtrusionesL2 = Boolean(
+    slidingBrandL2 && slidingBrandL2.brandKey === 'extrusiones-metalicas'
+  );
+
+  const base: PerfilBaseModulacion[] =
+    isVentanaCorredizaL3 && slidingBrandL3
+      ? [
+          {
+            id: 'contramarco',
+            seccion: 'contramarco',
+            codigo: slidingBrandL3.marco.superior.codigo,
+            perfilId: slidingBrandL3.marco.superior.perfilId,
+            nombre: slidingBrandL3.marco.superior.nombre,
+            rol: `Travesaño superior del marco perimetral 3" (76.20 mm · ${slidingBrandL3.brandLabel})`,
+            orientacion: 'horizontal',
+            cantidad: 1,
+            cantidadLabel: 'x1 horizontal',
+            calcRule: 'contramarco',
+          },
+          {
+            id: 'jamba',
+            seccion: 'contramarco',
+            codigo: slidingBrandL3.marco.lateral.codigo,
+            perfilId: slidingBrandL3.marco.lateral.perfilId,
+            nombre: slidingBrandL3.marco.lateral.nombre,
+            rol: `Laterales verticales de guía y cierre del marco 3" (76.20 mm · ${slidingBrandL3.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: 2,
+            cantidadLabel: 'x2 verticales',
+            calcRule: 'jamba',
+          },
+          {
+            id: 'riel',
+            seccion: 'contramarco',
+            codigo: slidingBrandL3.marco.riel.codigo,
+            perfilId: slidingBrandL3.marco.riel.perfilId,
+            nombre: slidingBrandL3.marco.riel.nombre,
+            rol: `Pista inferior de 3" (76.20 mm · ${slidingBrandL3.brandLabel}) donde corren o asientan las hojas`,
+            orientacion: 'horizontal',
+            cantidad: 1,
+            cantidadLabel: 'x1 horizontal',
+            calcRule: 'riel',
+          },
+          ...(hojas === 3 || isDosCorredizas
+            ? [
+                {
+                  id: 'riel_adicional',
+                  seccion: 'contramarco' as const,
+                  codigo: '7828',
+                  perfilId: 'alumer_7828' as const,
+                  nombre: 'Riel Adicional',
+                  rol:
+                    hojas === 3
+                      ? 'Tercera vía / riel adicional de 3" para configuración de 3 hojas'
+                      : 'Riel adicional de 3" para doble hoja corrediza (X-X)',
+                  orientacion: 'horizontal' as const,
+                  cantidad: 1,
+                  cantidadLabel: 'x1 horizontal',
+                  calcRule: 'riel_adicional' as const,
+                },
+              ]
+            : []),
+        ]
+      : useExtrusionesL2 && slidingBrandL2
+        ? [
+            {
+              id: 'contramarco',
+              seccion: 'contramarco',
+              codigo: slidingBrandL2.marco.superior.codigo,
+              perfilId: slidingBrandL2.marco.superior.perfilId,
+              nombre: slidingBrandL2.marco.superior.nombre,
+              rol: `Travesaño superior del marco perimetral 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'contramarco',
+            },
+            {
+              id: 'jamba',
+              seccion: 'contramarco',
+              codigo: slidingBrandL2.marco.lateral.codigo,
+              perfilId: slidingBrandL2.marco.lateral.perfilId,
+              nombre: slidingBrandL2.marco.lateral.nombre,
+              rol: `Laterales verticales del marco perimetral 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'vertical',
+              cantidad: 2,
+              cantidadLabel: 'x2 verticales',
+              calcRule: 'jamba',
+            },
+            {
+              id: 'riel',
+              seccion: 'contramarco',
+              codigo: slidingBrandL2.marco.riel.codigo,
+              perfilId: slidingBrandL2.marco.riel.perfilId,
+              nombre: slidingBrandL2.marco.riel.nombre,
+              rol: `Pista inferior del marco 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'riel',
+            },
+          ]
+        : [
+            {
+              id: 'contramarco',
+              seccion: 'contramarco',
+              codigo: PROFILE_CODES.cabezal,
+              perfilId: 'cabezal',
+              nombre: isVentanaCorrediza
+                ? 'Cabezal de Marco'
+                : isFija
+                  ? 'Marco Superior'
+                  : 'Contramarco (Cabezal)',
+              rol: isVentanaCorrediza
+                ? 'Travesaño superior del marco perimetral'
+                : 'Marco superior perimetral del vano',
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'contramarco',
+            },
+            {
+              id: 'jamba',
+              seccion: 'contramarco',
+              codigo: PROFILE_CODES.jamba,
+              perfilId: 'jamba',
+              nombre: 'Jamba',
+              rol: 'Laterales verticales de guía y cierre del marco',
+              orientacion: 'vertical',
+              cantidad: 2,
+              cantidadLabel: 'x2 verticales',
+              calcRule: 'jamba',
+            },
+            {
+              id: 'riel',
+              seccion: 'contramarco',
+              codigo: PROFILE_CODES.riel,
+              perfilId: 'riel',
+              nombre: isFija
+                ? 'Riel / Base inferior'
+                : isDoor && !modelo.esCorrediza
+                  ? 'Umbral / Riel inferior'
+                  : 'Riel',
+              rol: isFija
+                ? 'Base horizontal inferior de asiento en el vano'
+                : 'Pista inferior donde corren o asientan las hojas',
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'riel',
+            },
+          ];
 
   const zocloPerfil: PerfilCatalogoId = isDoor || options.zocloReforzado ? 'zoclo2v' : 'zoclo1v';
 
   if (modelo.esCorrediza) {
-    if (isVentanaCorredizaL3) {
-      const zocloL3Perfil: PerfilCatalogoId = options.zocloReforzado ? 'zoclo2v' : 'cabecero';
-      const zocloL3Codigo = options.zocloReforzado ? '7842' : '7835';
-      const zocloL3Nombre = options.zocloReforzado ? 'Zoclo 2 Venas' : 'Zoclo';
+    if (isVentanaCorredizaL3 && slidingBrandL3) {
+      const cabezalEntry = slidingBrandL3.hoja.cabezal;
+      const zocloEntry = slidingBrandL3.hoja.zoclo;
+      const cercoEntry = slidingBrandL3.hoja.cerco;
+      const traslapeEntry = slidingBrandL3.hoja.traslape;
       const intermedioPerfil: PerfilCatalogoId = options.intermedioCorto ? 'alumer_9382c' : 'alumer_9382';
       const intermedioCodigo = options.intermedioCorto ? '9082 C' : '9082';
       const intermedioNombre = options.intermedioCorto ? 'Intermedio Corto' : 'Intermedio';
@@ -718,10 +787,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cabezal_movil',
             seccion: 'hoja-movil',
-            codigo: '7836',
-            perfilId: 'cabezal',
-            nombre: 'Cabezal Hoja Corrediza (X-X)',
-            rol: 'Horizontal superior de hojas corredizas 3"',
+            codigo: cabezalEntry.codigo,
+            perfilId: cabezalEntry.perfilId,
+            nombre: `${cabezalEntry.nombre} Hoja Corrediza (X-X)`,
+            rol: `Horizontal superior de hojas corredizas 3" (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: 2,
             cantidadLabel: 'x2 horizontales',
@@ -730,10 +799,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'zoclo_movil',
             seccion: 'hoja-movil',
-            codigo: zocloL3Codigo,
-            perfilId: zocloL3Perfil,
-            nombre: `${zocloL3Nombre} Hoja Corrediza (X-X)`,
-            rol: 'Horizontal inferior con carretillas de hojas corredizas 3"',
+            codigo: zocloEntry.codigo,
+            perfilId: zocloEntry.perfilId,
+            nombre: `${zocloEntry.nombre} Hoja Corrediza (X-X)`,
+            rol: `Horizontal inferior con carretillas de hojas corredizas 3" (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: 2,
             cantidadLabel: 'x2 horizontales',
@@ -742,10 +811,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cerco_movil',
             seccion: 'hoja-movil',
-            codigo: '7847',
-            perfilId: 'cerco',
-            nombre: 'Cerco Hoja Corrediza (X-X)',
-            rol: 'Vertical lateral de hojas corredizas con jaladera/seguro',
+            codigo: cercoEntry.codigo,
+            perfilId: cercoEntry.perfilId,
+            nombre: `${cercoEntry.nombre} Hoja Corrediza (X-X)`,
+            rol: `Vertical lateral de hojas corredizas con jaladera/seguro (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: 2,
             cantidadLabel: 'x2 verticales',
@@ -754,10 +823,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'traslape_movil',
             seccion: 'hoja-movil',
-            codigo: '7848',
-            perfilId: 'traslape',
-            nombre: 'Traslape Hoja Corrediza (X-X)',
-            rol: 'Vertical de cruce central entre hojas con felpa',
+            codigo: traslapeEntry.codigo,
+            perfilId: traslapeEntry.perfilId,
+            nombre: `${traslapeEntry.nombre} Hoja Corrediza (X-X)`,
+            rol: `Vertical de cruce central entre hojas con felpa (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: 2,
             cantidadLabel: 'x2 verticales',
@@ -789,10 +858,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cabezal_fija',
             seccion: 'hoja-fija',
-            codigo: '7836',
-            perfilId: 'cabezal',
-            nombre: 'Cabezal Hoja Fija',
-            rol: 'Horizontal superior de la hoja fija',
+            codigo: cabezalEntry.codigo,
+            perfilId: cabezalEntry.perfilId,
+            nombre: `${cabezalEntry.nombre} Hoja Fija`,
+            rol: `Horizontal superior de la hoja fija (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: hojasFijas,
             cantidadLabel: hLabel(hojasFijas),
@@ -801,10 +870,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'zoclo_fija',
             seccion: 'hoja-fija',
-            codigo: zocloL3Codigo,
-            perfilId: zocloL3Perfil,
-            nombre: `${zocloL3Nombre} Hoja Fija`,
-            rol: 'Horizontal inferior de la hoja fija',
+            codigo: zocloEntry.codigo,
+            perfilId: zocloEntry.perfilId,
+            nombre: `${zocloEntry.nombre} Hoja Fija`,
+            rol: `Horizontal inferior de la hoja fija (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: hojasFijas,
             cantidadLabel: hLabel(hojasFijas),
@@ -813,10 +882,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cerco_fija',
             seccion: 'hoja-fija',
-            codigo: '7847',
-            perfilId: 'cerco',
-            nombre: 'Cerco Hoja Fija',
-            rol: 'Vertical lateral de cierre contra jamba en hoja fija',
+            codigo: cercoEntry.codigo,
+            perfilId: cercoEntry.perfilId,
+            nombre: `${cercoEntry.nombre} Hoja Fija`,
+            rol: `Vertical lateral de cierre contra marco en hoja fija (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: hojasFijas,
             cantidadLabel: vLabel(hojasFijas),
@@ -825,10 +894,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'traslape_fija',
             seccion: 'hoja-fija',
-            codigo: '7848',
-            perfilId: 'traslape',
-            nombre: 'Traslape Hoja Fija',
-            rol: 'Vertical de cruce central entre hojas',
+            codigo: traslapeEntry.codigo,
+            perfilId: traslapeEntry.perfilId,
+            nombre: `${traslapeEntry.nombre} Hoja Fija`,
+            rol: `Vertical de cruce central entre hojas (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: hojasFijas,
             cantidadLabel: vLabel(hojasFijas),
@@ -854,10 +923,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cabezal_movil',
             seccion: 'hoja-movil',
-            codigo: '7836',
-            perfilId: 'cabezal',
-            nombre: 'Cabezal Hoja Móvil',
-            rol: 'Horizontal superior de la hoja corrediza',
+            codigo: cabezalEntry.codigo,
+            perfilId: cabezalEntry.perfilId,
+            nombre: `${cabezalEntry.nombre} Hoja Móvil`,
+            rol: `Horizontal superior de la hoja corrediza (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: hojasMoviles,
             cantidadLabel: hLabel(hojasMoviles),
@@ -866,10 +935,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'zoclo_movil',
             seccion: 'hoja-movil',
-            codigo: zocloL3Codigo,
-            perfilId: zocloL3Perfil,
-            nombre: `${zocloL3Nombre} Hoja Móvil`,
-            rol: 'Horizontal inferior con carretillas de la hoja corrediza',
+            codigo: zocloEntry.codigo,
+            perfilId: zocloEntry.perfilId,
+            nombre: `${zocloEntry.nombre} Hoja Móvil`,
+            rol: `Horizontal inferior con carretillas de la hoja corrediza (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
             cantidad: hojasMoviles,
             cantidadLabel: hLabel(hojasMoviles),
@@ -878,10 +947,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'cerco_movil',
             seccion: 'hoja-movil',
-            codigo: '7847',
-            perfilId: 'cerco',
-            nombre: 'Cerco Hoja Móvil',
-            rol: 'Vertical lateral de hoja corrediza con jaladera / chapa',
+            codigo: cercoEntry.codigo,
+            perfilId: cercoEntry.perfilId,
+            nombre: `${cercoEntry.nombre} Hoja Móvil`,
+            rol: `Vertical lateral de hoja corrediza con jaladera / chapa (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: hojasMoviles,
             cantidadLabel: vLabel(hojasMoviles),
@@ -890,10 +959,10 @@ export function getPerfilesBaseModulacion(
           {
             id: 'traslape_movil',
             seccion: 'hoja-movil',
-            codigo: '7848',
-            perfilId: 'traslape',
-            nombre: 'Traslape Hoja Móvil',
-            rol: 'Vertical de cruce central con felpa guardapolvo',
+            codigo: traslapeEntry.codigo,
+            perfilId: traslapeEntry.perfilId,
+            nombre: `${traslapeEntry.nombre} Hoja Móvil`,
+            rol: `Vertical de cruce central con felpa guardapolvo (${slidingBrandL3.brandLabel})`,
             orientacion: 'vertical',
             cantidad: traslapesMovil,
             cantidadLabel: vLabel(traslapesMovil),
@@ -914,6 +983,134 @@ export function getPerfilesBaseModulacion(
             calcRule: 'zoclo',
           });
         }
+      }
+    } else if (useExtrusionesL2 && slidingBrandL2) {
+      // Extrusiones Metálicas — Corrediza Serie 2":
+      // Hojas: 11044 (Zoclo Cabezal), 8320 (Cerco Ventana), 9954 (Traslape Ventana)
+      const zc = slidingBrandL2.hoja.zoclo;
+      const cerco = slidingBrandL2.hoja.cerco;
+      const traslape = slidingBrandL2.hoja.traslape;
+
+      if (isDosCorredizas) {
+        base.push(
+          {
+            id: 'zoclo_movil',
+            seccion: 'hoja-movil',
+            codigo: zc.codigo,
+            perfilId: zc.perfilId,
+            nombre: `${zc.nombre} Hoja Corrediza (X-X)`,
+            rol: `Superior e inferior de hojas corredizas 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'horizontal',
+            cantidad: 4,
+            cantidadLabel: 'x4 horizontales',
+            calcRule: 'zoclo',
+          },
+          {
+            id: 'cerco_movil',
+            seccion: 'hoja-movil',
+            codigo: cerco.codigo,
+            perfilId: cerco.perfilId,
+            nombre: `${cerco.nombre} Hoja Corrediza (X-X)`,
+            rol: `Verticales laterales de hojas corredizas 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: 2,
+            cantidadLabel: 'x2 verticales',
+            calcRule: 'cerco',
+          },
+          {
+            id: 'traslape_movil',
+            seccion: 'hoja-movil',
+            codigo: traslape.codigo,
+            perfilId: traslape.perfilId,
+            nombre: `${traslape.nombre} Hoja Corrediza (X-X)`,
+            rol: `Verticales de cruce central 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: 2,
+            cantidadLabel: 'x2 verticales',
+            calcRule: 'traslape',
+          }
+        );
+      } else {
+        const hojasFijas = hojas === 3 ? 2 : 1;
+        const hojasMoviles = 1;
+        const traslapesMovil = hojas === 3 ? 2 : 1;
+        const hLabel = (n: number) => (n === 1 ? 'x1 horizontal' : `x${n} horizontales`);
+        const vLabel = (n: number) => (n === 1 ? 'x1 vertical' : `x${n} verticales`);
+
+        base.push(
+          {
+            id: 'zoclo_fija',
+            seccion: 'hoja-fija',
+            codigo: zc.codigo,
+            perfilId: zc.perfilId,
+            nombre: `${zc.nombre} Hoja Fija`,
+            rol: `Cabezal y zoclo inferior horizontal de hoja fija 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'horizontal',
+            cantidad: hojasFijas * 2,
+            cantidadLabel: hLabel(hojasFijas * 2),
+            calcRule: 'zoclo',
+          },
+          {
+            id: 'cerco_fija',
+            seccion: 'hoja-fija',
+            codigo: cerco.codigo,
+            perfilId: cerco.perfilId,
+            nombre: `${cerco.nombre} Hoja Fija`,
+            rol: `Vertical lateral de hoja fija 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: hojasFijas,
+            cantidadLabel: vLabel(hojasFijas),
+            calcRule: 'cerco',
+          },
+          {
+            id: 'traslape_fija',
+            seccion: 'hoja-fija',
+            codigo: traslape.codigo,
+            perfilId: traslape.perfilId,
+            nombre: `${traslape.nombre} Hoja Fija`,
+            rol: `Vertical central de encuentro en hoja fija 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: hojasFijas,
+            cantidadLabel: vLabel(hojasFijas),
+            calcRule: 'traslape',
+          },
+          {
+            id: 'zoclo_movil',
+            seccion: 'hoja-movil',
+            codigo: zc.codigo,
+            perfilId: zc.perfilId,
+            nombre: `${zc.nombre} Hoja Móvil`,
+            rol: `Cabezal y zoclo inferior de hoja corrediza 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'horizontal',
+            cantidad: hojasMoviles * 2,
+            cantidadLabel: hLabel(hojasMoviles * 2),
+            calcRule: 'zoclo',
+          },
+          {
+            id: 'cerco_movil',
+            seccion: 'hoja-movil',
+            codigo: cerco.codigo,
+            perfilId: cerco.perfilId,
+            nombre: `${cerco.nombre} Hoja Móvil`,
+            rol: `Vertical lateral con jaladera de hoja corrediza 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: hojasMoviles,
+            cantidadLabel: vLabel(hojasMoviles),
+            calcRule: 'cerco',
+          },
+          {
+            id: 'traslape_movil',
+            seccion: 'hoja-movil',
+            codigo: traslape.codigo,
+            perfilId: traslape.perfilId,
+            nombre: `${traslape.nombre} Hoja Móvil`,
+            rol: `Vertical de cruce central con felpa 2" (${slidingBrandL2.brandLabel})`,
+            orientacion: 'vertical',
+            cantidad: traslapesMovil,
+            cantidadLabel: vLabel(traslapesMovil),
+            calcRule: 'traslape',
+          }
+        );
       }
     } else if (isDosCorredizas) {
       // 2 Corredizas (X-X): 2 juegos completos de hoja móvil (4 verticales + 4 horizontales), sin perfil fijo
@@ -1172,6 +1369,7 @@ export function calcularModulacionCortes(input: {
   conIntermedio?: boolean;
   intermedioCorto?: boolean;
   zocloReforzado?: boolean;
+  brandId?: string | null;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   reglasDescuento?: DiscountRuleRecord[];
 }): ModulacionCalculoResult {
@@ -1393,6 +1591,7 @@ export function calcularModulacionCortes(input: {
         conIntermedio: input.conIntermedio,
         intermedioCorto: input.intermedioCorto,
         zocloReforzado: input.zocloReforzado,
+        brandId: input.brandId,
       }
     ).map((item) => {
       let medidaCm = 0;
@@ -2215,6 +2414,7 @@ export interface ModulacionMultiJobInput {
   sinVidrio?: boolean;
   hojas?: number;
   distribucionHojas?: string;
+  brandId?: string | null;
 }
 
 export interface ModulacionMultiJobItemResult {
@@ -2237,7 +2437,8 @@ export interface ModulacionMultiJobAggregateResult {
 
 export function aggregateModulacionJobs(
   jobs: ModulacionMultiJobInput[],
-  ajusteDescuentos?: Partial<AjusteDescuentosConfig>
+  ajusteDescuentos?: Partial<AjusteDescuentosConfig>,
+  brandId?: string | null
 ): ModulacionMultiJobAggregateResult {
   const rawJobs = Array.isArray(jobs) ? jobs : [];
   const seenJobIds = new Set<string>();
@@ -2263,6 +2464,7 @@ export function aggregateModulacionJobs(
       anchoCm: job.anchoCm,
       altoCm: job.altoCm,
       ajusteDescuentos,
+      brandId: job.brandId ?? brandId,
       ...(typeof job.hojas === 'number' && job.hojas >= 1 ? { hojas: job.hojas } : {}),
       ...(job.distribucionHojas ? { distribucionHojas: job.distribucionHojas } : {}),
     });
@@ -2845,6 +3047,8 @@ export function buildDespieceTramos1D(
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
       const medidaCm = round1(Math.max(5, Number(c.medidaCm) || 0));
       const isCabezalHoja = c.perfilId === 'cabezal' && /hoja|7836/i.test(c.nombre || '');
+      const parenCodeMatch = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/);
+      const extractedCodigo = parenCodeMatch?.[1] || PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase();
       return {
         id: `desp__${c.perfilId}__${idx}`,
         seccion:
@@ -2856,7 +3060,7 @@ export function buildDespieceTramos1D(
             : c.perfilId === 'mosq_marco' || c.perfilId === 'riel_mosq'
               ? 'mosquitero'
               : 'hoja-movil',
-        codigo: PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase(),
+        codigo: extractedCodigo,
         perfilId: c.perfilId,
         nombre: `${c.nombre} · ${etiqueta}`,
         rol: c.funcion || '',
@@ -2880,3 +3084,263 @@ export function buildDespieceTramos1D(
     minSobranteGuardableCm: cfg.umbralSobranteUsableCm,
   });
 }
+
+export interface MarcoPerimetralL3CorteItem {
+  nombre: string;
+  medidaCm: number;
+  medidaMm: number;
+}
+
+export interface MarcoPerimetralL3RetazoItem {
+  barraIndex: number;
+  largoCm: number;
+  largoM: number;
+  esUtil: boolean;
+}
+
+export interface MarcoPerimetralL3PerfilResumen {
+  codigo: string;
+  nombre: string;
+  perfilId: PerfilCatalogoId;
+  barras610: number;
+  sobrantesUsados: number;
+  cortesAprovechados: MarcoPerimetralL3CorteItem[];
+  totalCortesCm: number;
+  totalCortesM: number;
+  retazosUtiles: MarcoPerimetralL3RetazoItem[];
+  retazoUtilTotalCm: number;
+  retazoUtilTotalM: number;
+  mermaTotalCm: number;
+  mermaTotalM: number;
+  aprovechamientoPct: number;
+  barras: BarraPlan1D[];
+}
+
+export interface MarcoPerimetralL3OptimizationResult {
+  brandLabel: string;
+  conMosquitero: boolean;
+  largoBarraCm: number;
+  largoBarraM: number;
+  umbralRetazoUtilCm: number;
+  totalBarras610: number;
+  totalCortesCount: number;
+  totalCortesAprovechadosCm: number;
+  totalCortesAprovechadosM: number;
+  totalRetazoUtilCm: number;
+  totalRetazoUtilM: number;
+  retazosUtilesCount: number;
+  totalMermaCm: number;
+  totalMermaM: number;
+  aprovechamientoGlobalPct: number;
+  perfilesMarco: MarcoPerimetralL3PerfilResumen[];
+}
+
+const MARCO_L3_OFFICIAL_CODES = new Set(['7826', '9957', '7862', '9272', '7825', '7857', '7828']);
+
+/**
+ * Adapts `CortePerfil[]` from `calcularDespiece` (Cotizador / TrabajoView) into
+ * `ModulacionPerfilCorteRow[]` focused on the Marco Perimetral de Línea 3".
+ */
+export function adaptTrabajoPerfilesToMarcoL3Rows(
+  perfiles: CortePerfil[],
+  meta?: { linea?: LineaId; color?: ColorId }
+): ModulacionPerfilCorteRow[] {
+  const normLinea = meta?.linea ? normalizeLineaId(meta.linea) : '3';
+  const normColor = meta?.color ? normalizeColorId(meta.color) : undefined;
+  return (perfiles || [])
+    .filter((c) => {
+      const isCabezalHoja = c.perfilId === 'cabezal' && /hoja|7836/i.test(c.nombre || '');
+      return (
+        c.perfilId === 'jamba' ||
+        c.perfilId === 'riel' ||
+        c.perfilId === 'alumer_7828' ||
+        (c.perfilId === 'cabezal' && !isCabezalHoja)
+      );
+    })
+    .map((c, idx) => {
+      const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
+      const medidaCm = round1(Math.max(5, Number(c.medidaCm) || 0));
+      const parenCode = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/)?.[1];
+      const codigo = parenCode || PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase();
+      return {
+        id: `marco_l3__${c.perfilId}__${idx}`,
+        seccion: 'contramarco' as const,
+        codigo,
+        perfilId: c.perfilId,
+        nombre: c.nombre,
+        rol: c.funcion || 'Marco perimetral Línea 3"',
+        orientacion: /vertical|jamba|lateral/i.test(`${c.nombre} ${c.funcion}`) && !/superior/i.test(c.nombre)
+          ? ('vertical' as const)
+          : ('horizontal' as const),
+        cantidad: pzasTotal,
+        cantidadLabel: `x${pzasTotal}`,
+        formulaTexto: c.funcion || '',
+        medidaCm,
+        medidaM: round2(medidaCm / 100),
+        totalMetros: round2((medidaCm * pzasTotal) / 100),
+        angulo: c.angulo || '90°',
+        linea: normLinea,
+        color: normColor,
+      };
+    });
+}
+
+/**
+ * Computes a dedicated, detailed 6.10 m bar optimization breakdown specifically for
+ * the **Marco Perimetral de Línea 3"** (Chambrana 7826 + Riel 9957, Chambrana/Riel c/Mosq 7862/9272,
+ * or Cuprum/Alumer Jamba 7825 + Riel 7857), detailing utilized cuts and resulting usable offcuts (retazo útil).
+ */
+export function buildMarcoPerimetralL3Optimization(input: {
+  perfiles: ModulacionPerfilCorteRow[];
+  brandId?: string | null;
+  conMosquitero?: boolean;
+  sobrantesInventario?: SobranteItem[];
+  colorCompatible?: ColorId;
+  largoBarraCm?: number;
+  despuntePorExtremoCm?: number;
+  kerfCm?: number;
+  umbralRetazoUtilCm?: number;
+}): MarcoPerimetralL3OptimizationResult {
+  const largoBarraCm = Math.max(100, Number(input.largoBarraCm) || TRAMO_STD_CM);
+  const umbralRetazoUtilCm = Math.max(10, Number(input.umbralRetazoUtilCm) || 45);
+  const brandInfo = resolveSlidingBrandKey(input.brandId);
+
+  const marcoRows = (input.perfiles || []).filter((row) => {
+    if (row.seccion === 'contramarco') return true;
+    const cleanCode = String(row.codigo || '').trim();
+    if (MARCO_L3_OFFICIAL_CODES.has(cleanCode)) return true;
+    return row.perfilId === 'jamba' || row.perfilId === 'riel' || row.perfilId === 'alumer_7828';
+  });
+
+  if (marcoRows.length === 0) {
+    return {
+      brandLabel: brandInfo.brandLabel,
+      conMosquitero: Boolean(input.conMosquitero),
+      largoBarraCm,
+      largoBarraM: round2(largoBarraCm / 100),
+      umbralRetazoUtilCm,
+      totalBarras610: 0,
+      totalCortesCount: 0,
+      totalCortesAprovechadosCm: 0,
+      totalCortesAprovechadosM: 0,
+      totalRetazoUtilCm: 0,
+      totalRetazoUtilM: 0,
+      retazosUtilesCount: 0,
+      totalMermaCm: 0,
+      totalMermaM: 0,
+      aprovechamientoGlobalPct: 0,
+      perfilesMarco: [],
+    };
+  }
+
+  // Group by exact code + perfilId so distinct marco codes never mix on the same 6.10 m bar
+  const opt = optimizarTramos1D({
+    perfiles: marcoRows,
+    sobrantesInventario: input.sobrantesInventario,
+    lineaCompatible: '3',
+    colorCompatible: input.colorCompatible,
+    largoBarraCm,
+    despuntePorExtremoCm: input.despuntePorExtremoCm ?? 1,
+    kerfCm: input.kerfCm ?? 0.4,
+    minSobranteGuardableCm: umbralRetazoUtilCm,
+  });
+
+  const perfilesMarco: MarcoPerimetralL3PerfilResumen[] = opt.grupos.map((g) => {
+    const matchedRow = marcoRows.find(
+      (r) => r.perfilId === g.perfilId && (!g.codigo || r.codigo === g.codigo)
+    );
+    const cleanCode = matchedRow?.codigo || g.codigo;
+    const displayName =
+      cleanCode === '7826'
+        ? 'Chambrana 3"'
+        : cleanCode === '9957'
+          ? 'Riel 3"'
+          : cleanCode === '7862'
+            ? 'Chambrana con Mosquitero 3"'
+            : cleanCode === '9272'
+              ? 'Riel con Mosquitero 3"'
+              : cleanCode === '7825'
+                ? 'Jamba 3"'
+                : cleanCode === '7857'
+                  ? 'Riel 3"'
+                  : cleanCode === '7828'
+                    ? 'Riel Adicional 3"'
+                    : g.perfilNombre;
+
+    const cortesAprovechados: MarcoPerimetralL3CorteItem[] = [];
+    const retazosUtiles: MarcoPerimetralL3RetazoItem[] = [];
+    let retazoUtilTotalCm = 0;
+
+    g.barras.forEach((barra, idx) => {
+      for (const c of barra.cortes) {
+        cortesAprovechados.push({
+          nombre: c.nombre,
+          medidaCm: round1(c.medidaCm),
+          medidaMm: Math.round(c.medidaCm * 10),
+        });
+      }
+      if (barra.sobranteCm > 0) {
+        const esUtil = !barra.esMerma && barra.sobranteCm >= umbralRetazoUtilCm;
+        if (esUtil) {
+          retazoUtilTotalCm = round1(retazoUtilTotalCm + barra.sobranteCm);
+          retazosUtiles.push({
+            barraIndex: idx + 1,
+            largoCm: round1(barra.sobranteCm),
+            largoM: round2(barra.sobranteCm / 100),
+            esUtil: true,
+          });
+        }
+      }
+    });
+
+    const totalCortesCm = round1(cortesAprovechados.reduce((acc, c) => acc + c.medidaCm, 0));
+
+    return {
+      codigo: cleanCode,
+      nombre: displayName,
+      perfilId: g.perfilId,
+      barras610: g.tramos610Requeridos,
+      sobrantesUsados: g.sobrantesUsados,
+      cortesAprovechados,
+      totalCortesCm,
+      totalCortesM: round2(totalCortesCm / 100),
+      retazosUtiles,
+      retazoUtilTotalCm,
+      retazoUtilTotalM: round2(retazoUtilTotalCm / 100),
+      mermaTotalCm: round1(g.mermaTotalCm),
+      mermaTotalM: round2(g.mermaTotalCm / 100),
+      aprovechamientoPct: g.aprovechamientoPct,
+      barras: g.barras,
+    };
+  });
+
+  const totalCortesCount = perfilesMarco.reduce((acc, p) => acc + p.cortesAprovechados.length, 0);
+  const totalCortesAprovechadosCm = round1(
+    perfilesMarco.reduce((acc, p) => acc + p.totalCortesCm, 0)
+  );
+  const totalRetazoUtilCm = round1(
+    perfilesMarco.reduce((acc, p) => acc + p.retazoUtilTotalCm, 0)
+  );
+  const retazosUtilesCount = perfilesMarco.reduce((acc, p) => acc + p.retazosUtiles.length, 0);
+  const totalMermaCm = round1(perfilesMarco.reduce((acc, p) => acc + p.mermaTotalCm, 0));
+
+  return {
+    brandLabel: brandInfo.brandLabel,
+    conMosquitero: Boolean(input.conMosquitero),
+    largoBarraCm,
+    largoBarraM: round2(largoBarraCm / 100),
+    umbralRetazoUtilCm,
+    totalBarras610: opt.tramos610Totales,
+    totalCortesCount,
+    totalCortesAprovechadosCm,
+    totalCortesAprovechadosM: round2(totalCortesAprovechadosCm / 100),
+    totalRetazoUtilCm,
+    totalRetazoUtilM: round2(totalRetazoUtilCm / 100),
+    retazosUtilesCount,
+    totalMermaCm,
+    totalMermaM: round2(totalMermaCm / 100),
+    aprovechamientoGlobalPct: opt.aprovechamientoGlobalPct,
+    perfilesMarco,
+  };
+}
+

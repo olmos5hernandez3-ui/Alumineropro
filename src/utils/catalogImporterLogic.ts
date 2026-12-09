@@ -41,6 +41,7 @@ export interface ExtractedCatalogItem {
   anchoMm?: number | null;
   altoPulg?: string;
   altoMm?: number | null;
+  largoBarra?: string;
   // Mode B: Herrajes, Selladores e Insumos
   categoria?: HerrajeCategoria;
   familia?: string;
@@ -51,6 +52,7 @@ export interface ExtractedCatalogItem {
   box_2d?: [number, number, number, number];
   imagenDataUrl?: string;
   sourcePage: number;
+  autoClassified?: boolean;
 }
 
 export interface CatalogImportHistoryRecord {
@@ -722,12 +724,19 @@ function matchHerrajeFamiliaFromText(text: string): HerrajeFamilia | '' {
     return 'Línea Europea';
   }
   if (
+    norm.includes('carretilla') ||
+    norm.includes('rodaja') ||
+    norm.includes('rodamiento') ||
+    norm.includes('balero') ||
+    norm.includes('tandem')
+  ) {
+    return 'Carretillas';
+  }
+  if (
     norm.includes('sistemas corredizos') ||
     norm.includes('sistema corredizo') ||
     norm.includes('kit corredizo') ||
-    norm.includes('riel corredizo') ||
-    norm.includes('corredizo') ||
-    norm.includes('corrediza')
+    norm.includes('riel corredizo')
   ) {
     return 'Sistemas Corredizos';
   }
@@ -1229,11 +1238,146 @@ function isGenericPlaceholderName(name: string, clave: string): boolean {
   return false;
 }
 
+export type CatalogAutoClassifiedMode = 'perfiles' | 'herrajes';
+
+const HARDWARE_STRONG_RE =
+  /\b(?:carretilla|carretillas|rodaja|rodajas|rodamiento|balero|tandem|jaladera|jaladeras|manija|manijas|manilla|tirador|pomo|cerradura|cerraduras|chapa|chapas|seguro|seguros|cerrojo|pasador|picaporte|cilindro|vinil|viniles|felpa|felpas|empaque|empaques|burlete|epdm|cola\s+de\s+rata|bisagra|bisagras|pivote|pivotes|cierrapuerta|gozne|sellador|selladores|silicon|silicones|poliuretano|sellante|escuadra|escuadras|esquinero|conector|conectores|clipo|clip|abrazadera|sujetador|arana|tornillo|tornillos|pija|pijas|remache|taquete|broche|tope|guia\s+de\s+piso|guia\s+superior|tela\s+mosquitera|malla\s+mosquitera|barra\s+antipanico|toallero|kit\s+corredizo|herraje|herrajes)\b/i;
+
+const EXTRUDED_PROFILE_STRONG_RE =
+  /\b(?:chambrana|jamba|riel|cabezal|zoclo|cerco|traslape|bolsa|tapa\s+bolsa|junquillo|escalonado|batiente|duela|tubular|tubo|angulo|solera|canal|poste|intermedio|marco|contramarco|botaguas|gotero|remate|moldura|mullion|cubrejunta|perfil|perfiles|extrusion|extruido|louver|celosia|pasamanos|antepecho|umbral|parteluz)\b/i;
+
+const BAR_610_RE =
+  /\b(?:6[.,]10\s*m|610\s*cm|6100\s*mm|barra\s*(?:de\s*)?6[.,]10|tramo\s*(?:de\s*)?6[.,]10|largo\s*6[.,]10)\b/i;
+
+/**
+ * Deterministically classifies an extracted PDF catalog piece into:
+ * - `'perfiles'` (Perfiles de Aluminio): extruded aluminum profile with dimensions in pulg/mm and/or 6.10 m bar.
+ * - `'herrajes'` (Herrajes e Insumos): hardware & accessories (carretillas, jaladeras, cerraduras, viniles, felpas, etc.).
+ */
+export function classifyCatalogExtractedItemMode(
+  raw: Record<string, unknown>,
+  fallbackMode: CatalogImporterMode = 'perfiles'
+): CatalogAutoClassifiedMode {
+  const defaultMode: CatalogAutoClassifiedMode =
+    fallbackMode === 'herrajes' ? 'herrajes' : 'perfiles';
+  if (!raw || typeof raw !== 'object') return defaultMode;
+
+  const clave = firstNonEmptyString(raw.clave, raw.codigo, raw.code, raw.id);
+  const nombre = firstNonEmptyString(
+    raw.nombre,
+    raw.name,
+    raw.descripcion,
+    raw.description,
+    raw.titulo
+  );
+  const etiqueta = firstNonEmptyString(
+    raw.etiqueta,
+    raw.label,
+    raw.textoInferior,
+    raw.texto_inferior,
+    raw.caption
+  );
+  const serie = firstNonEmptyString(raw.serie, raw.linea);
+  const categoria = firstNonEmptyString(raw.categoria);
+  const familia = firstNonEmptyString(raw.familia, raw.family, raw.subcategoria);
+  const medidas = firstNonEmptyString(raw.medidas, raw.dimensiones, raw.cotas);
+  const presentacion = firstNonEmptyString(raw.presentacion, raw.presentation);
+  const aplicacion = firstNonEmptyString(raw.aplicacion, raw.uso);
+  const largoBarra = firstNonEmptyString(raw.largoBarra, raw.largo_barra, raw.longitudBarra);
+  const tipoDetectado = normalizeFamiliaSearchToken(
+    firstNonEmptyString(raw.tipoDetectado, raw.tipo_detectado, raw.resolvedMode, raw.itemType)
+  );
+
+  const primaryText = normalizeFamiliaSearchToken(
+    [clave, nombre, etiqueta, categoria, familia].filter(Boolean).join(' ')
+  );
+  const fullText = normalizeFamiliaSearchToken(
+    [primaryText, serie, medidas, presentacion, aplicacion, largoBarra].filter(Boolean).join(' ')
+  );
+
+  const hasHardwareKeyword = HARDWARE_STRONG_RE.test(primaryText) || HARDWARE_STRONG_RE.test(fullText);
+  const hasExtrudedProfileKeyword =
+    EXTRUDED_PROFILE_STRONG_RE.test(primaryText) || EXTRUDED_PROFILE_STRONG_RE.test(nombre);
+  const has610BarSignal =
+    BAR_610_RE.test(`${medidas} ${presentacion} ${largoBarra} ${aplicacion} ${nombre}`);
+
+  const hasInchOrMmDims =
+    Boolean(cleanInchToken(raw.anchoPulg ?? raw.ancho_pulg)) ||
+    Boolean(cleanInchToken(raw.altoPulg ?? raw.alto_pulg)) ||
+    parseOptionalMmNumber(raw.anchoMm ?? raw.ancho_mm) !== null ||
+    parseOptionalMmNumber(raw.altoMm ?? raw.alto_mm) !== null ||
+    /(?:\d+(?:\.\d+|\/\d+)?\s*(?:"|”|″|pulg)|\b\d+(?:\.\d+)?\s*mm\b)/i.test(
+      `${medidas} ${etiqueta}`
+    );
+
+  // 1. Hardware/accessory items win unless the primary name is unmistakably an extruded profile
+  //    (e.g. "Chambrana con Mosquitero" or "Riel con Mosquitero" has no HARDWARE_STRONG_RE match
+  //    because we specifically require "tela mosquitera" / "malla mosquitera").
+  if (hasHardwareKeyword && !hasExtrudedProfileKeyword) {
+    return 'herrajes';
+  }
+  if (hasHardwareKeyword && hasExtrudedProfileKeyword) {
+    // Disambiguate cases like "Carretilla para cerco ventana" vs "Riel para carretilla"
+    const normTitle = normalizeFamiliaSearchToken(`${nombre} ${etiqueta}`);
+    const hwMatch = normTitle.match(HARDWARE_STRONG_RE);
+    const profMatch = normTitle.match(EXTRUDED_PROFILE_STRONG_RE);
+    if (hwMatch && (!profMatch || (hwMatch.index ?? 999) < (profMatch.index ?? 999))) {
+      return 'herrajes';
+    }
+    return 'perfiles';
+  }
+
+  // 2. Extruded aluminum profile signals (profile noun, or 6.10m bar + pulg/mm dims)
+  if (hasExtrudedProfileKeyword || has610BarSignal) {
+    return 'perfiles';
+  }
+
+  // 3. Explicit Gemini semantic classification (`tipoDetectado`)
+  if (/^(?:herraje|herrajes|accesorio|accesorios|insumo|insumos)$/.test(tipoDetectado)) {
+    return 'herrajes';
+  }
+  if (/^(?:perfil|perfiles|extrusion|aluminio)$/.test(tipoDetectado)) {
+    return 'perfiles';
+  }
+
+  // 4. Structured cross-section dimensions in pulg/mm without hardware family/presentation cues
+  if (hasInchOrMmDims && !/\b(?:cartucho|tubo\s+\d+\s*ml|rollo|bolsa\s+con|juego|par|pieza)\b/i.test(presentacion)) {
+    return 'perfiles';
+  }
+
+  return defaultMode;
+}
+
+/**
+ * Partitions a mixed batch of extracted catalog items by their classified destination collection:
+ * - `perfiles` -> Firestore `catalogo_perfiles`
+ * - `herrajes` -> Firestore `catalogo_herrajes`
+ */
+export function partitionCatalogItemsByMode(items: ExtractedCatalogItem[]): {
+  perfiles: ExtractedCatalogItem[];
+  herrajes: ExtractedCatalogItem[];
+} {
+  const perfiles: ExtractedCatalogItem[] = [];
+  const herrajes: ExtractedCatalogItem[] = [];
+  for (const item of items || []) {
+    if (!item) continue;
+    if (item.mode === 'herrajes') {
+      herrajes.push(item);
+    } else if (item.mode === 'perfiles') {
+      perfiles.push(item);
+    }
+  }
+  return { perfiles, herrajes };
+}
+
 /**
  * Normalizes any raw Gemini Vision catalog item into a standard `ExtractedCatalogItem`:
  * - Maps all field variants (`clave/codigo/code/id`, `nombre/name/descripcion/description/titulo`,
  *   `serie/linea/categoria`, `medidas` or `anchoPulg`/`anchoMm`/`altoPulg`/`altoMm`).
  * - Splits combined bottom-of-drawing labels like `9073 BOLSA` into `clave: "9073"`, `nombre: "Bolsa"`.
+ * - When `context.autoClassify` is true, automatically classifies extruded profiles (pulg/mm, 6.10 m)
+ *   into `'perfiles'` and hardware/accessories (carretillas, jaladeras, cerraduras, viniles, felpas)
+ *   into `'herrajes'`.
  */
 export function normalizeExtractedCatalogItem(
   raw: Record<string, unknown>,
@@ -1245,10 +1389,17 @@ export function normalizeExtractedCatalogItem(
     tempId?: string;
     box_2d?: [number, number, number, number];
     imagenDataUrl?: string;
+    autoClassify?: boolean;
   }
 ): ExtractedCatalogItem | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (isLikelyIndexOrNoiseCatalogItem(raw, context.mode)) return null;
+
+  const resolvedMode: CatalogImporterMode =
+    context.autoClassify && context.mode !== 'descuentos'
+      ? classifyCatalogExtractedItemMode(raw, context.mode)
+      : context.mode;
+
+  if (isLikelyIndexOrNoiseCatalogItem(raw, resolvedMode)) return null;
 
   let clave = firstNonEmptyString(raw.clave, raw.codigo, raw.code, raw.id);
   let nombre = firstNonEmptyString(
@@ -1345,8 +1496,9 @@ export function normalizeExtractedCatalogItem(
     altoMm = parsedDims.altoMm;
   }
 
-  if (context.mode === 'perfiles') {
+  if (resolvedMode === 'perfiles') {
     const explicitLinea = firstNonEmptyString(raw.linea);
+    const largoBarra = firstNonEmptyString(raw.largoBarra, raw.largo_barra) || '6.10 m';
     return {
       tempId,
       docId,
@@ -1361,9 +1513,11 @@ export function normalizeExtractedCatalogItem(
       anchoMm,
       altoPulg,
       altoMm,
+      largoBarra,
       box_2d: context.box_2d,
       imagenDataUrl: context.imagenDataUrl,
       sourcePage: context.pageNumber,
+      ...(context.autoClassify ? { autoClassified: true } : {}),
     };
   }
 
@@ -1413,6 +1567,7 @@ export function normalizeExtractedCatalogItem(
     box_2d: context.box_2d,
     imagenDataUrl: context.imagenDataUrl,
     sourcePage: context.pageNumber,
+    ...(context.autoClassify ? { autoClassified: true } : {}),
   };
 }
 

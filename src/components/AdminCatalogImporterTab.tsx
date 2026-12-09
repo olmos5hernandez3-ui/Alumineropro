@@ -38,6 +38,7 @@ import {
   CATALOG_PAGE_DELAY_MS,
   CATALOG_PDF_JPEG_QUALITY,
   CATALOG_PDF_RENDER_SCALE,
+  classifyCatalogExtractedItemMode,
   clearCatalogImportSession,
   computeCompressedCropDimensions,
   computeFileFingerprint,
@@ -66,6 +67,7 @@ import {
   normalizeExtractedCatalogItem,
   parseMedidasToDimensions,
   parseRawBox2d,
+  partitionCatalogItemsByMode,
   recordDailyCatalogScan,
   resolveCatalogPageRange,
   saveCatalogImportSession,
@@ -388,8 +390,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   } | null>(null);
   const [items, setItems] = useState<ExtractedCatalogItem[]>([]);
 
-  // Existing IDs for Nuevos vs Actualizar summary
+  // Existing IDs for Nuevos vs Actualizar summary (per destination collection for auto-classified batches)
   const [existingIds, setExistingIds] = useState<Set<string>>(() => new Set());
+  const [existingPerfilesIds, setExistingPerfilesIds] = useState<Set<string>>(() => new Set());
+  const [existingHerrajesIds, setExistingHerrajesIds] = useState<Set<string>>(() => new Set());
   const [loadingExistingIds, setLoadingExistingIds] = useState<boolean>(false);
 
   // Saving state
@@ -464,6 +468,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const skippedRef = useRef<number[]>([]);
   const failedRef = useRef<number[]>([]);
   const existingIdsRef = useRef<Set<string>>(new Set());
+  const existingPerfilesIdsRef = useRef<Set<string>>(new Set());
+  const existingHerrajesIdsRef = useRef<Set<string>>(new Set());
   const importHistoryRef = useRef<CatalogImportHistoryRecord[]>([]);
   const unsavedItemsBufferRef = useRef<ExtractedCatalogItem[]>([]);
   const unsavedRulesBufferRef = useRef<DiscountRuleRecord[]>([]);
@@ -482,6 +488,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   useEffect(() => {
     existingIdsRef.current = existingIds;
   }, [existingIds]);
+
+  useEffect(() => {
+    existingPerfilesIdsRef.current = existingPerfilesIds;
+  }, [existingPerfilesIds]);
+
+  useEffect(() => {
+    existingHerrajesIdsRef.current = existingHerrajesIds;
+  }, [existingHerrajesIds]);
 
   useEffect(() => {
     importHistoryRef.current = importHistory;
@@ -512,7 +526,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       setLoadingExistingIds(true);
       setHistoryError(null);
       try {
-        const [hist, ids] = await Promise.all([
+        const [hist, perfilesIds, herrajesIds, discountsIds] = await Promise.all([
           fetchCatalogImportHistory().catch((err) => {
             setHistoryError(
               err instanceof Error
@@ -521,10 +535,24 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             );
             return [] as CatalogImportHistoryRecord[];
           }),
-          fetchExistingCatalogIds(targetMode).catch(() => new Set<string>()),
+          fetchExistingCatalogIds('perfiles').catch(() => new Set<string>()),
+          fetchExistingCatalogIds('herrajes').catch(() => new Set<string>()),
+          targetMode === 'descuentos'
+            ? fetchExistingCatalogIds('descuentos').catch(() => new Set<string>())
+            : Promise.resolve(new Set<string>()),
         ]);
         setImportHistory(hist);
-        setExistingIds(ids);
+        setExistingPerfilesIds(perfilesIds);
+        setExistingHerrajesIds(herrajesIds);
+        existingPerfilesIdsRef.current = perfilesIds;
+        existingHerrajesIdsRef.current = herrajesIds;
+        setExistingIds(
+          targetMode === 'descuentos'
+            ? discountsIds
+            : targetMode === 'herrajes'
+              ? herrajesIds
+              : perfilesIds
+        );
       } finally {
         setHistoryLoading(false);
         setLoadingExistingIds(false);
@@ -537,10 +565,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     void loadHistoryAndExisting(mode);
   }, [mode, loadHistoryAndExisting]);
 
-  const mergeSummary = useMemo(
-    () => computeImportMergeSummary(items, existingIds),
-    [items, existingIds]
-  );
+  const partitionedItems = useMemo(() => partitionCatalogItemsByMode(items), [items]);
+
+  const mergeSummary = useMemo(() => {
+    const perfSummary = computeImportMergeSummary(partitionedItems.perfiles, existingPerfilesIds);
+    const herrSummary = computeImportMergeSummary(partitionedItems.herrajes, existingHerrajesIds);
+    return {
+      nuevos: perfSummary.nuevos + herrSummary.nuevos,
+      actualizar: perfSummary.actualizar + herrSummary.actualizar,
+      total: perfSummary.total + herrSummary.total,
+      perfilesCount: perfSummary.total,
+      herrajesCount: herrSummary.total,
+      classified: [...perfSummary.classified, ...herrSummary.classified],
+    };
+  }, [partitionedItems, existingPerfilesIds, existingHerrajesIds]);
 
   const persistSessionSnapshot = useCallback(
     (snapshot: {
@@ -653,7 +691,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               if (!boxRaw && json.items.length === 1) {
                 boxRaw = [40, 40, 960, 960];
               }
-              const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, activeMode);
+              const classifiedMode = classifyCatalogExtractedItemMode(raw, activeMode);
+              const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, classifiedMode);
               return normalizeExtractedCatalogItem(raw, {
                 mode: activeMode,
                 marca: activeMarca,
@@ -661,6 +700,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 index: idx,
                 box_2d: boxRaw,
                 imagenDataUrl: cropped,
+                autoClassify: true,
               });
             })
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
@@ -722,25 +762,55 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
       try {
         if (params.saveItems && params.activeMode !== 'descuentos' && pendingItems.length > 0) {
-          const res = await saveCatalogItemsMerge({
-            mode: params.activeMode,
-            items: pendingItems,
-            existingIds: existingIdsRef.current,
-            sourceFileName: params.fileName,
-          });
-          deltaPiezas = res.totalSaved;
-          deltaNuevos = res.nuevos;
-          deltaActualizados = res.actualizados;
-          const nextIds = new Set(existingIdsRef.current);
-          for (const it of pendingItems) {
-            if (it.clave.trim() && it.nombre.trim()) {
-              nextIds.add(buildCatalogDocId(it.marca, it.clave));
+          const split = partitionCatalogItemsByMode(pendingItems);
+          if (split.perfiles.length > 0) {
+            const resP = await saveCatalogItemsMerge({
+              mode: 'perfiles',
+              items: split.perfiles,
+              existingIds: existingPerfilesIdsRef.current,
+              sourceFileName: params.fileName,
+            });
+            deltaPiezas += resP.totalSaved;
+            deltaNuevos += resP.nuevos;
+            deltaActualizados += resP.actualizados;
+            const nextP = new Set(existingPerfilesIdsRef.current);
+            for (const it of split.perfiles) {
+              if (it.clave.trim() && it.nombre.trim()) {
+                nextP.add(buildCatalogDocId(it.marca, it.clave));
+              }
+            }
+            existingPerfilesIdsRef.current = nextP;
+            setExistingPerfilesIds(nextP);
+            if (params.activeMode === 'perfiles') {
+              existingIdsRef.current = nextP;
+              setExistingIds(nextP);
             }
           }
-          existingIdsRef.current = nextIds;
-          setExistingIds(nextIds);
+          if (split.herrajes.length > 0) {
+            const resH = await saveCatalogItemsMerge({
+              mode: 'herrajes',
+              items: split.herrajes,
+              existingIds: existingHerrajesIdsRef.current,
+              sourceFileName: params.fileName,
+            });
+            deltaPiezas += resH.totalSaved;
+            deltaNuevos += resH.nuevos;
+            deltaActualizados += resH.actualizados;
+            const nextH = new Set(existingHerrajesIdsRef.current);
+            for (const it of split.herrajes) {
+              if (it.clave.trim() && it.nombre.trim()) {
+                nextH.add(buildCatalogDocId(it.marca, it.clave));
+              }
+            }
+            existingHerrajesIdsRef.current = nextH;
+            setExistingHerrajesIds(nextH);
+            if (params.activeMode === 'herrajes') {
+              existingIdsRef.current = nextH;
+              setExistingIds(nextH);
+            }
+          }
           unsavedItemsBufferRef.current = [];
-          if (res.totalSaved > 0) {
+          if (deltaPiezas > 0) {
             window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
           }
         } else if (params.saveItems && params.activeMode === 'descuentos' && pendingRules.length > 0) {
@@ -1631,6 +1701,20 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             next.presentacion = textVal;
           }
         }
+        if (field === 'mode') {
+          const targetMode = value === 'herrajes' ? 'herrajes' : 'perfiles';
+          next.mode = targetMode;
+          if (targetMode === 'herrajes') {
+            next.categoria = next.categoria || inferHerrajeCategoriaFromFamilia(next.familia, next.nombre);
+          } else {
+            const parsedDims = parseMedidasToDimensions(next.medidas || '');
+            next.anchoPulg = next.anchoPulg || parsedDims.anchoPulg;
+            next.anchoMm = next.anchoMm ?? parsedDims.anchoMm;
+            next.altoPulg = next.altoPulg || parsedDims.altoPulg;
+            next.altoMm = next.altoMm ?? parsedDims.altoMm;
+            next.largoBarra = next.largoBarra || '6.10 m';
+          }
+        }
         if (field === 'familia' && next.mode === 'herrajes') {
           const famVal = String(value ?? '').trim();
           next.familia = famVal || undefined;
@@ -2032,19 +2116,56 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     setIsSaving(true);
     setSaveProgress({ saved: 0, total: mergeSummary.total });
     try {
-      const latestExisting = await fetchExistingCatalogIds(mode).catch(() => existingIds);
+      const split = partitionCatalogItemsByMode(items);
+      const [latestPerfilesIds, latestHerrajesIds] = await Promise.all([
+        split.perfiles.length > 0
+          ? fetchExistingCatalogIds('perfiles').catch(() => existingPerfilesIds)
+          : Promise.resolve(existingPerfilesIds),
+        split.herrajes.length > 0
+          ? fetchExistingCatalogIds('herrajes').catch(() => existingHerrajesIds)
+          : Promise.resolve(existingHerrajesIds),
+      ]);
       const sourceFileName = selectedFiles[0]?.name || savedSession?.fileName || 'catalogo.pdf';
-      const result = await saveCatalogItemsMerge({
-        mode,
-        items,
-        existingIds: latestExisting,
-        sourceFileName,
-        onProgress: (saved, total) => setSaveProgress({ saved, total }),
-      });
+      const totalPlanned = mergeSummary.total;
+      let totalSaved = 0;
+      let totalNuevos = 0;
+      let totalActualizados = 0;
+      let perfilesSaved = 0;
+      let herrajesSaved = 0;
+
+      if (split.perfiles.length > 0) {
+        const resP = await saveCatalogItemsMerge({
+          mode: 'perfiles',
+          items: split.perfiles,
+          existingIds: latestPerfilesIds,
+          sourceFileName,
+          onProgress: (saved) => setSaveProgress({ saved, total: totalPlanned }),
+        });
+        perfilesSaved = resP.totalSaved;
+        totalSaved += resP.totalSaved;
+        totalNuevos += resP.nuevos;
+        totalActualizados += resP.actualizados;
+      }
+
+      if (split.herrajes.length > 0) {
+        const offset = perfilesSaved;
+        const resH = await saveCatalogItemsMerge({
+          mode: 'herrajes',
+          items: split.herrajes,
+          existingIds: latestHerrajesIds,
+          sourceFileName,
+          onProgress: (saved) => setSaveProgress({ saved: offset + saved, total: totalPlanned }),
+        });
+        herrajesSaved = resH.totalSaved;
+        totalSaved += resH.totalSaved;
+        totalNuevos += resH.nuevos;
+        totalActualizados += resH.actualizados;
+      }
+
       window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
 
       // Record/update import history & processed pages in Firestore when pieces were saved
-      if (result.totalSaved > 0) {
+      if (totalSaved > 0) {
         const totalSizeBytes =
           selectedFiles.reduce((a, f) => a + f.size, 0) || savedSession?.fileSizeBytes || 0;
         const totalPages = Math.max(1, fileTotalPages || savedSession?.totalPages || 1);
@@ -2070,9 +2191,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           marca: marca.trim() || items[0]?.marca || 'Proveedor',
           mode,
           newlyProcessedPages: pagesFromItems,
-          deltaPiezas: result.totalSaved,
-          deltaNuevos: result.nuevos,
-          deltaActualizados: result.actualizados,
+          deltaPiezas: totalSaved,
+          deltaNuevos: totalNuevos,
+          deltaActualizados: totalActualizados,
         });
         newlyProcessedPagesRef.current = [];
         unsavedItemsBufferRef.current = [];
@@ -2081,8 +2202,12 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       clearCatalogImportSession();
       setSavedSession(null);
       await loadHistoryAndExisting(mode);
+      const splitLabel =
+        perfilesSaved > 0 && herrajesSaved > 0
+          ? ` (${perfilesSaved} en Perfiles de Aluminio y ${herrajesSaved} en Herrajes e Insumos)`
+          : '';
       onShowToast(
-        `✅ Guardado inteligente completado: ${result.nuevos} nuevos y ${result.actualizados} actualizados (precios previos intactos).`,
+        `✅ Guardado inteligente completado: ${totalNuevos} nuevos y ${totalActualizados} actualizados${splitLabel} (precios previos intactos).`,
         true
       );
     } catch (err) {
@@ -3545,6 +3670,22 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             >
               Actualizar: {mergeSummary.actualizar}
             </span>
+            {mergeSummary.perfilesCount > 0 && (
+              <span
+                id="badge-importer-perfiles-count"
+                className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[12px] font-extrabold"
+              >
+                Perfiles: {mergeSummary.perfilesCount}
+              </span>
+            )}
+            {mergeSummary.herrajesCount > 0 && (
+              <span
+                id="badge-importer-herrajes-count"
+                className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-200 text-[12px] font-extrabold"
+              >
+                Herrajes: {mergeSummary.herrajesCount}
+              </span>
+            )}
             <button
               type="button"
               id="btn-importer-load-cloud"
@@ -3615,7 +3756,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           >
             {items.map((item) => {
               const docId = buildCatalogDocId(item.marca, item.clave);
-              const isUpdate = existingIds.has(docId);
+              const isUpdate =
+                item.mode === 'herrajes'
+                  ? existingHerrajesIds.has(docId)
+                  : existingPerfilesIds.has(docId);
               const displayMedidas =
                 item.medidas !== undefined
                   ? item.medidas
@@ -3676,6 +3820,26 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                           <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 mono text-[10.5px] font-bold">
                             Pág. {item.sourcePage}
                           </span>
+                          <select
+                            aria-label={`Destino de clasificación para ${item.clave || item.nombre}`}
+                            data-destination-select={item.clave}
+                            value={item.mode === 'herrajes' ? 'herrajes' : 'perfiles'}
+                            onChange={(e) =>
+                              handleUpdateItemField(item.tempId, 'mode', e.target.value)
+                            }
+                            className={`px-2 py-0.5 rounded text-[10.5px] font-extrabold border cursor-pointer ${
+                              item.mode === 'herrajes'
+                                ? 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/50'
+                                : 'bg-sky-500/20 text-sky-200 border-sky-400/50'
+                            }`}
+                          >
+                            <option value="perfiles" className="bg-slate-900 text-white">
+                              Perfiles de Aluminio
+                            </option>
+                            <option value="herrajes" className="bg-slate-900 text-white">
+                              Herrajes e Insumos
+                            </option>
+                          </select>
                         </div>
                         <button
                           type="button"
@@ -3781,7 +3945,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                       />
                     </div>
 
-                    {mode === 'herrajes' && (
+                    {item.mode === 'herrajes' && (
                       <>
                         <div>
                           <label

@@ -3,6 +3,7 @@ import {
   applyCloudDiscountRulesToPerfiles,
   type DiscountRuleRecord,
 } from './discountRulesLogic';
+import { resolveSlidingBrandProfileSet } from './brandSlidingProfiles';
 
 export type LineaId =
   | '3'
@@ -1942,6 +1943,7 @@ export interface TrabajoParams {
   puertaRellenoModo?: PuertaRellenoModo;
   duelaAnchoUtilCm?: number;
   dobleCorrediza?: boolean;
+  conMosquitero?: boolean;
   cancelEstilo?: CancelEstiloId;
   invertido: boolean;
   cantidad: number;
@@ -3750,28 +3752,65 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             : '1 Fijo + 1 Corredizo (O-X)'
           : `${numHojas} hojas`;
 
-      if (esL3) {
+      const brandSliding =
+        esL2 || esL3
+          ? resolveSlidingBrandProfileSet({
+              brandId: params.marca,
+              serie: esL2 ? '2' : '3',
+              conMosquitero: Boolean(params.conMosquitero),
+              zocloReforzado: esL3 && (H >= 150 || isDosCorredizasEffective),
+            })
+          : null;
+
+      if (esL3 && brandSliding) {
         perfiles.push(
           {
-            perfilId: 'jamba',
-            nombre: 'Jamba Superior (7825)',
-            funcion: 'Marco superior perimetral 3" / 76.20 mm (Ancho exacto)',
+            perfilId: brandSliding.marco.superior.perfilId,
+            nombre: `${brandSliding.marco.superior.nombre} (${brandSliding.marco.superior.codigo})`,
+            funcion: `Marco superior perimetral 3" / 76.20 mm · ${brandSliding.brandLabel} (Ancho exacto)`,
             pzas: 1 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: cabezalMed,
           },
           {
-            perfilId: 'jamba',
-            nombre: 'Jamba (7825)',
-            funcion: `Laterales verticales del marco 3" (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`,
+            perfilId: brandSliding.marco.lateral.perfilId,
+            nombre: `${brandSliding.marco.lateral.nombre} (${brandSliding.marco.lateral.codigo})`,
+            funcion: `Laterales verticales del marco 3" · ${brandSliding.brandLabel} (Alto - ${adj.l3JambaAlto.toFixed(1)} cm)`,
             pzas: 2 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: jambaMed,
           },
           {
-            perfilId: 'riel',
-            nombre: 'Riel (7857)',
-            funcion: 'Pista inferior del marco 3" / 76.20 mm (Ancho exacto)',
+            perfilId: brandSliding.marco.riel.perfilId,
+            nombre: `${brandSliding.marco.riel.nombre} (${brandSliding.marco.riel.codigo})`,
+            funcion: `Pista inferior del marco 3" / 76.20 mm · ${brandSliding.brandLabel} (Ancho exacto)`,
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: rielMed,
+          }
+        );
+      } else if (esL2 && brandSliding && brandSliding.brandKey === 'extrusiones-metalicas') {
+        perfiles.push(
+          {
+            perfilId: brandSliding.marco.superior.perfilId,
+            nombre: `${brandSliding.marco.superior.nombre} (${brandSliding.marco.superior.codigo})`,
+            funcion: `Marco superior perimetral 2" · ${brandSliding.brandLabel} (Ancho exacto)`,
+            pzas: 1 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: cabezalMed,
+          },
+          {
+            perfilId: brandSliding.marco.lateral.perfilId,
+            nombre: `${brandSliding.marco.lateral.nombre} (${brandSliding.marco.lateral.codigo})`,
+            funcion: `Laterales verticales del marco 2" · ${brandSliding.brandLabel} (Alto - ${adj.l2JambaAlto.toFixed(1)} cm)`,
+            pzas: 2 * qty,
+            angulo: es45 ? '45°' : '90°',
+            medidaCm: jambaMed,
+          },
+          {
+            perfilId: brandSliding.marco.riel.perfilId,
+            nombre: `${brandSliding.marco.riel.nombre} (${brandSliding.marco.riel.codigo})`,
+            funcion: `Pista inferior del marco 2" · ${brandSliding.brandLabel} (Ancho exacto)`,
             pzas: 1 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: rielMed,
@@ -3823,12 +3862,23 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       }
 
       if (esL2 || esL3) {
+        const cercoCode = brandSliding ? brandSliding.hoja.cerco.codigo : esL3 ? '7847' : '2"';
+        const cercoBaseLabel =
+          brandSliding && brandSliding.brandKey === 'extrusiones-metalicas'
+            ? brandSliding.hoja.cerco.nombre
+            : 'Cerco';
+        const traslapeCode = brandSliding ? brandSliding.hoja.traslape.codigo : esL3 ? '7848' : '2"';
+        const traslapeBaseLabel =
+          brandSliding && brandSliding.brandKey === 'extrusiones-metalicas'
+            ? brandSliding.hoja.traslape.nombre
+            : 'Traslape';
+
         // Verticales diferenciados: Hoja Fija vs Hoja Corrediza (en X-X NO lleva perfil fijo)
         if (hojasFijas > 0) {
           perfiles.push(
             {
               perfilId: 'cerco',
-              nombre: `Cerco Hoja Fija (${esL3 ? '7847' : '2"'})`,
+              nombre: `${cercoBaseLabel} Hoja Fija (${cercoCode})`,
               funcion: `Hoja fija · Alto - ${(esL2 ? adj.l2HojaFijaAlto : adj.l3HojaFijaAlto).toFixed(1)} cm`,
               pzas: hojasFijas * qty,
               angulo: '90°',
@@ -3836,7 +3886,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             },
             {
               perfilId: 'traslape',
-              nombre: `Traslape Hoja Fija (${esL3 ? '7848' : '2"'})`,
+              nombre: `${traslapeBaseLabel} Hoja Fija (${traslapeCode})`,
               funcion: `Encuentro hoja fija · Alto - ${(esL2 ? adj.l2HojaFijaAlto : adj.l3HojaFijaAlto).toFixed(1)} cm`,
               pzas: hojasFijas * qty,
               angulo: '90°',
@@ -3848,7 +3898,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
           perfiles.push(
             {
               perfilId: 'cerco',
-              nombre: `Cerco Hoja Corrediza (${esL3 ? '7847' : '2"'})`,
+              nombre: `${cercoBaseLabel} Hoja Corrediza (${cercoCode})`,
               funcion: isDosCorredizas2H
                 ? `2 Hojas Corredizas (X-X) · Cercos laterales · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`
                 : `Hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
@@ -3858,7 +3908,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
             },
             {
               perfilId: 'traslape',
-              nombre: `Traslape Hoja Corrediza (${esL3 ? '7848' : '2"'})`,
+              nombre: `${traslapeBaseLabel} Hoja Corrediza (${traslapeCode})`,
               funcion: isDosCorredizas2H
                 ? `2 Hojas Corredizas (X-X) · Traslapes centrales móviles · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`
                 : `Encuentro hoja corrediza · Alto - ${(esL2 ? adj.l2HojaCorredizaAlto : adj.l3HojaCorredizaAlto).toFixed(1)} cm`,
@@ -3897,32 +3947,45 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         );
       }
 
-      if (esL3) {
+      if (esL3 && brandSliding) {
         const useZoclo2Venas = H >= 150 || isDosCorredizasEffective;
+        const zocloEntry = brandSliding.hoja.zoclo;
         perfiles.push(
           {
-            perfilId: 'cabezal',
+            perfilId: brandSliding.hoja.cabezal.perfilId,
             nombre: isDosCorredizas2H
-              ? 'Cabezal de Hoja Corrediza (7836)'
-              : 'Cabezal de Hoja (7836)',
+              ? `Cabezal de Hoja Corrediza (${brandSliding.hoja.cabezal.codigo})`
+              : `Cabezal de Hoja (${brandSliding.hoja.cabezal.codigo})`,
             funcion: `Horizontal superior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
             pzas: numHojas * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: hojaHoriz,
           },
           {
-            perfilId: useZoclo2Venas ? 'zoclo2v' : 'cabecero',
+            perfilId: useZoclo2Venas ? 'zoclo2v' : zocloEntry.perfilId,
             nombre: useZoclo2Venas
               ? isDosCorredizas2H
                 ? 'Zoclo 2 Venas Corrediza (7842)'
                 : 'Zoclo 2 Venas (7842)'
-              : 'Zoclo Inferior (7835)',
+              : `${zocloEntry.nombre === 'Zoclo Ventana' ? 'Zoclo Ventana' : 'Zoclo Inferior'} (${zocloEntry.codigo})`,
             funcion: `Horizontal inferior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
             pzas: numHojas * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: hojaHoriz,
           }
         );
+      } else if (esL2 && brandSliding && brandSliding.hoja.zocloCabezalUnificado) {
+        // Extrusiones Metálicas Serie 2": 11044 Zoclo Cabezal (superior e inferior de hojas)
+        perfiles.push({
+          perfilId: brandSliding.hoja.zoclo.perfilId,
+          nombre: isDosCorredizas2H
+            ? `Zoclo Cabezal Hoja Corrediza (${brandSliding.hoja.zoclo.codigo})`
+            : `Zoclo Cabezal (${brandSliding.hoja.zoclo.codigo})`,
+          funcion: `Superior e inferior de hojas 2" · ${zocloFormulaNote} · ${config2HLabel}`,
+          pzas: numHojas * 2 * qty,
+          angulo: es45 ? '45°' : '90°',
+          medidaCm: hojaHoriz,
+        });
       } else {
         perfiles.push(
           {

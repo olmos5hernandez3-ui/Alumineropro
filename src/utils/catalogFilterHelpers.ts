@@ -1264,7 +1264,10 @@ function inferRequestedProfileRole(
   const nameNorm = normalizeCatalogSearchText(perfilNombre || '');
   const combined = `${idNorm} ${nameNorm}`.trim();
 
-  if (idNorm === 'jamba' || (nameNorm.includes('jamba') && !nameNorm.includes('zoclo'))) {
+  if (
+    idNorm === 'jamba' ||
+    ((nameNorm.includes('jamba') || nameNorm.includes('chambrana')) && !nameNorm.includes('zoclo'))
+  ) {
     return 'jamba';
   }
   if (idNorm === 'riel' || idNorm === 'riel_mosq' || idNorm === 'alumer_7828' || nameNorm.includes('riel')) {
@@ -1531,7 +1534,9 @@ export function resolveRealCatalogCropForProfile(params: {
   if (perfilNombre) {
     pushKey(perfilNombre);
   }
-  if (perfilId) {
+  // Only fall back to generic workshop codigoRef when no explicit profile code was extracted
+  // from codigo/perfilNombre so brand-specific codes (e.g. 7826 vs 7825, 7843 vs 7847) never cross-match.
+  if (candidateKeys.length === 0 && perfilId) {
     const workshopItem = CATALOGO_PERFILES.find((p) => p.id === perfilId);
     if (workshopItem?.codigoRef) {
       pushKey(workshopItem.codigoRef);

@@ -35,10 +35,13 @@ import {
   resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import {
+  adaptTrabajoPerfilesToMarcoL3Rows,
   aggregateModulacionJobs,
   buildDespieceTramos1D,
+  buildMarcoPerimetralL3Optimization,
   ModulacionMultiJobInput,
 } from '../utils/modulacionLogic';
+import { MarcoPerimetralL3OptimizationCard } from './MarcoPerimetralL3OptimizationCard';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { computeSimProgressFromElapsed } from '../utils/blueprintMotion';
@@ -387,10 +390,17 @@ export const TrabajoView: React.FC<Props> = ({
     const onBrandUpdated = () => {
       const nextBrand = loadPreferredBrand();
       setSelectedBrandId(nextBrand);
+      onChangeParams({ marca: nextBrand === UNIVERSAL_BRAND_ID ? undefined : nextBrand });
     };
     window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
     return () => window.removeEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
-  }, []);
+  }, [onChangeParams]);
+
+  useEffect(() => {
+    if (!params.marca && selectedBrandId && selectedBrandId !== UNIVERSAL_BRAND_ID) {
+      onChangeParams({ marca: selectedBrandId });
+    }
+  }, [params.marca, selectedBrandId, onChangeParams]);
 
   const [globalCatalogPerfiles, setGlobalCatalogPerfiles] = useState<CloudCatalogPerfilDoc[]>(
     () => loadGlobalCatalogCache()?.perfiles || []
@@ -1826,28 +1836,54 @@ export const TrabajoView: React.FC<Props> = ({
                     taller.optimizador,
                     { linea: params.linea, color: params.color }
                   );
+                  const isMarcoL3Corrediza =
+                    params.linea === '3' && params.apertura === 'corrediza';
+                  const marcoL3Opt = isMarcoL3Corrediza
+                    ? buildMarcoPerimetralL3Optimization({
+                        perfiles: adaptTrabajoPerfilesToMarcoL3Rows(despiece.perfiles, {
+                          linea: params.linea,
+                          color: params.color,
+                        }),
+                        brandId: params.marca || selectedBrandId,
+                        conMosquitero: Boolean(params.conMosquitero),
+                        colorCompatible: params.color,
+                        largoBarraCm: taller.optimizador?.largoBarraCm,
+                        despuntePorExtremoCm: taller.optimizador?.despuntePorExtremoCm,
+                        kerfCm: taller.optimizador?.kerfCm,
+                        umbralRetazoUtilCm: taller.optimizador?.umbralSobranteUsableCm || 45,
+                      })
+                    : null;
                   return (
-                    <CollapsibleAccordion
-                      id="acc-trabajo-tramos-610"
-                      title={`✂️ Tramos de 6.10 m ya acomodados (${trabajoOpt.tramos610Totales} ${trabajoOpt.tramos610Totales === 1 ? 'barra' : 'barras'} · ${Math.round(trabajoOpt.aprovechamientoGlobalPct)}% uso)`}
-                      summary={
-                        cfg2HLabel
-                          ? `${cfg2HLabel} · Toca para desplegar las tarjetas gráficas de cortes barra por barra`
-                          : 'Toca para desplegar las tarjetas gráficas de cortes barra por barra'
-                      }
-                      open={accTrabajoTramosOpen}
-                      onToggle={() => setAccTrabajoTramosOpen((p) => !p)}
-                      tone="light"
-                      className="mt-3"
-                    >
-                      <Tramos610AcomodadosSection
-                        id="trabajo-tramos-610-acomodados"
-                        optimizacion={trabajoOpt}
-                        defaultAcabado={COLORES_CONFIG[params.color]?.corto || 'Natural'}
-                        compact
-                        onSelectPerfil={(card) => onOpenPerfilModal(card.perfilId)}
-                      />
-                    </CollapsibleAccordion>
+                    <>
+                      {marcoL3Opt && marcoL3Opt.perfilesMarco.length > 0 && (
+                        <MarcoPerimetralL3OptimizationCard
+                          id="trabajo-marco-perimetral-l3-opt"
+                          optimization={marcoL3Opt}
+                          compact
+                        />
+                      )}
+                      <CollapsibleAccordion
+                        id="acc-trabajo-tramos-610"
+                        title={`✂️ Tramos de 6.10 m ya acomodados (${trabajoOpt.tramos610Totales} ${trabajoOpt.tramos610Totales === 1 ? 'barra' : 'barras'} · ${Math.round(trabajoOpt.aprovechamientoGlobalPct)}% uso)`}
+                        summary={
+                          cfg2HLabel
+                            ? `${cfg2HLabel} · Toca para desplegar las tarjetas gráficas de cortes barra por barra`
+                            : 'Toca para desplegar las tarjetas gráficas de cortes barra por barra'
+                        }
+                        open={accTrabajoTramosOpen}
+                        onToggle={() => setAccTrabajoTramosOpen((p) => !p)}
+                        tone="light"
+                        className="mt-3"
+                      >
+                        <Tramos610AcomodadosSection
+                          id="trabajo-tramos-610-acomodados"
+                          optimizacion={trabajoOpt}
+                          defaultAcabado={COLORES_CONFIG[params.color]?.corto || 'Natural'}
+                          compact
+                          onSelectPerfil={(card) => onOpenPerfilModal(card.perfilId)}
+                        />
+                      </CollapsibleAccordion>
+                    </>
                   );
                 })()}
               </div>

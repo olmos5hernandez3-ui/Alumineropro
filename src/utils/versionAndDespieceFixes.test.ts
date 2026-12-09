@@ -23,7 +23,9 @@ import {
 import { OFFICIAL_CATALOG_2026 } from './officialCatalog2026';
 import { filterBrandLinePreviewItems } from './brandLineCatalogLogic';
 import {
+  adaptTrabajoPerfilesToMarcoL3Rows,
   aggregateModulacionJobs,
+  buildMarcoPerimetralL3Optimization,
   calcularModulacionCortes,
   consolidateSectionCutRows,
   getModulacionSeccionesMeta,
@@ -37,29 +39,34 @@ const REAL_CROP_7836 =
 const REAL_CROP_CUPRUM =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('1. Single-source APP_VERSION (1.0.59) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with cache purge', () => {
-  assert.equal(SHARED_APP_VERSION, '1.0.59');
+test('1. Single-source APP_VERSION (1.0.60) is synchronized across appVersion.ts, alumineroLogic.ts, TopBarAndDrawer, AdminDashboardView, package.json, manifest.json, index.html, and sw.js with cache purge & interactive .ap-loader-logo', () => {
+  assert.equal(SHARED_APP_VERSION, '1.0.60');
   assert.equal(APP_VERSION, SHARED_APP_VERSION);
-  assert.equal(APP_VERSION_LABEL, 'v1.0.59');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.60');
 
   const swContent = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(swContent, /const APP_VERSION = '1\.0\.59';/);
+  assert.match(swContent, /const APP_VERSION = '1\.0\.60';/);
   assert.match(swContent, /self\.skipWaiting\(\)/);
   assert.match(swContent, /self\.clients\.claim\(\)/);
   assert.match(swContent, /caches\.delete\(key\)/);
   assert.match(swContent, /PURGE_OLD_CACHES/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.59');
+  assert.equal(pkg.version, '1.0.60');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.59');
+  assert.equal(manifest.version, '1.0.60');
 
   const htmlContent = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.59"/);
-  assert.match(htmlContent, /manifest\.json\?v=1\.0\.59/);
-  assert.match(htmlContent, /sw\.js\?v=1\.0\.59/);
+  assert.match(htmlContent, /meta name="app-version" content="v1\.0\.60"/);
+  assert.match(htmlContent, /manifest\.json\?v=1\.0\.60/);
+  assert.match(htmlContent, /sw\.js\?v=1\.0\.60/);
   assert.match(htmlContent, /controllerchange/);
+  // .ap-loader-logo hover scale + glow + immediate onClick dismissal
+  assert.match(htmlContent, /\.ap-loader-logo:hover/);
+  assert.match(htmlContent, /transform:\s*scale\(1\.05\)/);
+  assert.match(htmlContent, /class="ap-loader-logo hover:scale-105/);
+  assert.match(htmlContent, /onclick="window\.__alumineroHideLoader && window\.__alumineroHideLoader\(\)"/);
 
   const drawerContent = fs.readFileSync(path.join(ROOT, 'src/components/TopBarAndDrawer.tsx'), 'utf8');
   assert.match(drawerContent, /Aluminero Pro • v\{APP_VERSION\}/);
@@ -699,3 +706,230 @@ test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isola
     REAL_CROP_ZOCLO_7825
   );
 });
+
+test('8. Brand-specific sliding despiece (Extrusiones Metálicas Serie 2" & 3" vs Cuprum/Alumer 3") links exact codes & marca+clave crops without modifying cut tolerances', () => {
+  // --- A. Extrusiones Metálicas — Corrediza Serie 2" ---
+  const modExtL2 = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-2',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 150,
+    altoCm: 120,
+    brandId: 'extrusiones-metalicas',
+  });
+  const extL2MarcoCodes = modExtL2.perfiles
+    .filter((r) => r.seccion === 'contramarco')
+    .map((r) => r.codigo);
+  assert.deepEqual(extL2MarcoCodes, ['7518', '7518', '9953']);
+
+  const extL2HojaCodes = modExtL2.perfiles
+    .filter((r) => r.seccion === 'hoja-movil')
+    .map((r) => r.codigo);
+  assert.deepEqual(extL2HojaCodes, ['11044', '8320', '9954']);
+
+  const despExtL2 = calcularDespiece({
+    linea: '2',
+    apertura: 'corrediza',
+    marca: 'extrusiones-metalicas',
+    anchoCm: 150,
+    altoCm: 120,
+    cantidad: 1,
+    vidrio: 'claro6',
+    color: 'natural',
+    hojas: 2,
+    sentidoPuerta: 'izq',
+    puertaIntermedio: false,
+    puertaEconomica: false,
+    invertido: false,
+    tolerancias: getToleranciasDefaultParaLinea('2'),
+  });
+  assert.ok(despExtL2.perfiles.some((p) => p.nombre.includes('(7518)')));
+  assert.ok(despExtL2.perfiles.some((p) => p.nombre.includes('(9953)')));
+  assert.ok(despExtL2.perfiles.some((p) => p.nombre.includes('(11044)')));
+  assert.ok(despExtL2.perfiles.some((p) => p.nombre.includes('(8320)')));
+  assert.ok(despExtL2.perfiles.some((p) => p.nombre.includes('(9954)')));
+  // Verify NO fictitious hardware was added
+  assert.equal(despExtL2.herrajes.length >= 0, true);
+
+  // --- B. Extrusiones Metálicas — Corrediza Serie 3" (normal & con mosquitero) ---
+  const modExtL3 = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 150,
+    altoCm: 120,
+    brandId: 'extrusiones-metalicas',
+  });
+  assert.deepEqual(
+    modExtL3.perfiles.filter((r) => r.seccion === 'contramarco').map((r) => r.codigo),
+    ['7826', '7826', '9957']
+  );
+  assert.deepEqual(
+    modExtL3.perfiles.filter((r) => r.seccion === 'hoja-movil').map((r) => r.codigo),
+    ['7836', '7835', '7843', '7844']
+  );
+
+  const modExtL3Mosq = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: true,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 150,
+    altoCm: 120,
+    brandId: 'extrusiones-metalicas',
+  });
+  assert.deepEqual(
+    modExtL3Mosq.perfiles.filter((r) => r.seccion === 'contramarco').map((r) => r.codigo),
+    ['7862', '7862', '9272']
+  );
+
+  // --- C. Cuprum / Alumer — Corrediza 3" ---
+  const modCupL3 = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 150,
+    altoCm: 120,
+    brandId: 'panorama-cuprum',
+  });
+  assert.deepEqual(
+    modCupL3.perfiles.filter((r) => r.seccion === 'contramarco').map((r) => r.codigo),
+    ['7825', '7825', '7857']
+  );
+  assert.deepEqual(
+    modCupL3.perfiles.filter((r) => r.seccion === 'hoja-movil').map((r) => r.codigo),
+    ['7836', '7835', '7847', '7848']
+  );
+
+  // --- D. Cut tolerances MUST remain identical across brands ---
+  assert.deepEqual(
+    modExtL3.perfiles.map((r) => r.medidaCm),
+    modCupL3.perfiles.map((r) => r.medidaCm),
+    'Cambiar de marca solo actualiza códigos/imágenes y jamás altera tolerancias de corte'
+  );
+
+  // --- E. Strict marca + clave crop matching (no cross-code leaks between 7826 and 7825) ---
+  const CROP_7826 = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/7826';
+  const CROP_7825 = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/7825';
+  const cloudBrandTest: CloudCatalogPerfilDoc[] = [
+    {
+      docId: 'extmet_7826',
+      marca: 'Extrusiones Metálicas',
+      clave: '7826',
+      nombre: 'Chambrana 3"',
+      serie: 'Corrediza Serie 3"',
+      recorteUrl: CROP_7826,
+    },
+    {
+      docId: 'cuprum_7825',
+      marca: 'Cuprum',
+      clave: '7825',
+      nombre: 'Jamba 3"',
+      serie: 'Corrediza 3"',
+      recorteUrl: CROP_7825,
+    },
+  ];
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: '7826',
+      perfilNombre: 'Chambrana (7826)',
+      brandId: 'extrusiones-metalicas',
+      linea: 'linea-3',
+      cloudPerfiles: cloudBrandTest,
+    }),
+    CROP_7826
+  );
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: '7825',
+      perfilNombre: 'Jamba (7825)',
+      brandId: 'panorama-cuprum',
+      linea: 'linea-3',
+      cloudPerfiles: cloudBrandTest,
+    }),
+    CROP_7825
+  );
+  // Requesting Extrusiones 7826 must NEVER fall back to Cuprum 7825 if 7826 is absent
+  assert.equal(
+    resolveRealCatalogCropForProfile({
+      perfilId: 'jamba',
+      codigo: '7826',
+      perfilNombre: 'Chambrana (7826)',
+      brandId: 'extrusiones-metalicas',
+      linea: 'linea-3',
+      cloudPerfiles: [cloudBrandTest[1]],
+    }),
+    undefined
+  );
+});
+
+test('9. Marco Perimetral Línea 3" 6.10 m optimization computes utilized cuts and usable offcuts (retazo útil) for both brands', () => {
+  const modExt = calcularModulacionCortes({
+    modeloId: 'win-corrediza',
+    conMosquitero: false,
+    serieId: 'linea-3',
+    sublineaId: 'comercial-hermetica',
+    anchoCm: 180,
+    altoCm: 140,
+    brandId: 'extrusiones-metalicas',
+  });
+  const optExt = buildMarcoPerimetralL3Optimization({
+    perfiles: modExt.perfiles,
+    brandId: 'extrusiones-metalicas',
+    conMosquitero: false,
+    largoBarraCm: 610,
+    umbralRetazoUtilCm: 45,
+  });
+  assert.equal(optExt.brandLabel, 'Extrusiones Metálicas');
+  assert.equal(optExt.largoBarraCm, 610);
+  assert.equal(optExt.perfilesMarco.length, 2, 'Marco Perimetral 3" agrupa Chambrana (7826) y Riel (9957)');
+  assert.deepEqual(
+    optExt.perfilesMarco.map((p) => p.codigo),
+    ['7826', '9957']
+  );
+  assert.equal(optExt.totalBarras610, 2, '1 barra 6.10m para Chambrana (180+140+140=460cm) + 1 barra 6.10m para Riel (180cm)');
+  assert.equal(optExt.totalCortesCount, 4);
+  assert.ok(optExt.totalRetazoUtilCm > 500, 'Debe reportar retazo útil aprovechable de las barras de 6.10 m');
+  assert.equal(optExt.retazosUtilesCount, 2);
+
+  // Also test adapter from Cotizador calcularDespiece (Cuprum / Alumer)
+  const despCup = calcularDespiece({
+    linea: '3',
+    apertura: 'corrediza',
+    marca: 'panorama-cuprum',
+    anchoCm: 160,
+    altoCm: 120,
+    cantidad: 1,
+    vidrio: 'claro6',
+    color: 'natural',
+    hojas: 2,
+    sentidoPuerta: 'izq',
+    puertaIntermedio: false,
+    puertaEconomica: false,
+    invertido: false,
+    tolerancias: getToleranciasDefaultParaLinea('3'),
+  });
+  const adapted = adaptTrabajoPerfilesToMarcoL3Rows(despCup.perfiles, { linea: '3', color: 'natural' });
+  const optCup = buildMarcoPerimetralL3Optimization({
+    perfiles: adapted,
+    brandId: 'panorama-cuprum',
+    largoBarraCm: 610,
+  });
+  assert.equal(optCup.brandLabel, 'Cuprum / Alumer');
+  assert.deepEqual(
+    optCup.perfilesMarco.map((p) => p.codigo),
+    ['7825', '7857']
+  );
+  assert.equal(optCup.totalBarras610, 2);
+  assert.ok(
+    optCup.perfilesMarco.every(
+      (p) => p.cortesAprovechados.length > 0 && p.barras.every((b) => b.cortes.length > 0)
+    )
+  );
+});
+

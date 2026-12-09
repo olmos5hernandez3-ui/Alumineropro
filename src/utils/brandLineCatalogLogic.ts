@@ -41,7 +41,7 @@ export interface LevBrandLineaOption {
 }
 
 export type PreviewProfileRole =
-  | 'Contramarco / Riel'
+  | 'Marco / Riel'
   | 'Cerco'
   | 'Traslape'
   | 'Zoclo'
@@ -602,7 +602,7 @@ function classifyProfileRole(item: UnifiedCatalogItem): {
     hay.includes('bolsa') ||
     hay.includes('marco')
   ) {
-    return { role: 'Contramarco / Riel', priority: 100 };
+    return { role: 'Marco / Riel', priority: 100 };
   }
   if (hay.includes('cerco')) {
     return { role: 'Cerco', priority: 92 };

@@ -23,6 +23,7 @@ import {
   CATALOG_PDF_JPEG_QUALITY,
   CATALOG_PDF_RENDER_SCALE,
   CATALOG_RATE_LIMIT_RETRY_MS,
+  classifyCatalogExtractedItemMode,
   compressPagesToRanges,
   computeCompressedCropDimensions,
   computeFileFingerprintFallback,
@@ -55,6 +56,7 @@ import {
   normalizeHerrajeFamilia,
   parseRawBox2d,
   partitionCatalogImportHistory,
+  partitionCatalogItemsByMode,
   recordDailyCatalogScan,
   resolveCatalogPageRange,
   shouldTriggerCatalogAutosave,
@@ -798,6 +800,123 @@ test('computeMissingPageRanges identifies exact unread gaps (e.g. 295/316 -> Fal
   assert.equal(complete.allProcessed, true);
   assert.equal(complete.missingCount, 0);
   assert.equal(complete.firstMissingStart, null);
+});
+
+test('multi-profile PDF page extraction (2-7+ items per sheet) preserves every individual crop and auto-classifies Perfiles de Aluminio vs Herrajes e Insumos', () => {
+  // Simulate a single PDF page containing 7 distinct drawn items: 4 extruded aluminum profiles + 3 hardware items
+  const rawPageItems: Array<Record<string, unknown>> = [
+    {
+      tipoDetectado: 'perfil',
+      etiqueta: '7518 CHAMBRANA',
+      serie: 'Corrediza Serie 2"',
+      medidas: '2" [50.8 mm] x 1 1/2" [38.1 mm]',
+      largoBarra: '6.10 m',
+      box_2d: [80, 50, 310, 320],
+    },
+    {
+      tipoDetectado: 'perfil',
+      etiqueta: '9953 RIEL',
+      serie: 'Corrediza Serie 2"',
+      anchoPulg: '2"',
+      anchoMm: 50.8,
+      largoBarra: '6.10 m',
+      box_2d: [80, 360, 310, 640],
+    },
+    {
+      tipoDetectado: 'perfil',
+      clave: '11044',
+      nombre: 'ZOCLO CABEZAL',
+      serie: 'Corrediza Serie 2"',
+      medidas: '2" [50.8 mm] x 1" [25.4 mm]',
+      box_2d: [80, 680, 310, 950],
+    },
+    {
+      // Chambrana con mosquitero must stay in Perfiles de Aluminio (NOT Herrajes)
+      clave: '7862',
+      nombre: 'CHAMBRANA CON MOSQUITERO',
+      serie: 'Corrediza Serie 3"',
+      medidas: '3" [76.2 mm] x 1 3/4" [44.45 mm]',
+      largoBarra: '6.10 m',
+      box_2d: [380, 50, 620, 320],
+    },
+    {
+      // Even when importer started in 'perfiles' mode, carretillas / jaladeras / viniles / felpas route to Herrajes
+      clave: 'CAR-22',
+      nombre: 'Carretilla doble reforzada de acero para hoja corrediza',
+      presentacion: 'pieza',
+      box_2d: [380, 360, 620, 640],
+    },
+    {
+      clave: 'VIN-10',
+      nombre: 'Vinil pata de cabra + felpa 7x5 mm',
+      presentacion: 'rollo 50 m',
+      box_2d: [380, 680, 620, 950],
+    },
+    {
+      clave: 'JAL-405',
+      nombre: 'Jaladera embutida con cerradura para ventana corrediza',
+      presentacion: 'juego',
+      box_2d: [680, 50, 920, 320],
+    },
+  ];
+
+  const normalized = rawPageItems
+    .map((raw, idx) => {
+      const box = parseRawBox2d(raw.box_2d);
+      assert.ok(box, `El elemento ${idx} debe conservar box_2d individual`);
+      const pixelRect = normalizeBox2dToPixels(box, 1200, 1600, CATALOG_CROP_PADDING_PX);
+      assert.ok(pixelRect && pixelRect.sw > 50 && pixelRect.sh > 50);
+      return normalizeExtractedCatalogItem(raw, {
+        mode: 'perfiles',
+        marca: 'Extrusiones Metálicas',
+        pageNumber: 12,
+        index: idx,
+        box_2d: box,
+        autoClassify: true,
+      });
+    })
+    .filter((x): x is ExtractedCatalogItem => Boolean(x));
+
+  assert.equal(normalized.length, 7, 'Debe extraer TODOS los 7 elementos individuales de la página sin detenerse en 1');
+
+  const { perfiles, herrajes } = partitionCatalogItemsByMode(normalized);
+  assert.deepEqual(
+    perfiles.map((p) => p.clave),
+    ['7518', '9953', '11044', '7862'],
+    'Perfiles extruidos con medidas pulg/mm y barra 6.10 m van a Perfiles de Aluminio'
+  );
+  assert.ok(perfiles.every((p) => p.largoBarra === '6.10 m'));
+  assert.deepEqual(
+    herrajes.map((h) => h.clave),
+    ['CAR-22', 'VIN-10', 'JAL-405'],
+    'Carretillas, viniles/felpas y jaladeras/cerraduras van automáticamente a Herrajes e Insumos'
+  );
+  assert.equal(herrajes[0].familia, 'Carretillas');
+  assert.equal(herrajes[1].familia, 'Viniles');
+  assert.equal(herrajes[2].familia, 'Jaladeras');
+
+  // Direct classifier checks for edge cases
+  assert.equal(
+    classifyCatalogExtractedItemMode(
+      { clave: '9957', nombre: 'Riel 3"', medidas: '3" [76.2 mm]', largoBarra: '6.10 m' },
+      'herrajes'
+    ),
+    'perfiles'
+  );
+  assert.equal(
+    classifyCatalogExtractedItemMode(
+      { clave: 'FLP-75', nombre: 'Felpa gris 7x5 con aleta central', presentacion: 'rollo 100 m' },
+      'perfiles'
+    ),
+    'herrajes'
+  );
+  assert.equal(
+    classifyCatalogExtractedItemMode(
+      { clave: 'CER-30', nombre: 'Cerradura de gancho para puerta corrediza' },
+      'perfiles'
+    ),
+    'herrajes'
+  );
 });
 
 

@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Aluminero Pro",
   "short_name": "Aluminero",
-  "version": "1.0.59",
+  "version": "1.0.60",
   "description": "Calculadora técnica y cotizador de taller para maestros alumineros: plano SVG animado, despiece, inventario de tramos y sobrantes, catálogo y PDF.",
   "start_url": "/",
   "scope": "/",

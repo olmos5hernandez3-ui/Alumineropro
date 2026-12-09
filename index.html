@@ -15,8 +15,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Aluminero" />
-    <meta name="app-version" content="v1.0.59" />
-    <link rel="manifest" href="/manifest.json?v=1.0.59" />
+    <meta name="app-version" content="v1.0.60" />
+    <link rel="manifest" href="/manifest.json?v=1.0.60" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -133,9 +133,22 @@
         width: 88px;
         height: 88px;
         border-radius: 22px;
+        cursor: pointer;
         filter: drop-shadow(0 6px 18px rgba(56, 189, 248, 0.5));
         animation: apLoaderFloatGlow 2.4s ease-in-out infinite;
-        will-change: transform, opacity;
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease;
+        will-change: transform, opacity, filter;
+      }
+      .ap-loader-logo:hover,
+      .ap-loader-logo:focus-visible {
+        animation: none;
+        transform: scale(1.05);
+        filter: drop-shadow(0 8px 26px rgba(56, 189, 248, 0.78)) brightness(1.07);
+        outline: none;
+      }
+      .ap-loader-logo:active {
+        animation: none;
+        transform: scale(0.98);
       }
       .ap-loader-title {
         margin: 0;
@@ -190,7 +203,19 @@
   </head>
   <body class="w-full max-w-[100vw] overflow-x-hidden">
     <div id="app-loader" role="status" aria-live="polite" aria-label="Cargando Aluminero Pro">
-      <svg class="ap-loader-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="88" height="88" aria-hidden="true">
+      <svg
+        class="ap-loader-logo hover:scale-105 transition-transform duration-300"
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 512 512"
+        width="88"
+        height="88"
+        role="button"
+        tabindex="0"
+        aria-label="Tocar logotipo para cerrar pantalla de carga"
+        title="Toca para cerrar la pantalla de carga"
+        onclick="window.__alumineroHideLoader && window.__alumineroHideLoader()"
+        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.__alumineroHideLoader && window.__alumineroHideLoader();}"
+      >
         <rect width="512" height="512" rx="112" fill="#1D4ED8"/>
         <rect x="22" y="22" width="468" height="468" rx="94" fill="#1E40AF" stroke="#60A5FA" stroke-opacity="0.45" stroke-width="4"/>
         <rect x="92" y="84" width="328" height="222" rx="18" fill="#0F172A" fill-opacity="0.25" stroke="#FFFFFF" stroke-width="24"/>
@@ -287,8 +312,8 @@
         });
         window.addEventListener('load', function () {
           try {
-            var expectedCache = 'aluminero-pro-v1.0.59';
-            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.59') {
+            var expectedCache = 'aluminero-pro-v1.0.60';
+            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.60') {
               window.caches.keys().then(function (keys) {
                 return Promise.all(
                   keys.filter(function (k) { return k !== expectedCache; }).map(function (k) { return window.caches.delete(k); })
@@ -297,7 +322,7 @@
             }
           } catch (e) {}
           navigator.serviceWorker
-            .register('/sw.js?v=1.0.59', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=1.0.60', { scope: '/', updateViaCache: 'none' })
             .then(function (reg) {
               if (reg && reg.waiting) {
                 try {

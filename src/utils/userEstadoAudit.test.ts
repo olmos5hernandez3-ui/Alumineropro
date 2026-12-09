@@ -20,24 +20,24 @@ import {
 
 const ROOT = process.cwd();
 
-test('1. App version v1.0.59 is synchronized across all runtime, PWA, SW, and metadata files', () => {
-  assert.equal(APP_VERSION, '1.0.59');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.59');
+test('1. App version v1.0.60 is synchronized across all runtime, PWA, SW, and metadata files', () => {
+  assert.equal(APP_VERSION, '1.0.60');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.60');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.59');
+  assert.equal(pkg.version, '1.0.60');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.59');
+  assert.equal(manifest.version, '1.0.60');
 
   const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(sw, /const APP_VERSION = '1\.0\.59';/);
+  assert.match(sw, /const APP_VERSION = '1\.0\.60';/);
   assert.match(sw, /caches\.delete\(key\)/);
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(html, /content="v1\.0\.59"/);
-  assert.match(html, /manifest\.json\?v=1\.0\.59/);
-  assert.match(html, /sw\.js\?v=1\.0\.59/);
+  assert.match(html, /content="v1\.0\.60"/);
+  assert.match(html, /manifest\.json\?v=1\.0\.60/);
+  assert.match(html, /sw\.js\?v=1\.0\.60/);
 });
 
 test('2. normalizeEstadoMexico groups CDMX, Edomex, case, accents, punctuation, and official names while rejecting invalid inputs', () => {

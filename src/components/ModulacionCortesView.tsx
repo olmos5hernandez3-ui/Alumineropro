@@ -20,6 +20,7 @@ import {
 } from '../utils/alumineroLogic';
 import {
   aggregateModulacionJobs,
+  buildMarcoPerimetralL3Optimization,
   buildPartidaFromModulacion,
   calcularModulacionCortes,
   consolidateSectionCutRows,
@@ -60,6 +61,7 @@ import {
   resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
+import { MarcoPerimetralL3OptimizationCard } from './MarcoPerimetralL3OptimizationCard';
 import { MisLineasQuickBar } from './MisLineasSelector';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
@@ -80,7 +82,9 @@ import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
 import {
   loadPreferredBrand,
   MIS_MARCA_UPDATED_EVENT,
+  savePreferredBrand,
 } from '../utils/brandLineCatalogLogic';
+import { useDynamicCatalogBrands } from './BrandCatalogPreviewStrip';
 
 interface ModulacionCortesViewProps {
   tarifasBase: Partial<Record<LineaId, number>>;
@@ -353,7 +357,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     else setLocalMosqOpen(true);
   };
 
+  const brandOptions = useDynamicCatalogBrands();
   const [preferredBrandId, setPreferredBrandId] = useState<string>(() => loadPreferredBrand());
+  const handleSelectModBrand = useCallback((nextBrandId: string) => {
+    const canonical = savePreferredBrand(nextBrandId);
+    setPreferredBrandId(canonical);
+  }, []);
   const [globalCatalogPerfiles, setGlobalCatalogPerfiles] = useState<CloudCatalogPerfilDoc[]>(
     () => loadGlobalCatalogCache()?.perfiles || []
   );
@@ -758,8 +767,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         conIntermedio: intermedioL3Mode !== 'none',
         intermedioCorto: intermedioL3Mode === '9082c',
         zocloReforzado: zocloL3Reforzado,
+        brandId: preferredBrandId,
       }),
-    [modeloId, conMosquitero, serieId, hojasCount, intermedioL3Mode, zocloL3Reforzado]
+    [modeloId, conMosquitero, serieId, hojasCount, intermedioL3Mode, zocloL3Reforzado, preferredBrandId]
   );
 
   const seccionesMetaPaso4 = useMemo(
@@ -786,6 +796,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       anchoCm,
       altoCm,
       ajusteDescuentos,
+      brandId: preferredBrandId,
       ...(typeof hojasCount === 'number' && hojasCount >= 1 ? { hojas: hojasCount } : {}),
       ...(distribucionHojas ? { distribucionHojas } : {}),
       conIntermedio: intermedioL3Mode !== 'none',
@@ -807,6 +818,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     altoCm,
     vidrioSeleccionado,
     ajusteDescuentos,
+    preferredBrandId,
     hojasCount,
     distribucionHojas,
     intermedioL3Mode,
@@ -894,8 +906,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       });
     });
     if (jobInputs.length === 0) return null;
-    return aggregateModulacionJobs(jobInputs, ajusteDescuentos);
-  }, [activoLev, selectedLevIds, sublineaId, ajusteDescuentos]);
+    return aggregateModulacionJobs(jobInputs, ajusteDescuentos, preferredBrandId);
+  }, [activoLev, selectedLevIds, sublineaId, ajusteDescuentos, preferredBrandId]);
 
   const effectivePerfiles = useMemo(
     () =>
@@ -939,6 +951,56 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       resolvedOptCfg,
     ]
   );
+
+  const marcoPerimetralL3Opt = useMemo(() => {
+    const hasL3SlidingMulti =
+      Boolean(multiJobResult && multiJobResult.totalTrabajos > 0) &&
+      multiJobResult!.items.some(
+        (it) =>
+          it.job.serieId === 'linea-3' &&
+          (it.job.modeloId === 'win-corrediza' || it.job.modeloId === 'door-corrediza')
+      );
+    const isSingleL3Sliding =
+      (!multiJobResult || multiJobResult.totalTrabajos === 0) &&
+      serieId === 'linea-3' &&
+      (modeloId === 'win-corrediza' || modeloId === 'door-corrediza');
+    if (!isSingleL3Sliding && !hasL3SlidingMulti) return null;
+    const targetRows = hasL3SlidingMulti
+      ? multiJobResult!.items
+          .filter(
+            (it) =>
+              it.job.serieId === 'linea-3' &&
+              (it.job.modeloId === 'win-corrediza' || it.job.modeloId === 'door-corrediza')
+          )
+          .flatMap((it) => it.perfilesEscalados)
+      : calculoCortes.perfiles;
+    const anyMosq = hasL3SlidingMulti
+      ? multiJobResult!.items.some((it) => it.job.serieId === 'linea-3' && it.job.conMosquitero)
+      : conMosquitero;
+    return buildMarcoPerimetralL3Optimization({
+      perfiles: targetRows,
+      brandId: preferredBrandId,
+      conMosquitero: anyMosq,
+      sobrantesInventario: sobrantes,
+      colorCompatible: colorSeleccionado,
+      largoBarraCm: resolvedOptCfg.largoBarraCm,
+      despuntePorExtremoCm: resolvedOptCfg.despuntePorExtremoCm,
+      kerfCm: Math.max(0, round2(discoKerfMm / 10)),
+      umbralRetazoUtilCm: Math.max(10, Math.round(umbralSobranteCm) || 45),
+    });
+  }, [
+    multiJobResult,
+    serieId,
+    modeloId,
+    calculoCortes.perfiles,
+    conMosquitero,
+    preferredBrandId,
+    sobrantes,
+    colorSeleccionado,
+    resolvedOptCfg,
+    discoKerfMm,
+    umbralSobranteCm,
+  ]);
 
   const sobrantesQuoteAnalysis = useMemo(
     () =>
@@ -1784,16 +1846,38 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       {/* ==================== PASO 4: PERFILES ==================== */}
       {step === 4 && (
         <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[20px] p-4 sm:p-5 shadow-xl flex flex-col gap-4">
-          <div>
-            <h2 className="m-0 text-[18px] font-extrabold">
-              Paso 4: Perfiles requeridos y sección transversal
-            </h2>
-            <p className="m-0 text-[12.5px] text-slate-600 mt-0.5">
-              Organizados por sección para armar tu{' '}
-              {selectedModelo.categoria === 'puertas' ? 'puerta' : 'ventana'}{' '}
-              <strong>{selectedModelo.nombre}</strong> en <strong>{selectedSerie.nombre}</strong> (
-              {selectedSublinea.nombre})
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-[18px] font-extrabold">
+                Paso 4: Perfiles requeridos y sección transversal
+              </h2>
+              <p className="m-0 text-[12.5px] text-slate-600 mt-0.5">
+                Organizados por sección para armar tu{' '}
+                {selectedModelo.categoria === 'puertas' ? 'puerta' : 'ventana'}{' '}
+                <strong>{selectedModelo.nombre}</strong> en <strong>{selectedSerie.nombre}</strong> (
+                {selectedSublinea.nombre})
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="sel-mod-marca-step4"
+                className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600"
+              >
+                Marca:
+              </label>
+              <select
+                id="sel-mod-marca-step4"
+                value={preferredBrandId}
+                onChange={(e) => handleSelectModBrand(e.target.value)}
+                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12.5px] font-bold text-slate-800 cursor-pointer"
+              >
+                {brandOptions.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {modeloId === 'win-corrediza' && serieId === 'linea-3' && (
@@ -2003,27 +2087,42 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               </p>
             </div>
 
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-300 shrink-0">
-              <button
-                type="button"
-                id="btn-mod-unit-cm"
-                onClick={() => handleToggleUnidad('cm')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
-                  unidad === 'cm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
-                }`}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <select
+                id="sel-mod-marca"
+                aria-label="Marca o extrusor de perfiles"
+                value={preferredBrandId}
+                onChange={(e) => handleSelectModBrand(e.target.value)}
+                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12px] font-bold text-slate-800 cursor-pointer"
               >
-                cm
-              </button>
-              <button
-                type="button"
-                id="btn-mod-unit-m"
-                onClick={() => handleToggleUnidad('m')}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
-                  unidad === 'm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
-                }`}
-              >
-                metros (m)
-              </button>
+                {brandOptions.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-300 shrink-0">
+                <button
+                  type="button"
+                  id="btn-mod-unit-cm"
+                  onClick={() => handleToggleUnidad('cm')}
+                  className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                    unidad === 'cm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
+                  }`}
+                >
+                  cm
+                </button>
+                <button
+                  type="button"
+                  id="btn-mod-unit-m"
+                  onClick={() => handleToggleUnidad('m')}
+                  className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                    unidad === 'm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
+                  }`}
+                >
+                  metros (m)
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2548,6 +2647,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              {marcoPerimetralL3Opt && marcoPerimetralL3Opt.perfilesMarco.length > 0 && (
+                <MarcoPerimetralL3OptimizationCard
+                  id="mod-marco-perimetral-l3-opt"
+                  optimization={marcoPerimetralL3Opt}
+                />
+              )}
 
               <Tramos610AcomodadosSection
                 id="mod-tramos-610-acomodados"

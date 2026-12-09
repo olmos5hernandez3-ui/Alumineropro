@@ -1913,24 +1913,27 @@ async function startServer(): Promise<void> {
 
       const systemInstruction =
         mode === 'perfiles'
-          ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer). ' +
-            'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos de perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
-            'Si contiene dibujos técnicos de secciones transversales de perfiles de aluminio, extrae TODOS los perfiles visibles en la página. ' +
-            'Para cada perfil extrae: ' +
-            'clave (código exacto, ej. "9073", "9075"), ' +
-            'nombre (nombre limpio con mayúscula inicial impreso debajo o junto al dibujo, ej. "Bolsa", "Tapa Bolsa", "Escalonado", "Junquillo", "Riel Superior", "Jamba", "Zoclo"), ' +
-            'etiqueta (texto exacto impreso debajo del dibujo si aparece combinado, ej. "9073 BOLSA"), ' +
-            'serie (línea o serie visible en el encabezado de la página o ficha, ej. 3", 2", Serie 1400, Eurovent, Cancel), ' +
+          ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico y herrajes en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer, Herralum). ' +
+            'Analiza esta página de catálogo. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos ni productos, o página en blanco, devuelve skipPage: true y items: []. ' +
+            'REGLA OBLIGATORIA MULTI-PERFIL (CERO OMISIONES): Recorre la página COMPLETA en cuadrícula (de arriba hacia abajo y de izquierda a derecha, todas las columnas y filas) y extrae ABSOLUTAMENTE TODOS los perfiles o piezas individuales dibujados en la hoja (normalmente hay entre 2 y 7 o más perfiles por página). JAMÁS te detengas en 1 solo perfil ni agrupes dos dibujos en un mismo box_2d. Cada dibujo individual debe generar su propio objeto independiente en items[] con su propio box_2d ajustado. ' +
+            'REGLA DE AUTOCLASIFICACIÓN (tipoDetectado): Para CADA pieza indica tipoDetectado: "perfil" si es un perfil extruido de aluminio con sección transversal, medidas en pulg/mm y/o largo de barra 6.10 m (ej. Chambrana, Riel, Jamba, Cabezal, Zoclo, Cerco, Traslape, Bolsa, Junquillo, Tubo, Escalonado); indica tipoDetectado: "herraje" si es un accesorio o herraje (carretillas, jaladeras, cerraduras, chapas, viniles, felpas, empaques, bisagras, escuadras, selladores, tornillería). ' +
+            'Para cada pieza extrae: ' +
+            'tipoDetectado ("perfil" o "herraje"), ' +
+            'clave (código exacto, ej. "7518", "9953", "11044", "9073"), ' +
+            'nombre (nombre limpio con mayúscula inicial impreso debajo o junto al dibujo, ej. "Chambrana", "Riel", "Zoclo Cabezal", "Cerco Ventana", "Traslape Ventana", "Carretilla Doble"), ' +
+            'etiqueta (texto exacto impreso debajo del dibujo si aparece combinado, ej. "7518 CHAMBRANA"), ' +
+            'serie (línea o serie visible en el encabezado de la página o ficha, ej. Serie 2", Serie 3", 3", 2", Serie 1400, Eurovent, Cancel), ' +
             'medidas (cadena combinada en formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm], ej. 3" [76.2 mm] x 1 1/2" [38.1 mm]), ' +
-            'anchoPulg, anchoMm, altoPulg, altoMm y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
-            'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA" o "9075 TAPA BOLSA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" (o clave: "9075" y nombre: "Tapa Bolsa"), sin repetir la clave dentro del nombre. ' +
-            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear limpiamente el dibujo técnico de la sección transversal con sus cotas en Pulg [mm] y flechas de acotación, excluyendo cuando sea posible el texto de la etiqueta inferior ("9073 BOLSA") para que el recorte quede limpio.'
-          : 'Eres un especialista experto en catálogos extensos de herrajes, selladores, silicones, viniles, telas mosquiteras e insumos para cancelería de aluminio y vidrio templado en México (Herralum, Bruken, Sika, Dow, etc.). ' +
+            'anchoPulg, anchoMm, altoPulg, altoMm, largoBarra (ej. "6.10 m" si aplica a perfiles extruidos), familia/categoria/presentacion (si es herraje) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
+            'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA" o "7518 CHAMBRANA", sepáralo SIEMPRE automáticamente en clave: "9073" y nombre: "Bolsa" sin repetir la clave dentro del nombre. ' +
+            'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear de forma INDIVIDUAL y limpia únicamente ESE dibujo técnico (y sus cotas en Pulg [mm]) sin invadir dibujos vecinos ni abarcar toda la página.'
+          : 'Eres un especialista experto en catálogos extensos de herrajes, selladores, silicones, viniles, felpas, telas mosquiteras e insumos —y también perfiles de aluminio— para cancelería y vidrio templado en México (Herralum, Bruken, Sika, Dow, Extrusiones Metálicas, Cuprum). ' +
             'REGLA CRÍTICA DE FILTRADO DE PÁGINAS: IGNORA COMPLETAMENTE tablas de índice o contenido, portadas, contraportadas, directorios, páginas divisorias de sección sin claves individuales de producto, páginas institucionales y banners laterales decorativos (pestañas verticales de colores o franjas laterales con el nombre de sección o marca). Si la página es cualquiera de esos tipos o no contiene fichas individuales con clave real de producto, devuelve OBLIGATORIAMENTE skipPage: true, skipReason (ej. "Página de índice" o "Divisoria de sección") e items: []. ' +
-            'ENFÓCATE ÚNICAMENTE en las FICHAS DE PRODUCTO INDIVIDUALES que tengan una CLAVE real de catálogo (ej. "2035", "2001114NI", "1096000"), un NOMBRE/DESCRIPCIÓN, MATERIAL/ACABADOS y su recorte de imagen (box_2d). NUNCA inventes claves a partir de números de página, ni extraigas líneas de índice, ni incluyas banners laterales decorativos como productos. ' +
-            'CLASIFICACIÓN OBLIGATORIA POR FAMILIA (según los encabezados o pestañas de la página): asigna a cada pieza el campo familia usando EXACTAMENTE una de estas 13 familias: ' +
+            'REGLA OBLIGATORIA MULTI-PIEZA: Recorre TODA la cuadrícula de la página y extrae TODAS las fichas individuales visibles (2 a 7+ por página, nunca te detengas en 1 sola), asignando a cada ficha su propio box_2d limpio e individual. ' +
+            'REGLA DE AUTOCLASIFICACIÓN (tipoDetectado): Marca tipoDetectado: "herraje" para herrajes/accesorios (carretillas, jaladeras, cerraduras, chapas, viniles, felpas, bisagras, selladores, escuadras, etc.); marca tipoDetectado: "perfil" si en la página aparece un perfil extruido de aluminio con medidas en pulg/mm y barra de 6.10 m. ' +
+            'CLASIFICACIÓN OBLIGATORIA POR FAMILIA (para herrajes): asigna a cada herraje el campo familia usando EXACTAMENTE una de estas 13 familias: ' +
             '"Barras", "Bisagras", "Carretillas", "Escuadras", "Jaladeras", "Chapas", "Selladores", "Telas Mosquiteras", "Viniles", "Línea Europea", "Cancel de Baño", "Conectores" o "Sistemas Corredizos". ' +
-            'Para cada ficha de producto extrae: clave (código exacto impreso, ej. "2035", "2001114NI", "1096000"), nombre (nombre/descripción clara y completa, nunca vacía), familia (una de las 13 familias exactas), categoria (una de: herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), material (ej. Acero Inoxidable 304, Zamak, Aluminio, Latón, PVC, EPDM), acabadosColores (ej. Satín, Cromo, Negro Mate, Natural, Blanco, Transparente), presentacion (ej. pieza, par, juego, cartucho 300 ml, rollo 30 m), medidas (dimensiones o capacidad si aparecen), aplicacion (uso recomendado, espesor de cristal o serie compatible) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando únicamente la fotografía o diagrama técnico limpio del producto (NUNCA selecciones banners laterales decorativos ni encabezados). ' +
+            'Para cada ficha extrae: tipoDetectado ("herraje" o "perfil"), clave (código exacto impreso), nombre (nombre/descripción clara y completa, nunca vacía), familia, categoria (herrajes, selladores, silicones, viniles, malla_mosquitera, accesorios), material, acabadosColores, presentacion, medidas, anchoPulg/anchoMm/altoPulg/altoMm/largoBarra (si es perfil extruido), aplicacion y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000 rodeando únicamente la fotografía o diagrama técnico individual del producto (NUNCA selecciones banners laterales decorativos ni encabezados). ' +
             'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0].';
 
       const responseSchema =
@@ -1942,9 +1945,17 @@ async function startServer(): Promise<void> {
                 skipReason: { type: Type.STRING },
                 items: {
                   type: Type.ARRAY,
+                  description:
+                    'Lista exhaustiva de TODOS los perfiles o accesorios dibujados individualmente en la página (extraer todos los 2 a 7+ elementos sin omitir ninguno).',
                   items: {
                     type: Type.OBJECT,
                     properties: {
+                      tipoDetectado: {
+                        type: Type.STRING,
+                        enum: ['perfil', 'herraje'],
+                        description:
+                          '"perfil" para perfiles extruidos de aluminio (medidas en pulg/mm, barra 6.10 m); "herraje" para accesorios/herrajes (carretillas, jaladeras, cerraduras, viniles, felpas).',
+                      },
                       clave: { type: Type.STRING },
                       nombre: { type: Type.STRING },
                       etiqueta: { type: Type.STRING },
@@ -1954,14 +1965,20 @@ async function startServer(): Promise<void> {
                       anchoMm: { type: Type.NUMBER },
                       altoPulg: { type: Type.STRING },
                       altoMm: { type: Type.NUMBER },
+                      largoBarra: { type: Type.STRING },
+                      familia: { type: Type.STRING },
+                      categoria: { type: Type.STRING },
+                      presentacion: { type: Type.STRING },
+                      acabadosColores: { type: Type.STRING },
+                      aplicacion: { type: Type.STRING },
                       box_2d: {
                         type: Type.ARRAY,
                         description:
-                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando el dibujo técnico del perfil y sus cotas en Pulg [mm], dejando limpio el recorte sin texto sobrante debajo.',
+                          'Obligatorio: coordenadas individuales [ymin, xmin, ymax, xmax] en escala 0-1000 rodeando limpiamente SOLO este dibujo técnico y sus cotas, sin invadir perfiles vecinos.',
                         items: { type: Type.NUMBER },
                       },
                     },
-                    required: ['clave', 'nombre', 'box_2d'],
+                    required: ['tipoDetectado', 'clave', 'nombre', 'box_2d'],
                   },
                 },
               },
@@ -1974,9 +1991,17 @@ async function startServer(): Promise<void> {
                 skipReason: { type: Type.STRING },
                 items: {
                   type: Type.ARRAY,
+                  description:
+                    'Lista exhaustiva de TODAS las fichas individuales visibles en la página (extraer todos los productos sin omitir ninguno).',
                   items: {
                     type: Type.OBJECT,
                     properties: {
+                      tipoDetectado: {
+                        type: Type.STRING,
+                        enum: ['herraje', 'perfil'],
+                        description:
+                          '"herraje" para accesorios/herrajes; "perfil" si es perfil extruido de aluminio en barra de 6.10 m con medidas en pulg/mm.',
+                      },
                       clave: { type: Type.STRING },
                       nombre: { type: Type.STRING },
                       etiqueta: { type: Type.STRING },
@@ -1990,17 +2015,22 @@ async function startServer(): Promise<void> {
                       categoria: { type: Type.STRING },
                       material: { type: Type.STRING },
                       medidas: { type: Type.STRING },
+                      anchoPulg: { type: Type.STRING },
+                      anchoMm: { type: Type.NUMBER },
+                      altoPulg: { type: Type.STRING },
+                      altoMm: { type: Type.NUMBER },
+                      largoBarra: { type: Type.STRING },
                       presentacion: { type: Type.STRING },
                       acabadosColores: { type: Type.STRING },
                       aplicacion: { type: Type.STRING },
                       box_2d: {
                         type: Type.ARRAY,
                         description:
-                          'Obligatorio: coordenadas [ymin, xmin, ymax, xmax] en escala normalizada 0 a 1000 rodeando la fotografía o diagrama técnico individual del producto (sin banners laterales).',
+                          'Obligatorio: coordenadas individuales [ymin, xmin, ymax, xmax] en escala 0-1000 rodeando la fotografía o diagrama técnico individual del producto (sin banners laterales).',
                         items: { type: Type.NUMBER },
                       },
                     },
-                    required: ['clave', 'nombre', 'familia', 'categoria', 'box_2d'],
+                    required: ['tipoDetectado', 'clave', 'nombre', 'familia', 'categoria', 'box_2d'],
                   },
                 },
               },
@@ -2034,10 +2064,10 @@ async function startServer(): Promise<void> {
                 {
                   text:
                     `Marca / Proveedor: ${marca}. Página ${pageNumber}. ` +
-                    'Extrae en JSON estricto todos los elementos de esta página o indica skipPage=true si es portada/índice/vacía. ' +
+                    'IMPORTANTE: Escanea la hoja COMPLETA y extrae en JSON estricto TODOS los perfiles o productos dibujados en esta página (2 a 7+ piezas por hoja, NO te detengas en el primero), o indica skipPage=true si es portada/índice/vacía. ' +
                     (mode === 'perfiles'
-                      ? 'Lee el texto impreso debajo de cada dibujo (ej. "9073 BOLSA", "9075 TAPA BOLSA", "ESCALONADO", "JUNQUILLO") y separa SIEMPRE clave ("9073") y nombre ("Bolsa") sin dejar ninguno vacío. Incluye serie, medidas en Pulg [mm] y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando limpiamente el dibujo técnico y sus cotas.'
-                      : 'Ignora tablas de índice, portadas, páginas divisorias sin claves de producto y banners laterales decorativos (usa skipPage=true si no hay fichas reales). Extrae SOLO fichas individuales con Clave real (ej. 2035, 2001114NI, 1096000), Nombre/Descripción, familia exacta según el encabezado de página, material/acabados y box_2d: [ymin, xmin, ymax, xmax] (0 a 1000) rodeando su fotografía o diagrama técnico.'),
+                      ? 'Para CADA dibujo individual separa clave y nombre (ej. "7518 CHAMBRANA" -> clave "7518", nombre "Chambrana"), clasifica tipoDetectado ("perfil" si es aluminio extruido pulg/mm barra 6.10 m; "herraje" si es carretilla, jaladera, cerradura, vinil o felpa), incluye serie, medidas en Pulg [mm] y su box_2d individual [ymin, xmin, ymax, xmax] (0-1000) bien recortado.'
+                      : 'Ignora tablas de índice, portadas, páginas divisorias sin claves y banners laterales. Extrae TODAS las fichas individuales con Clave real, Nombre/Descripción, tipoDetectado ("herraje" o "perfil"), familia exacta, material/acabados y box_2d individual [ymin, xmin, ymax, xmax] (0-1000).'),
                 },
               ],
             },
@@ -2146,20 +2176,24 @@ async function startServer(): Promise<void> {
             pageNumber,
             index: idx,
             box_2d: box2d,
+            autoClassify: true,
           });
           if (!normalized) return null;
           return {
             ...rawObj,
+            resolvedMode: normalized.mode,
+            tipoDetectado: normalized.mode === 'herrajes' ? 'herraje' : 'perfil',
             clave: normalized.clave,
             nombre: normalized.nombre,
             serie: normalized.serie || '',
             medidas: normalized.medidas || '',
-            ...(mode === 'perfiles'
+            ...(normalized.mode === 'perfiles'
               ? {
                   anchoPulg: normalized.anchoPulg || '',
                   anchoMm: normalized.anchoMm ?? null,
                   altoPulg: normalized.altoPulg || '',
                   altoMm: normalized.altoMm ?? null,
+                  largoBarra: normalized.largoBarra || '6.10 m',
                 }
               : {
                   categoria: normalized.categoria || 'herrajes',
