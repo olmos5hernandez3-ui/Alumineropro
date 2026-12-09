@@ -91,6 +91,7 @@ export interface CloudCatalogPerfilDoc {
   nombre: string;
   serie?: string;
   linea?: string;
+  rolSistema?: string;
   anchoPulg?: string;
   anchoMm?: number | null;
   altoPulg?: string;

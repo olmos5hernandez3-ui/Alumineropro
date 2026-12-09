@@ -84,6 +84,8 @@ import {
   MIS_MARCA_UPDATED_EVENT,
   savePreferredBrand,
 } from '../utils/brandLineCatalogLogic';
+import { AlertTriangle } from 'lucide-react';
+import { evaluatePreventiveDimensionWarning } from '../utils/dimensionLimitsLogic';
 import { useDynamicCatalogBrands } from './BrandCatalogPreviewStrip';
 
 interface ModulacionCortesViewProps {
@@ -2126,49 +2128,91 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-300">
-            <div>
-              <label htmlFor="inp-mod-ancho" className="block text-[12px] font-extrabold text-slate-700 mb-1">
-                Ancho del vano ({unidad})
-              </label>
-              <input
-                id="inp-mod-ancho"
-                type="number"
-                step={unidad === 'm' ? '0.01' : '0.5'}
-                min={unidad === 'm' ? 0.2 : 20}
-                value={anchoInput}
-                onChange={(e) => {
-                  setAnchoInput(e.target.value);
-                  setCortadosMap({});
-                }}
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 mono text-[16px] font-extrabold bg-white"
-              />
-              <span className="block text-[11px] text-slate-500 mono mt-1">
-                Equivalente: {calculoCortes.anchoCm} cm ({round2(calculoCortes.anchoCm / 100)} m)
-              </span>
-            </div>
+          {(() => {
+            const modDimensionWarning = evaluatePreventiveDimensionWarning({
+              modulacionSerieId: serieId,
+              anchoCm: calculoCortes.anchoCm,
+              altoCm: calculoCortes.altoCm,
+            });
+            return (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-300">
+                  <div>
+                    <label htmlFor="inp-mod-ancho" className="block text-[12px] font-extrabold text-slate-700 mb-1">
+                      Ancho del vano ({unidad})
+                    </label>
+                    <input
+                      id="inp-mod-ancho"
+                      type="number"
+                      step={unidad === 'm' ? '0.01' : '0.5'}
+                      min={unidad === 'm' ? 0.2 : 20}
+                      value={anchoInput}
+                      onChange={(e) => {
+                        setAnchoInput(e.target.value);
+                        setCortadosMap({});
+                      }}
+                      className={`w-full min-h-[44px] rounded-xl border px-3 mono text-[16px] font-extrabold transition-colors ${
+                        modDimensionWarning?.exceedsWidth
+                          ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-400/60 text-amber-950'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    />
+                    <span className="block text-[11px] text-slate-500 mono mt-1">
+                      Equivalente: {calculoCortes.anchoCm} cm ({round2(calculoCortes.anchoCm / 100)} m)
+                    </span>
+                  </div>
 
-            <div>
-              <label htmlFor="inp-mod-alto" className="block text-[12px] font-extrabold text-slate-700 mb-1">
-                Alto del vano ({unidad})
-              </label>
-              <input
-                id="inp-mod-alto"
-                type="number"
-                step={unidad === 'm' ? '0.01' : '0.5'}
-                min={unidad === 'm' ? 0.2 : 20}
-                value={altoInput}
-                onChange={(e) => {
-                  setAltoInput(e.target.value);
-                  setCortadosMap({});
-                }}
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 mono text-[16px] font-extrabold bg-white"
-              />
-              <span className="block text-[11px] text-slate-500 mono mt-1">
-                Equivalente: {calculoCortes.altoCm} cm ({round2(calculoCortes.altoCm / 100)} m)
-              </span>
-            </div>
-          </div>
+                  <div>
+                    <label htmlFor="inp-mod-alto" className="block text-[12px] font-extrabold text-slate-700 mb-1">
+                      Alto del vano ({unidad})
+                    </label>
+                    <input
+                      id="inp-mod-alto"
+                      type="number"
+                      step={unidad === 'm' ? '0.01' : '0.5'}
+                      min={unidad === 'm' ? 0.2 : 20}
+                      value={altoInput}
+                      onChange={(e) => {
+                        setAltoInput(e.target.value);
+                        setCortadosMap({});
+                      }}
+                      className={`w-full min-h-[44px] rounded-xl border px-3 mono text-[16px] font-extrabold transition-colors ${
+                        modDimensionWarning?.exceedsHeight
+                          ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-400/60 text-amber-950'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    />
+                    <span className="block text-[11px] text-slate-500 mono mt-1">
+                      Equivalente: {calculoCortes.altoCm} cm ({round2(calculoCortes.altoCm / 100)} m)
+                    </span>
+                  </div>
+                </div>
+
+                {modDimensionWarning && (
+                  <div
+                    id="modulacion-dimension-warning"
+                    data-testid="modulacion-dimension-warning"
+                    role="alert"
+                    aria-live="polite"
+                    className="rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-2.5 text-amber-900 shadow-sm flex items-start gap-2.5"
+                  >
+                    <AlertTriangle
+                      className="w-5 h-5 text-amber-600 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 text-[12.5px] leading-snug">
+                      <div className="font-extrabold text-amber-900">
+                        {modDimensionWarning.titulo}
+                      </div>
+                      <p className="m-0 mt-0.5 font-semibold text-amber-800">
+                        {modDimensionWarning.mensaje}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div className="inv-segmented-tabs grid grid-cols-2 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30">
             <button

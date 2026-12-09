@@ -35,6 +35,7 @@ import {
   createEmptyDailyCatalogQuota,
   deduplicateCatalogItemsByPageAndKey,
   detectBlankPageFromRgba,
+  detectPerfilRolSistema,
   evaluateConsecutiveFailureState,
   evaluateDailyCatalogQuotaStatus,
   expandPageRangesToSet,
@@ -42,10 +43,13 @@ import {
   findDuplicateCatalogImport,
   formatProcessedPageRangesLabel,
   formatQuotaExhaustedMessage,
+  formatSistemaRolVinculo,
   getPdfWorkerCdnUrl,
+  groupPerfilesBySerieAndRol,
   HERRAJE_FAMILIAS,
   inferHerrajeCategoriaFromFamilia,
   isDecorativeSideBannerBox2d,
+  isDefiniteHardwareAccessoryItem,
   isExtrusionCatalogBrand,
   isFailedZeroPiecesHistoryRecord,
   isLikelyIndexOrNoiseCatalogItem,
@@ -61,11 +65,13 @@ import {
   parseRawBox2d,
   partitionCatalogImportHistory,
   partitionCatalogItemsByMode,
+  PERFIL_ROLES_SISTEMA,
   PROFILE_MEDIDAS_FALLBACK,
   recordDailyCatalogScan,
   resolveCatalogPageRange,
   sanitizeProfileSerieSystemName,
   shouldTriggerCatalogAutosave,
+  sortCatalogItemsReadingOrder,
   suggestNextPendingPage,
   type CatalogImportHistoryRecord,
   type ExtractedCatalogItem,
@@ -1106,6 +1112,127 @@ test('deduplicateCatalogItemsByPageAndKey automatically deduplicates marca + cla
     'Fusionar acotaciones más completas de la tabla/plano'
   );
   assert.equal(merged9073Page4.altoMm, 44.45);
+});
+
+test('Mode A automatically detects all 10 Rol en el Sistema values, links them to SERIE / LÍNEA, and preserves rolSistema in Firestore merge payload', () => {
+  assert.equal(PERFIL_ROLES_SISTEMA.length, 10);
+
+  const roleCases: Array<{ nombre: string; serie: string; expected: string }> = [
+    { nombre: 'Chambrana Escalón', serie: 'Corrediza Serie 3"', expected: 'Marco / Chambrana' },
+    { nombre: 'Riel Inferior', serie: 'Corrediza Serie 3"', expected: 'Riel' },
+    { nombre: 'Cerco Chapa', serie: 'Corrediza Serie 2"', expected: 'Cerco' },
+    { nombre: 'Traslape Central', serie: 'Corrediza Serie 2"', expected: 'Traslape' },
+    { nombre: 'Zoclo Reforzado', serie: 'Corrediza Serie 3"', expected: 'Zoclo' },
+    { nombre: 'Cabezal Superior', serie: 'Corrediza Serie 1 1/2"', expected: 'Cabezal' },
+    { nombre: 'Junquillo Vidrio 6 mm', serie: 'Ventila Proyección', expected: 'Junquillo' },
+    { nombre: 'Bastidor Mosquitero', serie: 'Corrediza Serie 3"', expected: 'Mosquitero' },
+    { nombre: 'Hoja Batiente Proyección', serie: 'Ventila Proyección', expected: 'Batiente' },
+    { nombre: 'Tubo Rectangular 2x1', serie: 'Complementos', expected: 'Tubo/Ángulo' },
+  ];
+
+  const normalizedItems: ExtractedCatalogItem[] = roleCases.map((tc, idx) => {
+    assert.equal(detectPerfilRolSistema({ nombre: tc.nombre, serie: tc.serie }), tc.expected);
+    const item = normalizeExtractedCatalogItem(
+      {
+        clave: `${7500 + idx}`,
+        nombre: tc.nombre,
+        serie: tc.serie,
+        medidas: '3" [76.2 mm] x 1 1/2" [38.1 mm]',
+      },
+      { mode: 'perfiles', marca: 'Cuprum', pageNumber: 12, index: idx }
+    );
+    assert.ok(item);
+    assert.equal(item.mode, 'perfiles');
+    assert.equal(item.rolSistema, tc.expected);
+    const payload = buildCatalogMergePayload(item, 1700000000000);
+    assert.equal(payload.rolSistema, tc.expected);
+    assert.equal('precio' in payload, false);
+    return item;
+  });
+
+  assert.equal(
+    formatSistemaRolVinculo('Corrediza Serie 3"', 'Riel'),
+    'Corrediza Serie 3" → Riel'
+  );
+
+  const groups = groupPerfilesBySerieAndRol(normalizedItems);
+  const serie3Group = groups.find((g) => g.serie === 'Corrediza Serie 3"');
+  assert.ok(serie3Group);
+  assert.equal(serie3Group.count, 4);
+  assert.deepEqual(
+    serie3Group.roles.map((r) => r.rol).sort(),
+    ['Marco / Chambrana', 'Mosquitero', 'Riel', 'Zoclo']
+  );
+});
+
+test('sortCatalogItemsReadingOrder orders dense 6-profile sheet strictly top-to-bottom and left-to-right', () => {
+  const denseSheet = [
+    { clave: 'F', box_2d: [640, 540, 920, 940] as [number, number, number, number] },
+    { clave: 'B', box_2d: [90, 520, 310, 920] as [number, number, number, number] },
+    { clave: 'D', box_2d: [365, 515, 590, 910] as [number, number, number, number] },
+    { clave: 'A', box_2d: [80, 60, 300, 460] as [number, number, number, number] },
+    { clave: 'E', box_2d: [630, 70, 910, 470] as [number, number, number, number] },
+    { clave: 'C', box_2d: [350, 65, 580, 465] as [number, number, number, number] },
+  ];
+
+  const ordered = sortCatalogItemsReadingOrder(denseSheet);
+  assert.deepEqual(
+    ordered.map((x) => x.clave),
+    ['A', 'B', 'C', 'D', 'E', 'F']
+  );
+});
+
+test('Mode A automatically classifies hardware/accessories pages and standalone hardware items as Herrajes without misclassifying extruded profiles', () => {
+  const hwPageItem = normalizeExtractedCatalogItem(
+    {
+      tipoDetectado: 'herraje',
+      clave: 'CAR-200',
+      nombre: 'Carretilla tándem nylon para corrediza',
+      serie: 'Herrajes y Accesorios',
+      familia: 'Carretillas',
+      presentacion: 'juego de 2 piezas',
+    },
+    {
+      mode: 'perfiles',
+      marca: 'Indalum',
+      pageNumber: 42,
+      index: 0,
+      autoClassify: true,
+      isHardwarePage: true,
+    }
+  );
+  assert.ok(hwPageItem);
+  assert.equal(hwPageItem.mode, 'herrajes');
+  assert.equal(hwPageItem.familia, 'Carretillas');
+
+  const brazoItem = normalizeExtractedCatalogItem(
+    {
+      tipoDetectado: 'herraje',
+      clave: 'BZ-12',
+      nombre: 'Brazo de proyección acero inoxidable 12"',
+      serie: 'Ventila Proyección',
+      presentacion: 'par',
+    },
+    {
+      mode: 'perfiles',
+      marca: 'Cuprum',
+      pageNumber: 19,
+      index: 1,
+      autoClassify: true,
+    }
+  );
+  assert.ok(brazoItem);
+  assert.equal(brazoItem.mode, 'herrajes');
+
+  assert.equal(
+    isDefiniteHardwareAccessoryItem({
+      clave: '7518',
+      nombre: 'Chambrana Serie 3"',
+      serie: 'Corrediza Serie 3"',
+      medidas: '3" [76.2 mm] x 1 1/2" [38.1 mm]',
+    }),
+    false
+  );
 });
 
 

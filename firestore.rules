@@ -1067,7 +1067,7 @@ service cloud.firestore {
 
     function isValidCatalogoPerfilDoc(data, docId) {
       return data.keys().hasOnly([
-          'docId', 'marca', 'clave', 'nombre', 'serie', 'linea',
+          'docId', 'marca', 'clave', 'nombre', 'serie', 'linea', 'rolSistema',
           'anchoPulg', 'anchoMm', 'altoPulg', 'altoMm',
           'imagenDataUrl', 'sourcePage', 'sourceFile',
           'precio', 'precioLista', 'precioUnitario', 'margen', 'margenPct',
@@ -1080,6 +1080,7 @@ service cloud.firestore {
         && isValidReqString(data, 'nombre', 1, 200)
         && isValidOptString(data, 'serie', 120)
         && isValidOptString(data, 'linea', 120)
+        && isValidOptString(data, 'rolSistema', 60)
         && isValidOptString(data, 'anchoPulg', 40)
         && isValidOptNonNegNumber(data, 'anchoMm')
         && isValidOptString(data, 'altoPulg', 40)
@@ -1232,7 +1233,7 @@ service cloud.firestore {
     function isValidCatalogoGlobalItemDoc(data, docId) {
       return data.keys().hasOnly([
           'docId', 'docType', 'publico', 'itemType', 'marca', 'clave', 'nombre',
-          'serie', 'linea', 'categoria', 'familia',
+          'serie', 'linea', 'rolSistema', 'categoria', 'familia',
           'presentacion', 'acabadosColores', 'aplicacion',
           'anchoPulg', 'anchoMm', 'altoPulg', 'altoMm',
           'recorteUrl', 'imageUrl', 'imagenDataUrl',
@@ -1248,6 +1249,7 @@ service cloud.firestore {
         && isValidReqString(data, 'nombre', 1, 200)
         && isValidOptString(data, 'serie', 120)
         && isValidOptString(data, 'linea', 120)
+        && isValidOptString(data, 'rolSistema', 60)
         && (!('categoria' in data) || data.categoria == null || data.categoria in ['herrajes', 'selladores', 'silicones', 'viniles', 'malla_mosquitera', 'accesorios'])
         && isValidOptString(data, 'familia', 80)
         && isValidOptString(data, 'presentacion', 120)

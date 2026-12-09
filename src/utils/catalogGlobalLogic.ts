@@ -35,6 +35,7 @@ export interface CatalogGlobalItemInput {
   nombre: string;
   serie?: string;
   linea?: string;
+  rolSistema?: string;
   categoria?: string;
   familia?: string;
   presentacion?: string;
@@ -276,6 +277,8 @@ export function buildCatalogGlobalItemPayload(
     const aplicacion = clampString(input.aplicacion, 240);
     if (aplicacion) payload.aplicacion = aplicacion;
   } else {
+    const rolSistema = clampString(input.rolSistema, 60);
+    if (rolSistema) payload.rolSistema = rolSistema;
     const anchoPulg = clampString(input.anchoPulg, 40);
     if (anchoPulg) payload.anchoPulg = anchoPulg;
     const anchoMm = clampNonNegNumber(input.anchoMm);
@@ -493,6 +496,7 @@ export function hydrateGlobalCatalogDoc(
       nombre: nombre || `Perfil ${clave}`,
       serie: typeof data.serie === 'string' ? data.serie : undefined,
       linea: typeof data.linea === 'string' ? data.linea : undefined,
+      rolSistema: typeof data.rolSistema === 'string' ? data.rolSistema : undefined,
       anchoPulg: typeof data.anchoPulg === 'string' ? data.anchoPulg : undefined,
       anchoMm: typeof data.anchoMm === 'number' ? data.anchoMm : null,
       altoPulg: typeof data.altoPulg === 'string' ? data.altoPulg : undefined,

@@ -80,6 +80,8 @@ import {
   type CloudCatalogPerfilDoc,
   resolveRealCatalogCropForProfile,
 } from '../utils/catalogFilterHelpers';
+import { AlertTriangle } from 'lucide-react';
+import { evaluatePreventiveDimensionWarning } from '../utils/dimensionLimitsLogic';
 import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
 
 interface Props {
@@ -1338,107 +1340,150 @@ export const TrabajoView: React.FC<Props> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="inp-ancho" className="block text-[12px] font-bold text-slate-500 mb-1.5">
-                    Ancho total (cm)
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onChangeParams({ anchoCm: Math.max(20, params.anchoCm - 5) })}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
-                    >
-                      −
-                    </button>
-                    <input
-                      id="inp-ancho"
-                      type="number"
-                      min={1}
-                      max={599.5}
-                      step={0.5}
-                      value={params.anchoCm}
-                      onChange={(e) =>
-                        onChangeParams({
-                          anchoCm: e.target.value === '' ? 0 : Number(e.target.value),
-                        })
-                      }
-                      className="w-full min-h-[44px] rounded-xl border border-slate-200 px-2 text-center mono text-[14.5px] font-semibold"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onChangeParams({ anchoCm: params.anchoCm + 5 })}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {[90, 100, 120, 150, 180, 240].map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => onChangeParams({ anchoCm: v })}
-                        className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold mono cursor-pointer ${
-                          params.anchoCm === v ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {(() => {
+                const dimensionWarning = evaluatePreventiveDimensionWarning({
+                  linea: params.linea,
+                  anchoCm: params.anchoCm,
+                  altoCm: params.altoCm,
+                  puertaHojas: params.puertaDobleHoja ? 2 : 1,
+                });
+                return (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="inp-ancho" className="block text-[12px] font-bold text-slate-500 mb-1.5">
+                          Ancho total (cm)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onChangeParams({ anchoCm: Math.max(20, params.anchoCm - 5) })}
+                            className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <input
+                            id="inp-ancho"
+                            type="number"
+                            min={1}
+                            max={599.5}
+                            step={0.5}
+                            value={params.anchoCm}
+                            onChange={(e) =>
+                              onChangeParams({
+                                anchoCm: e.target.value === '' ? 0 : Number(e.target.value),
+                              })
+                            }
+                            className={`w-full min-h-[44px] rounded-xl border px-2 text-center mono text-[14.5px] font-semibold transition-colors ${
+                              dimensionWarning?.exceedsWidth
+                                ? 'border-amber-500 bg-amber-50/50 ring-1 ring-amber-400/60 text-amber-950'
+                                : 'border-slate-200'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onChangeParams({ anchoCm: params.anchoCm + 5 })}
+                            className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {[90, 100, 120, 150, 180, 240].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => onChangeParams({ anchoCm: v })}
+                              className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold mono cursor-pointer ${
+                                params.anchoCm === v ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {v}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                <div>
-                  <label htmlFor="inp-alto" className="block text-[12px] font-bold text-slate-500 mb-1.5">
-                    Alto total (cm)
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onChangeParams({ altoCm: Math.max(20, params.altoCm - 5) })}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
-                    >
-                      −
-                    </button>
-                    <input
-                      id="inp-alto"
-                      type="number"
-                      min={1}
-                      max={599.5}
-                      step={0.5}
-                      value={params.altoCm}
-                      onChange={(e) =>
-                        onChangeParams({
-                          altoCm: e.target.value === '' ? 0 : Number(e.target.value),
-                        })
-                      }
-                      className="w-full min-h-[44px] rounded-xl border border-slate-200 px-2 text-center mono text-[14.5px] font-semibold"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onChangeParams({ altoCm: params.altoCm + 5 })}
-                      className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {[100, 120, 150, 210].map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => onChangeParams({ altoCm: v })}
-                        className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold mono cursor-pointer ${
-                          params.altoCm === v ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}
+                      <div>
+                        <label htmlFor="inp-alto" className="block text-[12px] font-bold text-slate-500 mb-1.5">
+                          Alto total (cm)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onChangeParams({ altoCm: Math.max(20, params.altoCm - 5) })}
+                            className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <input
+                            id="inp-alto"
+                            type="number"
+                            min={1}
+                            max={599.5}
+                            step={0.5}
+                            value={params.altoCm}
+                            onChange={(e) =>
+                              onChangeParams({
+                                altoCm: e.target.value === '' ? 0 : Number(e.target.value),
+                              })
+                            }
+                            className={`w-full min-h-[44px] rounded-xl border px-2 text-center mono text-[14.5px] font-semibold transition-colors ${
+                              dimensionWarning?.exceedsHeight
+                                ? 'border-amber-500 bg-amber-50/50 ring-1 ring-amber-400/60 text-amber-950'
+                                : 'border-slate-200'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onChangeParams({ altoCm: params.altoCm + 5 })}
+                            className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 text-[18px] font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {[100, 120, 150, 210].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => onChangeParams({ altoCm: v })}
+                              className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold mono cursor-pointer ${
+                                params.altoCm === v ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {v}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {dimensionWarning && (
+                      <div
+                        id="cotizador-dimension-warning"
+                        data-testid="preventive-dimension-warning"
+                        role="alert"
+                        aria-live="polite"
+                        className="mt-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-2.5 text-amber-900 shadow-sm flex items-start gap-2.5"
                       >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                        <AlertTriangle
+                          className="w-5 h-5 text-amber-600 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 text-[12.5px] leading-snug">
+                          <div className="font-extrabold text-amber-900">
+                            {dimensionWarning.titulo}
+                          </div>
+                          <p className="m-0 mt-0.5 font-semibold text-amber-800">
+                            {dimensionWarning.mensaje}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               <hr className="border-t border-slate-100 my-4" />
 

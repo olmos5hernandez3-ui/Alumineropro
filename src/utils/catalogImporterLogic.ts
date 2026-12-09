@@ -26,6 +26,21 @@ export const HERRAJE_FAMILIAS = [
 
 export type HerrajeFamilia = (typeof HERRAJE_FAMILIAS)[number];
 
+export const PERFIL_ROLES_SISTEMA = [
+  'Marco / Chambrana',
+  'Riel',
+  'Cerco',
+  'Traslape',
+  'Zoclo',
+  'Cabezal',
+  'Junquillo',
+  'Mosquitero',
+  'Batiente',
+  'Tubo/Ángulo',
+] as const;
+
+export type PerfilRolSistema = (typeof PERFIL_ROLES_SISTEMA)[number];
+
 export interface ExtractedCatalogItem {
   tempId: string;
   docId: string;
@@ -36,6 +51,7 @@ export interface ExtractedCatalogItem {
   // Mode A: Perfiles de Aluminio
   serie?: string;
   linea?: string;
+  rolSistema?: string;
   medidas?: string;
   anchoPulg?: string;
   anchoMm?: number | null;
@@ -1572,27 +1588,306 @@ export function isExtrusionCatalogBrand(marca?: unknown): boolean {
 }
 
 const HARDWARE_STRONG_RE =
-  /\b(?:carretilla|carretillas|rodaja|rodajas|rodamiento|balero|tandem|jaladera|jaladeras|manija|manijas|manilla|tirador|pomo|cerradura|cerraduras|chapa|chapas|seguro|seguros|cerrojo|pasador|picaporte|cilindro|vinil|viniles|felpa|felpas|empaque|empaques|burlete|epdm|cola\s+de\s+rata|bisagra|bisagras|pivote|pivotes|cierrapuerta|gozne|sellador|selladores|silicon|silicones|poliuretano|sellante|escuadra|escuadras|esquinero|conector|conectores|clipo|clip|abrazadera|sujetador|arana|tornillo|tornillos|pija|pijas|remache|taquete|broche|tope|guia\s+de\s+piso|guia\s+superior|tela\s+mosquitera|malla\s+mosquitera|barra\s+antipanico|toallero|kit\s+corredizo|herraje|herrajes)\b/i;
+  /\b(?:carretilla|carretillas|rodaja|rodajas|rodamiento|balero|tandem|jaladera|jaladeras|manija|manijas|manilla|tirador|pomo|cerradura|cerraduras|chapa|chapas|seguro|seguros|cerrojo|pasador|picaporte|cilindro|vinil|viniles|felpa|felpas|empaque|empaques|burlete|epdm|cola\s+de\s+rata|bisagra|bisagras|pivote|pivotes|cierrapuerta|gozne|sellador|selladores|silicon|silicones|poliuretano|sellante|escuadra|escuadras|esquinero|conector|conectores|clipo|clip|abrazadera|sujetador|arana|tornillo|tornillos|pija|pijas|remache|taquete|broche|tope|guia\s+de\s+piso|guia\s+superior|tela\s+mosquitera|malla\s+mosquitera|barra\s+antipanico|toallero|kit\s+corredizo|herraje|herrajes|brazo\s+de\s+proyeccion|brazo\s+proyeccion|operador|calza|calzas|accesorio|accesorios)\b/i;
+
+const HARDWARE_PAGE_HEADER_RE =
+  /\b(?:herraje|herrajes|accesorio|accesorios|ferreteria|sellador|selladores|silicon|silicones|vinil|viniles|felpa|felpas|tornilleria|insumo|insumos|carretillas|bisagras|chapas|jaladeras)\b/i;
+
+const DEFINITE_HARDWARE_ACCESSORY_RE =
+  /\b(?:carretilla|carretillas|rodaja|rodajas|rodamiento|balero|tandem|jaladera|jaladeras|manija|manijas|manilla|tirador|pomo|cerradura|cerraduras|chapa|chapas|picaporte|cerrojo|pasador|cilindro|bisagra|bisagras|pivote|pivotes|cierrapuerta|gozne|sellador|selladores|silicon|silicones|poliuretano|sellante|felpa|felpas|vinil|viniles|empaque|empaques|burlete|epdm|cola\s+de\s+rata|escuadra\s+de\s+(?:armado|ensamble|union|alineacion)|esquinero\s+de\s+armado|tornillo|tornillos|pija|pijas|remache|taquete|broche|brazo\s+de\s+proyeccion|brazo\s+proyeccion|operador|calza|calzas|tela\s+mosquitera|malla\s+mosquitera|kit\s+(?:corredizo|de\s+herrajes|accesorios)|juego\s+de\s+(?:carretillas|bisagras|herrajes)|herraje|herrajes|accesorio|accesorios)\b/i;
 
 const EXTRUDED_PROFILE_STRONG_RE =
-  /\b(?:chambrana|jamba|riel|cabezal|zoclo|cerco|traslape|bolsa|tapa\s+bolsa|junquillo|escalonado|batiente|duela|tubular|tubo|angulo|solera|canal|poste|intermedio|marco|contramarco|botaguas|gotero|remate|moldura|mullion|cubrejunta|perfil|perfiles|extrusion|extruido|louver|celosia|pasamanos|antepecho|umbral|parteluz)\b/i;
+  /\b(?:chambrana|jamba|riel|cabezal|cabecero|zoclo|zocalo|cerco|traslape|bolsa|tapa\s+bolsa|junquillo|escalonado|batiente|duela|tubular|tubo|angulo|solera|canal|poste|intermedio|marco|contramarco|botaguas|gotero|remate|moldura|mullion|cubrejunta|perfil|perfiles|extrusion|extruido|louver|celosia|pasamanos|antepecho|umbral|parteluz|adaptador|recibidor|larguero)\b/i;
 
 const BAR_610_RE =
   /\b(?:6[.,]10\s*m|610\s*cm|6100\s*mm|barra\s*(?:de\s*)?6[.,]10|tramo\s*(?:de\s*)?6[.,]10|largo\s*6[.,]10)\b/i;
 
+const CANONICAL_ROL_BY_TOKEN = new Map<string, PerfilRolSistema>(
+  PERFIL_ROLES_SISTEMA.map((rol) => [normalizeFamiliaSearchToken(rol), rol])
+);
+
+/**
+ * Automatically detects the canonical architectural **Rol en el Sistema** for an extruded
+ * aluminum profile from explicit `rolSistema` (Gemini / admin edit) or from its
+ * `nombre`, `etiqueta`, and `serie`/`linea` header.
+ */
+export function detectPerfilRolSistema(input: {
+  rolSistema?: unknown;
+  nombre?: unknown;
+  etiqueta?: unknown;
+  serie?: unknown;
+  linea?: unknown;
+}): PerfilRolSistema | '' {
+  const matchRoleText = (rawText: string): PerfilRolSistema | '' => {
+    const norm = normalizeFamiliaSearchToken(rawText);
+    if (!norm) return '';
+
+    const exact = CANONICAL_ROL_BY_TOKEN.get(norm);
+    if (exact) return exact;
+
+    if (/\b(?:mosquiter[oa]s?|tela\s+mosq\w*|bastidor\s+mosq\w*|malla)\b/.test(norm)) {
+      return 'Mosquitero';
+    }
+    if (/\b(?:junquillo|junque|contraventana\s+junq)\b/.test(norm)) {
+      return 'Junquillo';
+    }
+    if (/\b(?:traslape|traslapo|encuentro\s+central)\b/.test(norm)) {
+      return 'Traslape';
+    }
+    if (/\b(?:zoclo|zocalo|zoclo\s+cabezal|zoclo\s+inferior|zoclo\s+superior)\b/.test(norm)) {
+      return 'Zoclo';
+    }
+    if (/\b(?:cabezal|cabecero|dintel)\b/.test(norm)) {
+      return 'Cabezal';
+    }
+    if (/\b(?:cerco|cerco\s+chapa|cerco\s+liso|larguero)\b/.test(norm)) {
+      return 'Cerco';
+    }
+    if (/\b(?:riel|rieles|guia\s+inferior|guia\s+superior|umbral\s+corredizo)\b/.test(norm)) {
+      return 'Riel';
+    }
+    if (/\b(?:chambrana|jamba|marco|contramarco|bolsa|tapa\s+bolsa|escalonado)\b/.test(norm)) {
+      return 'Marco / Chambrana';
+    }
+    if (/\b(?:batiente|abatible|proyeccion|ventila|hoja\s+batiente|hoja\s+proyeccion|hoja\s+abatible)\b/.test(norm)) {
+      return 'Batiente';
+    }
+    if (/\b(?:tubo|tubular|angulo|solera|cuadrado|rectangular|canal|duela|poste|intermedio|mullion|parteluz|pasamanos|moldura|remate|botaguas|gotero|cubrejunta)\b/.test(norm)) {
+      return 'Tubo/Ángulo';
+    }
+
+    return '';
+  };
+
+  const explicit = firstNonEmptyString(input.rolSistema);
+  if (explicit) {
+    const fromExplicit = matchRoleText(explicit);
+    if (fromExplicit) return fromExplicit;
+  }
+
+  const fromNombre = matchRoleText(firstNonEmptyString(input.nombre));
+  if (fromNombre) return fromNombre;
+
+  const fromEtiqueta = matchRoleText(firstNonEmptyString(input.etiqueta));
+  if (fromEtiqueta) return fromEtiqueta;
+
+  const fromSerie = matchRoleText(firstNonEmptyString(input.serie, input.linea));
+  if (fromSerie) return fromSerie;
+
+  return '';
+}
+
+/**
+ * Formats a linked system+role label (e.g. `Corrediza Serie 3" → Riel`) so the workshop
+ * and catalog clearly associate which profiles work together inside each line.
+ */
+export function formatSistemaRolVinculo(serie?: string, rolSistema?: string): string {
+  const cleanSerie = String(serie || '').trim();
+  const cleanRol = String(rolSistema || '').trim();
+  if (cleanSerie && cleanRol) return `${cleanSerie} → ${cleanRol}`;
+  return cleanRol || cleanSerie || '';
+}
+
+export interface SerieSystemRolesSummary {
+  serie: string;
+  count: number;
+  roles: Array<{ rol: string; claves: string[] }>;
+}
+
+/**
+ * Groups extracted profiles by `SERIE / LÍNEA` and `rolSistema` so the importer UI
+ * displays how profiles work together within each detected architectural line.
+ */
+export function groupPerfilesBySerieAndRol(
+  items: ExtractedCatalogItem[]
+): SerieSystemRolesSummary[] {
+  const bySerie = new Map<string, Map<string, string[]>>();
+  for (const item of items || []) {
+    if (!item || item.mode !== 'perfiles') continue;
+    const serieKey = String(item.serie || item.linea || 'Sin serie asignada').trim();
+    const rolKey = String(
+      item.rolSistema ||
+        detectPerfilRolSistema({
+          nombre: item.nombre,
+          serie: item.serie,
+          linea: item.linea,
+        }) ||
+        'Sin rol'
+    ).trim();
+    if (!bySerie.has(serieKey)) {
+      bySerie.set(serieKey, new Map());
+    }
+    const roleMap = bySerie.get(serieKey)!;
+    if (!roleMap.has(rolKey)) {
+      roleMap.set(rolKey, []);
+    }
+    const clave = String(item.clave || '').trim();
+    if (clave && !roleMap.get(rolKey)!.includes(clave)) {
+      roleMap.get(rolKey)!.push(clave);
+    }
+  }
+
+  const summaries: SerieSystemRolesSummary[] = [];
+  for (const [serie, roleMap] of bySerie.entries()) {
+    const roles: Array<{ rol: string; claves: string[] }> = [];
+    let count = 0;
+    for (const [rol, claves] of roleMap.entries()) {
+      roles.push({ rol, claves });
+      count += claves.length;
+    }
+    summaries.push({ serie, count, roles });
+  }
+  return summaries;
+}
+
+/**
+ * Sorts extracted catalog items from a single page in top-to-bottom, left-to-right
+ * visual reading order using `box_2d` row bands (tolerance 85 / 1000 units), ensuring
+ * dense sheets (5, 6, 7+ profiles) stay ordered consistently with the PDF layout.
+ */
+export function sortCatalogItemsReadingOrder<T extends { box_2d?: [number, number, number, number] }>(
+  items: T[],
+  rowTolerance: number = 85
+): T[] {
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? [...items] : [];
+
+  const toNorm = (box?: [number, number, number, number]): [number, number] | null => {
+    if (!Array.isArray(box) || box.length !== 4) return null;
+    const nums = box.map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) return null;
+    const maxVal = Math.max(...nums.map(Math.abs));
+    if (maxVal <= 0) return null;
+    const scale = maxVal <= 1.001 ? 1000 : 1;
+    const ymin = Math.min(nums[0], nums[2]) * scale;
+    const xmin = Math.min(nums[1], nums[3]) * scale;
+    return [ymin, xmin];
+  };
+
+  return items
+    .map((item, idx) => ({ item, idx, pos: toNorm(item.box_2d) }))
+    .sort((a, b) => {
+      if (a.pos && b.pos) {
+        const yDiff = a.pos[0] - b.pos[0];
+        if (Math.abs(yDiff) > rowTolerance) return yDiff;
+        const xDiff = a.pos[1] - b.pos[1];
+        if (Math.abs(xDiff) > 5) return xDiff;
+      } else if (a.pos && !b.pos) {
+        return -1;
+      } else if (!a.pos && b.pos) {
+        return 1;
+      }
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
+}
+
+/**
+ * Determines whether a piece extracted from a PDF catalog (including a hardware/accessories
+ * section inside a Mode A extrusion PDF) is unmistakably a hardware or accessory item
+ * rather than an extruded 6.10 m aluminum profile.
+ */
+export function isDefiniteHardwareAccessoryItem(
+  raw: Record<string, unknown>,
+  options?: { isHardwarePage?: boolean; marca?: string }
+): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+
+  const nombre = firstNonEmptyString(
+    raw.nombre,
+    raw.name,
+    raw.descripcion,
+    raw.description,
+    raw.titulo
+  );
+  const etiqueta = firstNonEmptyString(
+    raw.etiqueta,
+    raw.label,
+    raw.textoInferior,
+    raw.texto_inferior,
+    raw.caption
+  );
+  const serie = firstNonEmptyString(raw.serie, raw.linea, raw.sistema, raw.encabezadoSerie);
+  const categoria = firstNonEmptyString(raw.categoria);
+  const familia = firstNonEmptyString(raw.familia, raw.family, raw.subcategoria);
+  const medidas = firstNonEmptyString(raw.medidas, raw.dimensiones, raw.cotas);
+  const presentacion = firstNonEmptyString(raw.presentacion, raw.presentation);
+  const largoBarra = firstNonEmptyString(raw.largoBarra, raw.largo_barra, raw.longitudBarra);
+  const tipoDetectado = normalizeFamiliaSearchToken(
+    firstNonEmptyString(raw.tipoDetectado, raw.tipo_detectado, raw.resolvedMode, raw.itemType)
+  );
+
+  const titleNorm = normalizeFamiliaSearchToken(`${nombre} ${etiqueta}`);
+  const headerNorm = normalizeFamiliaSearchToken(`${serie} ${categoria} ${familia}`);
+  const hasExtrudedKeyword = EXTRUDED_PROFILE_STRONG_RE.test(titleNorm);
+  const has610Bar = BAR_610_RE.test(`${medidas} ${presentacion} ${largoBarra} ${nombre}`);
+
+  // If the page is explicitly flagged as a hardware/accessories section (by Gemini or header)
+  const isHardwareHeader =
+    Boolean(options?.isHardwarePage) ||
+    HARDWARE_PAGE_HEADER_RE.test(headerNorm);
+
+  const hasDefiniteHardwareWord = DEFINITE_HARDWARE_ACCESSORY_RE.test(titleNorm);
+  const has2DExtrusionDims =
+    (Boolean(cleanInchToken(raw.anchoPulg ?? raw.ancho_pulg)) &&
+      Boolean(cleanInchToken(raw.altoPulg ?? raw.alto_pulg))) ||
+    (parseOptionalMmNumber(raw.anchoMm ?? raw.ancho_mm) !== null &&
+      parseOptionalMmNumber(raw.altoMm ?? raw.alto_mm) !== null) ||
+    /\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]?\s*(?:\[\s*\d+(?:\.\d+)?\s*mm\s*\])?\s*[x×]\s*\d+(?:\s+\d+\/\d+|\.\d+|\/\d+)?\s*["”″]?/i.test(
+      medidas
+    );
+
+  const isExtrusionStopProfile =
+    /\btope\b/.test(titleNorm) && !/^(?:herraje|herrajes|accesorio|accesorios)$/.test(tipoDetectado);
+
+  // Explicit extruded aluminum profiles (e.g. "TOPE DE PUERTA EXTRUIDO", "TOPE CON FELPA", "CLIP ADAPTADOR DE VINIL", "RECIBIDOR DE CERRADURA")
+  // keep their 'perfiles' classification unless on a hardware page with zero extruded cues.
+  if ((hasExtrudedKeyword || isExtrusionStopProfile) && !isHardwareHeader) {
+    return false;
+  }
+  if (hasExtrudedKeyword && (has610Bar || has2DExtrusionDims)) {
+    return false;
+  }
+
+  if (isHardwareHeader && !has610Bar && !hasExtrudedKeyword) {
+    return true;
+  }
+
+  if (hasDefiniteHardwareWord && !has610Bar && !hasExtrudedKeyword) {
+    // Even in an extrusion catalog, a clear hardware accessory (carretilla, bisagra, jaladera, felpa, silicón, etc.)
+    // without extruded cross-section dimensions is classified as Herrajes
+    if (!has2DExtrusionDims || /^(?:herraje|herrajes|accesorio|accesorios)$/.test(tipoDetectado)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Deterministically classifies an extracted PDF catalog piece into:
- * - `'perfiles'` (Perfiles de Aluminio): ALWAYS preserved for Mode A (`fallbackMode === 'perfiles'`)
- *   and for aluminum extrusion catalog brands (Extrusiones Metálicas, Cuprum, Indalum, Alumer, etc.),
- *   as well as extruded aluminum profiles (pulg/mm, 6.10 m bar) appearing in Mode B catalogs.
- * - `'herrajes'` (Herrajes e Insumos): hardware & accessories in Mode B catalogs.
+ * - `'perfiles'` (Perfiles de Aluminio): default for Mode A (`fallbackMode === 'perfiles'`)
+ *   and aluminum extrusion catalog brands, plus extruded profiles (pulg/mm, 6.10 m bar)
+ *   found in Mode B catalogs.
+ * - `'herrajes'` (Herrajes e Insumos): hardware & accessories in Mode B catalogs, AND
+ *   hardware/accessory pages or items detected inside Mode A PDFs.
  */
 export function classifyCatalogExtractedItemMode(
   raw: Record<string, unknown>,
   fallbackMode: CatalogImporterMode = 'perfiles',
-  options?: { marca?: string }
+  options?: { marca?: string; isHardwarePage?: boolean }
 ): CatalogAutoClassifiedMode {
-  // Mode A (Perfiles de Aluminio) & extrusion manufacturers keep ALL pieces as Perfiles de Aluminio
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    isDefiniteHardwareAccessoryItem(raw, {
+      isHardwarePage: options?.isHardwarePage,
+      marca: options?.marca,
+    })
+  ) {
+    return 'herrajes';
+  }
+
+  // Mode A (Perfiles de Aluminio) & extrusion manufacturers keep extruded profiles as Perfiles de Aluminio
   if (fallbackMode === 'perfiles') {
     return 'perfiles';
   }
@@ -1785,10 +2080,16 @@ function mergeDuplicateCatalogReviewItems(
   return {
     ...existing,
     docId: buildCatalogDocId(existing.marca || incoming.marca, existing.clave || incoming.clave),
-    mode: keepPerfiles ? 'perfiles' : existing.mode,
+    mode:
+      existing.mode === 'herrajes' && incoming.mode === 'herrajes'
+        ? 'herrajes'
+        : keepPerfiles
+          ? 'perfiles'
+          : existing.mode,
     nombre: chosenNombre,
     serie: chosenSerie,
     linea: existing.linea || incoming.linea,
+    rolSistema: existing.rolSistema || incoming.rolSistema,
     medidas: mergedMedidas,
     anchoPulg: mergedAnchoPulg,
     anchoMm: mergedAnchoMm,
@@ -1867,19 +2168,33 @@ export function normalizeExtractedCatalogItem(
     box_2d?: [number, number, number, number];
     imagenDataUrl?: string;
     autoClassify?: boolean;
+    isHardwarePage?: boolean;
   }
 ): ExtractedCatalogItem | null {
   if (!raw || typeof raw !== 'object') return null;
 
-  const forcePerfiles =
-    context.mode === 'perfiles' ||
-    (context.mode !== 'descuentos' && isExtrusionCatalogBrand(context.marca));
+  const detectedAsHardwareAccessory =
+    context.mode !== 'descuentos' &&
+    isDefiniteHardwareAccessoryItem(raw, {
+      isHardwarePage: context.isHardwarePage,
+      marca: context.marca,
+    });
 
-  const resolvedMode: CatalogImporterMode = forcePerfiles
-    ? 'perfiles'
-    : context.autoClassify && context.mode !== 'descuentos'
-      ? classifyCatalogExtractedItemMode(raw, context.mode, { marca: context.marca })
-      : context.mode;
+  const forcePerfiles =
+    !detectedAsHardwareAccessory &&
+    (context.mode === 'perfiles' ||
+      (context.mode !== 'descuentos' && isExtrusionCatalogBrand(context.marca)));
+
+  const resolvedMode: CatalogImporterMode = detectedAsHardwareAccessory
+    ? 'herrajes'
+    : forcePerfiles
+      ? 'perfiles'
+      : context.autoClassify && context.mode !== 'descuentos'
+        ? classifyCatalogExtractedItemMode(raw, context.mode, {
+            marca: context.marca,
+            isHardwarePage: context.isHardwarePage,
+          })
+        : context.mode;
 
   if (isLikelyIndexOrNoiseCatalogItem(raw, resolvedMode)) return null;
 
@@ -2075,6 +2390,13 @@ export function normalizeExtractedCatalogItem(
     const cleanExplicitLinea = rawExplicitLinea
       ? sanitizeProfileSerieSystemName(rawExplicitLinea)
       : '';
+    const rolSistema = detectPerfilRolSistema({
+      rolSistema: firstNonEmptyString(raw.rolSistema, raw.rol_sistema, raw.rol, raw.funcion),
+      nombre: safeNombre,
+      etiqueta,
+      serie: cleanSerie,
+      linea: cleanExplicitLinea,
+    });
     const largoBarra = firstNonEmptyString(raw.largoBarra, raw.largo_barra) || '6.10 m';
     return {
       tempId,
@@ -2085,6 +2407,7 @@ export function normalizeExtractedCatalogItem(
       nombre: safeNombre,
       serie: cleanSerie,
       ...(cleanExplicitLinea ? { linea: cleanExplicitLinea } : {}),
+      ...(rolSistema ? { rolSistema } : {}),
       medidas,
       anchoPulg,
       anchoMm,
@@ -2320,6 +2643,20 @@ export function buildCatalogMergePayload(
     base.serie = String(item.serie || '').trim().slice(0, 120);
     if (item.linea && item.linea.trim()) {
       base.linea = item.linea.trim().slice(0, 120);
+    }
+    const resolvedRol = String(
+      item.rolSistema ||
+        detectPerfilRolSistema({
+          nombre: item.nombre,
+          serie: item.serie,
+          linea: item.linea,
+        }) ||
+        ''
+    )
+      .trim()
+      .slice(0, 60);
+    if (resolvedRol) {
+      base.rolSistema = resolvedRol;
     }
     base.anchoPulg = anchoPulg;
     base.altoPulg = altoPulg;

@@ -49,6 +49,7 @@ import {
   computeSafePdfRenderScale,
   deduplicateCatalogItemsByPageAndKey,
   detectBlankPageFromRgba,
+  detectPerfilRolSistema,
   evaluateConsecutiveFailureState,
   evaluateDailyCatalogQuotaStatus,
   exportCompressedCanvasDataUrl,
@@ -56,10 +57,11 @@ import {
   formatCatalogMedidas,
   formatProcessedPageRangesLabel,
   formatQuotaExhaustedMessage,
+  formatSistemaRolVinculo,
   getPdfWorkerCdnUrl,
+  groupPerfilesBySerieAndRol,
   HERRAJE_FAMILIAS,
   inferHerrajeCategoriaFromFamilia,
-  isExtrusionCatalogBrand,
   isPermanentAuthOrConfigError,
   isRateLimitError,
   loadCatalogImportSession,
@@ -70,11 +72,13 @@ import {
   parseMedidasToDimensions,
   parseRawBox2d,
   partitionCatalogItemsByMode,
+  PERFIL_ROLES_SISTEMA,
   recordDailyCatalogScan,
   resolveCatalogPageRange,
   saveCatalogImportSession,
   saveDailyCatalogQuota,
   shouldTriggerCatalogAutosave,
+  sortCatalogItemsReadingOrder,
   type CatalogImporterMode,
   type CatalogImportHistoryRecord,
   type CatalogImportSessionState,
@@ -686,8 +690,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           }
           pagePreviewMapRef.current.set(pageNum, dataUrl);
 
-          const allowAutoClassify =
-            activeMode === 'herrajes' && !isExtrusionCatalogBrand(activeMarca);
+          const isHardwarePage = Boolean(json.esPaginaHerrajes);
 
           const mappedRaw: ExtractedCatalogItem[] = json.items
             .map((raw, idx): ExtractedCatalogItem | null => {
@@ -696,10 +699,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               if (!boxRaw && json.items.length === 1) {
                 boxRaw = [40, 40, 960, 960];
               }
-              const classifiedMode =
-                activeMode === 'perfiles' || isExtrusionCatalogBrand(activeMarca)
-                  ? 'perfiles'
-                  : classifyCatalogExtractedItemMode(raw, activeMode, { marca: activeMarca });
+              const classifiedMode = classifyCatalogExtractedItemMode(raw, activeMode, {
+                marca: activeMarca,
+                isHardwarePage,
+              });
               const cropped = cropCleanItemImageFromCanvas(canvas, boxRaw, classifiedMode);
               return normalizeExtractedCatalogItem(raw, {
                 mode: activeMode,
@@ -708,12 +711,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 index: idx,
                 box_2d: boxRaw,
                 imagenDataUrl: cropped,
-                autoClassify: allowAutoClassify,
+                autoClassify: true,
+                isHardwarePage,
               });
             })
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
 
-          const mapped = deduplicateCatalogItemsByPageAndKey(mappedRaw).items;
+          const orderedRaw = sortCatalogItemsReadingOrder(mappedRaw);
+          const mapped = deduplicateCatalogItemsByPageAndKey(orderedRaw).items;
 
           return { skipPage: mapped.length === 0, items: mapped, rules: [] };
         } catch (err) {
@@ -1675,10 +1680,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     const restoredRaw = (savedSession.items || [])
       .map((it, idx) => {
         const itemMarca = it.marca || savedSession.marca || 'Proveedor';
-        const effectiveMode =
-          savedSession.mode === 'perfiles' || isExtrusionCatalogBrand(itemMarca)
-            ? 'perfiles'
-            : it.mode || savedSession.mode;
+        const effectiveMode = it.mode || savedSession.mode;
         return normalizeExtractedCatalogItem(it as unknown as Record<string, unknown>, {
           mode: effectiveMode,
           marca: itemMarca,
@@ -1687,6 +1689,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
           tempId: it.tempId || `restored_${idx}_${Date.now()}`,
           box_2d: it.box_2d,
           imagenDataUrl: it.imagenDataUrl,
+          autoClassify: true,
         });
       })
       .filter((x): x is ExtractedCatalogItem => Boolean(x));
@@ -1735,7 +1738,17 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             next.altoPulg = next.altoPulg || parsedDims.altoPulg;
             next.altoMm = next.altoMm ?? parsedDims.altoMm;
             next.largoBarra = next.largoBarra || '6.10 m';
+            next.rolSistema =
+              next.rolSistema ||
+              detectPerfilRolSistema({ nombre: next.nombre, serie: next.serie });
           }
+        }
+        if ((field === 'nombre' || field === 'serie') && next.mode === 'perfiles' && !next.rolSistema) {
+          const detectedRole = detectPerfilRolSistema({
+            nombre: next.nombre,
+            serie: next.serie,
+          });
+          if (detectedRole) next.rolSistema = detectedRole;
         }
         if (field === 'familia' && next.mode === 'herrajes') {
           const famVal = String(value ?? '').trim();
@@ -1766,8 +1779,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             mode: 'perfiles',
             marca: activeMarca,
             clave,
-            nombre: 'Nuevo perfil',
+            nombre: 'Chambrana',
             serie: 'Corrediza Serie 3"',
+            rolSistema: 'Marco / Chambrana',
             medidas: '3" [76.2 mm]',
             anchoPulg: '3"',
             anchoMm: 76.2,
@@ -2795,7 +2809,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 Modo A: Perfiles de Aluminio
               </div>
               <div className="text-[11.5px] text-slate-300 mt-0.5">
-                Ej. Extrusiones Metálicas, Indalum, Cuprum · Extrae clave, nombre, serie, cotas Pulg [mm] y recorte técnico limpio.
+                Ej. Extrusiones Metálicas, Indalum, Cuprum · Lectura exhaustiva de página completa (5–7+ perfiles por hoja), detección automática de Rol en el Sistema vinculado a Serie / Línea y clasificación automática de páginas de Herrajes.
               </div>
             </button>
 
@@ -3771,6 +3785,43 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             Sube un catálogo PDF o imágenes para ver aquí las piezas extraídas, editar sus campos y guardar con fusión inteligente (<code>merge: true</code>).
           </div>
         ) : (
+          <div className="space-y-3">
+            {(() => {
+              const serieRolGroups = groupPerfilesBySerieAndRol(items);
+              if (serieRolGroups.length === 0) return null;
+              return (
+                <div
+                  id="catalog-importer-serie-rol-summary"
+                  data-testid="catalog-importer-serie-rol-summary"
+                  className="rounded-xl border border-cyan-500/35 bg-cyan-950/25 p-3 space-y-2"
+                >
+                  <div className="text-[11.5px] font-black uppercase tracking-wide text-cyan-200">
+                    Vínculo Serie / Línea ↔ Roles en el Sistema ({serieRolGroups.length}{' '}
+                    {serieRolGroups.length === 1 ? 'sistema' : 'sistemas'})
+                  </div>
+                  <div className="space-y-1.5">
+                    {serieRolGroups.map((group) => (
+                      <div
+                        key={group.serie}
+                        className="flex flex-wrap items-center gap-1.5 text-[11.5px]"
+                      >
+                        <span className="px-2 py-0.5 rounded-md bg-slate-900 border border-cyan-500/40 text-cyan-100 font-extrabold">
+                          {group.serie}
+                        </span>
+                        {group.roles.map((r) => (
+                          <span
+                            key={`${group.serie}-${r.rol}`}
+                            className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-sky-200 font-bold"
+                          >
+                            {r.rol} ({r.claves.join(', ')})
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           <div
             id="catalog-importer-review-cards"
             data-testid="catalog-importer-review-cards"
@@ -3792,11 +3843,16 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               const claveInputId = `imp-clave-${item.tempId}`;
               const nombreInputId = `imp-nombre-${item.tempId}`;
               const serieInputId = `imp-serie-${item.tempId}`;
+              const rolSistemaInputId = `imp-rol-${item.tempId}`;
               const medidasInputId = `imp-medidas-${item.tempId}`;
               const familiaInputId = `imp-familia-${item.tempId}`;
               const categoriaInputId = `imp-cat-${item.tempId}`;
               const acabadosInputId = `imp-acabados-${item.tempId}`;
               const aplicacionInputId = `imp-aplicacion-${item.tempId}`;
+              const sistemaRolBadge =
+                item.mode === 'perfiles'
+                  ? formatSistemaRolVinculo(item.serie, item.rolSistema)
+                  : '';
 
               return (
                 <article
@@ -3862,6 +3918,14 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                               Herrajes e Insumos
                             </option>
                           </select>
+                          {sistemaRolBadge && (
+                            <span
+                              data-rol-sistema-badge={item.clave}
+                              className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/45 text-cyan-200 text-[10.5px] font-extrabold"
+                            >
+                              {sistemaRolBadge}
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -3924,10 +3988,41 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                         onChange={(e) =>
                           handleUpdateItemField(item.tempId, 'serie', e.target.value)
                         }
-                        placeholder='Ej. Bolsa Serie 1 1/2", Corrediza Serie 3"...'
+                        placeholder='Ej. Corrediza Serie 1 1/2", Corrediza Serie 2", Corrediza Serie 3", Ventila Proyección...'
                         className="w-full min-h-[38px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[12.5px] font-semibold text-white placeholder:text-slate-500"
                       />
                     </div>
+
+                    {item.mode === 'perfiles' && (
+                      <div className="sm:col-span-2">
+                        <label
+                          htmlFor={rolSistemaInputId}
+                          className="block text-[10.5px] font-extrabold uppercase tracking-wide text-cyan-300 mb-1"
+                        >
+                          Rol en el Sistema (vinculado a Serie / Línea)
+                        </label>
+                        <select
+                          id={rolSistemaInputId}
+                          data-rol-sistema-select={item.clave}
+                          value={item.rolSistema || ''}
+                          onChange={(e) =>
+                            handleUpdateItemField(
+                              item.tempId,
+                              'rolSistema',
+                              e.target.value || undefined
+                            )
+                          }
+                          className="w-full min-h-[38px] rounded-lg border border-cyan-500/50 bg-slate-900 px-2.5 py-1.5 text-[12.5px] font-bold text-white"
+                        >
+                          <option value="">— Seleccionar rol en el sistema —</option>
+                          {PERFIL_ROLES_SISTEMA.map((rol) => (
+                            <option key={rol} value={rol}>
+                              {rol}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div className="sm:col-span-2">
                       <label
@@ -4068,6 +4163,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 </article>
               );
             })}
+          </div>
           </div>
         )}
       </div>

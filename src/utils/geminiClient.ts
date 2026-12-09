@@ -532,6 +532,7 @@ export const CATALOG_VISION_MODELS = [
 export interface CatalogPageExtractionResult {
   skipPage: boolean;
   skipReason?: string;
+  esPaginaHerrajes?: boolean;
   items: Array<Record<string, unknown>>;
   modelUsed?: string;
 }
@@ -575,18 +576,19 @@ async function extractCatalogPageDirectWithGemini(params: {
   const systemInstruction =
     mode === 'perfiles'
       ? 'Eres un ingeniero experto en extrusión y catálogos técnicos de perfiles de aluminio arquitectónico en México (Cuprum, Indalum, Extrusiones Metálicas, Eurovent, Alumer, Panorama, Perfiletto). ' +
-        'Analiza esta página de catálogo de extrusión. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos ni perfiles, o página en blanco, devuelve skipPage: true y items: []. ' +
-        'REGLA OBLIGATORIA MULTI-PERFIL (CERO OMISIONES Y CERO DUPLICADOS): Recorre la página COMPLETA en cuadrícula (de arriba hacia abajo y de izquierda a derecha, todas las columnas y filas) y extrae ABSOLUTAMENTE TODOS los perfiles individuales dibujados en la hoja (normalmente hay entre 2 y 7 o más perfiles por página). JAMÁS te detengas en 1 solo perfil ni agrupes dos dibujos en un mismo box_2d. Si un mismo perfil (misma clave) aparece tanto en dibujo como en tabla en la misma página, combínalo en UN SOLO objeto sin duplicar la clave. ' +
-        'REGLA DE CLASIFICACIÓN DE EXTRUSIÓN: Este es un catálogo de extrusión (Modo A: Perfiles de Aluminio). MANTÉN TODAS las piezas de la hoja clasificadas con tipoDetectado: "perfil" (nunca reclasifiques perfiles extruidos como herrajes). ' +
+        'Analiza esta página de catálogo con MÁXIMA EXHAUSTIVIDAD y SIN PRISA. Si es portada, contraportada, índice general, página institucional/texto sin dibujos técnicos ni productos, o página en blanco, devuelve skipPage: true y items: []. ' +
+        'REGLA OBLIGATORIA DE LECTURA EXHAUSTIVA EN PÁGINAS DENSAS (CERO OMISIONES Y CERO DUPLICADOS): NO aceleres ni saltes piezas en láminas densas. Barre la página COMPLETA en orden de lectura estricto: de ARRIBA HACIA ABAJO por filas y de IZQUIERDA A DERECHA por columnas, inspeccionando cada cuadrante y cada tabla de la lámina. Extrae ABSOLUTAMENTE TODAS las secciones transversales y claves presentes en la hoja (aunque haya 5, 6, 7, 8 o más perfiles en una misma lámina). JAMÁS te detengas en los primeros 1–3 perfiles ni agrupes dos dibujos en un mismo box_2d. Si un mismo perfil (misma clave) aparece tanto en dibujo como en tabla en la misma página, combínalo en UN SOLO objeto sin duplicar la clave. ' +
+        'REGLA DE DETECCIÓN AUTOMÁTICA DE HERRAJES / ACCESORIOS: Aunque estés en Modo A (Perfiles de Aluminio), si la página completa corresponde a herrajes o accesorios (carretillas, bisagras, jaladeras, chapas, cerraduras, pasadores, brazos de proyección, escuadras, felpas, viniles, selladores, empaques) marca esPaginaHerrajes: true y tipoDetectado: "herraje" (llenando familia y categoria); si en una lámina mixta aparece algún herraje/accesorio real junto a perfiles, clasifica ese artículo como tipoDetectado: "herraje". Los perfiles extruidos de aluminio en barra de 6.10 m deben mantenerse SIEMPRE como tipoDetectado: "perfil". ' +
+        'REGLA DE ROL EN EL SISTEMA VINCULADO A LA SERIE/LÍNEA: Para cada perfil extruido (tipoDetectado: "perfil"), detecta automáticamente desde el nombre/encabezado su rolSistema usando EXACTAMENTE una de estas etiquetas: "Marco / Chambrana", "Riel", "Cerco", "Traslape", "Zoclo", "Cabezal", "Junquillo", "Mosquitero", "Batiente" o "Tubo/Ángulo", y vincúlalo con su SERIE / LÍNEA real en el campo serie (ej. "Corrediza Serie 1 1/2\\"", "Corrediza Serie 2\\"", "Corrediza Serie 3\\"", "Ventila Proyección", "Bolsa Serie 1 1/2\\"", "Serie 1400"). ' +
         'REGLA CRÍTICA DE SEPARACIÓN ENTRE "medidas" Y "serie": ' +
-        '- medidas (OBLIGATORIO — NUNCA VACÍO): Extrae EXCLUSIVAMENTE aquí las acotaciones dimensionales del plano o tabla en formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm] (ej. 1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]) y llena también anchoPulg, anchoMm, altoPulg, altoMm. ' +
-        '- serie (SOLO NOMBRE DEL SISTEMA): Coloca ÚNICAMENTE el nombre del sistema arquitectónico (ej. Bolsa Serie 1 1/2", Corrediza Serie 3", Corrediza Serie 2", Serie 1400). JAMÁS pongas cotas ni mm dentro de serie. ' +
-        'Para cada perfil extrae: tipoDetectado ("perfil"), clave (código exacto), nombre (nombre limpio con mayúscula inicial), etiqueta (texto exacto debajo del dibujo), serie (solo nombre del sistema), medidas (acotaciones en Pulg [mm], nunca vacío), anchoPulg, anchoMm, altoPulg, altoMm, largoBarra ("6.10 m") y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
+        '- medidas (OBLIGATORIO para perfiles — NUNCA VACÍO): Extrae EXCLUSIVAMENTE aquí las acotaciones dimensionales del plano o tabla en formato anchoPulg" [anchoMm mm] x altoPulg" [altoMm mm] (ej. 1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]) y llena también anchoPulg, anchoMm, altoPulg, altoMm. ' +
+        '- serie (SOLO NOMBRE DEL SISTEMA): Coloca ÚNICAMENTE el nombre del sistema arquitectónico (ej. Corrediza Serie 1 1/2", Corrediza Serie 2", Corrediza Serie 3", Ventila Proyección, Bolsa Serie 1 1/2", Serie 1400). JAMÁS pongas cotas ni mm dentro de serie. ' +
+        'Para cada pieza extrae: tipoDetectado ("perfil" o "herraje"), clave (código exacto), nombre (nombre limpio con mayúscula inicial), etiqueta (texto exacto debajo del dibujo), serie (solo nombre del sistema/línea), rolSistema (para perfiles), medidas (acotaciones en Pulg [mm] o presentación), anchoPulg, anchoMm, altoPulg, altoMm, largoBarra ("6.10 m" para perfiles), familia/categoria/acabadosColores/aplicacion (si es herraje) y el campo OBLIGATORIO box_2d: [ymin, xmin, ymax, xmax] en escala entera normalizada de 0 a 1000. ' +
         'REGLA CRÍTICA DE CLAVE Y NOMBRE: NUNCA dejes clave ni nombre vacíos. Si el texto impreso debajo del dibujo dice por ejemplo "9073 BOLSA" o "7518 CHAMBRANA", sepáralo SIEMPRE en clave y nombre sin repetir la clave dentro del nombre. ' +
-        'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear de forma INDIVIDUAL y limpia únicamente ESE dibujo técnico y sus cotas sin invadir dibujos vecinos.'
+        'REGLA CRÍTICA DE box_2d: NUNCA omitas box_2d ni devuelvas [0,0,0,0]. Cada box_2d debe rodear de forma INDIVIDUAL y limpia únicamente ESE dibujo técnico o producto y sus cotas sin invadir piezas vecinas.'
       : 'Eres un especialista experto en catálogos extensos de herrajes, selladores, silicones, viniles, felpas, telas mosquiteras e insumos —y también perfiles de aluminio— para cancelería y vidrio templado en México (Herralum, Bruken, Sika, Dow, Extrusiones Metálicas, Cuprum). ' +
         'REGLA CRÍTICA DE FILTRADO DE PÁGINAS: IGNORA COMPLETAMENTE tablas de índice o contenido, portadas, contraportadas, directorios, páginas divisorias de sección sin claves individuales de producto, páginas institucionales y banners laterales decorativos. Si la página es cualquiera de esos tipos o no contiene fichas individuales con clave real de producto, devuelve OBLIGATORIAMENTE skipPage: true, skipReason e items: []. ' +
-        'REGLA OBLIGATORIA MULTI-PIEZA: Recorre TODA la cuadrícula de la página y extrae TODAS las fichas individuales visibles (2 a 7+ por página, nunca te detengas en 1 sola), asignando a cada ficha su propio box_2d limpio e individual sin duplicar claves en la misma página. ' +
+        'REGLA OBLIGATORIA MULTI-PIEZA: Recorre TODA la cuadrícula de la página de arriba hacia abajo y de izquierda a derecha y extrae TODAS las fichas individuales visibles (2 a 7+ por página, nunca te detengas en 1 sola), asignando a cada ficha su propio box_2d limpio e individual sin duplicar claves en la misma página. ' +
         'REGLA DE AUTOCLASIFICACIÓN (tipoDetectado): Marca tipoDetectado: "herraje" para herrajes/accesorios (carretillas, jaladeras, cerraduras, viniles, felpas, bisagras, selladores, escuadras); marca tipoDetectado: "perfil" si es un perfil extruido de aluminio con medidas en pulg/mm y barra de 6.10 m. ' +
         'CLASIFICACIÓN OBLIGATORIA POR FAMILIA (para herrajes): asigna familia usando EXACTAMENTE una de estas 13 familias: ' +
         '"Barras", "Bisagras", "Carretillas", "Escuadras", "Jaladeras", "Chapas", "Selladores", "Telas Mosquiteras", "Viniles", "Línea Europea", "Cancel de Baño", "Conectores" o "Sistemas Corredizos". ' +
@@ -599,18 +601,23 @@ async function extractCatalogPageDirectWithGemini(params: {
           properties: {
             skipPage: { type: Type.BOOLEAN },
             skipReason: { type: Type.STRING },
+            esPaginaHerrajes: {
+              type: Type.BOOLEAN,
+              description:
+                'true si esta página completa corresponde a herrajes o accesorios en lugar de perfiles extruidos.',
+            },
             items: {
               type: Type.ARRAY,
               description:
-                'Lista exhaustiva y sin duplicados de TODOS los perfiles de aluminio dibujados individualmente en la página (extraer todos los 2 a 7+ elementos sin omitir ni repetir claves).',
+                'Lista exhaustiva en orden de lectura (arriba→abajo, izquierda→derecha) y sin duplicados de TODAS las secciones transversales, perfiles o herrajes individuales presentes en la página (5, 6, 7+ elementos sin omitir ninguno).',
               items: {
                 type: Type.OBJECT,
                 properties: {
                   tipoDetectado: {
                     type: Type.STRING,
-                    enum: ['perfil'],
+                    enum: ['perfil', 'herraje'],
                     description:
-                      'Siempre "perfil" para todas las piezas de catálogos de extrusión de aluminio (Modo A).',
+                      '"perfil" para perfiles extruidos de aluminio; "herraje" si la pieza o la página es de herrajes/accesorios.',
                   },
                   clave: { type: Type.STRING },
                   nombre: { type: Type.STRING },
@@ -618,22 +625,32 @@ async function extractCatalogPageDirectWithGemini(params: {
                   serie: {
                     type: Type.STRING,
                     description:
-                      'ÚNICAMENTE el nombre del sistema/línea (ej. Bolsa Serie 1 1/2", Corrediza Serie 3"). NUNCA incluir cotas dimensionales ni mm aquí.',
+                      'ÚNICAMENTE el nombre del sistema/línea (ej. Corrediza Serie 1 1/2", Corrediza Serie 2", Corrediza Serie 3", Ventila Proyección). NUNCA incluir cotas dimensionales ni mm aquí.',
+                  },
+                  rolSistema: {
+                    type: Type.STRING,
+                    description:
+                      'Rol en el sistema detectado para perfiles: Marco / Chambrana, Riel, Cerco, Traslape, Zoclo, Cabezal, Junquillo, Mosquitero, Batiente o Tubo/Ángulo.',
                   },
                   medidas: {
                     type: Type.STRING,
                     description:
-                      'OBLIGATORIO (nunca vacío): acotaciones dimensionales del plano o tabla en formato Pulg [mm] (ej. 1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]).',
+                      'OBLIGATORIO para perfiles (nunca vacío): acotaciones dimensionales del plano o tabla en formato Pulg [mm] (ej. 1 1/2" [38.1 mm] x 1 3/4" [44.45 mm]).',
                   },
                   anchoPulg: { type: Type.STRING },
                   anchoMm: { type: Type.NUMBER },
                   altoPulg: { type: Type.STRING },
                   altoMm: { type: Type.NUMBER },
                   largoBarra: { type: Type.STRING },
+                  familia: { type: Type.STRING },
+                  categoria: { type: Type.STRING },
+                  presentacion: { type: Type.STRING },
+                  acabadosColores: { type: Type.STRING },
+                  aplicacion: { type: Type.STRING },
                   box_2d: {
                     type: Type.ARRAY,
                     description:
-                      'Obligatorio: coordenadas individuales [ymin, xmin, ymax, xmax] en escala 0-1000 rodeando limpiamente SOLO este dibujo técnico y sus cotas sin invadir perfiles vecinos.',
+                      'Obligatorio: coordenadas individuales [ymin, xmin, ymax, xmax] en escala 0-1000 rodeando limpiamente SOLO este dibujo técnico o producto y sus cotas sin invadir piezas vecinas.',
                     items: { type: Type.NUMBER },
                   },
                 },
@@ -715,9 +732,9 @@ async function extractCatalogPageDirectWithGemini(params: {
               {
                 text:
                   `Marca / Proveedor: ${marca}. Página ${pageNumber}. ` +
-                  'IMPORTANTE: Escanea la hoja COMPLETA y extrae en JSON estricto TODOS los perfiles o productos dibujados en esta página (2 a 7+ piezas por hoja, NO te detengas en el primero), o indica skipPage=true si es portada/índice/vacía. ' +
+                  'IMPORTANTE — LECTURA EXHAUSTIVA SIN SALTAR PIEZAS: Barre la hoja COMPLETA de arriba hacia abajo y de izquierda a derecha, revisando todas las filas, columnas y tablas. Extrae en JSON estricto TODAS las secciones transversales, claves o productos visibles en esta página (aunque haya 5, 6, 7 o más piezas en la misma lámina; NO aceleres ni te detengas en los primeros), o indica skipPage=true si es portada/índice/vacía. ' +
                   (mode === 'perfiles'
-                    ? 'Para CADA perfil individual (sin duplicar la misma clave en la hoja): separa clave y nombre (ej. "7518 CHAMBRANA" -> clave "7518", nombre "Chambrana"), clasifica SIEMPRE tipoDetectado="perfil", coloca en serie ÚNICAMENTE el nombre del sistema (ej. Bolsa Serie 1 1/2", Corrediza Serie 3"), coloca en medidas TODAS las acotaciones del plano/tabla en Pulg [mm] (nunca vacío) y su box_2d individual [ymin, xmin, ymax, xmax] (0-1000) bien recortado.'
+                    ? 'Para CADA perfil individual (sin duplicar la misma clave en la hoja): separa clave y nombre (ej. "7518 CHAMBRANA" -> clave "7518", nombre "Chambrana"), asigna rolSistema exacto (Marco / Chambrana, Riel, Cerco, Traslape, Zoclo, Cabezal, Junquillo, Mosquitero, Batiente o Tubo/Ángulo), coloca en serie ÚNICAMENTE el nombre del sistema/línea (ej. Corrediza Serie 1 1/2", Corrediza Serie 2", Corrediza Serie 3", Ventila Proyección), coloca en medidas TODAS las acotaciones del plano/tabla en Pulg [mm] y su box_2d individual [ymin, xmin, ymax, xmax] (0-1000). Si la página o alguna pieza corresponde a herrajes/accesorios (carretillas, bisagras, jaladeras, chapas, felpas, viniles, brazos, escuadras), clasifícala automáticamente con tipoDetectado="herraje" (y esPaginaHerrajes=true si toda la hoja es de herrajes).'
                     : 'Ignora tablas de índice, portadas, páginas divisorias sin claves y banners laterales. Extrae TODAS las fichas individuales sin duplicar claves, con Clave real, Nombre/Descripción, tipoDetectado ("herraje" o "perfil"), familia exacta, material/acabados y box_2d individual [ymin, xmin, ymax, xmax] (0-1000).'),
               },
             ],
@@ -738,12 +755,14 @@ async function extractCatalogPageDirectWithGemini(params: {
       const parsed = JSON.parse(extractJsonText(rawText)) as {
         skipPage?: boolean;
         skipReason?: string;
+        esPaginaHerrajes?: boolean;
         items?: Array<Record<string, unknown>>;
       };
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       return {
         skipPage: Boolean(parsed.skipPage) || items.length === 0,
         skipReason: typeof parsed.skipReason === 'string' ? parsed.skipReason : undefined,
+        esPaginaHerrajes: Boolean(parsed.esPaginaHerrajes),
         items,
         modelUsed: model,
       };
@@ -806,6 +825,7 @@ export async function extractCatalogPageWithGemini(params: {
           ok?: boolean;
           skipPage?: boolean;
           skipReason?: string;
+          esPaginaHerrajes?: boolean;
           items?: Array<Record<string, unknown>>;
           modelUsed?: string;
           errorCode?: string;
@@ -818,6 +838,7 @@ export async function extractCatalogPageWithGemini(params: {
           return {
             skipPage: Boolean(json.skipPage) || items.length === 0,
             skipReason: typeof json.skipReason === 'string' ? json.skipReason : undefined,
+            esPaginaHerrajes: Boolean(json.esPaginaHerrajes),
             items,
             modelUsed: json.modelUsed,
           };
