@@ -691,7 +691,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/75 flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Recordatorios de cotizaciones pendientes"
@@ -699,7 +699,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[640px] my-auto rounded-[20px]">
+      <div className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-[20px]">
         <div className="flex justify-end mb-2 sticky top-0 z-10">
           <button
             type="button"

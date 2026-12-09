@@ -39,3 +39,30 @@ export function getHistoryOverlayDepth(): number {
 export function clearHistoryOverlayStack(): void {
   stack.length = 0;
 }
+
+/**
+ * Registers an open modal/overlay in the LIFO history overlay stack and pushes
+ * a browser history entry so pressing the mobile/browser Back button closes
+ * only the active modal instead of leaving the current step or screen.
+ */
+export function registerModalHistoryOverlay(label: string, onClose: () => void): () => void {
+  const token = pushHistoryOverlay(label, onClose);
+  if (typeof window !== 'undefined' && window.history?.pushState) {
+    try {
+      window.history.pushState(
+        {
+          internalStep: true,
+          overlay: label,
+          app: 'aluminero-pro',
+        },
+        ''
+      );
+    } catch {
+      // Ignorar si history.pushState está restringido
+    }
+  }
+  return () => {
+    removeHistoryOverlay(token);
+  };
+}
+

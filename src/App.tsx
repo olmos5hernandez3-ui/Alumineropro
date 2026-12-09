@@ -246,7 +246,10 @@ import {
   type DeduccionResumen,
   type QuoteMaterialPlan,
 } from './utils/sobrantesWorkflow';
-import { consumeTopHistoryOverlay } from './utils/historyOverlayStack';
+import {
+  consumeTopHistoryOverlay,
+  registerModalHistoryOverlay,
+} from './utils/historyOverlayStack';
 import { isRunningInIframe } from './utils/iframeEnv';
 
 const LazyHistorialContratoModal = lazy(() =>
@@ -658,6 +661,7 @@ function AppContent() {
   const screenEnterRaf2Ref = useRef<number | null>(null);
 
   const initialFrame: NavFrame = { ...BASE_FRAME, view: initialLandingView };
+  const initialFrameRef = useRef<NavFrame>(initialFrame);
   const navFramesRef = useRef<NavFrame[]>(
     initialReferralActive && !proActive && Boolean(savedColleagueReferral)
       ? [initialFrame, { ...initialFrame, depth: 1, globalModals: ['referralWelcome'] }]
@@ -2119,7 +2123,8 @@ function AppContent() {
 
   const pushNavFrame = useCallback(
     (patch: Partial<NavFrame>) => {
-      const cur = navFramesRef.current[navFramesRef.current.length - 1] || BASE_FRAME;
+      const cur =
+        navFramesRef.current[navFramesRef.current.length - 1] || initialFrameRef.current;
       const next: NavFrame = {
         ...cur,
         ...patch,
@@ -2127,7 +2132,7 @@ function AppContent() {
       };
       navFramesRef.current = [...navFramesRef.current, next];
       applyFrameState(next, cur, 'forward');
-      if (!isRunningInIframe() && typeof window !== 'undefined' && window.history?.pushState) {
+      if (typeof window !== 'undefined' && window.history?.pushState) {
         try {
           window.history.pushState(
             {
@@ -2151,7 +2156,7 @@ function AppContent() {
   const replaceNavFrame = useCallback(
     (patch: Partial<NavFrame>) => {
       const frames = navFramesRef.current;
-      const cur = frames[frames.length - 1] || BASE_FRAME;
+      const cur = frames[frames.length - 1] || initialFrameRef.current;
       const next: NavFrame = {
         ...cur,
         ...patch,
@@ -2161,7 +2166,7 @@ function AppContent() {
       updated[updated.length - 1] = next;
       navFramesRef.current = updated;
       applyFrameState(next, cur);
-      if (!isRunningInIframe() && typeof window !== 'undefined' && window.history?.replaceState) {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
         try {
           window.history.replaceState(
             {
@@ -2192,12 +2197,11 @@ function AppContent() {
     }
     const prev = navFramesRef.current[navFramesRef.current.length - 1];
     const nextFrames = navFramesRef.current.slice(0, -1);
-    const next = nextFrames[nextFrames.length - 1] || BASE_FRAME;
+    const next = nextFrames[nextFrames.length - 1] || initialFrameRef.current;
     navFramesRef.current = nextFrames;
     applyFrameState(next, prev, 'back');
 
     if (
-      !isRunningInIframe() &&
       typeof window !== 'undefined' &&
       window.history?.back &&
       window.history.state?.internalStep === true
@@ -2213,7 +2217,8 @@ function AppContent() {
 
   const navigateTo = useCallback(
     (view: ScreenId, extraPatch?: Partial<NavFrame>) => {
-      const cur = navFramesRef.current[navFramesRef.current.length - 1] || BASE_FRAME;
+      const cur =
+        navFramesRef.current[navFramesRef.current.length - 1] || initialFrameRef.current;
       if (cur.view === view && cur.globalModals.length === 0 && cur.subModal === null && !extraPatch) {
         return;
       }
@@ -2228,7 +2233,7 @@ function AppContent() {
         }
         navFramesRef.current = [BASE_FRAME];
         applyFrameState(BASE_FRAME, cur, 'back');
-        if (!isRunningInIframe() && typeof window !== 'undefined' && window.history?.replaceState) {
+        if (typeof window !== 'undefined' && window.history?.replaceState) {
           try {
             window.history.replaceState(
               {
@@ -2263,10 +2268,11 @@ function AppContent() {
   );
 
   const goHome = useCallback(() => {
-    const cur = navFramesRef.current[navFramesRef.current.length - 1] || BASE_FRAME;
+    const cur =
+      navFramesRef.current[navFramesRef.current.length - 1] || initialFrameRef.current;
     navFramesRef.current = [BASE_FRAME];
     applyFrameState(BASE_FRAME, cur, 'back');
-    if (!isRunningInIframe() && typeof window !== 'undefined' && window.history?.replaceState) {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
       try {
         window.history.replaceState(
           {
@@ -2443,15 +2449,16 @@ function AppContent() {
         Boolean(savedColleagueReferral) &&
         !navFramesRef.current[navFramesRef.current.length - 1]?.globalModals.includes('referralWelcome')
       ) {
+        const rootBase = initialFrameRef.current;
         const refFrame: NavFrame = {
-          ...BASE_FRAME,
+          ...rootBase,
           depth: 1,
           globalModals: ['referralWelcome'],
         };
-        navFramesRef.current = [BASE_FRAME, refFrame];
-        applyFrameState(refFrame, BASE_FRAME);
+        navFramesRef.current = [rootBase, refFrame];
+        applyFrameState(refFrame, rootBase);
       }
-      if (!isRunningInIframe() && typeof window !== 'undefined' && window.history?.replaceState) {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
         try {
           window.history.replaceState(
             {
@@ -2468,7 +2475,7 @@ function AppContent() {
       }
     }
 
-    if (isRunningInIframe() || typeof window === 'undefined' || !window.history?.pushState) {
+    if (typeof window === 'undefined' || !window.history?.pushState) {
       return;
     }
 
@@ -2507,12 +2514,13 @@ function AppContent() {
         return;
       }
 
-      const prevFrame = navFramesRef.current[navFramesRef.current.length - 1] || BASE_FRAME;
+      const rootFrame = navFramesRef.current[0] || initialFrameRef.current;
+      const prevFrame = navFramesRef.current[navFramesRef.current.length - 1] || rootFrame;
 
       if (navFramesRef.current.length > 1) {
-        // Retroceder ESTRICTAMENTE 1 pantalla/paso a la vez (nunca saltar directo al Menú Inicio)
+        // Retroceder ESTRICTAMENTE 1 pantalla/paso/modal a la vez (nunca saltar directo al Menú Inicio)
         const targetDepth = Math.max(0, navFramesRef.current.length - 2);
-        const targetFrame = navFramesRef.current[targetDepth] || BASE_FRAME;
+        const targetFrame = navFramesRef.current[targetDepth] || rootFrame;
         navFramesRef.current = navFramesRef.current.slice(0, targetDepth + 1);
         commitBackFrameSync(targetFrame, prevFrame);
 
@@ -2529,8 +2537,8 @@ function AppContent() {
         return;
       }
 
-      navFramesRef.current = [BASE_FRAME];
-      commitBackFrameSync(BASE_FRAME, prevFrame);
+      navFramesRef.current = [rootFrame];
+      commitBackFrameSync(rootFrame, prevFrame);
       try {
         window.history.pushState(
           { internalStep: false, view: 'root', app: 'aluminero-pro', depth: 0 },
@@ -2549,6 +2557,45 @@ function AppContent() {
       window.removeEventListener('popstate', handlePopState);
     };
   }, [applyFrameState, initialReferralActive]);
+
+  // Sincronización con botón Atrás (popstate) para modales independientes de App
+  useEffect(() => {
+    if (!unifiedGateTarget) return;
+    return registerModalHistoryOverlay('unified-gate-modal', () => {
+      pendingGateCallbackRef.current = null;
+      setUnifiedGateTarget(null);
+    });
+  }, [unifiedGateTarget]);
+
+  useEffect(() => {
+    if (!misLineasModalOpen) return;
+    return registerModalHistoryOverlay('mis-lineas-modal', () => setMisLineasModalOpen(false));
+  }, [misLineasModalOpen]);
+
+  useEffect(() => {
+    if (!referralGiftModalOpen) return;
+    return registerModalHistoryOverlay('referral-gift-modal', () => setReferralGiftModalOpen(false));
+  }, [referralGiftModalOpen]);
+
+  useEffect(() => {
+    if (!annualCelebrationOpen) return;
+    return registerModalHistoryOverlay('annual-celebration-modal', () => setAnnualCelebrationOpen(false));
+  }, [annualCelebrationOpen]);
+
+  useEffect(() => {
+    if (!legalModalDoc) return;
+    return registerModalHistoryOverlay('legal-modal', () => setLegalModalDoc(null));
+  }, [legalModalDoc]);
+
+  useEffect(() => {
+    if (!exitConfirmOpen) return;
+    return registerModalHistoryOverlay('exit-confirm-modal', () => setExitConfirmOpen(false));
+  }, [exitConfirmOpen]);
+
+  useEffect(() => {
+    if (!onboardingTourOpen) return;
+    return registerModalHistoryOverlay('onboarding-tour-modal', () => setOnboardingTourOpen(false));
+  }, [onboardingTourOpen]);
 
   // Gesto táctil nativo de deslizar desde el borde izquierdo (Swipe-Back) en Modulación, Cortes y demás pantallas
   useEffect(() => {
@@ -6147,7 +6194,7 @@ function AppContent() {
             if (e.target === e.currentTarget) setExitConfirmOpen(false);
           }}
         >
-          <div className="w-full max-w-[360px] rounded-2xl bg-white text-slate-900 p-5 shadow-2xl border border-slate-200 text-center">
+          <div className="w-full max-w-[360px] max-h-[88vh] overflow-y-auto rounded-2xl bg-white text-slate-900 p-5 shadow-2xl border border-slate-200 text-center">
             <h2 className="m-0 text-[18px] font-extrabold text-slate-900">
               ¿Deseas salir de Aluminero Pro?
             </h2>
@@ -7485,7 +7532,7 @@ function AppContent() {
           aria-label="Confirmar envío de levantamiento a Hoja de Cotización"
           className="fixed inset-0 z-[9980] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-[420px] rounded-2xl bg-white text-slate-900 p-5 shadow-2xl border border-slate-200">
+          <div className="w-full max-w-[420px] max-h-[88vh] overflow-y-auto rounded-2xl bg-white text-slate-900 p-5 shadow-2xl border border-slate-200">
             <h2 className="m-0 text-[18px] font-extrabold text-slate-900">
               Ya hay partidas en tu Hoja
             </h2>
@@ -7553,7 +7600,7 @@ function AppContent() {
           aria-modal="true"
           className="fixed inset-0 z-[9990] bg-slate-950/95 backdrop-blur-sm flex items-center justify-center p-5"
         >
-          <div className="w-full max-w-[400px] rounded-2xl bg-white text-slate-900 p-6 shadow-2xl border border-red-200 text-center">
+          <div className="w-full max-w-[400px] max-h-[88vh] overflow-y-auto rounded-2xl bg-white text-slate-900 p-6 shadow-2xl border border-red-200 text-center">
             <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center text-[28px]">
               ⛔
             </div>

@@ -1139,8 +1139,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       style={rootPosStyle}
       className={
         dragPos
-          ? 'z-[9999] select-none'
-          : 'fixed bottom-2.5 right-2.5 sm:bottom-5 sm:right-5 z-[9999] select-none'
+          ? `${open || travelingToCenter ? 'z-[9998]' : 'z-[45]'} select-none`
+          : `fixed bottom-2.5 right-2.5 sm:bottom-5 sm:right-5 ${open || travelingToCenter ? 'z-[9998]' : 'z-[45]'} select-none`
       }
     >
       {travelingToCenter && (
@@ -2038,7 +2038,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 backgroundColor: '#0f172a',
                 opacity: 1,
               }}
-              className="max-w-[240px] rounded-2xl text-white border-[1.5px] border-sky-400/85 p-3 shadow-2xl z-[9999] select-none"
+              className="max-w-[240px] rounded-2xl text-white border-[1.5px] border-sky-400/85 p-3 shadow-2xl z-[45] select-none"
             >
               <span
                 aria-hidden="true"

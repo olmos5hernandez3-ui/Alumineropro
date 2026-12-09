@@ -7,6 +7,7 @@ import {
   buildWhatsAppDirectUrl,
   COLORES_CONFIG,
   ColorId,
+  ConfiguracionHojasCorrediza,
   consolidarMaterialesObra,
   CorteVidrio,
   LineaId,
@@ -37,7 +38,12 @@ import {
   ModulacionSublineaId,
   optimizarPartidasTramos1D,
   optimizarTramos1D,
+  resolveModulacionConfigHojas,
 } from '../utils/modulacionLogic';
+import {
+  pushHistoryOverlay,
+  removeHistoryOverlay,
+} from '../utils/historyOverlayStack';
 import {
   HojaState,
   loadGlobalCatalogCache,
@@ -298,6 +304,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [colorSeleccionado, setColorSeleccionado] = useState<ColorId>('natural');
   const [hojasCount, setHojasCount] = useState<number | undefined>(undefined);
   const [distribucionHojas, setDistribucionHojas] = useState<string | undefined>(undefined);
+  const [configuracionHojas, setConfiguracionHojas] =
+    useState<ConfiguracionHojasCorrediza>('fijo-corredizo');
   const [intermedioL3Mode, setIntermedioL3Mode] = useState<'none' | '9082' | '9082c'>('none');
   const [zocloL3Reforzado, setZocloL3Reforzado] = useState<boolean>(false);
 
@@ -453,6 +461,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       if (p.serieMod) setSerieId(p.serieMod);
       setHojasCount(typeof p.hojas === 'number' && p.hojas >= 1 ? p.hojas : undefined);
       setDistribucionHojas(p.distribucionHojas || undefined);
+      setConfiguracionHojas(
+        resolveModulacionConfigHojas(p.configuracionHojas, p.distribucionHojas, p.hojas)
+      );
       if (typeof p.conMosquitero === 'boolean') setConMosquitero(p.conMosquitero);
       if (p.color) {
         setColorSeleccionado(p.color);
@@ -557,6 +568,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     const hojasInfo = resolveHojasFromLevantamiento(p, resolved.apertura);
     setHojasCount(hojasInfo.hojas);
     setDistribucionHojas(hojasInfo.distribucionHojas);
+    setConfiguracionHojas(
+      resolveModulacionConfigHojas(
+        hojasInfo.configuracionHojas,
+        hojasInfo.distribucionHojas,
+        hojasInfo.hojas
+      )
+    );
     setConMosquitero(resolveMosquiteroFromLevantamiento(p.mosquitero));
     setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
     const vRaw = String(p.colorVidrio || 'Vidrio claro').trim();
@@ -762,16 +780,32 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     [sublineaId]
   );
 
+  const effectiveConfigHojas = useMemo(
+    () => resolveModulacionConfigHojas(configuracionHojas, distribucionHojas, hojasCount),
+    [configuracionHojas, distribucionHojas, hojasCount]
+  );
+
   const perfilesPaso4 = useMemo(
     () =>
-      getPerfilesBaseModulacion(modeloId, conMosquitero, 'fijo-corredizo', serieId, {
+      getPerfilesBaseModulacion(modeloId, conMosquitero, effectiveConfigHojas, serieId, {
         hojas: hojasCount,
+        distribucionHojas,
         conIntermedio: intermedioL3Mode !== 'none',
         intermedioCorto: intermedioL3Mode === '9082c',
         zocloReforzado: zocloL3Reforzado,
         brandId: preferredBrandId,
       }),
-    [modeloId, conMosquitero, serieId, hojasCount, intermedioL3Mode, zocloL3Reforzado, preferredBrandId]
+    [
+      modeloId,
+      conMosquitero,
+      effectiveConfigHojas,
+      serieId,
+      hojasCount,
+      distribucionHojas,
+      intermedioL3Mode,
+      zocloL3Reforzado,
+      preferredBrandId,
+    ]
   );
 
   const seccionesMetaPaso4 = useMemo(
@@ -799,6 +833,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       altoCm,
       ajusteDescuentos,
       brandId: preferredBrandId,
+      configuracionHojas: effectiveConfigHojas,
       ...(typeof hojasCount === 'number' && hojasCount >= 1 ? { hojas: hojasCount } : {}),
       ...(distribucionHojas ? { distribucionHojas } : {}),
       conIntermedio: intermedioL3Mode !== 'none',
@@ -821,11 +856,20 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     vidrioSeleccionado,
     ajusteDescuentos,
     preferredBrandId,
+    effectiveConfigHojas,
     hojasCount,
     distribucionHojas,
     intermedioL3Mode,
     zocloL3Reforzado,
   ]);
+
+  const paso4MeasureById = useMemo(() => {
+    const map = new Map<string, { medidaCm: number; angulo: '90°' | '45°' }>();
+    for (const row of calculoCortes.perfiles) {
+      map.set(row.id, { medidaCm: row.medidaCm, angulo: row.angulo });
+    }
+    return map;
+  }, [calculoCortes.perfiles]);
 
   const lineaCompatible: LineaId =
     selectedModelo.categoria === 'puertas'
@@ -905,6 +949,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         color: resolveColorAluminioFromLevantamiento(p.colorAluminio),
         hojas: hojasInfo.hojas,
         distribucionHojas: hojasInfo.distribucionHojas,
+        configuracionHojas: resolveModulacionConfigHojas(
+          hojasInfo.configuracionHojas,
+          hojasInfo.distribucionHojas,
+          hojasInfo.hojas
+        ),
       });
     });
     if (jobInputs.length === 0) return null;
@@ -1095,11 +1144,42 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     setUnidad(nextUnit);
   };
 
-  const handlePickModelo = (id: ModulacionModeloId) => {
+  const handlePickModelo = (
+    id: ModulacionModeloId,
+    nextConfigHojas?: ConfiguracionHojasCorrediza
+  ) => {
     setModeloId(id);
+    if (id === 'win-corrediza' || id === 'door-corrediza') {
+      const cfg = nextConfigHojas || 'fijo-corredizo';
+      setConfiguracionHojas(cfg);
+      setHojasCount(2);
+      setDistribucionHojas(cfg === 'dos-corredizas' ? 'X-X' : 'O-X');
+    } else {
+      setConfiguracionHojas('fijo-corredizo');
+      setHojasCount(undefined);
+      setDistribucionHojas(undefined);
+    }
     setCortadosMap({});
     openMosquiteroModal();
   };
+
+  useEffect(() => {
+    if (!hojaShoppingModalOpen) return;
+    const token = pushHistoryOverlay('mod-shopping-list', () => {
+      setHojaShoppingModalOpen(false);
+    });
+    try {
+      window.history.pushState(
+        { internalStep: true, view: 'modulacion:shopping', app: 'aluminero-pro' },
+        ''
+      );
+    } catch {
+      // ignorar si pushState no disponible
+    }
+    return () => {
+      removeHistoryOverlay(token);
+    };
+  }, [hojaShoppingModalOpen]);
 
   const handleChooseMosquitero = (value: boolean) => {
     setConMosquitero(value);
@@ -1232,7 +1312,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="m-0 text-[21px] font-extrabold text-white">Modulación y Cortes</h1>
-            <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold">
+            <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600/15 border border-emerald-500/50 text-emerald-700 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-200 text-[11px] font-extrabold">
               Gratis
             </span>
           </div>
@@ -1265,7 +1345,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             id="btn-mod-despiece-total-obra"
             disabled={hojaPartidas.length === 0}
             onClick={() => setShowHojaDespiece((prev) => !prev)}
-            className="min-h-[42px] px-3 py-2 rounded-xl border border-blue-400/50 bg-blue-950/60 hover:bg-blue-900/70 disabled:opacity-50 text-blue-100 font-extrabold text-[12px] cursor-pointer text-center"
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-blue-400/50 bg-blue-950/75 hover:bg-blue-900/80 disabled:opacity-75 disabled:cursor-not-allowed text-blue-100 font-extrabold text-[12px] cursor-pointer text-center"
           >
             {showHojaDespiece
               ? '📐 Ocultar Despiece Total (6.10 m)'
@@ -1276,7 +1356,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             id="btn-mod-pdf-orden-taller"
             disabled={hojaPartidas.length === 0}
             onClick={() => void handleDescargarOrdenProduccionHoja()}
-            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-600 text-white font-extrabold text-[12px] cursor-pointer text-center"
+            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-75 disabled:cursor-not-allowed border border-slate-500 text-slate-100 font-extrabold text-[12px] cursor-pointer text-center"
           >
             🏭 PDF Orden de Producción
           </button>
@@ -1285,7 +1365,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             id="btn-mod-lista-compras-wa"
             disabled={hojaPartidas.length === 0}
             onClick={() => setHojaShoppingModalOpen(true)}
-            className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/50 bg-emerald-950/60 hover:bg-emerald-900/70 disabled:opacity-50 text-emerald-100 font-extrabold text-[12px] cursor-pointer text-center"
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/50 bg-emerald-950/75 hover:bg-emerald-900/80 disabled:opacity-75 disabled:cursor-not-allowed text-emerald-100 font-extrabold text-[12px] cursor-pointer text-center"
           >
             🛒 Lista de Compras WhatsApp
           </button>
@@ -1429,9 +1509,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                     className={`rounded-2xl border p-3 flex flex-col gap-2 transition-all ${
                       isChecked
                         ? supported
-                          ? 'border-2 border-blue-600 bg-blue-50/90 shadow-md ring-1 ring-blue-400/40'
-                          : 'border-2 border-amber-500 bg-amber-50/85 shadow-md ring-1 ring-amber-400/35'
-                        : 'border-slate-300 bg-slate-50 hover:border-blue-400'
+                          ? 'border-2 border-blue-600 bg-blue-50 dark:bg-blue-950/65 dark:border-blue-400 shadow-md ring-1 ring-blue-400/40'
+                          : 'border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/60 dark:border-amber-400 shadow-md ring-1 ring-amber-400/35'
+                        : 'border-slate-300 bg-slate-50 dark:bg-slate-900/60 dark:border-slate-700 hover:border-blue-400'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2.5">
@@ -1460,7 +1540,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
                         >
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <strong className="text-[13px] font-extrabold text-slate-900 truncate">
+                            <strong className="text-[13px] font-extrabold text-slate-900 dark:text-white truncate">
                               {idx + 1}. {p.tipo}
                             </strong>
                             {isChecked && (
@@ -1473,30 +1553,30 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                               </span>
                             )}
                             {isActivePreview && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold">
                                 En vista
                               </span>
                             )}
                           </div>
-                          <div className="text-[11.5px] text-slate-600 mt-0.5 truncate">
+                          <div className="text-[11.5px] text-slate-700 dark:text-slate-200 mt-0.5 truncate">
                             {p.area ? `${p.area} · ` : ''}
-                            <span className="mono font-bold text-slate-800">
+                            <span className="mono font-bold text-slate-900 dark:text-white">
                               {formatMedidaText(p)}
                             </span>
                             {` · Cant: ${p.cant}`}
                           </div>
                           {!supported && (
-                            <span className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">
+                            <span className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 dark:bg-amber-900/60 dark:border-amber-400/60 dark:text-amber-100 text-[10px] font-extrabold">
                               Cálculo de vidrio y cotización directa
                             </span>
                           )}
                           {supported && formatPiezaSpecs(p) && (
-                            <div className="text-[10.5px] font-bold text-blue-700 mt-0.5 truncate">
+                            <div className="text-[10.5px] font-bold text-blue-800 dark:text-blue-200 mt-0.5 truncate">
                               {formatPiezaSpecs(p)}
                             </div>
                           )}
                           {p.notas && (
-                            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
                               {p.notas}
                             </div>
                           )}
@@ -1506,17 +1586,17 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                         type="button"
                         onClick={() => handleRemoveLevPieza(p.id)}
                         aria-label={`Quitar ${p.tipo}`}
-                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold cursor-pointer shrink-0"
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:border-rose-400/60 dark:text-rose-200 text-[11px] font-extrabold cursor-pointer shrink-0"
                       >
                         Quitar
                       </button>
                     </div>
 
                     {!supported && (
-                      <div className="pt-2 border-t border-amber-200/80 flex flex-wrap items-center gap-2">
+                      <div className="pt-2 border-t border-amber-200/80 dark:border-amber-700/60 flex flex-wrap items-center gap-2">
                         <label
                           htmlFor={`sel-assign-model-${p.id}`}
-                          className="text-[11px] font-extrabold text-amber-950"
+                          className="text-[11px] font-extrabold text-amber-950 dark:text-amber-100"
                         >
                           Asignar modelo:
                         </label>
@@ -1552,9 +1632,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               directGlassFromSelected.length > 0) && (
               <div
                 id="mod-multi-summary"
-                className="mt-3 p-3 rounded-xl border border-blue-200 bg-blue-50/60 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                className="mt-3 p-3 rounded-xl border border-blue-300 bg-blue-50 dark:bg-blue-950/65 dark:border-blue-500/60 flex flex-wrap items-center justify-between gap-2 text-[12px]"
               >
-                <div className="font-extrabold text-blue-950">
+                <div className="font-extrabold text-blue-950 dark:text-white">
                   Cálculo completo activo: {selectedLevIds.length} trabajo(s) seleccionado(s)
                   {multiJobResult && multiJobResult.totalTrabajos > 0 ? (
                     <>
@@ -1566,7 +1646,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                     ' · Vidrio 2D y cotización directa'
                   )}
                 </div>
-                <div className="text-[11.5px] font-bold text-blue-800">
+                <div className="text-[11.5px] font-bold text-blue-800 dark:text-blue-200">
                   {effectiveVidrios.reduce((a, v) => a + v.pzas, 0)} cristal(es) listos para corte 2D
                 </div>
               </div>
@@ -1612,8 +1692,17 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         </div>
 
         <div className="mt-2.5 pt-2.5 border-t border-slate-200 flex flex-wrap items-center gap-2 text-[11.5px] font-bold text-slate-700">
-          <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800">
+          <span
+            id="mod-selected-model-badge"
+            className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-800"
+          >
             {selectedModelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'} {selectedModelo.nombre}
+            {(modeloId === 'win-corrediza' || modeloId === 'door-corrediza') &&
+              (hojasCount === 3
+                ? ' (O-X-O · 3 hojas)'
+                : effectiveConfigHojas === 'dos-corredizas'
+                  ? ' Doble Corrediza (X-X)'
+                  : ' (O-X)')}
           </span>
           <button
             type="button"
@@ -1655,7 +1744,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   : 'bg-transparent text-slate-300'
               }`}
             >
-              Ventanas (6)
+              Ventanas (7)
             </button>
             <button
               type="button"
@@ -1673,31 +1762,65 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {modelosVisibles.map((m) => {
-              const selected = modeloId === m.id;
+              const isCorredizaWin = m.id === 'win-corrediza';
+              const selected =
+                modeloId === m.id &&
+                (!isCorredizaWin || effectiveConfigHojas !== 'dos-corredizas');
               return (
-                <button
-                  key={m.id}
-                  type="button"
-                  id={`mod-modelo-${m.id}`}
-                  onClick={() => handlePickModelo(m.id)}
-                  className={`p-3 rounded-[16px] border-[1.5px] text-left cursor-pointer transition-all hover:-translate-y-0.5 active:scale-95 flex flex-col gap-2 ${
-                    selected
-                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
-                      : 'border-slate-300 bg-slate-50 hover:border-blue-400'
-                  }`}
-                >
-                  <div className="w-full rounded-xl bg-white border border-slate-200 p-2 flex items-center justify-center">
-                    <ModelSvgIllustration modeloId={m.id} />
-                  </div>
-                  <div>
-                    <strong className="block text-[14.5px] font-extrabold text-slate-900">
-                      {m.nombre}
-                    </strong>
-                    <span className="block text-[11.5px] text-slate-600 mt-0.5 leading-snug">
-                      {m.resumen}
-                    </span>
-                  </div>
-                </button>
+                <React.Fragment key={m.id}>
+                  <button
+                    type="button"
+                    id={`mod-modelo-${m.id}`}
+                    onClick={() => handlePickModelo(m.id, 'fijo-corredizo')}
+                    className={`p-3 rounded-[16px] border-[1.5px] text-left cursor-pointer transition-all hover:-translate-y-0.5 active:scale-95 flex flex-col gap-2 ${
+                      selected
+                        ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                        : 'border-slate-300 bg-slate-50 hover:border-blue-400'
+                    }`}
+                  >
+                    <div
+                      data-preserve-light="true"
+                      className="w-full rounded-xl bg-white border border-slate-200 p-2 flex items-center justify-center"
+                    >
+                      <ModelSvgIllustration modeloId={m.id} />
+                    </div>
+                    <div>
+                      <strong className="block text-[14.5px] font-extrabold text-slate-900">
+                        {isCorredizaWin ? 'Corrediza (O-X)' : m.nombre}
+                      </strong>
+                      <span className="block text-[11.5px] text-slate-600 mt-0.5 leading-snug">
+                        {isCorredizaWin ? '1 hoja fija + 1 hoja móvil con traslape central' : m.resumen}
+                      </span>
+                    </div>
+                  </button>
+                  {isCorredizaWin && (
+                    <button
+                      type="button"
+                      id="mod-modelo-win-corrediza-xx"
+                      onClick={() => handlePickModelo('win-corrediza', 'dos-corredizas')}
+                      className={`p-3 rounded-[16px] border-[1.5px] text-left cursor-pointer transition-all hover:-translate-y-0.5 active:scale-95 flex flex-col gap-2 ${
+                        modeloId === 'win-corrediza' && effectiveConfigHojas === 'dos-corredizas'
+                          ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                          : 'border-slate-300 bg-slate-50 hover:border-blue-400'
+                      }`}
+                    >
+                      <div
+                        data-preserve-light="true"
+                        className="w-full rounded-xl bg-white border border-slate-200 p-2 flex items-center justify-center"
+                      >
+                        <ModelSvgIllustration modeloId="win-corrediza" />
+                      </div>
+                      <div>
+                        <strong className="block text-[14.5px] font-extrabold text-slate-900">
+                          Doble Corrediza (X-X)
+                        </strong>
+                        <span className="block text-[11.5px] text-slate-600 mt-0.5 leading-snug">
+                          2 hojas móviles (Hoja Móvil 1 y Hoja Móvil 2)
+                        </span>
+                      </div>
+                    </button>
+                  )}
+                </React.Fragment>
               );
             })}
           </div>
@@ -1882,10 +2005,10 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             </div>
           </div>
 
-          {modeloId === 'win-corrediza' && serieId === 'linea-3' && (
+          {(modeloId === 'win-corrediza' || modeloId === 'door-corrediza') && (
             <div
               id="mod-l3-config-bar"
-              className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 flex flex-wrap items-center gap-3"
+              className="rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 sm:p-3 flex flex-wrap items-center gap-2.5 sm:gap-3"
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
@@ -1894,9 +2017,14 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 <button
                   type="button"
                   id="btn-l3-hojas-2"
-                  onClick={() => setHojasCount(2)}
+                  aria-pressed={(hojasCount ?? 2) !== 3 && effectiveConfigHojas === 'fijo-corredizo'}
+                  onClick={() => {
+                    setHojasCount(2);
+                    setConfiguracionHojas('fijo-corredizo');
+                    setDistribucionHojas('O-X');
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                    (hojasCount ?? 2) !== 3
+                    (hojasCount ?? 2) !== 3 && effectiveConfigHojas === 'fijo-corredizo'
                       ? 'bg-blue-600 text-white border-blue-600'
                       : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
                   }`}
@@ -1905,78 +2033,106 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  id="btn-l3-hojas-3"
-                  onClick={() => setHojasCount(3)}
+                  id="btn-l3-hojas-2-xx"
+                  aria-pressed={(hojasCount ?? 2) !== 3 && effectiveConfigHojas === 'dos-corredizas'}
+                  onClick={() => {
+                    setHojasCount(2);
+                    setConfiguracionHojas('dos-corredizas');
+                    setDistribucionHojas('X-X');
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                    hojasCount === 3
+                    (hojasCount ?? 2) !== 3 && effectiveConfigHojas === 'dos-corredizas'
                       ? 'bg-blue-600 text-white border-blue-600'
                       : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
                   }`}
                 >
-                  3 hojas (+ Riel 7828)
+                  Doble Corrediza (X-X)
                 </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
-                  Zoclo:
-                </span>
-                <button
-                  type="button"
-                  id="btn-l3-zoclo-7835"
-                  onClick={() => setZocloL3Reforzado(false)}
-                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                    !zocloL3Reforzado
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
-                  }`}
-                >
-                  Zoclo 7835
-                </button>
-                <button
-                  type="button"
-                  id="btn-l3-zoclo-7842"
-                  onClick={() => setZocloL3Reforzado(true)}
-                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                    zocloL3Reforzado
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
-                  }`}
-                >
-                  Zoclo 2 Venas 7842
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
-                  División:
-                </span>
-                {(
-                  [
-                    { id: 'none', label: 'Sin intermedio' },
-                    { id: '9082', label: 'Intermedio 9082' },
-                    { id: '9082c', label: 'Intermedio 9082 C' },
-                  ] as const
-                ).map((opt) => (
+                {modeloId === 'win-corrediza' && serieId === 'linea-3' && (
                   <button
-                    key={opt.id}
                     type="button"
-                    id={`btn-l3-intermedio-${opt.id}`}
-                    onClick={() => setIntermedioL3Mode(opt.id)}
+                    id="btn-l3-hojas-3"
+                    aria-pressed={hojasCount === 3}
+                    onClick={() => {
+                      setHojasCount(3);
+                      setConfiguracionHojas('fijo-corredizo');
+                      setDistribucionHojas('O-X-O');
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
-                      intermedioL3Mode === opt.id
+                      hojasCount === 3
                         ? 'bg-blue-600 text-white border-blue-600'
                         : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
                     }`}
                   >
-                    {opt.label}
+                    3 hojas (+ Riel 7828)
                   </button>
-                ))}
+                )}
               </div>
+
+              {modeloId === 'win-corrediza' && serieId === 'linea-3' && (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                      Zoclo:
+                    </span>
+                    <button
+                      type="button"
+                      id="btn-l3-zoclo-7835"
+                      onClick={() => setZocloL3Reforzado(false)}
+                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                        !zocloL3Reforzado
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                      }`}
+                    >
+                      Zoclo 7835
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-l3-zoclo-7842"
+                      onClick={() => setZocloL3Reforzado(true)}
+                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                        zocloL3Reforzado
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                      }`}
+                    >
+                      Zoclo 2 Venas 7842
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                      División:
+                    </span>
+                    {(
+                      [
+                        { id: 'none', label: 'Sin intermedio' },
+                        { id: '9082', label: 'Intermedio 9082' },
+                        { id: '9082c', label: 'Intermedio 9082 C' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        id={`btn-l3-intermedio-${opt.id}`}
+                        onClick={() => setIntermedioL3Mode(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                          intermedioL3Mode === opt.id
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3 sm:gap-4">
             {seccionesMetaPaso4.map((sec) => {
               const items = perfilesPaso4.filter((item) => item.seccion === sec.id);
               if (items.length === 0) return null;
@@ -1984,70 +2140,84 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 <div
                   key={sec.id}
                   data-mod-section={sec.id}
-                  className="rounded-2xl border border-slate-300 bg-slate-50/70 p-3.5"
+                  className="rounded-2xl border border-slate-300 bg-slate-50/70 p-2.5 sm:p-3.5"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <div>
-                      <h3 className="m-0 text-[14px] font-extrabold text-blue-700 uppercase tracking-wide">
+                  <div className="flex items-center justify-between gap-2 mb-2 sm:mb-2.5">
+                    <div className="min-w-0">
+                      <h3 className="m-0 text-[13px] sm:text-[14px] font-extrabold text-blue-700 uppercase tracking-wide leading-tight">
                         {sec.titulo}
                       </h3>
-                      <p className="m-0 text-[11.5px] text-slate-500">{sec.subtitulo}</p>
+                      <p className="m-0 text-[11px] sm:text-[11.5px] text-slate-500 leading-snug">
+                        {sec.subtitulo}
+                      </p>
                     </div>
-                    <span className="mono text-[11px] font-bold text-slate-600">
+                    <span className="mono text-[10.5px] sm:text-[11px] font-bold text-slate-600 shrink-0 tabular-nums">
                       {items.length} perfiles
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 sm:gap-2.5">
                     {items.map((item) => {
                       const itemCropUrl = getRealCropUrl(item.perfilId, item.codigo, item.nombre);
                       const cleanItemCodigo = cleanOfficialProfileClaveDisplay(item.codigo);
+                      const calcInfo = paso4MeasureById.get(item.id);
+                      const compactQty = `×${item.cantidad} ${item.orientacion === 'horizontal' ? 'H' : 'V'}`;
                       return (
-                      <div
-                        key={item.id}
-                        className="p-3 rounded-xl border border-slate-300 bg-white flex items-center gap-3 min-w-0 overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          data-preserve-light="true"
-                          onClick={() =>
-                            openZoomPerfil({
-                              perfilId: item.perfilId,
-                              codigo: cleanItemCodigo,
-                              nombre: item.nombre,
-                              subtitulo: `${item.cantidadLabel} · ${item.rol}`,
-                              orientacion: item.orientacion,
-                              fotoRealUrl: itemCropUrl,
-                            })
-                          }
-                          title={`Ampliar dibujo técnico de ${item.nombre}`}
-                          aria-label={`Ampliar dibujo técnico de ${item.nombre}`}
-                          className="w-[64px] h-[64px] rounded-xl bg-white border border-slate-200 hover:border-blue-500 hover:ring-2 hover:ring-blue-400/40 flex items-center justify-center shrink-0 p-1 cursor-zoom-in transition-all active:scale-95"
+                        <div
+                          key={item.id}
+                          data-mod-profile-card="true"
+                          className="p-2 sm:p-3 rounded-xl border border-slate-300 bg-white flex items-center gap-2 sm:gap-3 min-w-0 overflow-hidden"
                         >
-                          <PerfilSectionSvg
-                            perfilId={item.perfilId}
-                            fotoRealUrl={itemCropUrl}
-                            orientacion={item.orientacion}
-                            size={52}
-                          />
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap mb-1 min-w-0">
-                            <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-900 mono text-[10.5px] font-extrabold">
-                              {item.cantidadLabel}
-                            </span>
-                            <span className="mono text-[10.5px] font-bold text-slate-500 break-all">
-                              {cleanItemCodigo}
+                          <button
+                            type="button"
+                            data-preserve-light="true"
+                            onClick={() =>
+                              openZoomPerfil({
+                                perfilId: item.perfilId,
+                                codigo: cleanItemCodigo,
+                                nombre: item.nombre,
+                                subtitulo: `${item.cantidadLabel}${calcInfo ? ` · ${calcInfo.medidaCm.toFixed(1)} cm (${calcInfo.angulo})` : ''} · ${item.rol}`,
+                                orientacion: item.orientacion,
+                                fotoRealUrl: itemCropUrl,
+                              })
+                            }
+                            title={`Ampliar dibujo técnico de ${item.nombre}`}
+                            aria-label={`Ampliar dibujo técnico de ${item.nombre}`}
+                            className="w-11 h-11 sm:w-[58px] sm:h-[58px] rounded-lg sm:rounded-xl bg-white border border-slate-200 hover:border-blue-500 hover:ring-2 hover:ring-blue-400/40 flex items-center justify-center shrink-0 p-1 cursor-zoom-in transition-all active:scale-95"
+                          >
+                            <PerfilSectionSvg
+                              perfilId={item.perfilId}
+                              fotoRealUrl={itemCropUrl}
+                              orientacion={item.orientacion}
+                              size={42}
+                              className="w-9 h-9 sm:w-12 sm:h-12"
+                            />
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="mono text-[10px] sm:text-[10.5px] font-black px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-800 shrink-0 tabular-nums">
+                                  {cleanItemCodigo}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-900 mono text-[10px] sm:text-[10.5px] font-extrabold shrink-0 tabular-nums">
+                                  <span className="sm:hidden">{compactQty}</span>
+                                  <span className="hidden sm:inline">{item.cantidadLabel}</span>
+                                </span>
+                              </div>
+                              {calcInfo && (
+                                <span className="mono text-[11px] sm:text-[11.5px] font-black text-blue-700 shrink-0 tabular-nums whitespace-nowrap">
+                                  {calcInfo.medidaCm.toFixed(1)} cm
+                                </span>
+                              )}
+                            </div>
+                            <strong className="block text-[12.5px] sm:text-[13.5px] font-extrabold text-slate-900 leading-tight truncate sm:whitespace-normal sm:break-words mt-0.5">
+                              {item.nombre}
+                            </strong>
+                            <span className="block text-[10.5px] sm:text-[11px] text-slate-600 leading-snug line-clamp-1 sm:line-clamp-2 mt-0.5">
+                              {item.rol}
                             </span>
                           </div>
-                          <strong className="block text-[13.5px] font-extrabold text-slate-900 leading-tight break-words">
-                            {item.nombre}
-                          </strong>
-                          <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug break-words">
-                            {item.rol}
-                          </span>
                         </div>
-                      </div>
                       );
                     })}
                   </div>
@@ -2952,112 +3122,118 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       )}
 
       {/* ==================== MODAL PASO 2: MOSQUITERO ==================== */}
-      {mosquiteroModalOpen && (
-        <div
-          id="modal-mosquitero-paso2"
-          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="¿Tu modulación tendrá mosquitero?"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              if (onRequestBack) onRequestBack();
-              else setLocalMosqOpen(false);
-            }
-          }}
-        >
-          <div className="w-full max-w-[440px] bg-white text-slate-900 border-[1.5px] border-slate-300 rounded-[24px] p-5 sm:p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-2 mb-3">
-              <div>
-                <span className="inline-block px-2.5 py-0.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-extrabold mb-1.5">
-                  Paso 2 de 5 · {selectedModelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'}{' '}
-                  {selectedModelo.nombre}
-                </span>
-                <h2 className="m-0 text-[19px] font-extrabold text-slate-900">
-                  ¿Tu modulación tendrá mosquitero?
-                </h2>
+      {mosquiteroModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            id="modal-mosquitero-paso2"
+            className="fixed inset-0 z-[9990] bg-slate-950/75 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="¿Tu modulación tendrá mosquitero?"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                if (onRequestBack) onRequestBack();
+                else setLocalMosqOpen(false);
+              }
+            }}
+          >
+            <div className="w-full max-w-[440px] max-h-[88vh] overflow-y-auto bg-white text-slate-900 border-[1.5px] border-slate-300 rounded-[24px] p-5 sm:p-6 shadow-2xl">
+              <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <span className="inline-block px-2.5 py-0.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-[11px] font-extrabold mb-1.5">
+                    Paso 2 de 5 · {selectedModelo.categoria === 'puertas' ? 'Puerta' : 'Ventana'}{' '}
+                    {selectedModelo.nombre}
+                    {modeloId === 'win-corrediza' && effectiveConfigHojas === 'dos-corredizas'
+                      ? ' (X-X)'
+                      : ''}
+                  </span>
+                  <h2 className="m-0 text-[19px] font-extrabold text-slate-900">
+                    ¿Tu modulación tendrá mosquitero?
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onRequestBack) onRequestBack();
+                    else setLocalMosqOpen(false);
+                  }}
+                  aria-label="Cerrar pregunta de mosquitero"
+                  className="min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer shrink-0"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onRequestBack) onRequestBack();
-                  else setLocalMosqOpen(false);
-                }}
-                aria-label="Cerrar pregunta de mosquitero"
-                className="min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer shrink-0"
-              >
-                ✕
-              </button>
+
+              <p className="m-0 text-[12.5px] text-slate-600 mb-4">
+                Si eliges <strong>Con mosquitero</strong>, agregaremos automáticamente el Marco y Riel de mosquitero a tu despiece y cortes.
+              </p>
+
+              <div className="grid grid-cols-1 gap-3">
+                <button
+                  type="button"
+                  id="btn-mod-con-mosquitero"
+                  onClick={() => handleChooseMosquitero(true)}
+                  className="min-h-[76px] p-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/60 dark:hover:bg-emerald-800/70 dark:border-emerald-400 text-emerald-950 dark:text-white text-left cursor-pointer flex items-center gap-3.5 transition-transform active:scale-95 shadow-sm"
+                >
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <svg
+                      width="26"
+                      height="26"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      aria-hidden="true"
+                    >
+                      <rect x="3" y="3" width="18" height="18" rx="2" />
+                      <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+                    </svg>
+                  </div>
+                  <div>
+                    <strong className="block text-[16px] font-extrabold text-emerald-950 dark:text-white">
+                      Con mosquitero
+                    </strong>
+                    <span className="block text-[12px] text-emerald-800 dark:text-emerald-50">
+                      Incluye marco, riel y medidas de corte para malla
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-mod-sin-mosquitero"
+                  onClick={() => handleChooseMosquitero(false)}
+                  className="min-h-[76px] p-4 rounded-2xl border-2 border-slate-300 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:border-slate-500 text-slate-900 dark:text-white text-left cursor-pointer flex items-center gap-3.5 transition-transform active:scale-95 shadow-sm"
+                >
+                  <div className="w-12 h-12 rounded-2xl bg-slate-700 text-white flex items-center justify-center shrink-0">
+                    <svg
+                      width="26"
+                      height="26"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      aria-hidden="true"
+                    >
+                      <rect x="4" y="4" width="16" height="16" rx="2" />
+                      <line x1="12" y1="4" x2="12" y2="20" />
+                    </svg>
+                  </div>
+                  <div>
+                    <strong className="block text-[16px] font-extrabold text-slate-900 dark:text-white">
+                      Sin mosquitero
+                    </strong>
+                    <span className="block text-[12px] text-slate-600 dark:text-slate-200">
+                      Solo perfiles de marco y hojas principales
+                    </span>
+                  </div>
+                </button>
+              </div>
             </div>
-
-            <p className="m-0 text-[12.5px] text-slate-600 mb-4">
-              Si eliges <strong>Con mosquitero</strong>, agregaremos automáticamente el Marco y Riel de mosquitero a tu despiece y cortes.
-            </p>
-
-            <div className="grid grid-cols-1 gap-3">
-              <button
-                type="button"
-                id="btn-mod-con-mosquitero"
-                onClick={() => handleChooseMosquitero(true)}
-                className="min-h-[76px] p-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/60 dark:hover:bg-emerald-800/70 dark:border-emerald-400 text-emerald-950 dark:text-white text-left cursor-pointer flex items-center gap-3.5 transition-transform active:scale-95 shadow-sm"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <svg
-                    width="26"
-                    height="26"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.1"
-                    aria-hidden="true"
-                  >
-                    <rect x="3" y="3" width="18" height="18" rx="2" />
-                    <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
-                  </svg>
-                </div>
-                <div>
-                  <strong className="block text-[16px] font-extrabold text-emerald-950 dark:text-white">
-                    Con mosquitero
-                  </strong>
-                  <span className="block text-[12px] text-emerald-800 dark:text-emerald-50">
-                    Incluye marco, riel y medidas de corte para malla
-                  </span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                id="btn-mod-sin-mosquitero"
-                onClick={() => handleChooseMosquitero(false)}
-                className="min-h-[76px] p-4 rounded-2xl border-2 border-slate-300 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:border-slate-500 text-slate-900 dark:text-white text-left cursor-pointer flex items-center gap-3.5 transition-transform active:scale-95 shadow-sm"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-slate-700 text-white flex items-center justify-center shrink-0">
-                  <svg
-                    width="26"
-                    height="26"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.1"
-                    aria-hidden="true"
-                  >
-                    <rect x="4" y="4" width="16" height="16" rx="2" />
-                    <line x1="12" y1="4" x2="12" y2="20" />
-                  </svg>
-                </div>
-                <div>
-                  <strong className="block text-[16px] font-extrabold text-slate-900 dark:text-white">
-                    Sin mosquitero
-                  </strong>
-                  <span className="block text-[12px] text-slate-600 dark:text-slate-200">
-                    Solo perfiles de marco y hojas principales
-                  </span>
-                </div>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       <PerfilZoomModal
         data={zoomPerfil}
@@ -3072,12 +3248,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="modal-mod-lista-compras-title"
-            className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+            className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget) setHojaShoppingModalOpen(false);
             }}
           >
-            <div className="w-full max-w-[560px] max-h-[90dvh] rounded-2xl border border-slate-700 bg-[#121722] text-slate-100 shadow-2xl flex flex-col overflow-hidden my-auto">
+            <div className="w-full max-w-[560px] max-h-[88vh] rounded-2xl border border-slate-700 bg-[#121722] text-slate-100 shadow-2xl flex flex-col overflow-hidden">
               <div className="px-4 py-3.5 bg-[#181f2e] border-b border-slate-700 flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
                   <h2

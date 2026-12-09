@@ -403,11 +403,11 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
-      className="fixed inset-0 z-[10050] bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[10050] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[680px] max-h-[96vh] bg-slate-900 text-slate-100 border border-slate-700 rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:max-w-[680px] max-h-[88vh] overflow-y-auto bg-slate-900 text-slate-100 border border-slate-700 rounded-2xl shadow-2xl flex flex-col"
       >
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">

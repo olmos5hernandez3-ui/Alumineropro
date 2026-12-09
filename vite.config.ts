@@ -15,7 +15,7 @@ function readSharedAppVersion(): string {
   } catch {
     // fallback if file cannot be read
   }
-  return '1.0.63';
+  return '1.0.64';
 }
 
 function injectVersionIntoSw(swContent: string, version: string): string {

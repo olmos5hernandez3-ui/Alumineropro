@@ -68,6 +68,8 @@ export type ModulacionSeccionId =
   | 'contramarco'
   | 'hoja-fija'
   | 'hoja-movil'
+  | 'hoja-movil-1'
+  | 'hoja-movil-2'
   | 'mosquitero';
 
 export interface ModulacionSeccionMeta {
@@ -93,11 +95,41 @@ export const MODULACION_SECCIONES_META: ModulacionSeccionMeta[] = [
     subtitulo: 'Perfiles de hoja corrediza, abatible o batiente',
   },
   {
+    id: 'hoja-movil-1',
+    titulo: 'HOJA MÓVIL 1',
+    subtitulo: 'Perfiles de la primera hoja corrediza móvil (X-X)',
+  },
+  {
+    id: 'hoja-movil-2',
+    titulo: 'HOJA MÓVIL 2',
+    subtitulo: 'Perfiles de la segunda hoja corrediza móvil (X-X)',
+  },
+  {
     id: 'mosquitero',
     titulo: 'Mosquitero',
     subtitulo: 'Bastidor de malla y riel guía mosquitero',
   },
 ];
+
+export function resolveModulacionConfigHojas(
+  configuracionHojas?: ConfiguracionHojasCorrediza,
+  distribucionHojas?: string,
+  hojas?: number
+): ConfiguracionHojasCorrediza {
+  if (typeof hojas === 'number' && hojas >= 3) {
+    return 'fijo-corredizo';
+  }
+  if (configuracionHojas === 'dos-corredizas') {
+    return 'dos-corredizas';
+  }
+  const normalizedDist = String(distribucionHojas || '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '');
+  if (normalizedDist === 'XX') {
+    return 'dos-corredizas';
+  }
+  return 'fijo-corredizo';
+}
 
 /**
  * Devuelve los encabezados de sección adecuados según el tipo de abertura:
@@ -480,6 +512,7 @@ export interface ModulacionCalculoResult {
   altoCm: number;
   hojas?: number;
   distribucionHojas?: string;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
   perfiles: ModulacionPerfilCorteRow[];
   vidrios: CorteVidrio[];
   totalAluminioM: number;
@@ -576,6 +609,7 @@ export interface PerfilBaseModulacion {
 
 export interface ModulacionCorredizaOptions {
   hojas?: number;
+  distribucionHojas?: string;
   conIntermedio?: boolean;
   intermedioCorto?: boolean;
   zocloReforzado?: boolean;
@@ -596,8 +630,14 @@ export function getPerfilesBaseModulacion(
   const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
   const isVentanaCorredizaL3 = modelo.id === 'win-corrediza' && serieId === 'linea-3';
   const isVentanaCorredizaL2 = modelo.id === 'win-corrediza' && serieId === 'linea-2';
-  const isDosCorredizas = modelo.esCorrediza && !isGuillotina && configuracionHojas === 'dos-corredizas';
   const hojas = Math.max(2, Math.min(4, Number.isFinite(options.hojas) && (options.hojas || 0) >= 2 ? Math.floor(options.hojas!) : 2));
+  const effectiveConfigHojas = resolveModulacionConfigHojas(
+    configuracionHojas,
+    options.distribucionHojas,
+    hojas
+  );
+  const isDosCorredizas =
+    modelo.esCorrediza && !isGuillotina && hojas !== 3 && effectiveConfigHojas === 'dos-corredizas';
 
   const slidingBrandL3 = isVentanaCorredizaL3
     ? resolveSlidingBrandProfileSet({
@@ -783,69 +823,72 @@ export function getPerfilesBaseModulacion(
       const intermedioNombre = options.intermedioCorto ? 'Intermedio Corto' : 'Intermedio';
 
       if (isDosCorredizas) {
-        base.push(
-          {
-            id: 'cabezal_movil',
-            seccion: 'hoja-movil',
-            codigo: cabezalEntry.codigo,
-            perfilId: cabezalEntry.perfilId,
-            nombre: `${cabezalEntry.nombre} Hoja Corrediza (X-X)`,
-            rol: `Horizontal superior de hojas corredizas 3" (${slidingBrandL3.brandLabel})`,
-            orientacion: 'horizontal',
-            cantidad: 2,
-            cantidadLabel: 'x2 horizontales',
-            calcRule: 'zoclo',
-          },
-          {
-            id: 'zoclo_movil',
-            seccion: 'hoja-movil',
-            codigo: zocloEntry.codigo,
-            perfilId: zocloEntry.perfilId,
-            nombre: `${zocloEntry.nombre} Hoja Corrediza (X-X)`,
-            rol: `Horizontal inferior con carretillas de hojas corredizas 3" (${slidingBrandL3.brandLabel})`,
-            orientacion: 'horizontal',
-            cantidad: 2,
-            cantidadLabel: 'x2 horizontales',
-            calcRule: 'zoclo',
-          },
-          {
-            id: 'cerco_movil',
-            seccion: 'hoja-movil',
-            codigo: cercoEntry.codigo,
-            perfilId: cercoEntry.perfilId,
-            nombre: `${cercoEntry.nombre} Hoja Corrediza (X-X)`,
-            rol: `Vertical lateral de hojas corredizas con jaladera/seguro (${slidingBrandL3.brandLabel})`,
-            orientacion: 'vertical',
-            cantidad: 2,
-            cantidadLabel: 'x2 verticales',
-            calcRule: 'cerco',
-          },
-          {
-            id: 'traslape_movil',
-            seccion: 'hoja-movil',
-            codigo: traslapeEntry.codigo,
-            perfilId: traslapeEntry.perfilId,
-            nombre: `${traslapeEntry.nombre} Hoja Corrediza (X-X)`,
-            rol: `Vertical de cruce central entre hojas con felpa (${slidingBrandL3.brandLabel})`,
-            orientacion: 'vertical',
-            cantidad: 2,
-            cantidadLabel: 'x2 verticales',
-            calcRule: 'traslape',
+        for (const leafNum of [1, 2] as const) {
+          const secId: ModulacionSeccionId = leafNum === 1 ? 'hoja-movil-1' : 'hoja-movil-2';
+          base.push(
+            {
+              id: `cabezal_movil_${leafNum}`,
+              seccion: secId,
+              codigo: cabezalEntry.codigo,
+              perfilId: cabezalEntry.perfilId,
+              nombre: `${cabezalEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Horizontal superior de Hoja Móvil ${leafNum} corrediza 3" (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'zoclo',
+            },
+            {
+              id: `zoclo_movil_${leafNum}`,
+              seccion: secId,
+              codigo: zocloEntry.codigo,
+              perfilId: zocloEntry.perfilId,
+              nombre: `${zocloEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Horizontal inferior con carretillas de Hoja Móvil ${leafNum} 3" (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'zoclo',
+            },
+            {
+              id: `cerco_movil_${leafNum}`,
+              seccion: secId,
+              codigo: cercoEntry.codigo,
+              perfilId: cercoEntry.perfilId,
+              nombre: `${cercoEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Vertical lateral con jaladera/seguro de Hoja Móvil ${leafNum} 3" (${slidingBrandL3.brandLabel})`,
+              orientacion: 'vertical',
+              cantidad: 1,
+              cantidadLabel: 'x1 vertical',
+              calcRule: 'cerco',
+            },
+            {
+              id: `traslape_movil_${leafNum}`,
+              seccion: secId,
+              codigo: traslapeEntry.codigo,
+              perfilId: traslapeEntry.perfilId,
+              nombre: `${traslapeEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Vertical de cruce central con felpa de Hoja Móvil ${leafNum} 3" (${slidingBrandL3.brandLabel})`,
+              orientacion: 'vertical',
+              cantidad: 1,
+              cantidadLabel: 'x1 vertical',
+              calcRule: 'traslape',
+            }
+          );
+          if (options.conIntermedio) {
+            base.push({
+              id: `intermedio_movil_${leafNum}`,
+              seccion: secId,
+              codigo: intermedioCodigo,
+              perfilId: intermedioPerfil,
+              nombre: `${intermedioNombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `División horizontal intermedia de Hoja Móvil ${leafNum}`,
+              orientacion: 'horizontal',
+              cantidad: 1,
+              cantidadLabel: 'x1 horizontal',
+              calcRule: 'zoclo',
+            });
           }
-        );
-        if (options.conIntermedio) {
-          base.push({
-            id: 'intermedio_movil',
-            seccion: 'hoja-movil',
-            codigo: intermedioCodigo,
-            perfilId: intermedioPerfil,
-            nombre: `${intermedioNombre} Hoja Corrediza (X-X)`,
-            rol: 'División horizontal intermedia de hojas corredizas',
-            orientacion: 'horizontal',
-            cantidad: 2,
-            cantidadLabel: 'x2 horizontales',
-            calcRule: 'zoclo',
-          });
         }
       } else {
         const hojasFijas = hojas === 3 ? 2 : 1;
@@ -992,44 +1035,47 @@ export function getPerfilesBaseModulacion(
       const traslape = slidingBrandL2.hoja.traslape;
 
       if (isDosCorredizas) {
-        base.push(
-          {
-            id: 'zoclo_movil',
-            seccion: 'hoja-movil',
-            codigo: zc.codigo,
-            perfilId: zc.perfilId,
-            nombre: `${zc.nombre} Hoja Corrediza (X-X)`,
-            rol: `Superior e inferior de hojas corredizas 2" (${slidingBrandL2.brandLabel})`,
-            orientacion: 'horizontal',
-            cantidad: 4,
-            cantidadLabel: 'x4 horizontales',
-            calcRule: 'zoclo',
-          },
-          {
-            id: 'cerco_movil',
-            seccion: 'hoja-movil',
-            codigo: cerco.codigo,
-            perfilId: cerco.perfilId,
-            nombre: `${cerco.nombre} Hoja Corrediza (X-X)`,
-            rol: `Verticales laterales de hojas corredizas 2" (${slidingBrandL2.brandLabel})`,
-            orientacion: 'vertical',
-            cantidad: 2,
-            cantidadLabel: 'x2 verticales',
-            calcRule: 'cerco',
-          },
-          {
-            id: 'traslape_movil',
-            seccion: 'hoja-movil',
-            codigo: traslape.codigo,
-            perfilId: traslape.perfilId,
-            nombre: `${traslape.nombre} Hoja Corrediza (X-X)`,
-            rol: `Verticales de cruce central 2" (${slidingBrandL2.brandLabel})`,
-            orientacion: 'vertical',
-            cantidad: 2,
-            cantidadLabel: 'x2 verticales',
-            calcRule: 'traslape',
-          }
-        );
+        for (const leafNum of [1, 2] as const) {
+          const secId: ModulacionSeccionId = leafNum === 1 ? 'hoja-movil-1' : 'hoja-movil-2';
+          base.push(
+            {
+              id: `zoclo_movil_${leafNum}`,
+              seccion: secId,
+              codigo: zc.codigo,
+              perfilId: zc.perfilId,
+              nombre: `${zc.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Superior e inferior de Hoja Móvil ${leafNum} corrediza 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: 2,
+              cantidadLabel: 'x2 horizontales',
+              calcRule: 'zoclo',
+            },
+            {
+              id: `cerco_movil_${leafNum}`,
+              seccion: secId,
+              codigo: cerco.codigo,
+              perfilId: cerco.perfilId,
+              nombre: `${cerco.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Vertical lateral con jaladera de Hoja Móvil ${leafNum} 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'vertical',
+              cantidad: 1,
+              cantidadLabel: 'x1 vertical',
+              calcRule: 'cerco',
+            },
+            {
+              id: `traslape_movil_${leafNum}`,
+              seccion: secId,
+              codigo: traslape.codigo,
+              perfilId: traslape.perfilId,
+              nombre: `${traslape.nombre} Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Vertical central de cruce con felpa de Hoja Móvil ${leafNum} 2" (${slidingBrandL2.brandLabel})`,
+              orientacion: 'vertical',
+              cantidad: 1,
+              cantidadLabel: 'x1 vertical',
+              calcRule: 'traslape',
+            }
+          );
+        }
       } else {
         const hojasFijas = hojas === 3 ? 2 : 1;
         const hojasMoviles = 1;
@@ -1113,57 +1159,60 @@ export function getPerfilesBaseModulacion(
         );
       }
     } else if (isDosCorredizas) {
-      // 2 Corredizas (X-X): 2 juegos completos de hoja móvil (4 verticales + 4 horizontales), sin perfil fijo
-      base.push(
-        {
-          id: 'cabezal_movil',
-          seccion: 'hoja-movil',
-          codigo: PROFILE_CODES.cabezal,
-          perfilId: 'cabezal',
-          nombre: 'Cabezal de Hoja Corrediza (X-X)',
-          rol: '2 cabezales horizontales de hojas corredizas móviles',
-          orientacion: 'horizontal',
-          cantidad: 2,
-          cantidadLabel: 'x2 horizontales',
-          calcRule: 'zoclo',
-        },
-        {
-          id: 'zoclo_movil',
-          seccion: 'hoja-movil',
-          codigo: PROFILE_CODES[zocloPerfil],
-          perfilId: zocloPerfil,
-          nombre: 'Zoclo Hoja Corrediza (X-X)',
-          rol: '2 zoclos inferiores horizontales con carretillas (ambas hojas móviles)',
-          orientacion: 'horizontal',
-          cantidad: 2,
-          cantidadLabel: 'x2 horizontales',
-          calcRule: 'zoclo',
-        },
-        {
-          id: 'cerco_movil',
-          seccion: 'hoja-movil',
-          codigo: PROFILE_CODES.cerco,
-          perfilId: 'cerco',
-          nombre: 'Cerco Hoja Corrediza (X-X)',
-          rol: '2 verticales exteriores móviles con jaladera/seguro',
-          orientacion: 'vertical',
-          cantidad: 2,
-          cantidadLabel: 'x2 verticales',
-          calcRule: 'cerco',
-        },
-        {
-          id: 'traslape_movil',
-          seccion: 'hoja-movil',
-          codigo: PROFILE_CODES.traslape,
-          perfilId: 'traslape',
-          nombre: 'Traslape Hoja Corrediza (X-X)',
-          rol: '2 verticales centrales móviles de encuentro con felpa',
-          orientacion: 'vertical',
-          cantidad: 2,
-          cantidadLabel: 'x2 verticales',
-          calcRule: 'traslape',
-        }
-      );
+      // 2 Corredizas (X-X): 2 juegos completos separados en HOJA MÓVIL 1 y HOJA MÓVIL 2, sin perfil fijo
+      for (const leafNum of [1, 2] as const) {
+        const secId: ModulacionSeccionId = leafNum === 1 ? 'hoja-movil-1' : 'hoja-movil-2';
+        base.push(
+          {
+            id: `cabezal_movil_${leafNum}`,
+            seccion: secId,
+            codigo: PROFILE_CODES.cabezal,
+            perfilId: 'cabezal',
+            nombre: `Cabezal Hoja Móvil ${leafNum} (X-X)`,
+            rol: `Horizontal superior de Hoja Móvil ${leafNum} corrediza`,
+            orientacion: 'horizontal',
+            cantidad: 1,
+            cantidadLabel: 'x1 horizontal',
+            calcRule: 'zoclo',
+          },
+          {
+            id: `zoclo_movil_${leafNum}`,
+            seccion: secId,
+            codigo: PROFILE_CODES[zocloPerfil],
+            perfilId: zocloPerfil,
+            nombre: `Zoclo Hoja Móvil ${leafNum} (X-X)`,
+            rol: `Horizontal inferior con carretillas de Hoja Móvil ${leafNum}`,
+            orientacion: 'horizontal',
+            cantidad: 1,
+            cantidadLabel: 'x1 horizontal',
+            calcRule: 'zoclo',
+          },
+          {
+            id: `cerco_movil_${leafNum}`,
+            seccion: secId,
+            codigo: PROFILE_CODES.cerco,
+            perfilId: 'cerco',
+            nombre: `Cerco Hoja Móvil ${leafNum} (X-X)`,
+            rol: `Vertical exterior móvil con jaladera/seguro de Hoja Móvil ${leafNum}`,
+            orientacion: 'vertical',
+            cantidad: 1,
+            cantidadLabel: 'x1 vertical',
+            calcRule: 'cerco',
+          },
+          {
+            id: `traslape_movil_${leafNum}`,
+            seccion: secId,
+            codigo: PROFILE_CODES.traslape,
+            perfilId: 'traslape',
+            nombre: `Traslape Hoja Móvil ${leafNum} (X-X)`,
+            rol: `Vertical central de encuentro con felpa de Hoja Móvil ${leafNum}`,
+            orientacion: 'vertical',
+            cantidad: 1,
+            cantidadLabel: 'x1 vertical',
+            calcRule: 'traslape',
+          }
+        );
+      }
     } else {
       base.push(
         {
@@ -1423,6 +1472,21 @@ export function calcularModulacionCortes(input: {
       ? Math.max(2, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 2))
       : Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 1 ? Math.floor(input.hojas!) : 1));
 
+  const effectiveConfigHojas = resolveModulacionConfigHojas(
+    input.configuracionHojas,
+    input.distribucionHojas,
+    resolvedHojas
+  );
+  const resolvedDistribucionHojas =
+    input.distribucionHojas ||
+    (modelo.esCorrediza && modelo.id !== 'win-guillotina'
+      ? resolvedHojas === 3
+        ? 'O-X-O'
+        : effectiveConfigHojas === 'dos-corredizas'
+          ? 'X-X'
+          : 'O-X'
+      : undefined);
+
   let perfiles: ModulacionPerfilCorteRow[];
 
   if (isSerie1400ProyAbat) {
@@ -1584,10 +1648,11 @@ export function calcularModulacionCortes(input: {
     perfiles = getPerfilesBaseModulacion(
       modelo.id,
       input.conMosquitero,
-      input.configuracionHojas || 'fijo-corredizo',
+      effectiveConfigHojas,
       serie.id,
       {
         hojas: resolvedHojas,
+        distribucionHojas: resolvedDistribucionHojas,
         conIntermedio: input.conIntermedio,
         intermedioCorto: input.intermedioCorto,
         zocloReforzado: input.zocloReforzado,
@@ -1794,7 +1859,8 @@ export function calcularModulacionCortes(input: {
     anchoCm: round1(ancho),
     altoCm: round1(alto),
     hojas: resolvedHojas,
-    distribucionHojas: input.distribucionHojas,
+    distribucionHojas: resolvedDistribucionHojas,
+    configuracionHojas: effectiveConfigHojas,
     perfiles: perfilesRecalculados,
     vidrios,
     totalAluminioM,
@@ -2383,6 +2449,12 @@ export function buildPartidaFromModulacion(
     vidrio: options?.vidrio || 'claro6',
     ...(options?.relleno ? { relleno: options.relleno } : {}),
     hojas: hojasFinal,
+    ...(calc.modelo.esCorrediza && calc.configuracionHojas
+      ? {
+          configuracionHojas: calc.configuracionHojas,
+          dobleCorrediza: calc.configuracionHojas === 'dos-corredizas',
+        }
+      : {}),
     apertura: aperturaMap[calc.modelo.id],
     sentidoPuerta: options?.sentidoPuerta || 'izq',
     puertaIntermedio: calc.modelo.categoria === 'puertas',
@@ -2414,6 +2486,7 @@ export interface ModulacionMultiJobInput {
   sinVidrio?: boolean;
   hojas?: number;
   distribucionHojas?: string;
+  configuracionHojas?: ConfiguracionHojasCorrediza;
   brandId?: string | null;
 }
 
@@ -2467,6 +2540,7 @@ export function aggregateModulacionJobs(
       brandId: job.brandId ?? brandId,
       ...(typeof job.hojas === 'number' && job.hojas >= 1 ? { hojas: job.hojas } : {}),
       ...(job.distribucionHojas ? { distribucionHojas: job.distribucionHojas } : {}),
+      ...(job.configuracionHojas ? { configuracionHojas: job.configuracionHojas } : {}),
     });
 
     const perfilesEscalados = calculo.perfiles.map((row) => {

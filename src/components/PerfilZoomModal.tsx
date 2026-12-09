@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { CATALOGO_PERFILES, PerfilCatalogoId } from '../utils/alumineroLogic';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 
@@ -81,10 +82,10 @@ export const PerfilZoomModal: React.FC<PerfilZoomModalProps> = ({ data, onClose 
   const widthLabel = `${dims.widthMm.toFixed(1)} mm / ${dims.widthIn}`;
   const heightLabel = `${dims.heightMm.toFixed(1)} mm / ${dims.heightIn}`;
 
-  return (
+  const modalNode = (
     <div
       id="modal-perfil-zoom"
-      className="fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[9996] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Plano técnico de ${data.nombre}`}
@@ -92,15 +93,15 @@ export const PerfilZoomModal: React.FC<PerfilZoomModalProps> = ({ data, onClose 
     >
       <div
         data-preserve-light="true"
-        className="w-full max-w-[400px] rounded-[24px] bg-white text-slate-900 border-2 border-slate-200 p-4 sm:p-5 shadow-2xl flex flex-col items-center gap-3 screen-animate"
+        className="w-full max-w-[400px] max-h-[88vh] overflow-y-auto rounded-[24px] bg-white text-slate-900 border-2 border-slate-200 p-4 sm:p-5 shadow-2xl flex flex-col items-center gap-3"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Encabezado limpio estilo catálogo técnico: nombre en azul centrado */}
         <div className="w-full relative flex flex-col items-center pt-0.5">
-          <span className="text-[10.5px] font-extrabold uppercase tracking-widest text-slate-400">
+          <span className="text-[10px] sm:text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 text-center px-9 leading-snug">
             Plano de Extrusión · Sección Transversal
           </span>
-          <h3 className="m-0 mt-1 text-[19px] sm:text-[20px] font-extrabold text-blue-700 leading-tight text-center px-8 break-words">
+          <h3 className="m-0 mt-1 text-[19px] sm:text-[20px] font-extrabold text-blue-700 leading-tight text-center px-9 break-words">
             {data.nombre}
           </h3>
           <button
@@ -250,4 +251,9 @@ export const PerfilZoomModal: React.FC<PerfilZoomModalProps> = ({ data, onClose 
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalNode, document.body);
+  }
+  return modalNode;
 };

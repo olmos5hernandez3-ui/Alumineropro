@@ -23,11 +23,10 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
     <section
       id="mod-sobrantes-sugerencias-section"
       aria-labelledby="mod-sobrantes-sugerencias-title"
-      data-preserve-light="true"
       className={`rounded-2xl border-2 overflow-hidden transition-colors ${
         hasMatches
-          ? 'border-emerald-400 bg-gradient-to-b from-emerald-50/90 to-white'
-          : 'border-slate-200 bg-slate-50/90'
+          ? 'border-emerald-400 dark:border-emerald-500/60 bg-gradient-to-b from-emerald-50 to-white dark:from-emerald-950/50 dark:to-[#0f172a]'
+          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0f172a]'
       }`}
     >
       <div className="px-3.5 py-3 flex items-start justify-between gap-2.5">
@@ -36,7 +35,7 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
               hasMatches
                 ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-slate-600 text-white'
+                : 'bg-slate-600 dark:bg-slate-700 text-white'
             }`}
           >
             <Recycle className="w-5 h-5" />
@@ -45,7 +44,7 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
             <div className="flex items-center gap-1.5 flex-wrap">
               <h3
                 id="mod-sobrantes-sugerencias-title"
-                className="text-[13.5px] sm:text-[14px] font-black text-slate-900 leading-snug"
+                className="text-[13.5px] sm:text-[14px] font-black text-slate-900 dark:text-white leading-snug"
               >
                 Aprovechamiento de Sobrantes en Inventario
               </h3>
@@ -56,7 +55,7 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
                 </span>
               )}
             </div>
-            <p className="text-[11.5px] text-slate-600 mt-0.5 leading-snug">
+            <p className="text-[11.5px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
               {fuenteTexto} · {analysis.totalSobrantesInventario} retazo(s) en inventario.
             </p>
           </div>
@@ -202,14 +201,14 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
         </div>
       ) : (
         <div className="px-3.5 pb-3">
-          <div className="rounded-xl bg-white border border-slate-200 px-3 py-2 text-[11.5px] text-slate-700 leading-snug">
+          <div className="rounded-xl bg-white dark:bg-[#161B22] border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11.5px] text-slate-700 dark:text-slate-200 leading-snug">
             {analysis.totalSobrantesInventario === 0 ? (
               <span>
-                Aún no tienes sobrantes registrados en <strong>Mi Inventario</strong>. Cuando guardes retazos útiles, aquí te sugeriremos qué piezas de tu cotización pueden cortarse sin abrir barras nuevas de 6.10 m.
+                Aún no tienes sobrantes registrados en <strong className="text-slate-900 dark:text-white">Mi Inventario</strong>. Cuando guardes retazos útiles, aquí te sugeriremos qué piezas de tu cotización pueden cortarse sin abrir barras nuevas de 6.10 m.
               </span>
             ) : (
               <span>
-                Se revisaron <strong>{analysis.totalSobrantesInventario}</strong> sobrante(s) en inventario, pero ninguno coincide en perfil, color y largo suficiente para cubrir las piezas actuales.
+                Se revisaron <strong className="text-slate-900 dark:text-white">{analysis.totalSobrantesInventario}</strong> sobrante(s) en inventario, pero ninguno coincide en perfil, color y largo suficiente para cubrir las piezas actuales.
               </span>
             )}
           </div>

@@ -311,7 +311,7 @@ export const ProModal: React.FC<ProModalProps> = ({
   return (
     <div
       id="modal-pro"
-      className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-start justify-center px-3 pt-6 pb-8 sm:p-6"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Licencia Aluminero Pro"
@@ -319,7 +319,7 @@ export const ProModal: React.FC<ProModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[480px] my-2 sm:my-auto bg-white text-slate-900 rounded-[20px] p-5 shadow-2xl">
+      <div className="w-full max-w-[480px] max-h-[88vh] overflow-y-auto bg-white text-slate-900 rounded-[20px] p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 className="m-0 text-[18px] font-extrabold">Estado de Licencia PRO</h2>
@@ -3847,7 +3847,7 @@ export const RecomendarModal: React.FC<RecomendarModalProps> = ({
   return (
     <div
       id="modal-recomendar"
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[2px] overflow-y-auto flex items-start justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Invitar a un colega"
@@ -3855,7 +3855,7 @@ export const RecomendarModal: React.FC<RecomendarModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[440px] my-auto bg-white text-slate-900 rounded-[22px] p-4 sm:p-5 shadow-2xl">
+      <div className="w-full max-w-[440px] max-h-[88vh] overflow-y-auto bg-white text-slate-900 rounded-[22px] p-4 sm:p-5 shadow-2xl">
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <h2 className="m-0 text-[17.5px] font-extrabold tracking-tight">Invitar a un colega (QR)</h2>
           <button
@@ -4468,7 +4468,7 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto bg-white text-slate-900 rounded-[20px] p-5 shadow-2xl">
+      <div className="w-full max-w-[460px] max-h-[88vh] overflow-y-auto bg-white text-slate-900 rounded-[20px] p-5 shadow-2xl">
         <div className="flex items-start justify-between gap-2 mb-3">
           <div className="min-w-0 flex-1">
             <h2 className="m-0 text-[18px] font-extrabold break-words">{perfil.nombre}</h2>

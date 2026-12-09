@@ -493,7 +493,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     <div
       ref={overlayRef}
       id="modal-contrato"
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 flex items-start justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Contrato de Prestación de Servicios"
@@ -508,7 +508,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
           id="contrato-setup-card"
           data-preserve-light="true"
           style={{ backgroundColor: '#ffffff', color: '#0f172a', colorScheme: 'light' }}
-          className="contrato-no-print w-full max-w-[580px] bg-white text-slate-900 border border-slate-300 rounded-[22px] p-4 sm:p-6 shadow-2xl max-h-[94vh] overflow-y-auto mt-0 sm:mt-1 mb-4"
+          className="contrato-no-print w-full max-w-[580px] bg-white text-slate-900 border border-slate-300 rounded-[22px] p-4 sm:p-6 shadow-2xl max-h-[88vh] overflow-y-auto"
         >
           <div className="flex items-start justify-between gap-2 pb-3 mb-4 border-b border-slate-200">
             <div>
