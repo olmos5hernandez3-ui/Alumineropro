@@ -60,6 +60,11 @@ import {
   type CatalogGlobalCacheSnapshot,
   type CatalogGlobalMetaDoc,
 } from './catalogGlobalLogic';
+import {
+  readSmartCache,
+  readSmartCacheSync,
+  writeSmartCache,
+} from './smartFirestoreCache';
 
 export {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
@@ -2939,6 +2944,16 @@ export async function incrementAndSaveCatalogVersion(
 }
 
 export function loadGlobalCatalogCache(): CatalogGlobalCacheSnapshot | null {
+  const memOrSmart = readSmartCacheSync<CatalogGlobalCacheSnapshot>('catalogo_global');
+  if (memOrSmart?.data && typeof memOrSmart.data === 'object') {
+    const d = memOrSmart.data;
+    return {
+      version: parseCatalogVersionNumber(d.version) || loadLocalCatalogVersion() || DEFAULT_CATALOG_VERSION,
+      updatedAt: Number(d.updatedAt) || memOrSmart.savedAt || 0,
+      perfiles: Array.isArray(d.perfiles) ? d.perfiles : [],
+      herrajes: Array.isArray(d.herrajes) ? d.herrajes : [],
+    };
+  }
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = safeJsonParse<Partial<CatalogGlobalCacheSnapshot> | null>(
@@ -2960,29 +2975,62 @@ export function loadGlobalCatalogCache(): CatalogGlobalCacheSnapshot | null {
   }
 }
 
+export async function loadGlobalCatalogCacheAsync(): Promise<{
+  snapshot: CatalogGlobalCacheSnapshot;
+  savedAt: number;
+} | null> {
+  const fromSmart = await readSmartCache<CatalogGlobalCacheSnapshot>('catalogo_global');
+  if (fromSmart?.data && typeof fromSmart.data === 'object') {
+    const d = fromSmart.data;
+    return {
+      savedAt: fromSmart.savedAt,
+      snapshot: {
+        version:
+          parseCatalogVersionNumber(d.version) || loadLocalCatalogVersion() || DEFAULT_CATALOG_VERSION,
+        updatedAt: Number(d.updatedAt) || fromSmart.savedAt || 0,
+        perfiles: Array.isArray(d.perfiles) ? d.perfiles : [],
+        herrajes: Array.isArray(d.herrajes) ? d.herrajes : [],
+      },
+    };
+  }
+  const syncFallback = loadGlobalCatalogCache();
+  if (syncFallback) {
+    return {
+      savedAt: syncFallback.updatedAt || 0,
+      snapshot: syncFallback,
+    };
+  }
+  return null;
+}
+
 export function saveGlobalCatalogCache(snapshot: CatalogGlobalCacheSnapshot): boolean {
   const safeVersion = parseCatalogVersionNumber(snapshot.version) || DEFAULT_CATALOG_VERSION;
   saveLocalCatalogVersion(safeVersion);
-  if (typeof localStorage === 'undefined') return false;
+  const savedAt = Date.now();
   const payload: CatalogGlobalCacheSnapshot = {
     version: safeVersion,
-    updatedAt: Number(snapshot.updatedAt) || Date.now(),
+    updatedAt: Number(snapshot.updatedAt) || savedAt,
     perfiles: Array.isArray(snapshot.perfiles) ? snapshot.perfiles : [],
     herrajes: Array.isArray(snapshot.herrajes) ? snapshot.herrajes : [],
   };
+
+  // Persistir SIEMPRE copia íntegra (incluyendo recortes WebP) en IndexedDB con marca de tiempo (TTL 12h)
+  void writeSmartCache('catalogo_global', payload, {
+    savedAt,
+    version: safeVersion,
+    itemCount: payload.perfiles.length + payload.herrajes.length,
+    skipLocalStorageData: true,
+  });
+
+  if (typeof localStorage === 'undefined') return true;
   try {
     localStorage.setItem(KEYS.CATALOG_GLOBAL_CACHE, JSON.stringify(payload));
     return true;
   } catch {
-    // Full catalog with WebP crops exceeded localStorage (~5MB):
-    // do NOT persist image-stripped copies that would hide real crops on next load.
-    // Remove stale cache so CatalogoView reads fresh WebP items directly from Firestore `catalogo_global`.
-    try {
-      localStorage.removeItem(KEYS.CATALOG_GLOBAL_CACHE);
-    } catch {
-      // ignore
-    }
-    return false;
+    // Si el catálogo completo con recortes WebP supera el límite de ~5MB de localStorage,
+    // los recortes completos permanecen intactos en IndexedDB (`aluminero_smart_firestore_cache_v1`)
+    // para evitar recargas repetidas desde Firestore.
+    return true;
   }
 }
 

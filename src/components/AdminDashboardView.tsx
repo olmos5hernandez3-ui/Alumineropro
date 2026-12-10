@@ -50,7 +50,7 @@ import {
   signInWithRedirect,
   type User,
 } from 'firebase/auth';
-import { collection, getDocs, getDocsFromServer } from 'firebase/firestore';
+import { collection, getDocsFromServer } from 'firebase/firestore';
 import {
   auth,
   db,
@@ -74,11 +74,19 @@ const LazyAdminCatalogImporterTab = React.lazy(() =>
 );
 import {
   downloadUpdatedOfficialCatalogJson,
+  fetchCatalogImportHistory,
   fetchGlobalCatalogVersion,
   publishGlobalCatalogAndImages,
   type PublishGlobalCatalogProgress,
   type PublishGlobalCatalogResult,
 } from '../utils/catalogCloudService';
+import {
+  FIRESTORE_QUOTA_NOTICE_EVENT,
+  isFirestoreQuotaCircuitOpen,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaExceeded,
+  QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+} from '../utils/smartFirestoreCache';
 import {
   DEFAULT_CATALOG_VERSION,
   formatCatalogVersionBadge,
@@ -176,14 +184,14 @@ import {
   deleteAdminMessageCloud,
   deleteSingleUserPermanentlyCloud,
   deleteTutorialVideoCloud,
+  fetchAdminMessagesOnce,
   fetchDeepHistoricalFirestoreRegistry,
   fetchLiveCloudUsuariosFromServer,
+  fetchReferencePricesOnce,
+  fetchTutorialVideosCloud,
   saveReferencePricesCloud,
   saveTutorialVideoCloud,
   sendAdminMessageCloud,
-  subscribeAdminMessages,
-  subscribeReferencePrices,
-  subscribeTutorialVideos,
 } from '../utils/cloudSync';
 import {
   buildUnifiedAdminDevicesDirectory,
@@ -444,28 +452,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onShowToastRef.current = onShowToast;
 
   useEffect(() => {
-    let active = true;
-    const refreshGlobalVer = () => {
-      void fetchGlobalCatalogVersion()
-        .then((meta) => {
-          if (active) setGlobalCatalogVersion(Math.max(meta.version, DEFAULT_CATALOG_VERSION));
-        })
-        .catch(() => {
-          // Keep current local version floor
-        });
-    };
-    refreshGlobalVer();
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<{ version?: number }>).detail;
       if (detail?.version && detail.version > 0) {
         setGlobalCatalogVersion(detail.version);
       } else {
-        refreshGlobalVer();
+        setGlobalCatalogVersion(Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION));
       }
     };
     window.addEventListener('aluminero:cloud-catalog-updated', onUpdated);
     return () => {
-      active = false;
       window.removeEventListener('aluminero:cloud-catalog-updated', onUpdated);
     };
   }, []);
@@ -559,13 +555,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       setServerSyncFeedback(null);
     }
     try {
-      const [usuariosDirectRes, usuariosRes, devicesRes, historicalRes] = await Promise.all([
-        getDocsFromServer(collection(db, 'usuarios'))
-          .then((snapshot) => ({
-            ok: true as const,
-            size: snapshot.size,
-          }))
-          .catch((err) => ({ ok: false as const, err })),
+      // Optimización v1.0.68:
+      // - Evita doble lectura de /usuarios (solo fetchLiveCloudUsuariosFromServer)
+      // - El escaneo profundo de 12 colecciones (fetchDeepHistoricalFirestoreRegistry) se ejecuta
+      //   ÚNICAMENTE cuando el usuario pulsa "Sincronizar historial de Firestore" (deepHistory: true).
+      const [usuariosRes, devicesRes, historicalRes] = await Promise.all([
         fetchLiveCloudUsuariosFromServer(),
         getDocsFromServer(collection(db, 'devices'))
           .then((snapshot) => ({
@@ -581,14 +575,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             }),
           }))
           .catch((err) => ({ ok: false as const, err })),
-        fetchDeepHistoricalFirestoreRegistry(),
+        options?.deepHistory
+          ? fetchDeepHistoricalFirestoreRegistry()
+          : Promise.resolve({
+              ok: false as const,
+              devices: [] as CloudDeviceRecord[],
+              rawRecordsScanned: 0,
+              mergedDuplicatesCount: 0,
+              collectionsWithData: [] as string[],
+              allPermissionDenied: false,
+              isQuotaExceeded: false,
+            }),
       ]);
 
-      if (!usuariosDirectRes.ok && !usuariosRes.ok && !devicesRes.ok && !historicalRes.ok) {
+      // Sincronizar cachés complementarios bajo demanda al pulsar los botones manuales
+      if (options?.deepHistory) {
+        void fetchCatalogImportHistory(true).catch(() => {});
+      } else if (!options?.silent) {
+        void fetchGlobalCatalogVersion(true)
+          .then((meta) => {
+            if (meta?.version) {
+              setGlobalCatalogVersion(Math.max(meta.version, DEFAULT_CATALOG_VERSION));
+            }
+          })
+          .catch(() => {});
+      }
+
+      const quotaHit =
+        Boolean(historicalRes.isQuotaExceeded) ||
+        (!devicesRes.ok && isFirestoreQuotaExceededError(devicesRes.err)) ||
+        (!usuariosRes.ok &&
+          isFirestoreQuotaExceededError(new Error(usuariosRes.errorMessage || '')));
+
+      if (quotaHit && !usuariosRes.ok && !devicesRes.ok && !historicalRes.ok) {
+        markFirestoreQuotaExceeded();
+        setServerSyncFeedback({
+          type: 'error',
+          message: QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+          syncedAt: Date.now(),
+        });
+        if (!options?.silent) {
+          onShowToastRef.current(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+        }
+        return;
+      }
+
+      if (!usuariosRes.ok && !devicesRes.ok && !historicalRes.ok) {
         if (historicalRes.allPermissionDenied) {
           throw Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
         }
-        throw devicesRes.err || new Error(usuariosRes.errorMessage || 'Error al consultar Firebase');
+        throw (!devicesRes.ok ? devicesRes.err : null) || new Error(usuariosRes.errorMessage || 'Error al consultar Firebase');
       }
 
       setDevicesPermissionNotice(null);
@@ -742,9 +778,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         resolvedCount = Math.max(resolvedCount, cleanServerUsuarios.length);
         setServerUsuariosList(cleanServerUsuarios);
         setServerRecentSessions(usuariosRes.ok ? usuariosRes.recentSessions : []);
-      } else if (usuariosDirectRes.ok) {
-        setServerUsuariosCount(usuariosDirectRes.size);
-        resolvedCount = Math.max(resolvedCount, usuariosDirectRes.size);
       }
 
       if (cleanServerDevices) {
@@ -814,6 +847,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setDevicesPermissionNotice(inlineMsg);
         return;
       }
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExceeded();
+        setServerSyncFeedback({
+          type: 'error',
+          message: QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+          syncedAt: Date.now(),
+        });
+        if (!options?.silent) {
+          onShowToastRef.current(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+        }
+        return;
+      }
       const errCode =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code || '')
@@ -855,7 +900,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           if (showSuccessToast) {
             onShowToastRef.current('Conectado en Nube como Administrador', true);
           }
-          void fetchDevicesFromServerRef.current({ silent: true });
         }
       } else if (showSuccessToast) {
         onShowToastRef.current(
@@ -954,50 +998,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           true
         );
 
-        // Ejecutar getDocs(collection(db, 'devices')) de inmediato para cargar usuarios registrados
-        try {
-          const devicesSnapshot = await getDocs(collection(db, 'devices'));
-          const loadedDevices: CloudDeviceRecord[] = devicesSnapshot.docs.map((docSnap) => {
-            const data = docSnap.data() as CloudDeviceRecord;
-            const devId = normalizeDeviceIdInput(data?.deviceId || docSnap.id) || docSnap.id;
-            return {
-              ...data,
-              deviceId: devId,
-            };
-          });
-          setDevicesPermissionNotice(null);
-          const syncedNow = Date.now();
-          setServerDevicesCount(devicesSnapshot.size);
-          setServerDevicesList(loadedDevices);
-          setServerLastSyncAt(syncedNow);
-          setServerSyncFeedback({
-            type: 'success',
-            message: `Nube actualizada: ${devicesSnapshot.size} ${
-              devicesSnapshot.size === 1 ? 'usuario registrado' : 'usuarios registrados'
-            }`,
-            syncedAt: syncedNow,
-          });
-        } catch (devicesErr) {
-          if (isFirestorePermissionDeniedError(devicesErr)) {
-            setDevicesPermissionNotice(
-              isFirebaseAdminUser(signedUser)
-                ? 'Consulta en la nube sin permisos (permission-denied) para usuarios/dispositivos. Verifica tus permisos de Firestore.'
-                : 'Solo el correo de Administrador tiene acceso a los registros en la nube de usuarios y dispositivos.'
-            );
-          } else if (isFirebaseAdminUser(signedUser)) {
-            const errMsg =
-              devicesErr instanceof Error ? devicesErr.message : String(devicesErr || '');
-            setServerSyncFeedback({
-              type: 'error',
-              message: `Error al cargar dispositivos: ${errMsg}`,
-              syncedAt: Date.now(),
-            });
-          }
-        }
-
-        // Complementar con lectura directa desde servidor (usuarios + sesiones + claves)
-        if (isFirebaseAdminUser(signedUser)) {
-          void fetchDevicesFromServerDirect({ silent: true });
+        // Optimización v1.0.68: si ya existe copia local de dispositivos, evitar lectura automática
+        // hasta que el administrador presione "Actualizar Nube" o "Sincronizar historial de Firestore".
+        if (isFirebaseAdminUser(signedUser) && localDeviceRegistry.length === 0) {
+          void fetchDevicesFromServerDirect({ silent: true, deepHistory: false });
         }
       })
       .catch(async (popupErr) => {
@@ -1234,33 +1238,64 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [vidUrl, setVidUrl] = useState('');
   const [vidSaving, setVidSaving] = useState(false);
 
+  // Optimización v1.0.68: cero listeners onSnapshot y cero escaneos masivos al montar el Panel Admin.
+  // Cada sección lee su caché local de 12h primero y solo consulta Firestore bajo demanda al abrir esa pestaña.
   useEffect(() => {
-    const unsub = subscribeTutorialVideos((items) => {
-      setAdminVideos(items);
-      saveTutorialVideosCache(items);
-    });
-    const unsubPrices = subscribeReferencePrices((doc) => {
-      if (doc && Array.isArray(doc.items) && doc.items.length > 0) {
-        setRefPricesDoc(doc);
-      }
-    });
-    const unsubMsgs = subscribeAdminMessages((items) => {
-      setAdminMessages(items);
-    });
+    let active = true;
+    if (activeTab === 'videos') {
+      void fetchTutorialVideosCloud(false)
+        .then((items) => {
+          if (!active) return;
+          setAdminVideos(items);
+          saveTutorialVideosCache(items);
+        })
+        .catch(() => {});
+    } else if (activeTab === 'precios') {
+      void fetchReferencePricesOnce(false)
+        .then((doc) => {
+          if (!active) return;
+          if (doc && Array.isArray(doc.items) && doc.items.length > 0) {
+            setRefPricesDoc(doc);
+          }
+        })
+        .catch(() => {});
+    } else if (activeTab === 'mensajes') {
+      void fetchAdminMessagesOnce(false)
+        .then((items) => {
+          if (!active) return;
+          setAdminMessages(items);
+        })
+        .catch(() => {});
+    }
     return () => {
-      unsub();
-      unsubPrices();
-      unsubMsgs();
+      active = false;
     };
-  }, []);
+  }, [activeTab]);
 
   useEffect(() => {
-    void onRefreshCloud();
-    if (isFirebaseAdminUser(auth.currentUser)) {
-      void fetchDevicesFromServerRef.current({ silent: true });
+    if (isFirestoreQuotaCircuitOpen()) {
+      setServerSyncFeedback((prev) =>
+        prev ?? {
+          type: 'error',
+          message: QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+          syncedAt: Date.now(),
+        }
+      );
     }
+    const onQuotaNotice = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      setServerSyncFeedback({
+        type: 'error',
+        message: detail?.message || QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+        syncedAt: Date.now(),
+      });
+    };
+    window.addEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
     const timer = window.setInterval(() => setNowTick(Date.now()), 5000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.removeEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -1558,10 +1593,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [estadoVisitsSource, setEstadoVisitsSource] = useState<'cloud' | 'local'>('local');
   const [estadoVisitsLoading, setEstadoVisitsLoading] = useState<boolean>(false);
 
-  const loadEstadoVisitsTraffic = useCallback(async () => {
+  const loadEstadoVisitsTraffic = useCallback(async (forceRefresh: boolean = false) => {
     setEstadoVisitsLoading(true);
     try {
-      const res = await fetchVisitasPorEstadoCloud();
+      const res = await fetchVisitasPorEstadoCloud(forceRefresh);
       setEstadoVisitsRecords(res.records);
       setEstadoVisitsSource(res.source);
     } finally {
@@ -1570,8 +1605,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, []);
 
   useEffect(() => {
-    void loadEstadoVisitsTraffic();
-  }, [loadEstadoVisitsTraffic, firebaseUser?.uid]);
+    if (activeTab !== 'graficas') return;
+    void loadEstadoVisitsTraffic(false);
+  }, [activeTab, loadEstadoVisitsTraffic]);
 
   const estadoTrafficSummary = useMemo(
     () => buildEstadoTrafficRanking(estadoVisitsRecords),
@@ -3600,7 +3636,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 type="button"
                 id="btn-refresh-trafico-estado"
                 disabled={estadoVisitsLoading}
-                onClick={() => void loadEstadoVisitsTraffic()}
+                onClick={() => void loadEstadoVisitsTraffic(true)}
                 className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-emerald-500/40 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-200 text-[11.5px] font-extrabold cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${estadoVisitsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />

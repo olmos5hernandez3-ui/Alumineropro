@@ -79,9 +79,6 @@ import {
   logoutCloudAccount,
   registerCloudAccount,
   saveHomeMenuLayoutToCloud,
-  subscribeAdminMessages,
-  subscribeCloudDevices,
-  subscribeReferencePrices,
   syncDeviceToCloud,
   syncTallerProfileToCloud,
   syncUsuarioToCloud,
@@ -239,6 +236,7 @@ import {
   loadCatalogVigenciaLabel,
   saveCatalogVigenciaLabel,
   loadGlobalCatalogCache,
+  loadGlobalCatalogCacheAsync,
   loadLocalCatalogVersion,
   saveGlobalCatalogCache,
   loadTheme,
@@ -296,14 +294,18 @@ import {
   signInWithRedirect,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { collection, getDocs } from 'firebase/firestore';
 import {
   auth,
   consumeGoogleRedirectResult,
-  db,
   signOutFirebase,
   subscribeFirebaseAuth,
 } from './firebase';
+import {
+  FIRESTORE_QUOTA_NOTICE_EVENT,
+  hasFreshSmartCacheSync,
+  QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+  writeSmartCache,
+} from './utils/smartFirestoreCache';
 import {
   extractFirebaseAuthCode,
   formatFirebaseAuthError,
@@ -911,32 +913,38 @@ function AppContent() {
     let active = true;
     const loadCatalogCounts = async (forceRefreshGlobal: boolean) => {
       try {
-        const cached = loadGlobalCatalogCache();
-        const cachedPerfiles = Array.isArray(cached?.perfiles) ? cached.perfiles : [];
+        const cached = await loadGlobalCatalogCacheAsync();
+        const cachedPerfiles = Array.isArray(cached?.snapshot?.perfiles)
+          ? cached.snapshot.perfiles
+          : [];
         if (active && cachedPerfiles.length > 0) {
           setHomeGlobalPerfiles(cachedPerfiles);
         }
 
-        const localVer = loadLocalCatalogVersion();
-        const meta = await fetchGlobalCatalogVersion();
-        const needsDownload =
-          forceRefreshGlobal ||
-          cachedPerfiles.length === 0 ||
-          shouldDownloadGlobalCatalog({
-            cloudVersion: meta.version,
-            localVersion: localVer,
-            hasCachedItems: cachedPerfiles.length > 0,
-          });
-        if (needsDownload) {
-          const snap = await fetchGlobalCatalogSnapshot();
-          if (active && snap.perfiles.length > 0) {
-            setHomeGlobalPerfiles(snap.perfiles);
-            saveGlobalCatalogCache({
-              version: snap.version,
-              updatedAt: snap.updatedAt,
-              perfiles: snap.perfiles,
-              herrajes: snap.herrajes,
+        const isGlobalCacheFresh =
+          cachedPerfiles.length > 0 && hasFreshSmartCacheSync('catalogo_global');
+        if (forceRefreshGlobal || !isGlobalCacheFresh) {
+          const localVer = loadLocalCatalogVersion();
+          const meta = await fetchGlobalCatalogVersion(forceRefreshGlobal);
+          const needsDownload =
+            forceRefreshGlobal ||
+            cachedPerfiles.length === 0 ||
+            shouldDownloadGlobalCatalog({
+              cloudVersion: meta.version,
+              localVersion: localVer,
+              hasCachedItems: cachedPerfiles.length > 0,
             });
+          if (needsDownload) {
+            const snap = await fetchGlobalCatalogSnapshot(forceRefreshGlobal);
+            if (active && snap.perfiles.length > 0) {
+              setHomeGlobalPerfiles(snap.perfiles);
+              saveGlobalCatalogCache({
+                version: snap.version,
+                updatedAt: snap.updatedAt,
+                perfiles: snap.perfiles,
+                herrajes: snap.herrajes,
+              });
+            }
           }
         }
       } catch {
@@ -944,7 +952,7 @@ function AppContent() {
       }
 
       try {
-        const cloudDocs = await fetchCloudCatalogPerfiles();
+        const cloudDocs = await fetchCloudCatalogPerfiles(forceRefreshGlobal);
         if (active && cloudDocs.length > 0) {
           setHomeCloudPerfiles(cloudDocs);
         }
@@ -954,15 +962,16 @@ function AppContent() {
     };
 
     void loadCatalogCounts(false);
-    const handleCatalogUpdated = () => {
-      void loadCatalogCounts(true);
+    const handleCatalogUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ fromLocalCacheUpdate?: boolean }>).detail;
+      void loadCatalogCounts(!detail?.fromLocalCacheUpdate);
     };
     window.addEventListener('aluminero:cloud-catalog-updated', handleCatalogUpdated);
     return () => {
       active = false;
       window.removeEventListener('aluminero:cloud-catalog-updated', handleCatalogUpdated);
     };
-  }, [firebaseUser?.uid]);
+  }, []);
 
   const catalogoPerfilesTotalCount = useMemo(
     () =>
@@ -1567,7 +1576,10 @@ function AppContent() {
 
     void (async () => {
       try {
-        await verifyAndSyncClientStatus();
+        if (!hasFreshSmartCacheSync('device_status_check')) {
+          await verifyAndSyncClientStatus();
+          writeSmartCache('device_status_check', { checkedAt: Date.now() });
+        }
         if (!active) return;
         const snap = await syncDeviceToCloud({
           deviceId,
@@ -1594,7 +1606,6 @@ function AppContent() {
 
     const heartbeatId = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void verifyAndSyncClientStatus();
       enqueueDeviceAnalyticsHeartbeat({
         deviceId,
         cliente: String(hoja.proyecto || '').trim() || taller.nombre || '',
@@ -1609,33 +1620,27 @@ function AppContent() {
     const handleResumeCheck = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         void flushAnalyticsBatch();
-        return;
       }
-      void verifyAndSyncClientStatus();
     };
     const handlePageHideFlush = () => {
       void flushAnalyticsBatch();
     };
     document.addEventListener('visibilitychange', handleResumeCheck);
-    window.addEventListener('focus', handleResumeCheck);
-    window.addEventListener('pageshow', handleResumeCheck);
     window.addEventListener('pagehide', handlePageHideFlush);
 
     return () => {
       active = false;
       window.clearInterval(heartbeatId);
       document.removeEventListener('visibilitychange', handleResumeCheck);
-      window.removeEventListener('focus', handleResumeCheck);
-      window.removeEventListener('pageshow', handleResumeCheck);
       window.removeEventListener('pagehide', handlePageHideFlush);
       void flushAnalyticsBatch();
     };
   }, [deviceId]);
 
-  // Lectura ligera una sola vez al iniciar (sin listeners onSnapshot activos fuera del Panel Admin)
+  // Lectura ligera con caché local inteligente TTL 12h (sin listeners onSnapshot activos)
   useEffect(() => {
     let active = true;
-    void fetchReferencePricesOnce()
+    void fetchReferencePricesOnce(false)
       .then((doc) => {
         if (!active || !doc || typeof doc !== 'object') return;
         setReferencePrices(doc);
@@ -1644,7 +1649,7 @@ function AppContent() {
       .catch((err) => {
         console.warn('[Aluminero Pro] Error controlado al cargar precios de referencia:', err);
       });
-    void fetchAdminMessagesOnce()
+    void fetchAdminMessagesOnce(false)
       .then((items) => {
         if (!active) return;
         const safeItems = safeArray<AdminMessageItem>(items);
@@ -1657,38 +1662,23 @@ function AppContent() {
     return () => {
       active = false;
     };
-  }, [firebaseUser]);
+  }, []);
 
-  // Listeners en tiempo real (onSnapshot) EXCLUSIVAMENTE dentro del Panel de Administrador
+  // Aviso amigable global cuando Firestore reporta cuota diaria excedida (sin bucles de reintento)
   useEffect(() => {
-    if (displayedView !== 'admin') return;
-    let active = true;
-    const unsubCloud = subscribeCloudDevices(
-      (snap) => {
-        if (active) applyCloudSnapshot(snap);
-      },
-      (connected) => {
-        if (active) setCloudConnected(connected);
-      }
-    );
-    const unsubPrices = subscribeReferencePrices((doc) => {
-      if (!active || !doc || typeof doc !== 'object') return;
-      setReferencePrices(doc);
-      saveReferencePricesCache(doc);
-    });
-    const unsubMsgs = subscribeAdminMessages((items) => {
-      if (!active) return;
-      const safeItems = safeArray<AdminMessageItem>(items);
-      setAdminMessages(safeItems);
-      saveAdminMessagesCache(safeItems);
-    });
-    return () => {
-      active = false;
-      unsubCloud();
-      unsubPrices();
-      unsubMsgs();
+    let lastShownAt = 0;
+    const handleQuotaNotice = (ev: Event) => {
+      const now = Date.now();
+      if (now - lastShownAt < 15_000) return;
+      lastShownAt = now;
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      showToast(detail?.message || QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
     };
-  }, [displayedView]);
+    window.addEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, handleQuotaNotice);
+    return () => {
+      window.removeEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, handleQuotaNotice);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -2085,24 +2075,22 @@ function AppContent() {
 
   useEffect(() => {
     let active = true;
-    const loadRules = async () => {
-      const rules = await fetchActiveDiscountRules();
+    const loadRules = async (forceRefresh = false) => {
+      const rules = await fetchActiveDiscountRules(forceRefresh);
       if (!active) return;
       setActiveCloudDiscountRules(rules);
       setCloudDiscountRules(rules);
     };
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        void loadRules();
+      if (user && !hasFreshSmartCacheSync('reglas_descuento_lineas')) {
+        void loadRules(false);
       }
     });
     const onRulesUpdated = () => {
-      void loadRules();
+      void loadRules(false);
     };
     window.addEventListener(DISCOUNT_RULES_UPDATED_EVENT, onRulesUpdated);
-    if (auth.currentUser) {
-      void loadRules();
-    }
+    void loadRules(false);
     return () => {
       active = false;
       unsubscribe();
@@ -4222,23 +4210,8 @@ function AppContent() {
           true
         );
 
-        // Ejecutar getDocs(collection(db, 'devices')) al resolverse signInWithPopup
-        try {
-          const devicesSnap = await getDocs(collection(db, 'devices'));
-          const loadedDevices: CloudDeviceRecord[] = devicesSnap.docs.map((docSnap) => {
-            const data = docSnap.data() as CloudDeviceRecord;
-            return {
-              ...data,
-              deviceId: (data?.deviceId || docSnap.id).toUpperCase(),
-            };
-          });
-          setCloudDevices(loadedDevices);
-          setCloudStats(computeUsageStats30d(loadedDevices));
-          setCloudLastSyncAt(Date.now());
-          setCloudConnected(true);
-        } catch {
-          // Para usuarios estándar (no administrador), las reglas de Firestore restringen la lectura global de /devices
-        }
+        // Optimización v1.0.68: no escanear la colección /devices al iniciar sesión con Google.
+        // Los registros de administración se consultan únicamente bajo demanda desde "Actualizar Nube".
 
         if (!proActive && !promoColegaUsage.promo_colega_usada) {
           handleActivateWelcome3DaysTrial();

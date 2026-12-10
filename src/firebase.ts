@@ -254,14 +254,58 @@ export function isFirestorePermissionDeniedError(error: unknown): boolean {
   );
 }
 
+export function isFirestoreQuotaExceededError(error: unknown): boolean {
+  if (!error) return false;
+  const maybe = error as { code?: unknown; message?: unknown; status?: unknown };
+  const code = String(maybe.code || '').toLowerCase();
+  const msg = String(maybe.message || error).toLowerCase();
+  const status = Number(maybe.status);
+  return (
+    code === 'resource-exhausted' ||
+    code.includes('resource-exhausted') ||
+    code.includes('resource_exhausted') ||
+    status === 429 ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily read units') ||
+    msg.includes('free daily write units') ||
+    msg.includes('daily read units per project') ||
+    msg.includes('exceeded quota')
+  );
+}
+
 let connectionTested = false;
 
 export async function testConnection(): Promise<void> {
   if (connectionTested) return;
   connectionTested = true;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const quotaUntil = Number(localStorage.getItem('alumpro_firestore_quota_until_v1') || 0);
+      if (Number.isFinite(quotaUntil) && quotaUntil > Date.now()) {
+        return;
+      }
+    } catch {
+      // ignore
+    }
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(
+            'alumpro_firestore_quota_until_v1',
+            String(Date.now() + 15 * 60 * 1000)
+          );
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (
       error instanceof Error &&
       error.message.toLowerCase().includes('the client is offline')

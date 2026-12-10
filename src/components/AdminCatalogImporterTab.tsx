@@ -111,7 +111,13 @@ import {
   formatCatalogVersionBadge,
 } from '../utils/catalogGlobalLogic';
 import { loadLocalCatalogVersion } from '../utils/storageHelpers';
-import { isFirestoreOfflineError, subscribeFirebaseAuth } from '../firebase';
+import { isFirestoreOfflineError } from '../firebase';
+import {
+  FIRESTORE_QUOTA_NOTICE_EVENT,
+  isFirestoreQuotaCircuitOpen,
+  isFirestoreQuotaExceededError,
+  QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+} from '../utils/smartFirestoreCache';
 import {
   buildDiscountRuleDocId,
   DISCOUNT_RULE_ABERTURAS,
@@ -528,41 +534,52 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   }, []);
 
   const loadHistoryAndExisting = useCallback(
-    async (targetMode: CatalogImporterMode) => {
+    async (targetMode: CatalogImporterMode, forceRefresh: boolean = false) => {
       setHistoryLoading(true);
       setLoadingExistingIds(true);
-      setHistoryError(null);
+      if (forceRefresh || !isFirestoreQuotaCircuitOpen()) {
+        setHistoryError(null);
+      }
+      let historyErrored = false;
       try {
         const [hist, perfilesIds, herrajesIds, discountsIds] = await Promise.all([
-          fetchCatalogImportHistory().catch((err) => {
-            const rawMsg = err instanceof Error ? err.message : String(err || '');
-            const lower = rawMsg.toLowerCase();
-            if (isFirestoreOfflineError(err)) {
+          fetchCatalogImportHistory(forceRefresh).catch((err) => {
+            historyErrored = true;
+            if (isFirestoreQuotaExceededError(err) || isFirestoreQuotaCircuitOpen()) {
+              setHistoryError(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+            } else if (isFirestoreOfflineError(err)) {
               setHistoryError('Sin conexión para consultar el historial en Firestore.');
-            } else if (lower.includes('resource-exhausted') || lower.includes('quota')) {
-              setHistoryError('Cuota temporal de Firestore alcanzada; intenta actualizar en unos minutos.');
             } else {
               setHistoryError('No se pudo cargar el historial en la nube. Pulsa Actualizar para reintentar.');
             }
-            return [] as CatalogImportHistoryRecord[];
+            return null;
           }),
-          fetchExistingCatalogIds('perfiles').catch(() => new Set<string>()),
-          fetchExistingCatalogIds('herrajes').catch(() => new Set<string>()),
+          fetchExistingCatalogIds('perfiles', forceRefresh).catch(() => null),
+          fetchExistingCatalogIds('herrajes', forceRefresh).catch(() => null),
           targetMode === 'descuentos'
-            ? fetchExistingCatalogIds('descuentos').catch(() => new Set<string>())
+            ? fetchExistingCatalogIds('descuentos', forceRefresh).catch(() => null)
             : Promise.resolve(new Set<string>()),
         ]);
-        setImportHistory(hist);
-        setExistingPerfilesIds(perfilesIds);
-        setExistingHerrajesIds(herrajesIds);
-        existingPerfilesIdsRef.current = perfilesIds;
-        existingHerrajesIdsRef.current = herrajesIds;
+
+        if (hist !== null && (hist.length > 0 || !historyErrored)) {
+          setImportHistory(hist);
+        }
+        if (isFirestoreQuotaCircuitOpen()) {
+          setHistoryError(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+        }
+
+        const resolvedPerfilesIds = perfilesIds ?? existingPerfilesIdsRef.current;
+        const resolvedHerrajesIds = herrajesIds ?? existingHerrajesIdsRef.current;
+        setExistingPerfilesIds(resolvedPerfilesIds);
+        setExistingHerrajesIds(resolvedHerrajesIds);
+        existingPerfilesIdsRef.current = resolvedPerfilesIds;
+        existingHerrajesIdsRef.current = resolvedHerrajesIds;
         setExistingIds(
           targetMode === 'descuentos'
-            ? discountsIds
+            ? (discountsIds ?? new Set<string>())
             : targetMode === 'herrajes'
-              ? herrajesIds
-              : perfilesIds
+              ? resolvedHerrajesIds
+              : resolvedPerfilesIds
         );
       } finally {
         setHistoryLoading(false);
@@ -573,19 +590,19 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   );
 
   useEffect(() => {
-    void loadHistoryAndExisting(mode);
+    void loadHistoryAndExisting(mode, false);
   }, [mode, loadHistoryAndExisting]);
 
   useEffect(() => {
-    let firstRun = true;
-    return subscribeFirebaseAuth(() => {
-      if (firstRun) {
-        firstRun = false;
-        return;
-      }
-      void loadHistoryAndExisting(mode);
-    });
-  }, [mode, loadHistoryAndExisting]);
+    const onQuotaNotice = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      setHistoryError(detail?.message || QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+    };
+    window.addEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
+    return () => {
+      window.removeEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
+    };
+  }, []);
 
   const partitionedItems = useMemo(() => partitionCatalogItemsByMode(items), [items]);
 
@@ -1468,10 +1485,10 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       setFileFingerprint(fp);
       setFileTotalPages(totalPages);
 
-      // Refresh history from cloud (automatically purges any 0-piece failed records without page memory)
+      // Leer historial desde caché inteligente TTL 12h (0 lecturas extra en Firestore si ya está en caché)
       let currentHistory = importHistoryRef.current;
       try {
-        currentHistory = await fetchCatalogImportHistory();
+        currentHistory = await fetchCatalogImportHistory(false);
         importHistoryRef.current = currentHistory;
         setImportHistory(currentHistory);
       } catch {
@@ -1970,7 +1987,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     try {
       const report = await cleanupCatalogResidues();
       setSavedSession(null);
-      await loadHistoryAndExisting(mode);
+      await loadHistoryAndExisting(mode, true);
       window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
       setCleanupModalOpen(false);
       onShowToast(
@@ -2029,7 +2046,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         setOrganizeProgress(prog);
       });
       setOrganizeResult(report);
-      await loadHistoryAndExisting(mode);
+      await loadHistoryAndExisting(mode, true);
       window.dispatchEvent(new CustomEvent('aluminero:cloud-catalog-updated'));
       onShowToast(report.summary, true);
     } catch (err) {
@@ -4244,7 +4261,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void loadHistoryAndExisting(mode)}
+                  id="btn-history-refresh-firestore"
+                  onClick={() => void loadHistoryAndExisting(mode, true)}
                   disabled={historyLoading}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >

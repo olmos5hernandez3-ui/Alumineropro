@@ -2,7 +2,7 @@ import {
   collection,
   doc,
   getDocs,
-  onSnapshot,
+  limit,
   query,
   setDoc,
   updateDoc,
@@ -14,8 +14,19 @@ import {
   handleFirestoreError,
   isFirestoreOfflineError,
   isFirestorePermissionDeniedError,
+  isFirestoreQuotaExceededError,
   OperationType,
 } from '../firebase';
+import {
+  clearFirestoreQuotaCircuit,
+  getFirestoreQuotaCircuitUntil,
+  markFirestoreQuotaExceeded,
+  QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+  readSmartCacheMetaSync,
+  shouldFetchFromFirestore,
+  SMART_CACHE_TTL_MS,
+  writeSmartCache,
+} from './smartFirestoreCache';
 import {
   CATALOGO_PERFILES,
   formatEstadoMunicipio,
@@ -375,9 +386,13 @@ function mergeById<T extends { id: string; updatedAt?: number }>(local: T[], rem
 
 export function subscribeProveedores(
   onUpdate: (list: ProveedorRegistro[]) => void,
-  onError?: (msg: string) => void
+  onError?: (msg: string) => void,
+  forceRefresh: boolean = false
 ): () => void {
-  const emitLocal = () => onUpdate(loadProveedoresLocal());
+  let closed = false;
+  const emitLocal = () => {
+    if (!closed) onUpdate(loadProveedoresLocal());
+  };
   // Emitir caché local inmediatamente
   emitLocal();
 
@@ -390,39 +405,59 @@ export function subscribeProveedores(
     window.addEventListener('storage', onStorageEvent);
   }
 
-  const colRef = collection(db, PROVEEDORES_COLLECTION);
-  const unsubFirestore = onSnapshot(
-    colRef,
-    (snap) => {
-      try {
+  // Consulta puntual getDocs bajo demanda con TTL de 12h (sin onSnapshot)
+  const meta = readSmartCacheMetaSync('proveedores');
+  const decision = shouldFetchFromFirestore({
+    hasCache: Boolean(meta),
+    savedAt: meta?.savedAt ?? 0,
+    forceRefresh,
+    ttlMs: SMART_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+
+  if (decision.shouldFetch) {
+    void getDocs(query(collection(db, PROVEEDORES_COLLECTION), limit(250)))
+      .then(async (snap) => {
+        if (closed) return;
         const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
           ...(d.data() as ProveedorRegistro),
           id: d.id,
         }));
         const merged = mergeById(loadProveedoresLocal(), remote);
         saveProveedoresLocal(merged, false);
-        onUpdate(merged);
-      } catch (err) {
-        console.warn('[proveedoresService] Error procesando snapshot de proveedores:', err);
-      }
-    },
-    (error) => {
-      if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
-        onError?.(
-          'Mostrando proveedores guardados localmente (conecta tu cuenta de Google/internet para sincronización en la nube).'
-        );
-        return;
-      }
-      try {
-        handleFirestoreError(error, OperationType.LIST, PROVEEDORES_COLLECTION);
-      } catch (e) {
-        onError?.(e instanceof Error ? e.message : String(e));
-      }
-    }
-  );
+        clearFirestoreQuotaCircuit();
+        await writeSmartCache('proveedores', merged, {
+          savedAt: Date.now(),
+          itemCount: merged.length,
+          skipLocalStorageData: true,
+        });
+        if (!closed) onUpdate(merged);
+      })
+      .catch((error) => {
+        if (closed) return;
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded();
+          onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+          return;
+        }
+        if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
+          onError?.(
+            'Mostrando proveedores guardados localmente (conecta tu cuenta de Google/internet para sincronización en la nube).'
+          );
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, PROVEEDORES_COLLECTION);
+        } catch (e) {
+          onError?.(e instanceof Error ? e.message : String(e));
+        }
+      });
+  } else if (decision.reason === 'quota_backoff') {
+    onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+  }
 
   return () => {
-    unsubFirestore();
+    closed = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener(PROVEEDORES_UPDATED_EVENT, onLocalEvent);
       window.removeEventListener('storage', onStorageEvent);
@@ -520,6 +555,7 @@ export function subscribePedidosByProveedor(
   onUpdate: (list: PedidoProveedor[]) => void,
   onError?: (msg: string) => void
 ): () => void {
+  let closed = false;
   const filterLocal = () =>
     loadPedidosLocal()
       .filter((p) => p.proveedorId === proveedorId)
@@ -527,53 +563,64 @@ export function subscribePedidosByProveedor(
 
   onUpdate(filterLocal());
 
-  const onLocalEvent = () => onUpdate(filterLocal());
+  const onLocalEvent = () => {
+    if (!closed) onUpdate(filterLocal());
+  };
   const onStorageEvent = (e: StorageEvent) => {
-    if (e.key === LS_PEDIDOS_KEY) onUpdate(filterLocal());
+    if (e.key === LS_PEDIDOS_KEY && !closed) onUpdate(filterLocal());
   };
   if (typeof window !== 'undefined') {
     window.addEventListener(PEDIDOS_UPDATED_EVENT, onLocalEvent);
     window.addEventListener('storage', onStorageEvent);
   }
 
-  const q = query(
-    collection(db, PEDIDOS_PROVEEDORES_COLLECTION),
-    where('proveedorId', '==', proveedorId)
-  );
-  const unsubFirestore = onSnapshot(
-    q,
-    (snap) => {
-      try {
+  if (getFirestoreQuotaCircuitUntil() <= Date.now()) {
+    const q = query(
+      collection(db, PEDIDOS_PROVEEDORES_COLLECTION),
+      where('proveedorId', '==', proveedorId),
+      limit(150)
+    );
+    void getDocs(q)
+      .then((snap) => {
+        if (closed) return;
         const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
           ...(d.data() as PedidoProveedor),
           id: d.id,
         }));
         const mergedAll = mergeById(loadPedidosLocal(), remote);
         savePedidosLocal(mergedAll, false);
-        onUpdate(
-          mergedAll
-            .filter((p) => p.proveedorId === proveedorId)
-            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        );
-      } catch (err) {
-        console.warn('[proveedoresService] Error procesando snapshot de pedidos proveedor:', err);
-      }
-    },
-    (error) => {
-      if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
-        onError?.('Mostrando pedidos locales del proveedor.');
-        return;
-      }
-      try {
-        handleFirestoreError(error, OperationType.LIST, PEDIDOS_PROVEEDORES_COLLECTION);
-      } catch (e) {
-        onError?.(e instanceof Error ? e.message : String(e));
-      }
-    }
-  );
+        clearFirestoreQuotaCircuit();
+        if (!closed) {
+          onUpdate(
+            mergedAll
+              .filter((p) => p.proveedorId === proveedorId)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          );
+        }
+      })
+      .catch((error) => {
+        if (closed) return;
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded();
+          onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+          return;
+        }
+        if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
+          onError?.('Mostrando pedidos locales del proveedor.');
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, PEDIDOS_PROVEEDORES_COLLECTION);
+        } catch (e) {
+          onError?.(e instanceof Error ? e.message : String(e));
+        }
+      });
+  } else {
+    onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+  }
 
   return () => {
-    unsubFirestore();
+    closed = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener(PEDIDOS_UPDATED_EVENT, onLocalEvent);
       window.removeEventListener('storage', onStorageEvent);
@@ -586,6 +633,7 @@ export function subscribePedidosByCliente(
   onUpdate: (list: PedidoProveedor[]) => void,
   onError?: (msg: string) => void
 ): () => void {
+  let closed = false;
   const uid = auth.currentUser?.uid || '';
   const matchesClient = (p: PedidoProveedor) =>
     p.clienteDeviceId === clienteDeviceId || (Boolean(uid) && p.clienteUid === uid);
@@ -596,53 +644,64 @@ export function subscribePedidosByCliente(
 
   onUpdate(filterLocal());
 
-  const onLocalEvent = () => onUpdate(filterLocal());
+  const onLocalEvent = () => {
+    if (!closed) onUpdate(filterLocal());
+  };
   const onStorageEvent = (e: StorageEvent) => {
-    if (e.key === LS_PEDIDOS_KEY) onUpdate(filterLocal());
+    if (e.key === LS_PEDIDOS_KEY && !closed) onUpdate(filterLocal());
   };
   if (typeof window !== 'undefined') {
     window.addEventListener(PEDIDOS_UPDATED_EVENT, onLocalEvent);
     window.addEventListener('storage', onStorageEvent);
   }
 
-  const q = query(
-    collection(db, PEDIDOS_PROVEEDORES_COLLECTION),
-    where('clienteDeviceId', '==', clienteDeviceId)
-  );
-  const unsubFirestore = onSnapshot(
-    q,
-    (snap) => {
-      try {
+  if (getFirestoreQuotaCircuitUntil() <= Date.now()) {
+    const q = query(
+      collection(db, PEDIDOS_PROVEEDORES_COLLECTION),
+      where('clienteDeviceId', '==', clienteDeviceId),
+      limit(150)
+    );
+    void getDocs(q)
+      .then((snap) => {
+        if (closed) return;
         const remote = (Array.isArray(snap?.docs) ? snap.docs : []).map((d) => ({
           ...(d.data() as PedidoProveedor),
           id: d.id,
         }));
         const mergedAll = mergeById(loadPedidosLocal(), remote);
         savePedidosLocal(mergedAll, false);
-        onUpdate(
-          mergedAll
-            .filter(matchesClient)
-            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        );
-      } catch (err) {
-        console.warn('[proveedoresService] Error procesando snapshot de pedidos cliente:', err);
-      }
-    },
-    (error) => {
-      if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
-        onError?.('Mostrando seguimiento local de pedidos.');
-        return;
-      }
-      try {
-        handleFirestoreError(error, OperationType.LIST, PEDIDOS_PROVEEDORES_COLLECTION);
-      } catch (e) {
-        onError?.(e instanceof Error ? e.message : String(e));
-      }
-    }
-  );
+        clearFirestoreQuotaCircuit();
+        if (!closed) {
+          onUpdate(
+            mergedAll
+              .filter(matchesClient)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          );
+        }
+      })
+      .catch((error) => {
+        if (closed) return;
+        if (isFirestoreQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded();
+          onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+          return;
+        }
+        if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
+          onError?.('Mostrando seguimiento local de pedidos.');
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, PEDIDOS_PROVEEDORES_COLLECTION);
+        } catch (e) {
+          onError?.(e instanceof Error ? e.message : String(e));
+        }
+      });
+  } else {
+    onError?.(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+  }
 
   return () => {
-    unsubFirestore();
+    closed = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener(PEDIDOS_UPDATED_EVENT, onLocalEvent);
       window.removeEventListener('storage', onStorageEvent);

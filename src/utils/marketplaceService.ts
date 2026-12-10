@@ -444,6 +444,15 @@ export async function fetchMarketplacePosts(): Promise<{
     saveMarketplaceLocal(merged, false);
     return { posts: merged, cloudSynced: true };
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : String(error || '');
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+      return {
+        posts: local,
+        cloudSynced: false,
+        warning: 'Usando copia local guardada; la nube se sincronizará al reiniciar la cuota diaria',
+      };
+    }
     if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
       return {
         posts: local,

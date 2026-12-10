@@ -50,6 +50,7 @@ import {
   FormulaPersonalizada,
   getPerfilFotoUrl,
   loadGlobalCatalogCache,
+  loadGlobalCatalogCacheAsync,
   PerfilFotosMap,
   TallerConfig,
 } from '../utils/storageHelpers';
@@ -422,19 +423,31 @@ export const TrabajoView: React.FC<Props> = ({
 
   useEffect(() => {
     let active = true;
-    const refreshFromCache = () => {
+    const hydrateFromLocalCache = async (allowCloudFallback: boolean) => {
+      const cached = await loadGlobalCatalogCacheAsync();
       if (!active) return;
-      setGlobalCatalogPerfiles(loadGlobalCatalogCache()?.perfiles || []);
-    };
-    window.addEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
-    if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
-      fetchGlobalCatalogSnapshot()
-        .then((snap) => {
+      const perfiles = Array.isArray(cached?.snapshot?.perfiles) ? cached.snapshot.perfiles : [];
+      if (perfiles.length > 0) {
+        setGlobalCatalogPerfiles(perfiles);
+        return;
+      }
+      if (allowCloudFallback) {
+        try {
+          const snap = await fetchGlobalCatalogSnapshot(false);
           if (active && snap.perfiles.length > 0) {
             setGlobalCatalogPerfiles(snap.perfiles);
           }
-        })
-        .catch(() => {});
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+    };
+    const refreshFromCache = () => {
+      void hydrateFromLocalCache(false);
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', refreshFromCache);
+    if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
+      void hydrateFromLocalCache(true);
     }
     return () => {
       active = false;

@@ -4,5 +4,5 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION = '1.0.67';
+export const APP_VERSION = '1.0.68';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;

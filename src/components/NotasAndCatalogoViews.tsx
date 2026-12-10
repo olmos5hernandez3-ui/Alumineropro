@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   BookOpen,
   Calendar,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   List,
   PencilLine,
   Plus,
+  RefreshCw,
   Ruler,
   Search,
   ShieldCheck,
@@ -31,6 +33,7 @@ import {
   DEFAULT_CATALOG_VERSION,
   getPerfilFotoUrl,
   loadGlobalCatalogCache,
+  loadGlobalCatalogCacheAsync,
   loadLocalCatalogVersion,
   NotaObra,
   PerfilFotosMap,
@@ -44,14 +47,19 @@ import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
   OFFICIAL_EUROALUM_CUT_TABLES,
 } from '../utils/officialCatalog2026';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '../firebase';
 import {
   fetchCloudCatalogHerrajes,
   fetchCloudCatalogPerfiles,
   fetchGlobalCatalogSnapshot,
   fetchGlobalCatalogVersion,
 } from '../utils/catalogCloudService';
+import {
+  FIRESTORE_QUOTA_NOTICE_EVENT,
+  hasFreshSmartCacheSync,
+  isFirestoreQuotaCircuitOpen,
+  isFirestoreQuotaExceededError,
+  QUOTA_EXCEEDED_FRIENDLY_MESSAGE,
+} from '../utils/smartFirestoreCache';
 import {
   formatCatalogVersionBadge,
   resolveCatalogItemImageSrc,
@@ -1133,108 +1141,159 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     }
   }, [controlledCatalogoTab, activeCategory]);
 
-  // Automatic global catalog synchronization (`catalogo_global` + `alumpro_catalog_version`)
-  // Works on ANY phone/browser WITHOUT requiring login or manual cache clearing!
-  useEffect(() => {
-    let active = true;
+  const [quotaNotice, setQuotaNotice] = useState<string | null>(() =>
+    isFirestoreQuotaCircuitOpen() ? QUOTA_EXCEEDED_FRIENDLY_MESSAGE : null
+  );
 
-    const syncGlobalCatalogIfNeeded = async (forceDownload: boolean = false) => {
-      setCloudCatalogLoading(true);
-      try {
-        const localVersion = loadLocalCatalogVersion();
-        const cached = loadGlobalCatalogCache();
-        const hasCachedValidImages = Boolean(
-          cached &&
-            (cached.perfiles.some((p) => Boolean(resolveCatalogItemImageSrc(p))) ||
-              cached.herrajes.some((h) => Boolean(resolveCatalogItemImageSrc(h))))
+  // Caché local inteligente TTL 12h: lee primero desde IndexedDB/localStorage sin consultar Firestore.
+  // Consulta Firestore únicamente si no existe caché local vigente o al presionar "Actualizar Nube".
+  const syncGlobalCatalogIfNeeded = useCallback(async (forceDownload: boolean = false) => {
+    setCloudCatalogLoading(true);
+    try {
+      const localVersion = loadLocalCatalogVersion();
+      const cached = await loadGlobalCatalogCacheAsync();
+      const cachedPerfiles: CloudCatalogPerfilDoc[] = Array.isArray(cached?.snapshot?.perfiles)
+        ? cached.snapshot.perfiles
+        : [];
+      const cachedHerrajes: CloudCatalogHerrajeDoc[] = Array.isArray(cached?.snapshot?.herrajes)
+        ? cached.snapshot.herrajes
+        : [];
+      if (cachedPerfiles.length > 0) {
+        setGlobalPerfiles(cachedPerfiles);
+      }
+      if (cachedHerrajes.length > 0) {
+        setGlobalHerrajes(cachedHerrajes);
+      }
+
+      const hasCachedValidImages = Boolean(
+        cachedPerfiles.some((p: CloudCatalogPerfilDoc) => Boolean(resolveCatalogItemImageSrc(p))) ||
+          cachedHerrajes.some((h: CloudCatalogHerrajeDoc) => Boolean(resolveCatalogItemImageSrc(h)))
+      );
+      const cacheIsFresh =
+        hasCachedValidImages && hasFreshSmartCacheSync('catalogo_global');
+
+      if (!forceDownload && cacheIsFresh) {
+        const resolvedVer = Math.max(
+          localVersion,
+          Number(cached?.snapshot?.version || 0),
+          DEFAULT_CATALOG_VERSION
         );
-        const meta = await fetchGlobalCatalogVersion();
-        if (!active) return;
+        setSyncedCatalogVersion(resolvedVer);
+        return;
+      }
 
-        const targetVersion = Math.max(meta.version, DEFAULT_CATALOG_VERSION);
-        const needsDownload =
-          forceDownload ||
-          !hasCachedValidImages ||
-          shouldDownloadGlobalCatalog({
-            cloudVersion: targetVersion,
-            localVersion,
-            hasCachedItems: hasCachedValidImages,
-          });
+      const meta = await fetchGlobalCatalogVersion(forceDownload);
+      const targetVersion = Math.max(meta.version, DEFAULT_CATALOG_VERSION);
+      const needsDownload =
+        forceDownload ||
+        !hasCachedValidImages ||
+        shouldDownloadGlobalCatalog({
+          cloudVersion: targetVersion,
+          localVersion,
+          hasCachedItems: hasCachedValidImages,
+        });
 
-        if (needsDownload) {
-          const snapshot = await fetchGlobalCatalogSnapshot();
-          if (!active) return;
-          const appliedVersion = Math.max(snapshot.version, targetVersion, DEFAULT_CATALOG_VERSION);
+      if (needsDownload) {
+        const snapshot = await fetchGlobalCatalogSnapshot(forceDownload);
+        const appliedVersion = Math.max(snapshot.version, targetVersion, DEFAULT_CATALOG_VERSION);
+        if (snapshot.perfiles.length > 0) {
           setGlobalPerfiles(snapshot.perfiles);
+        }
+        if (snapshot.herrajes.length > 0) {
           setGlobalHerrajes(snapshot.herrajes);
-          setSyncedCatalogVersion(appliedVersion);
-          setBrokenImageUrls(new Set());
+        }
+        setSyncedCatalogVersion(appliedVersion);
+        setBrokenImageUrls(new Set());
+        if (snapshot.perfiles.length > 0 || snapshot.herrajes.length > 0) {
           saveGlobalCatalogCache({
             version: appliedVersion,
             updatedAt: snapshot.updatedAt || Date.now(),
             perfiles: snapshot.perfiles,
             herrajes: snapshot.herrajes,
           });
-          if (localVersion > 0 && appliedVersion > localVersion) {
-            setCatalogAutoUpdatedNotice(
-              `Catálogo actualizado automáticamente a v${appliedVersion}`
-            );
-          }
-        } else {
-          const resolvedVer = Math.max(localVersion, targetVersion, DEFAULT_CATALOG_VERSION);
-          setSyncedCatalogVersion(resolvedVer);
-          if (localVersion < resolvedVer) {
-            saveLocalCatalogVersion(resolvedVer);
-          }
         }
-      } catch {
-        // Offline graceful fallback: keep cached items and ensure version floor v43
-        if (active) {
-          const localVer = loadLocalCatalogVersion();
-          const floorVer = Math.max(localVer, DEFAULT_CATALOG_VERSION);
-          setSyncedCatalogVersion(floorVer);
-          if (localVer < floorVer) saveLocalCatalogVersion(floorVer);
+        if (forceDownload) {
+          setQuotaNotice(null);
+          setCatalogAutoUpdatedNotice(`Catálogo sincronizado (v${appliedVersion})`);
+        } else if (localVersion > 0 && appliedVersion > localVersion) {
+          setCatalogAutoUpdatedNotice(
+            `Catálogo actualizado automáticamente a v${appliedVersion}`
+          );
         }
-      } finally {
-        if (active) setCloudCatalogLoading(false);
+      } else {
+        const resolvedVer = Math.max(localVersion, targetVersion, DEFAULT_CATALOG_VERSION);
+        setSyncedCatalogVersion(resolvedVer);
+        if (localVersion < resolvedVer) {
+          saveLocalCatalogVersion(resolvedVer);
+        }
       }
-    };
-
-    const loadCloudCatalogCollections = async () => {
-      try {
-        const [perfilesDocs, herrajesDocs] = await Promise.all([
-          fetchCloudCatalogPerfiles(),
-          fetchCloudCatalogHerrajes(),
-        ]);
-        if (!active) return;
-        if (perfilesDocs.length > 0) {
-          setCloudPerfiles(perfilesDocs);
-        }
-        if (herrajesDocs.length > 0) {
-          setCloudHerrajes(herrajesDocs);
-        }
-      } catch {
-        // Non-blocking: preserve previously loaded cloud items
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err) || isFirestoreQuotaCircuitOpen()) {
+        setQuotaNotice(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
       }
-    };
+      const localVer = loadLocalCatalogVersion();
+      const floorVer = Math.max(localVer, DEFAULT_CATALOG_VERSION);
+      setSyncedCatalogVersion(floorVer);
+      if (localVer < floorVer) saveLocalCatalogVersion(floorVer);
+    } finally {
+      setCloudCatalogLoading(false);
+    }
+  }, []);
 
+  const loadCloudCatalogCollections = useCallback(async (forceRefresh: boolean = false) => {
+    try {
+      const [perfilesDocs, herrajesDocs] = await Promise.all([
+        fetchCloudCatalogPerfiles(forceRefresh),
+        fetchCloudCatalogHerrajes(forceRefresh),
+      ]);
+      if (perfilesDocs.length > 0) {
+        setCloudPerfiles(perfilesDocs);
+      }
+      if (herrajesDocs.length > 0) {
+        setCloudHerrajes(herrajesDocs);
+      }
+      if (forceRefresh && !isFirestoreQuotaCircuitOpen()) {
+        setQuotaNotice(null);
+      }
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err) || isFirestoreQuotaCircuitOpen()) {
+        setQuotaNotice(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+      }
+    }
+  }, []);
+
+  const handleManualRefreshCloudCatalog = useCallback(async () => {
+    if (cloudCatalogLoading) return;
+    await Promise.all([
+      syncGlobalCatalogIfNeeded(true),
+      loadCloudCatalogCollections(true),
+    ]);
+    if (isFirestoreQuotaCircuitOpen()) {
+      setQuotaNotice(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+    }
+  }, [cloudCatalogLoading, syncGlobalCatalogIfNeeded, loadCloudCatalogCollections]);
+
+  useEffect(() => {
     void syncGlobalCatalogIfNeeded(false);
-    void loadCloudCatalogCollections();
+    void loadCloudCatalogCollections(false);
 
-    const unsubscribe = onAuthStateChanged(auth, () => {
-      void loadCloudCatalogCollections();
-    });
-    const onCloudCatalogUpdated = () => {
-      void syncGlobalCatalogIfNeeded(true);
-      void loadCloudCatalogCollections();
+    const onCloudCatalogUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ fromLocalCacheUpdate?: boolean }>).detail;
+      const shouldForce = !detail?.fromLocalCacheUpdate;
+      void syncGlobalCatalogIfNeeded(shouldForce);
+      void loadCloudCatalogCollections(shouldForce);
+    };
+    const onQuotaNotice = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      setQuotaNotice(detail?.message || QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
     };
     window.addEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
+    window.addEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
     return () => {
-      active = false;
-      unsubscribe();
       window.removeEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
+      window.removeEventListener(FIRESTORE_QUOTA_NOTICE_EVENT, onQuotaNotice);
     };
-  }, []);
+  }, [syncGlobalCatalogIfNeeded, loadCloudCatalogCollections]);
 
   // Load official PDF links from public/catalogos/catalogos-oficiales.json and map by canonical brandId
   useEffect(() => {
@@ -1279,7 +1338,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   );
 
   // Public Catalog reads directly from published Firestore items (`catalogo_global` + signed-in cloud collections),
-  // excluding generic local example items and hiding any piece without a valid cropped image.
+  // falling back to local workshop base catalog ONLY if quota/offline left 0 cached cloud items so users never see (0) perfiles.
   const rawUnifiedItems = useMemo(() => {
     const cloudOnly = buildUnifiedCatalogItems([], mergedCloudPerfiles, mergedCloudHerrajes, {
       includeWorkshopBase: false,
@@ -1287,11 +1346,23 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       includeHerrajesBase: false,
       requireValidImage: true,
     });
-    if (brokenImageUrls.size === 0) return cloudOnly;
-    return cloudOnly.filter((item) =>
-      Boolean(resolveCatalogItemImageSrc(item, undefined, brokenImageUrls))
-    );
-  }, [mergedCloudPerfiles, mergedCloudHerrajes, brokenImageUrls]);
+    const resolvedCloud =
+      brokenImageUrls.size === 0
+        ? cloudOnly
+        : cloudOnly.filter((item) =>
+            Boolean(resolveCatalogItemImageSrc(item, undefined, brokenImageUrls))
+          );
+    if (resolvedCloud.length > 0) return resolvedCloud;
+    if (!cloudCatalogLoading && (quotaNotice || isFirestoreQuotaCircuitOpen())) {
+      return buildUnifiedCatalogItems([], [], [], {
+        includeWorkshopBase: true,
+        includeGlassBase: true,
+        includeHerrajesBase: true,
+        requireValidImage: false,
+      });
+    }
+    return resolvedCloud;
+  }, [mergedCloudPerfiles, mergedCloudHerrajes, brokenImageUrls, cloudCatalogLoading, quotaNotice]);
 
   const catalogMisLineasRes = useMemo(
     () => filterAndSortUnifiedCatalog(rawUnifiedItems, misLineas, verTodasLasLineas),
@@ -1467,6 +1538,19 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            id="btn-catalogo-refresh-cloud"
+            disabled={cloudCatalogLoading}
+            onClick={() => void handleManualRefreshCloudCatalog()}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-sky-600/25 hover:bg-sky-600/35 disabled:opacity-60 border border-sky-400/50 text-sky-100 text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 shrink-0 ${cloudCatalogLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{cloudCatalogLoading ? 'Actualizando...' : 'Actualizar Nube'}</span>
+          </button>
+          <button
+            type="button"
             id="btn-catalogo-tablas-euroalum"
             onClick={() => setEuroalumModalOpen(true)}
             className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-slate-100 text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
@@ -1486,6 +1570,26 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           )}
         </div>
       </div>
+
+      {quotaNotice && (
+        <div
+          id="catalog-quota-notice-banner"
+          role="status"
+          className="rounded-xl border border-amber-400/50 bg-amber-950/70 px-3.5 py-2.5 text-[12.5px] font-bold text-amber-100 flex items-center justify-between gap-3"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <span className="leading-snug">{quotaNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setQuotaNotice(null)}
+            className="px-2 py-1 rounded-lg bg-amber-900/70 hover:bg-amber-800 text-amber-100 text-[11px] font-bold cursor-pointer shrink-0"
+          >
+            Entendido
+          </button>
+        </div>
+      )}
 
       {/* Barra rápida de Mis Líneas de Trabajo en Catálogo */}
       {onOpenMisLineasModal && (

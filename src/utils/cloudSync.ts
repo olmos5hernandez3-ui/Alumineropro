@@ -7,7 +7,6 @@ import {
   getDocs,
   getDocsFromServer,
   limit,
-  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
@@ -23,9 +22,19 @@ import {
   isFirebaseSignedIn,
   isFirestoreOfflineError,
   isFirestorePermissionDeniedError,
+  isFirestoreQuotaExceededError,
   OperationType,
   subscribeFirebaseAuth,
 } from '../firebase';
+import {
+  clearFirestoreQuotaCircuit,
+  getFirestoreQuotaCircuitUntil,
+  markFirestoreQuotaExceeded,
+  readSmartCacheMetaSync,
+  shouldFetchFromFirestore,
+  SMART_CACHE_TTL_MS,
+  writeSmartCache,
+} from './smartFirestoreCache';
 import {
   computeUsageStats30d,
   DEFAULT_REFERENCE_PRICES,
@@ -653,6 +662,7 @@ export interface DeepHistoricalFirestoreScanResult {
   syncedAt: number;
   allPermissionDenied?: boolean;
   isOffline?: boolean;
+  isQuotaExceeded?: boolean;
 }
 
 /**
@@ -695,6 +705,7 @@ export async function fetchDeepHistoricalFirestoreRegistry(): Promise<DeepHistor
 
   let permissionDeniedCount = 0;
   let offlineCount = 0;
+  let quotaExceededCount = 0;
   let succeededCount = 0;
 
   for (let i = 0; i < results.length; i++) {
@@ -722,6 +733,10 @@ export async function fetchDeepHistoricalFirestoreRegistry(): Promise<DeepHistor
       const message = err instanceof Error ? err.message : String(err || 'Error de lectura');
       if (isFirestorePermissionDeniedError(err)) permissionDeniedCount++;
       if (isFirestoreOfflineError(err)) offlineCount++;
+      if (isFirestoreQuotaExceededError(err)) {
+        quotaExceededCount++;
+        markFirestoreQuotaExceeded();
+      }
       failedCollections.push({
         collection: colName,
         code,
@@ -746,6 +761,7 @@ export async function fetchDeepHistoricalFirestoreRegistry(): Promise<DeepHistor
     allPermissionDenied:
       succeededCount === 0 && permissionDeniedCount > 0 && permissionDeniedCount === failedCollections.length,
     isOffline: succeededCount === 0 && offlineCount > 0,
+    isQuotaExceeded: quotaExceededCount > 0,
   };
 }
 
@@ -778,6 +794,10 @@ export async function fetchCloudDevicesState(): Promise<CloudSyncSnapshot | null
   try {
     return await fetchAllCollectionsSnapshot(Date.now());
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return null;
+    }
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return null;
     throw err;
   }
@@ -1423,11 +1443,14 @@ export async function syncDeviceToCloud(params: {
       }
     }
 
-    if (!isAdmin) {
+    // Evitar lecturas masivas de 4 colecciones en cada apertura/registro;
+    // el Panel Admin sincroniza explícitamente bajo demanda al pulsar "Actualizar Nube".
+    return null;
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
       return null;
     }
-    return await fetchAllCollectionsSnapshot(now, nextRecord);
-  } catch (err) {
     if (isFirestoreOfflineError(err)) {
       savePendingCloudDeviceSync({
         deviceId: normId,
@@ -1662,8 +1685,8 @@ export async function verifyDeviceStatusInCloud(params: {
         latestDevice.proActive
     );
 
-    const snapshot = isAdmin ? await fetchAllCollectionsSnapshot(now, latestDevice) : null;
-
+    // Nunca ejecutar fetchAllCollectionsSnapshot en verificaciones periódicas de dispositivo:
+    // solo validar el documento propio `devices/{normId}` para proteger la cuota diaria de 50k lecturas.
     return {
       ok: true,
       existsInCloud,
@@ -1679,13 +1702,13 @@ export async function verifyDeviceStatusInCloud(params: {
       planLabel: isBlocked ? 'Bloqueado' : latestDevice?.planLabel || 'Versión Gratuita',
       expiresAt: isBlocked ? null : latestDevice?.expiresAt ?? null,
       device: latestDevice,
-      devices: snapshot?.devices,
-      adminKeys: snapshot?.adminKeys,
-      revokedKeys: snapshot?.revokedKeys,
-      stats: snapshot?.stats,
-      serverTime: snapshot?.serverTime ?? now,
+      serverTime: now,
     };
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return { ok: false, offline: true };
+    }
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) {
       return { ok: false, offline: true };
     }
@@ -2354,12 +2377,18 @@ export async function deleteAdminKeyInCloud(params: {
   }
 }
 
+/**
+ * Optimización v1.0.68: eliminados los 4 listeners en tiempo real (`onSnapshot`) sobre
+ * `devices`, `adminKeys`, `revokedKeys` y `blockedDevices` que agotaban la cuota diaria.
+ * Ahora solo refleja el estado de sesión Admin; la carga de dispositivos se ejecuta bajo
+ * demanda vía `getDocs` al abrir la sección o pulsar "Actualizar Nube".
+ */
 export function subscribeCloudDevices(
-  onSync: (snapshot: CloudSyncSnapshot) => void,
+  _onSync: (snapshot: CloudSyncSnapshot) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
   if (FIREBASE_DB_URL.trim()) {
-    return subscribeRtdbDevices(FIREBASE_DB_URL, onSync, onStatusChange);
+    return subscribeRtdbDevices(FIREBASE_DB_URL, _onSync, onStatusChange);
   }
   if (typeof window === 'undefined') {
     onStatusChange?.(false);
@@ -2367,142 +2396,13 @@ export function subscribeCloudDevices(
   }
 
   let closed = false;
-  let emitTimer: number | null = null;
-  let detachListeners: (() => void) | null = null;
-
-  const stopListeners = () => {
-    if (emitTimer !== null) {
-      window.clearTimeout(emitTimer);
-      emitTimer = null;
-    }
-    if (detachListeners) {
-      detachListeners();
-      detachListeners = null;
-    }
-  };
-
   const unsubAuth = subscribeFirebaseAuth((user) => {
-    stopListeners();
     if (closed) return;
-
-    // Las colecciones globales (devices, adminKeys, revokedKeys, blockedDevices)
-    // están protegidas por reglas estrictas: solo adjuntar listeners si hay sesión Admin autenticada.
-    if (!isFirebaseAdminUser(user)) {
-      onStatusChange?.(false);
-      return;
-    }
-
-    let rawDevices: CloudDeviceRecord[] = [];
-    let rawAdminKeys: AdminKeyRecord[] = [];
-    let revokedKeysList: string[] = [];
-    let blockedDeviceIds = new Set<string>();
-
-    const scheduleEmit = () => {
-      if (closed) return;
-      if (emitTimer !== null) window.clearTimeout(emitTimer);
-      emitTimer = window.setTimeout(() => {
-        if (closed) return;
-        try {
-          onStatusChange?.(true);
-          onSync(
-            buildNormalizedSnapshot({
-              rawDevices,
-              rawAdminKeys,
-              revokedKeysList,
-              blockedDeviceIds,
-              now: Date.now(),
-            })
-          );
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error procesando snapshot de nube:', err);
-        }
-      }, 60);
-    };
-
-    const handleListenerError = (error: unknown, path: string) => {
-      onStatusChange?.(false);
-      if (isFirestoreOfflineError(error) || isFirestorePermissionDeniedError(error)) {
-        return;
-      }
-      console.warn(`[Aluminero Pro] Listener Firestore (${path}) en respaldo seguro:`, error);
-    };
-
-    const unsubDevices = onSnapshot(
-      query(collection(db, 'devices'), limit(500)),
-      (snap) => {
-        try {
-          rawDevices = snap.docs.map((d) => ({
-            ...(d.data() as CloudDeviceRecord),
-            deviceId: String((d.data() as CloudDeviceRecord)?.deviceId || d.id || ''),
-          }));
-          scheduleEmit();
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error hidratando devices:', err);
-        }
-      },
-      (error) => handleListenerError(error, 'devices')
-    );
-
-    const unsubKeys = onSnapshot(
-      query(collection(db, 'adminKeys'), limit(500)),
-      (snap) => {
-        try {
-          rawAdminKeys = snap.docs.map((d) => d.data() as AdminKeyRecord);
-          scheduleEmit();
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error hidratando adminKeys:', err);
-        }
-      },
-      (error) => handleListenerError(error, 'adminKeys')
-    );
-
-    const unsubRevoked = onSnapshot(
-      query(collection(db, 'revokedKeys'), limit(500)),
-      (snap) => {
-        try {
-          revokedKeysList = snap.docs
-            .map((d) => String((d.data() as { key?: string })?.key || d.id || '').trim().toUpperCase())
-            .filter(Boolean);
-          scheduleEmit();
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error hidratando revokedKeys:', err);
-        }
-      },
-      (error) => handleListenerError(error, 'revokedKeys')
-    );
-
-    const unsubBlocked = onSnapshot(
-      query(collection(db, 'blockedDevices'), limit(500)),
-      (snap) => {
-        try {
-          blockedDeviceIds = new Set(
-            snap.docs
-              .map((d) => toSafeDocId(String((d.data() as { deviceId?: string })?.deviceId || d.id || '')))
-              .filter(Boolean)
-          );
-          scheduleEmit();
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error hidratando blockedDevices:', err);
-        }
-      },
-      (error) => handleListenerError(error, 'blockedDevices')
-    );
-
-    detachListeners = () => {
-      try {
-        unsubDevices();
-        unsubKeys();
-        unsubRevoked();
-        unsubBlocked();
-      } catch {
-        // ignore unsubscribe errors
-      }
-    };
+    onStatusChange?.(isFirebaseAdminUser(user));
   });
 
   return () => {
     closed = true;
-    stopListeners();
     unsubAuth();
   };
 }
@@ -3496,9 +3396,27 @@ function normalizeTutorialVideoDoc(raw: Partial<TutorialVideoItem>, docId: strin
   };
 }
 
-export async function fetchTutorialVideosCloud(): Promise<TutorialVideoItem[]> {
+const TUTORIAL_VIDEOS_UPDATED_EVENT = 'aluminero:tutorial-videos-updated';
+const REFERENCE_PRICES_UPDATED_EVENT = 'aluminero:reference-prices-updated';
+const ADMIN_MESSAGES_UPDATED_EVENT = 'aluminero:admin-messages-updated';
+
+export async function fetchTutorialVideosCloud(
+  forceRefresh: boolean = false
+): Promise<TutorialVideoItem[]> {
+  const cached = loadTutorialVideosCache();
+  const meta = readSmartCacheMetaSync('tutorial_videos');
+  const decision = shouldFetchFromFirestore({
+    hasCache: Boolean(meta),
+    savedAt: meta?.savedAt ?? 0,
+    forceRefresh,
+    ttlMs: SMART_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+  if (!decision.shouldFetch) {
+    return cached;
+  }
   if (!isFirebaseSignedIn()) {
-    return loadTutorialVideosCache();
+    return cached;
   }
   try {
     const snap = await getDocs(query(collection(db, 'tutorial_videos'), limit(200)));
@@ -3507,63 +3425,49 @@ export async function fetchTutorialVideosCloud(): Promise<TutorialVideoItem[]> {
       .filter((v) => v.url.length >= 8)
       .sort((a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt);
     saveTutorialVideosCache(list);
+    clearFirestoreQuotaCircuit();
+    await writeSmartCache('tutorial_videos', list, {
+      savedAt: Date.now(),
+      itemCount: list.length,
+      skipLocalStorageData: true,
+    });
     return list;
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return cached;
+    }
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) {
-      return loadTutorialVideosCache();
+      return cached;
     }
     console.warn('No se pudo leer tutorial_videos:', err);
-    return loadTutorialVideosCache();
+    return cached;
   }
 }
 
 export function subscribeTutorialVideos(
   onUpdate: (videos: TutorialVideoItem[]) => void,
-  onError?: (err: unknown) => void
+  _onError?: (err: unknown) => void
 ): () => void {
   let closed = false;
-  let unsubSnap: (() => void) | null = null;
+  const emitLocal = () => {
+    if (!closed) onUpdate(loadTutorialVideosCache());
+  };
+  emitLocal();
 
-  const unsubAuth = subscribeFirebaseAuth((user) => {
-    if (unsubSnap) {
-      unsubSnap();
-      unsubSnap = null;
-    }
-    if (closed) return;
-    if (!isFirebaseSignedIn(user)) {
-      onUpdate(loadTutorialVideosCache());
-      return;
-    }
-    const q = query(collection(db, 'tutorial_videos'), limit(200));
-    unsubSnap = onSnapshot(
-      q,
-      (snap) => {
-        try {
-          const list = snap.docs
-            .map((d) => normalizeTutorialVideoDoc((d.data() || {}) as Partial<TutorialVideoItem>, d.id))
-            .filter((v) => v.url.length >= 8)
-            .sort((a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt);
-          saveTutorialVideosCache(list);
-          onUpdate(list);
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error procesando tutorial_videos:', err);
-          onUpdate(loadTutorialVideosCache());
-        }
-      },
-      (err) => {
-        if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
-          console.warn('Error en suscripción tutorial_videos:', err);
-        }
-        onUpdate(loadTutorialVideosCache());
-        onError?.(err);
-      }
-    );
+  // Consulta puntual bajo demanda con caché TTL de 12h (sin listener onSnapshot)
+  void fetchTutorialVideosCloud(false).then((list) => {
+    if (!closed) onUpdate(list);
   });
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener(TUTORIAL_VIDEOS_UPDATED_EVENT, emitLocal);
+  }
   return () => {
     closed = true;
-    if (unsubSnap) unsubSnap();
-    unsubAuth();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(TUTORIAL_VIDEOS_UPDATED_EVENT, emitLocal);
+    }
   };
 }
 
@@ -3595,12 +3499,21 @@ export async function saveTutorialVideoCloud(input: {
     updatedAt: now,
   };
 
+  const cached = loadTutorialVideosCache();
+  const next = [...cached.filter((v) => v.id !== safeId), payload].sort(
+    (a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt
+  );
+  saveTutorialVideosCache(next);
+  await writeSmartCache('tutorial_videos', next, {
+    savedAt: now,
+    itemCount: next.length,
+    skipLocalStorageData: true,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(TUTORIAL_VIDEOS_UPDATED_EVENT));
+  }
+
   if (!isFirebaseAdminUser()) {
-    const cached = loadTutorialVideosCache();
-    const next = [...cached.filter((v) => v.id !== safeId), payload].sort(
-      (a, b) => a.orden - b.orden || b.updatedAt - a.updatedAt
-    );
-    saveTutorialVideosCache(next);
     return payload;
   }
 
@@ -3608,7 +3521,9 @@ export async function saveTutorialVideoCloud(input: {
   try {
     await setDoc(doc(db, 'tutorial_videos', safeId), payload);
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       handleFirestoreError(err, input.id ? OperationType.UPDATE : OperationType.CREATE, path);
     }
   }
@@ -3618,16 +3533,27 @@ export async function saveTutorialVideoCloud(input: {
 export async function deleteTutorialVideoCloud(videoId: string): Promise<void> {
   const safeId = toSafeKeyRecordId(videoId);
   if (!safeId) return;
+  const cached = loadTutorialVideosCache();
+  const next = cached.filter((v) => v.id !== safeId);
+  saveTutorialVideosCache(next);
+  await writeSmartCache('tutorial_videos', next, {
+    savedAt: Date.now(),
+    itemCount: next.length,
+    skipLocalStorageData: true,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(TUTORIAL_VIDEOS_UPDATED_EVENT));
+  }
   if (!isFirebaseAdminUser()) {
-    const cached = loadTutorialVideosCache();
-    saveTutorialVideosCache(cached.filter((v) => v.id !== safeId));
     return;
   }
   const path = `tutorial_videos/${safeId}`;
   try {
     await deleteDoc(doc(db, 'tutorial_videos', safeId));
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
@@ -3676,6 +3602,13 @@ export async function saveReferencePricesCloud(input: {
     items: input.items,
   });
   saveReferencePricesCache(payload);
+  await writeSmartCache('reference_prices', payload, {
+    savedAt: now,
+    skipLocalStorageData: true,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(REFERENCE_PRICES_UPDATED_EVENT));
+  }
   if (!isFirebaseAdminUser()) {
     return payload;
   }
@@ -3685,25 +3618,49 @@ export async function saveReferencePricesCloud(input: {
       cleanForFirestore(payload)
     );
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.UPDATE, 'reference_prices/master');
     }
   }
   return payload;
 }
 
-export async function fetchReferencePricesOnce(): Promise<ReferencePricesDoc> {
+export async function fetchReferencePricesOnce(
+  forceRefresh: boolean = false
+): Promise<ReferencePricesDoc> {
   const cached = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
+  const meta = readSmartCacheMetaSync('reference_prices');
+  const decision = shouldFetchFromFirestore({
+    hasCache: Boolean(meta),
+    savedAt: meta?.savedAt ?? 0,
+    forceRefresh,
+    ttlMs: SMART_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+  if (!decision.shouldFetch) return cached;
   if (!isFirebaseSignedIn()) return cached;
   try {
     const snap = await getDoc(doc(db, 'reference_prices', 'master'));
     if (snap.exists()) {
       const normalized = normalizeReferencePricesDoc(snap.data() as Partial<ReferencePricesDoc>);
       saveReferencePricesCache(normalized);
+      clearFirestoreQuotaCircuit();
+      await writeSmartCache('reference_prices', normalized, {
+        savedAt: Date.now(),
+        skipLocalStorageData: true,
+      });
       return normalized;
     }
+    await writeSmartCache('reference_prices', cached, {
+      savedAt: Date.now(),
+      skipLocalStorageData: true,
+    });
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       console.warn('Error al leer reference_prices:', err);
     }
   }
@@ -3712,56 +3669,29 @@ export async function fetchReferencePricesOnce(): Promise<ReferencePricesDoc> {
 
 export function subscribeReferencePrices(
   onUpdate: (docData: ReferencePricesDoc) => void,
-  onError?: (err: unknown) => void
+  _onError?: (err: unknown) => void
 ): () => void {
   let closed = false;
-  let unsubSnap: (() => void) | null = null;
+  const emitLocal = () => {
+    if (!closed) {
+      onUpdate(loadReferencePricesCache() || normalizeReferencePricesDoc(null));
+    }
+  };
+  emitLocal();
 
-  const unsubAuth = subscribeFirebaseAuth((user) => {
-    if (unsubSnap) {
-      unsubSnap();
-      unsubSnap = null;
-    }
-    if (closed) return;
-    if (!isFirebaseSignedIn(user)) {
-      const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
-      onUpdate(fallback);
-      return;
-    }
-    const ref = doc(db, 'reference_prices', 'master');
-    unsubSnap = onSnapshot(
-      ref,
-      (snap) => {
-        try {
-          if (snap.exists()) {
-            const normalized = normalizeReferencePricesDoc(snap.data() as Partial<ReferencePricesDoc>);
-            saveReferencePricesCache(normalized);
-            onUpdate(normalized);
-          } else {
-            const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
-            onUpdate(fallback);
-          }
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error procesando reference_prices:', err);
-          const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
-          onUpdate(fallback);
-        }
-      },
-      (err) => {
-        if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
-          console.warn('Error en suscripción reference_prices:', err);
-        }
-        const fallback = loadReferencePricesCache() || normalizeReferencePricesDoc(null);
-        onUpdate(fallback);
-        onError?.(err);
-      }
-    );
+  // Lectura puntual bajo demanda con caché TTL de 12h (sin onSnapshot)
+  void fetchReferencePricesOnce(false).then((docData) => {
+    if (!closed) onUpdate(docData);
   });
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener(REFERENCE_PRICES_UPDATED_EVENT, emitLocal);
+  }
   return () => {
     closed = true;
-    if (unsubSnap) unsubSnap();
-    unsubAuth();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(REFERENCE_PRICES_UPDATED_EVENT, emitLocal);
+    }
   };
 }
 
@@ -3813,15 +3743,26 @@ export async function sendAdminMessageCloud(input: {
     },
     safeId
   );
+  const cached = loadAdminMessagesCache();
+  const next = [payload, ...cached.filter((m) => m.id !== safeId)];
+  saveAdminMessagesCache(next);
+  await writeSmartCache('admin_messages', next, {
+    savedAt: now,
+    itemCount: next.length,
+    skipLocalStorageData: true,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(ADMIN_MESSAGES_UPDATED_EVENT));
+  }
   if (!isFirebaseAdminUser()) {
-    const cached = loadAdminMessagesCache();
-    saveAdminMessagesCache([payload, ...cached.filter((m) => m.id !== safeId)]);
     return payload;
   }
   try {
     await setDoc(doc(db, 'admin_messages', safeId), cleanForFirestore(payload));
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.CREATE, `admin_messages/${safeId}`);
     }
   }
@@ -3831,22 +3772,44 @@ export async function sendAdminMessageCloud(input: {
 export async function deleteAdminMessageCloud(messageId: string): Promise<void> {
   const safeId = toSafeKeyRecordId(messageId);
   if (!safeId) return;
+  const cached = loadAdminMessagesCache();
+  const next = cached.filter((m) => m.id !== safeId);
+  saveAdminMessagesCache(next);
+  await writeSmartCache('admin_messages', next, {
+    savedAt: Date.now(),
+    itemCount: next.length,
+    skipLocalStorageData: true,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(ADMIN_MESSAGES_UPDATED_EVENT));
+  }
   if (!isFirebaseAdminUser()) {
-    const cached = loadAdminMessagesCache();
-    saveAdminMessagesCache(cached.filter((m) => m.id !== safeId));
     return;
   }
   try {
     await deleteDoc(doc(db, 'admin_messages', safeId));
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.DELETE, `admin_messages/${safeId}`);
     }
   }
 }
 
-export async function fetchAdminMessagesOnce(): Promise<AdminMessageItem[]> {
+export async function fetchAdminMessagesOnce(
+  forceRefresh: boolean = false
+): Promise<AdminMessageItem[]> {
   const cached = loadAdminMessagesCache();
+  const meta = readSmartCacheMetaSync('admin_messages');
+  const decision = shouldFetchFromFirestore({
+    hasCache: Boolean(meta),
+    savedAt: meta?.savedAt ?? 0,
+    forceRefresh,
+    ttlMs: SMART_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+  if (!decision.shouldFetch) return cached;
   if (!isFirebaseSignedIn()) return cached;
   try {
     const snap = await getDocs(query(collection(db, 'admin_messages'), limit(100)));
@@ -3855,9 +3818,17 @@ export async function fetchAdminMessagesOnce(): Promise<AdminMessageItem[]> {
       .filter((m) => m.cuerpo.length > 0)
       .sort((a, b) => b.createdAt - a.createdAt);
     saveAdminMessagesCache(list);
+    clearFirestoreQuotaCircuit();
+    await writeSmartCache('admin_messages', list, {
+      savedAt: Date.now(),
+      itemCount: list.length,
+      skipLocalStorageData: true,
+    });
     return list;
   } catch (err) {
-    if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
       console.warn('Error al leer admin_messages:', err);
     }
   }
@@ -3866,51 +3837,27 @@ export async function fetchAdminMessagesOnce(): Promise<AdminMessageItem[]> {
 
 export function subscribeAdminMessages(
   onUpdate: (messages: AdminMessageItem[]) => void,
-  onError?: (err: unknown) => void
+  _onError?: (err: unknown) => void
 ): () => void {
   let closed = false;
-  let unsubSnap: (() => void) | null = null;
+  const emitLocal = () => {
+    if (!closed) onUpdate(loadAdminMessagesCache());
+  };
+  emitLocal();
 
-  const unsubAuth = subscribeFirebaseAuth((user) => {
-    if (unsubSnap) {
-      unsubSnap();
-      unsubSnap = null;
-    }
-    if (closed) return;
-    if (!isFirebaseSignedIn(user)) {
-      onUpdate(loadAdminMessagesCache());
-      return;
-    }
-    const q = query(collection(db, 'admin_messages'), limit(100));
-    unsubSnap = onSnapshot(
-      q,
-      (snap) => {
-        try {
-          const list = snap.docs
-            .map((d) => normalizeAdminMessage((d.data() || {}) as Partial<AdminMessageItem>, d.id))
-            .filter((m) => m.cuerpo.length > 0)
-            .sort((a, b) => b.createdAt - a.createdAt);
-          saveAdminMessagesCache(list);
-          onUpdate(list);
-        } catch (err) {
-          console.warn('[Aluminero Pro] Error procesando admin_messages:', err);
-          onUpdate(loadAdminMessagesCache());
-        }
-      },
-      (err) => {
-        if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
-          console.warn('Error en suscripción admin_messages:', err);
-        }
-        onUpdate(loadAdminMessagesCache());
-        onError?.(err);
-      }
-    );
+  // Lectura puntual bajo demanda con caché TTL de 12h (sin onSnapshot)
+  void fetchAdminMessagesOnce(false).then((items) => {
+    if (!closed) onUpdate(items);
   });
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener(ADMIN_MESSAGES_UPDATED_EVENT, emitLocal);
+  }
   return () => {
     closed = true;
-    if (unsubSnap) unsubSnap();
-    unsubAuth();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(ADMIN_MESSAGES_UPDATED_EVENT, emitLocal);
+    }
   };
 }
 

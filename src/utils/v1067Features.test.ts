@@ -138,7 +138,7 @@ describe('v1.0.67 — Sincronización de catálogos Firestore y perfil 7818 comp
     assert.match(cloudSvcSrc, /tryAnonymousFallbackAuth\(\)/);
     assert.match(
       cloudSvcSrc,
-      /export async function fetchCatalogImportHistory[\s\S]{0,300}runFirestoreReadWithFallback/
+      /export async function fetchCatalogImportHistory[\s\S]{0,1400}runFirestoreReadWithFallback/
     );
     assert.doesNotMatch(
       cloudSvcSrc,
@@ -146,11 +146,11 @@ describe('v1.0.67 — Sincronización de catálogos Firestore y perfil 7818 comp
     );
     assert.match(
       cloudSvcSrc,
-      /export async function fetchCloudCatalogPerfiles[\s\S]{0,500}runFirestoreReadWithFallback/
+      /export async function fetchCloudCatalogPerfiles[\s\S]{0,1400}runFirestoreReadWithFallback/
     );
     assert.match(
       cloudSvcSrc,
-      /export async function fetchCloudCatalogHerrajes[\s\S]{0,500}runFirestoreReadWithFallback/
+      /export async function fetchCloudCatalogHerrajes[\s\S]{0,1400}runFirestoreReadWithFallback/
     );
 
     const adminTabSrc = fs.readFileSync(
@@ -183,29 +183,30 @@ describe('v1.0.67 — Sincronización de catálogos Firestore y perfil 7818 comp
     );
   });
 
-  it('3. Versión v1.0.67 sincronizada en toda la app y acceso Admin intacto', () => {
-    assert.equal(APP_VERSION, '1.0.67');
-    assert.equal(APP_VERSION_LABEL, 'v1.0.67');
+  it('3. Versión sincronizada en toda la app y acceso Admin intacto', () => {
+    assert.equal(APP_VERSION, '1.0.68');
+    assert.equal(APP_VERSION_LABEL, 'v1.0.68');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
-    assert.equal(pkg.version, '1.0.67');
+    assert.equal(pkg.version, APP_VERSION);
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, 'public/manifest.json'), 'utf-8')
     );
-    assert.equal(manifest.version, '1.0.67');
+    assert.equal(manifest.version, APP_VERSION);
 
     const sw = fs.readFileSync(path.join(ROOT_DIR, 'public/sw.js'), 'utf-8');
-    assert.match(sw, /const APP_VERSION = '1\.0\.67';/);
+    assert.match(sw, new RegExp(`const APP_VERSION = '${APP_VERSION.replace(/\./g, '\\.')}';`));
 
     const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf-8');
-    assert.match(indexHtml, /name="app-version" content="v1\.0\.67"/);
-    assert.match(indexHtml, /manifest\.json\?v=1\.0\.67/);
-    assert.match(indexHtml, /aluminero-pro-v1\.0\.67/);
-    assert.match(indexHtml, /\/sw\.js\?v=1\.0\.67/);
+    const escapedVer = APP_VERSION.replace(/\./g, '\\.');
+    assert.match(indexHtml, new RegExp(`name="app-version" content="v${escapedVer}"`));
+    assert.match(indexHtml, new RegExp(`manifest\\.json\\?v=${escapedVer}`));
+    assert.match(indexHtml, new RegExp(`aluminero-pro-v${escapedVer}`));
+    assert.match(indexHtml, new RegExp(`\\/sw\\.js\\?v=${escapedVer}`));
 
     const viteCfg = fs.readFileSync(path.join(ROOT_DIR, 'vite.config.ts'), 'utf-8');
-    assert.match(viteCfg, /return '1\.0\.67';/);
+    assert.match(viteCfg, new RegExp(`return '${escapedVer}';`));
 
     // Acceso Admin 100% intacto
     assert.equal(verifyAdminPassword('1983'), true);

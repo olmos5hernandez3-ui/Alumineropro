@@ -13,7 +13,17 @@ import {
   isFirebaseAdminUser,
   isFirestoreOfflineError,
   isFirestorePermissionDeniedError,
+  isFirestoreQuotaExceededError,
 } from '../firebase';
+import {
+  clearFirestoreQuotaCircuit,
+  getFirestoreQuotaCircuitUntil,
+  markFirestoreQuotaExceeded,
+  readSmartCache,
+  shouldFetchFromFirestore,
+  SMART_CACHE_TTL_MS,
+  writeSmartCache,
+} from './smartFirestoreCache';
 import {
   inferEstadoFromUbicacion,
   normalizeEstadoMexico,
@@ -519,13 +529,33 @@ export async function trackSilentEstadoVisitOnce(): Promise<DetectedVisitorEstad
   }
 }
 
-export async function fetchVisitasPorEstadoCloud(): Promise<{
+export async function fetchVisitasPorEstadoCloud(
+  forceRefresh: boolean = false
+): Promise<{
   records: EstadoVisitRecord[];
   source: 'cloud' | 'local';
 }> {
   const isProdOrigin = isProductionVisitOrigin();
   const localRecords = isProdOrigin ? loadLocalEstadoVisits() : [];
   if (!isFirebaseAdminUser()) {
+    return { records: localRecords, source: 'local' };
+  }
+
+  const cached = await readSmartCache<EstadoVisitRecord[]>('visitas_por_estado');
+  const decision = shouldFetchFromFirestore({
+    hasCache: Boolean(cached && Array.isArray(cached.data)),
+    savedAt: cached?.savedAt ?? 0,
+    forceRefresh,
+    ttlMs: SMART_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+  if (!decision.shouldFetch && cached?.data) {
+    return {
+      records: isProdOrigin ? mergeEstadoVisitSources(cached.data, localRecords) : cached.data,
+      source: 'local',
+    };
+  }
+  if (!decision.shouldFetch) {
     return { records: localRecords, source: 'local' };
   }
 
@@ -549,14 +579,30 @@ export async function fetchVisitasPorEstadoCloud(): Promise<{
       })
       .filter((r) => Boolean(r.estado) && r.visitas > 0);
 
+    clearFirestoreQuotaCircuit();
+    await writeSmartCache('visitas_por_estado', cloudRecords, {
+      savedAt: Date.now(),
+      itemCount: cloudRecords.length,
+    });
+
     return {
       records: isProdOrigin ? mergeEstadoVisitSources(cloudRecords, localRecords) : cloudRecords,
       source: 'cloud',
     };
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaExceeded();
+      if (cached?.data) {
+        return {
+          records: isProdOrigin ? mergeEstadoVisitSources(cached.data, localRecords) : cached.data,
+          source: 'local',
+        };
+      }
+      return { records: localRecords, source: 'local' };
+    }
     if (!isFirestoreOfflineError(error) && !isFirestorePermissionDeniedError(error)) {
       console.warn('[Aluminero Pro] Error leyendo visitas_por_estado:', error);
     }
-    return { records: localRecords, source: 'local' };
+    return { records: cached?.data || localRecords, source: 'local' };
   }
 }

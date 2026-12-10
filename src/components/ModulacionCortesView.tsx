@@ -46,6 +46,7 @@ import {
 import {
   HojaState,
   loadGlobalCatalogCache,
+  loadGlobalCatalogCacheAsync,
   ObraAprobadaApartado,
   peekNextCotizacionFolio,
   SobranteItem,
@@ -368,24 +369,36 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
   useEffect(() => {
     let active = true;
+    const hydrateFromLocalCache = async (allowCloudFallback: boolean) => {
+      const cached = await loadGlobalCatalogCacheAsync();
+      if (!active) return;
+      const perfiles = Array.isArray(cached?.snapshot?.perfiles) ? cached.snapshot.perfiles : [];
+      if (perfiles.length > 0) {
+        setGlobalCatalogPerfiles(perfiles);
+        return;
+      }
+      if (allowCloudFallback) {
+        try {
+          const snap = await fetchGlobalCatalogSnapshot(false);
+          if (active && snap.perfiles.length > 0) {
+            setGlobalCatalogPerfiles(snap.perfiles);
+          }
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+    };
     const onBrandUpdated = () => {
       if (!active) return;
       setPreferredBrandId(loadPreferredBrand());
     };
     const onCatalogUpdated = () => {
-      if (!active) return;
-      setGlobalCatalogPerfiles(loadGlobalCatalogCache()?.perfiles || []);
+      void hydrateFromLocalCache(false);
     };
     window.addEventListener(MIS_MARCA_UPDATED_EVENT, onBrandUpdated);
     window.addEventListener('aluminero:cloud-catalog-updated', onCatalogUpdated);
     if ((loadGlobalCatalogCache()?.perfiles || []).length === 0) {
-      fetchGlobalCatalogSnapshot()
-        .then((snap) => {
-          if (active && snap.perfiles.length > 0) {
-            setGlobalCatalogPerfiles(snap.perfiles);
-          }
-        })
-        .catch(() => {});
+      void hydrateFromLocalCache(true);
     }
     return () => {
       active = false;
