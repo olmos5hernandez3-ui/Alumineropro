@@ -688,6 +688,9 @@ export function cloudPerfilDocToUnifiedItem(
   );
 
   const safeDocId = String(doc.docId || clave || nombre).trim();
+  const isShared7818 =
+    brandId === EXTRUSIONES_CANONICAL_BRAND_ID &&
+    canonicalizeProfileClaveForDedup(clave) === '7818';
   return {
     id: `cloud_perfil_${safeDocId}`,
     brandId,
@@ -713,6 +716,7 @@ export function cloudPerfilDocToUnifiedItem(
         : isValidImageUrl(doc.imageUrl)
           ? doc.imageUrl
           : undefined,
+    ...(isShared7818 ? { notasTaller: 'Compatible con Corrediza Serie 2" y Serie 3"' } : {}),
     isCloud: true,
     cloudDocId: safeDocId,
   };
@@ -1697,6 +1701,19 @@ export function buildBrandsForCategory(
  * Step 3 — Returns dynamic horizontal Line / Family chips for the selected Step-1 category
  * and optional Step-2 brand.
  */
+function getItemSubfamilias(it: UnifiedCatalogItem): string[] {
+  const primary = it.subfamilia || 'General';
+  if (it.mainCategory !== 'perfiles') return [primary];
+  const noteNorm = normalizeCatalogSearchText(`${it.notasTaller || ''} ${it.uso || ''}`);
+  const isShared2And3 =
+    (it.brandId === EXTRUSIONES_CANONICAL_BRAND_ID &&
+      canonicalizeProfileClaveForDedup(it.clave) === '7818') ||
+    (noteNorm.includes('serie 2') && noteNorm.includes('serie 3'));
+  if (!isShared2And3) return [primary];
+  const set = new Set<string>([primary, 'Serie 2"', 'Serie 3"']);
+  return Array.from(set);
+}
+
 export function buildSubfamiliasForSelection(
   items: UnifiedCatalogItem[],
   mainCategory: CatalogMainCategoryId,
@@ -1707,8 +1724,9 @@ export function buildSubfamiliasForSelection(
   for (const it of items) {
     if (it.mainCategory !== mainCategory) continue;
     if (brandId !== 'all' && it.brandId !== brandId) continue;
-    const label = it.subfamilia || 'General';
-    counts.set(label, (counts.get(label) || 0) + 1);
+    for (const label of getItemSubfamilias(it)) {
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
   }
 
   return Array.from(counts.entries())
@@ -1746,6 +1764,7 @@ export function filterGuidedCatalog(params: {
           it.subfamilia,
           it.subcategoria,
           it.uso,
+          it.notasTaller,
         ],
         trimmedQuery
       )
@@ -1755,7 +1774,7 @@ export function filterGuidedCatalog(params: {
   return items.filter((it) => {
     if (it.mainCategory !== mainCategory) return false;
     if (brandId !== 'all' && it.brandId !== brandId) return false;
-    if (subfamilia !== 'all' && it.subfamilia !== subfamilia) return false;
+    if (subfamilia !== 'all' && !getItemSubfamilias(it).includes(subfamilia)) return false;
     return true;
   });
 }

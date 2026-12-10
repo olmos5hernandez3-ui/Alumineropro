@@ -660,11 +660,15 @@ function itemMatchesLineBucket(
 ): number {
   if (sig.bucket === 'any') return 1;
   const hay = normalizeCatalogSearchText(
-    `${item.linea} ${item.serie || ''} ${item.subcategoria} ${item.subfamilia} ${item.nombre} ${item.clave} ${item.uso}`
+    `${item.linea} ${item.serie || ''} ${item.subcategoria} ${item.subfamilia} ${item.nombre} ${item.clave} ${item.uso} ${item.notasTaller || ''}`
   );
+  const isShared2And3Adapter =
+    (item.clave.trim() === '7818' && hay.includes('riel') && hay.includes('adaptador')) ||
+    (hay.includes('serie 2') && hay.includes('serie 3') && hay.includes('compatible'));
 
   switch (sig.bucket) {
     case 'linea-2': {
+      if (isShared2And3Adapter) return 3;
       const has2 =
         hay.includes('serie 2') ||
         hay.includes('linea 2') ||
@@ -676,6 +680,7 @@ function itemMatchesLineBucket(
       return 0;
     }
     case 'linea-3': {
+      if (isShared2And3Adapter) return 3;
       const has3 =
         hay.includes('serie 3') ||
         hay.includes('linea 3') ||

@@ -609,6 +609,12 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
                   </p>
                 )}
 
+                {zoomEntry.item.notasTaller && (
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[12px] font-bold text-amber-900">
+                    Nota técnica: {zoomEntry.item.notasTaller}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"

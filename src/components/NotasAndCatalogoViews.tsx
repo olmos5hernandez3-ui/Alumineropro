@@ -1200,34 +1200,35 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       }
     };
 
-    const loadSignedInCloudCatalogs = async () => {
-      if (!auth.currentUser) return;
+    const loadCloudCatalogCollections = async () => {
       try {
         const [perfilesDocs, herrajesDocs] = await Promise.all([
           fetchCloudCatalogPerfiles(),
           fetchCloudCatalogHerrajes(),
         ]);
         if (!active) return;
-        setCloudPerfiles(perfilesDocs);
-        setCloudHerrajes(herrajesDocs);
+        if (perfilesDocs.length > 0) {
+          setCloudPerfiles(perfilesDocs);
+        }
+        if (herrajesDocs.length > 0) {
+          setCloudHerrajes(herrajesDocs);
+        }
       } catch {
-        // Non-blocking
+        // Non-blocking: preserve previously loaded cloud items
       }
     };
 
     void syncGlobalCatalogIfNeeded(false);
+    void loadCloudCatalogCollections();
 
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) void loadSignedInCloudCatalogs();
+    const unsubscribe = onAuthStateChanged(auth, () => {
+      void loadCloudCatalogCollections();
     });
     const onCloudCatalogUpdated = () => {
       void syncGlobalCatalogIfNeeded(true);
-      if (auth.currentUser) void loadSignedInCloudCatalogs();
+      void loadCloudCatalogCollections();
     };
     window.addEventListener('aluminero:cloud-catalog-updated', onCloudCatalogUpdated);
-    if (auth.currentUser) {
-      void loadSignedInCloudCatalogs();
-    }
     return () => {
       active = false;
       unsubscribe();

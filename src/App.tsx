@@ -943,17 +943,13 @@ function AppContent() {
         // Fallback silencioso a caché local / perfiles precargados
       }
 
-      if (firebaseUser?.uid) {
-        try {
-          const cloudDocs = await fetchCloudCatalogPerfiles();
-          if (active) {
-            setHomeCloudPerfiles(cloudDocs);
-          }
-        } catch {
-          // ignore
+      try {
+        const cloudDocs = await fetchCloudCatalogPerfiles();
+        if (active && cloudDocs.length > 0) {
+          setHomeCloudPerfiles(cloudDocs);
         }
-      } else if (active) {
-        setHomeCloudPerfiles([]);
+      } catch {
+        // Non-blocking: preserve previously loaded profiles
       }
     };
 

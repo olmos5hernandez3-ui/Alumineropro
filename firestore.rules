@@ -1188,8 +1188,8 @@ service cloud.firestore {
     }
 
     match /catalogo_perfiles/{docId} {
-      allow get: if isValidId(docId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(docId);
+      allow list: if true;
       allow create: if isValidId(docId) && isAdmin() && isValidCatalogoPerfilDoc(incoming(), docId);
       allow update: if isValidId(docId) && isAdmin() && isValidCatalogoPerfilDoc(incoming(), docId)
         && incoming().docId == existing().docId;
@@ -1197,8 +1197,8 @@ service cloud.firestore {
     }
 
     match /catalogo_herrajes/{docId} {
-      allow get: if isValidId(docId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(docId);
+      allow list: if true;
       allow create: if isValidId(docId) && isAdmin() && isValidCatalogoHerrajeDoc(incoming(), docId);
       allow update: if isValidId(docId) && isAdmin() && isValidCatalogoHerrajeDoc(incoming(), docId)
         && incoming().docId == existing().docId;
@@ -1206,8 +1206,8 @@ service cloud.firestore {
     }
 
     match /historial_importaciones_catalogo/{importId} {
-      allow get: if isValidId(importId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(importId);
+      allow list: if true;
       allow create: if isValidId(importId) && isAdmin() && isValidHistorialImportacionDoc(incoming(), importId);
       allow update: if isValidId(importId) && isAdmin() && isValidHistorialImportacionDoc(incoming(), importId)
         && incoming().id == existing().id;
@@ -1286,8 +1286,8 @@ service cloud.firestore {
     }
 
     match /reglas_descuento_lineas/{ruleId} {
-      allow get: if isValidId(ruleId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(ruleId);
+      allow list: if true;
       allow create: if isValidId(ruleId) && isAdmin() && isValidReglaDescuentoDoc(incoming(), ruleId);
       allow update: if isValidId(ruleId) && isAdmin() && isValidReglaDescuentoDoc(incoming(), ruleId)
         && incoming().docId == existing().docId;

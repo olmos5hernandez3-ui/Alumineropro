@@ -90,6 +90,7 @@ export interface OfficialCatalogItem {
   uso: string;
   svgArchetype: OfficialSvgArchetype;
   dimensions?: OfficialProfileDimensions;
+  notasTaller?: string;
 }
 
 export interface OfficialBrandMeta {

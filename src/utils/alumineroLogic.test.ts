@@ -9366,11 +9366,11 @@ test('145. Catálogo Extrusiones Metálicas Línea Nacional completo (168 perfil
     formatOfficialDimensionsLabel,
   } = await import('./officialCatalog2026');
 
-  // 1. Verificar exactamente 168 perfiles reales en 20 series de Línea Nacional
+  // 1. Verificar exactamente 169 perfiles reales en 20 series de Línea Nacional (incluyendo 7818 compartido en Serie 2" y Serie 3")
   assert.equal(
     EXTRUSIONES_METALICAS_NACIONAL_ITEMS.length,
-    168,
-    'Extrusiones Metálicas Línea Nacional debe contener exactamente 168 perfiles reales'
+    169,
+    'Extrusiones Metálicas Línea Nacional debe contener exactamente 169 perfiles reales'
   );
 
   const expectedSeries: Array<[string, number]> = [
@@ -9380,7 +9380,7 @@ test('145. Catálogo Extrusiones Metálicas Línea Nacional completo (168 perfil
     ['Corrediza Serie 1 3/8"', 5],
     ['Corrediza Serie 1 1/2"', 4],
     ['Corrediza Serie 2"', 15],
-    ['Corrediza Serie 3"', 17],
+    ['Corrediza Serie 3"', 18],
     ['Baños (Línea Nacional)', 9],
     ['Batientes (Línea Nacional)', 6],
     ['Serie Puerta (Línea Nacional)', 6],
@@ -9398,7 +9398,7 @@ test('145. Catálogo Extrusiones Metálicas Línea Nacional completo (168 perfil
   assert.equal(expectedSeries.length, 20);
   assert.equal(
     expectedSeries.reduce((acc, [, n]) => acc + n, 0),
-    168
+    169
   );
 
   for (const [seriesName, expectedCount] of expectedSeries) {
@@ -9410,9 +9410,9 @@ test('145. Catálogo Extrusiones Metálicas Línea Nacional completo (168 perfil
     );
   }
 
-  // 166 perfiles con acotación Pulg/[mm] + 2 mecanismos de celosía (G-28 y G-457, Tramo 6.05 m)
+  // 167 perfiles con acotación Pulg/[mm] + 2 mecanismos de celosía (G-28 y G-457, Tramo 6.05 m)
   const uniqueIds = new Set(EXTRUSIONES_METALICAS_NACIONAL_ITEMS.map((i) => i.id));
-  assert.equal(uniqueIds.size, 168, 'Todos los IDs de perfiles nacionales deben ser únicos');
+  assert.equal(uniqueIds.size, 169, 'Todos los IDs de perfiles nacionales deben ser únicos');
 
   let dimensionedCount = 0;
   for (const item of EXTRUSIONES_METALICAS_NACIONAL_ITEMS) {
@@ -9430,7 +9430,7 @@ test('145. Catálogo Extrusiones Metálicas Línea Nacional completo (168 perfil
       dimensionedCount += 1;
     }
   }
-  assert.equal(dimensionedCount, 166);
+  assert.equal(dimensionedCount, 167);
 
   // 2. Spot-checks exactos en las 20 series (incluyendo tramos 6.05 m, diámetros y notas de cota)
   const byClave = (clave: string, linea?: string) =>

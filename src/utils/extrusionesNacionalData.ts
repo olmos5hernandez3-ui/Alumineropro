@@ -11,6 +11,7 @@ type ExtMetCompactRow = [
   dimensions: OfficialProfileDimensions | undefined,
   uso: string,
   largoUnidad?: string,
+  notasTaller?: string,
 ];
 
 function dim(
@@ -40,7 +41,7 @@ function buildExtMetNacional(
   linea: string,
   rows: ExtMetCompactRow[]
 ): OfficialCatalogItem[] {
-  return rows.map(([clave, nombre, svgArchetype, dimensions, uso, largoUnidad], idx) => ({
+  return rows.map(([clave, nombre, svgArchetype, dimensions, uso, largoUnidad, notasTaller], idx) => ({
     id: `extrusiones-metalicas__${linea.toLowerCase().replace(/[^a-z0-9]+/g, '-')}__${clave.toLowerCase().replace(/[^a-z0-9]+/g, '-')}__${idx}`,
     brandId: 'extrusiones-metalicas',
     brandLabel: 'Extrusiones Metálicas',
@@ -53,8 +54,11 @@ function buildExtMetNacional(
     uso,
     svgArchetype,
     dimensions,
+    ...(notasTaller ? { notasTaller } : {}),
   }));
 }
+
+export const RIEL_ADAPTADOR_7818_COMPAT_NOTE = 'Compatible con Corrediza Serie 2" y Serie 3"';
 
 /**
  * Catálogo oficial completo de Extrusiones Metálicas — Línea Nacional (Partes 1 y 2)
@@ -134,7 +138,7 @@ export const EXTRUSIONES_METALICAS_NACIONAL_ITEMS: OfficialCatalogItem[] = [
     ['7819', 'Chambrana con Mosquitero', 'cabezal', dim('2.817"', '[71.55 mm]', '1.250"', '[31.75 mm]'), 'Chambrana 3 vías con canal para mosquitero Serie 2"'],
     ['8370', 'Riel con Mosquitero', 'riel', dim('2.812"', '[71.42 mm]', '0.938"', '[23.83 mm]'), 'Riel inferior con vía integrada para mosquitero Serie 2"'],
     ['9966', 'Adaptador Mosquitero', 'mosquitero', dim('1.060"', '[26.92 mm]', '0.422"', '[10.72 mm]'), 'Adaptador perimetral para mosquitero corredizo Serie 2"'],
-    ['7818', 'Riel Adaptador', 'riel', dim('1.083"', '[27.51 mm]', '0.384"', '[9.75 mm]'), 'Riel adaptador auxiliar para vía de mosquitero Serie 2"'],
+    ['7818', 'Riel Adaptador', 'riel', dim('1.083"', '[27.51 mm]', '0.384"', '[9.75 mm]'), 'Riel adaptador auxiliar para vía de mosquitero · Compatible con Corrediza Serie 2" y Serie 3"', 'Tramo 6.10 m', RIEL_ADAPTADOR_7818_COMPAT_NOTE],
     ['9955', 'Traslape Puerta', 'traslape', dim('0.875"', '[22.23 mm]', '1.750"', '[44.45 mm]'), 'Traslape vertical reforzado puerta corrediza Serie 2"'],
     ['7821', 'Cerco Puerta', 'cerco', dim('0.600"', '[15.24 mm]', '1.750"', '[44.45 mm]'), 'Cerco chapa vertical puerta corrediza Serie 2"'],
     ['9954', 'Traslape Ventana', 'traslape', dim('0.880"', '[22.35 mm]', '1.250"', '[31.75 mm]'), 'Traslape central con gancho ventana corrediza Serie 2"'],
@@ -154,6 +158,7 @@ export const EXTRUSIONES_METALICAS_NACIONAL_ITEMS: OfficialCatalogItem[] = [
     ['9957', 'Riel', 'riel', dim('3.000"', '[76.20 mm]', '1.000"', '[25.40 mm]'), 'Riel inferior doble vía corrediza Serie 3"'],
     ['7862', 'Chambrana con Mosquitero', 'cabezal', dim('3.813"', '[96.85 mm]', '1.250"', '[31.75 mm]'), 'Chambrana 3 vías con alojamiento para mosquitero Serie 3"'],
     ['9272', 'Riel con Mosquitero', 'riel', dim('3.813"', '[96.85 mm]', '1.000"', '[25.40 mm]'), 'Riel inferior con vía para mosquitero Serie 3"'],
+    ['7818', 'Riel Adaptador', 'riel', dim('1.083"', '[27.51 mm]', '0.384"', '[9.75 mm]'), 'Riel adaptador auxiliar compartido (2" y 3") para vía de mosquitero · Compatible con Corrediza Serie 2" y Serie 3"', 'Tramo 6.10 m', RIEL_ADAPTADOR_7818_COMPAT_NOTE],
     ['7844', 'Traslape Ventana', 'traslape', dim('1.281"', '[32.54 mm]', '1.375"', '[34.92 mm]'), 'Traslape vertical central ventana corrediza Serie 3"'],
     ['7843', 'Cerco Ventana', 'cerco', dim('1.316"', '[33.43 mm]', '1.062"', '[26.97 mm]'), 'Cerco lateral ventana corrediza Serie 3"'],
     ['7848', 'Traslape Puerta', 'traslape', dim('2.035"', '[51.69 mm]', '1.375"', '[34.93 mm]'), 'Traslape reforzado puerta corrediza Serie 3"'],

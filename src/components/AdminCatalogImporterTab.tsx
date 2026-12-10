@@ -111,6 +111,7 @@ import {
   formatCatalogVersionBadge,
 } from '../utils/catalogGlobalLogic';
 import { loadLocalCatalogVersion } from '../utils/storageHelpers';
+import { isFirestoreOfflineError, subscribeFirebaseAuth } from '../firebase';
 import {
   buildDiscountRuleDocId,
   DISCOUNT_RULE_ABERTURAS,
@@ -534,11 +535,15 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       try {
         const [hist, perfilesIds, herrajesIds, discountsIds] = await Promise.all([
           fetchCatalogImportHistory().catch((err) => {
-            setHistoryError(
-              err instanceof Error
-                ? 'Inicia sesión como Administrador en Firebase para sincronizar el historial en la nube.'
-                : 'No se pudo cargar el historial en la nube.'
-            );
+            const rawMsg = err instanceof Error ? err.message : String(err || '');
+            const lower = rawMsg.toLowerCase();
+            if (isFirestoreOfflineError(err)) {
+              setHistoryError('Sin conexión para consultar el historial en Firestore.');
+            } else if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+              setHistoryError('Cuota temporal de Firestore alcanzada; intenta actualizar en unos minutos.');
+            } else {
+              setHistoryError('No se pudo cargar el historial en la nube. Pulsa Actualizar para reintentar.');
+            }
             return [] as CatalogImportHistoryRecord[];
           }),
           fetchExistingCatalogIds('perfiles').catch(() => new Set<string>()),
@@ -569,6 +574,17 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
 
   useEffect(() => {
     void loadHistoryAndExisting(mode);
+  }, [mode, loadHistoryAndExisting]);
+
+  useEffect(() => {
+    let firstRun = true;
+    return subscribeFirebaseAuth(() => {
+      if (firstRun) {
+        firstRun = false;
+        return;
+      }
+      void loadHistoryAndExisting(mode);
+    });
   }, [mode, loadHistoryAndExisting]);
 
   const partitionedItems = useMemo(() => partitionCatalogItemsByMode(items), [items]);

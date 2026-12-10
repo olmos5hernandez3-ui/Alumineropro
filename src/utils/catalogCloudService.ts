@@ -5,11 +5,18 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   setDoc,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  ensureFirestoreReadAuth,
+  handleFirestoreError,
+  isFirestorePermissionDeniedError,
+  OperationType,
+  tryAnonymousFallbackAuth,
+} from '../firebase';
 import {
   buildCatalogDocId,
   buildCatalogHistoryDocId,
@@ -75,14 +82,53 @@ export function getCatalogCollectionName(mode: CatalogImporterMode): string {
   return mode === 'perfiles' ? CATALOG_PERFILES_COLLECTION : CATALOG_HERRAJES_COLLECTION;
 }
 
+function extractTimestampMs(val: unknown, fallback: number = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (val && typeof val === 'object') {
+    const maybe = val as { toMillis?: () => number; seconds?: number };
+    if (typeof maybe.toMillis === 'function') {
+      const ms = maybe.toMillis();
+      if (Number.isFinite(ms)) return ms;
+    }
+    if (typeof maybe.seconds === 'number' && Number.isFinite(maybe.seconds)) {
+      return Math.round(maybe.seconds * 1000);
+    }
+  }
+  return fallback;
+}
+
+async function runFirestoreReadWithFallback<T>(reader: () => Promise<T>): Promise<T> {
+  await ensureFirestoreReadAuth();
+  try {
+    return await reader();
+  } catch (err) {
+    if (isFirestorePermissionDeniedError(err) && !auth.currentUser) {
+      const anonUser = await tryAnonymousFallbackAuth();
+      if (anonUser) {
+        return await reader();
+      }
+    }
+    throw err;
+  }
+}
+
+const CLOUD_READ_CACHE_TTL_MS = 45_000;
+let cachedCloudPerfiles: { data: CloudCatalogPerfilDoc[]; at: number } | null = null;
+let cachedCloudHerrajes: { data: CloudCatalogHerrajeDoc[]; at: number } | null = null;
+let inFlightCloudPerfiles: Promise<CloudCatalogPerfilDoc[]> | null = null;
+let inFlightCloudHerrajes: Promise<CloudCatalogHerrajeDoc[]> | null = null;
+
+export function invalidateCloudCatalogReadCache(): void {
+  cachedCloudPerfiles = null;
+  cachedCloudHerrajes = null;
+}
+
 export async function fetchExistingCatalogIds(mode: CatalogImporterMode): Promise<Set<string>> {
   const colName = getCatalogCollectionName(mode);
-  if (!auth.currentUser) {
-    throw new Error('AUTH_REQUIRED');
-  }
   try {
-    const q = query(collection(db, colName), limit(2500));
-    const snap = await getDocs(q);
+    const snap = await runFirestoreReadWithFallback(() =>
+      getDocs(query(collection(db, colName), limit(2500)))
+    );
     const ids = new Set<string>();
     snap.forEach((d) => ids.add(d.id));
     return ids;
@@ -92,75 +138,118 @@ export async function fetchExistingCatalogIds(mode: CatalogImporterMode): Promis
 }
 
 /**
- * Fetches all cloud profiles (`catalogo_perfiles`) for unified top-level catalog search.
- * Gracefully returns `[]` if user is not signed in.
+ * Fetches all cloud profiles (`catalogo_perfiles`) for unified top-level catalog search
+ * and admin synchronization. Queries Firestore directly with automatic anonymous fallback
+ * on permission-denied, and shares in-flight/recent results to conserve Firestore quota.
  */
-export async function fetchCloudCatalogPerfiles(): Promise<CloudCatalogPerfilDoc[]> {
-  if (!auth.currentUser) return [];
-  try {
-    const q = query(collection(db, CATALOG_PERFILES_COLLECTION), limit(2500));
-    const snap = await getDocs(q);
-    const results: CloudCatalogPerfilDoc[] = [];
-    snap.forEach((d) => {
-      const data = d.data() as Record<string, unknown>;
-      results.push({
-        docId: d.id,
-        marca: String(data.marca || '').trim(),
-        clave: String(data.clave || '').trim(),
-        nombre: String(data.nombre || '').trim(),
-        serie: typeof data.serie === 'string' ? data.serie : undefined,
-        linea: typeof data.linea === 'string' ? data.linea : undefined,
-        rolSistema: typeof data.rolSistema === 'string' ? data.rolSistema : undefined,
-        anchoPulg: typeof data.anchoPulg === 'string' ? data.anchoPulg : undefined,
-        anchoMm: typeof data.anchoMm === 'number' ? data.anchoMm : null,
-        altoPulg: typeof data.altoPulg === 'string' ? data.altoPulg : undefined,
-        altoMm: typeof data.altoMm === 'number' ? data.altoMm : null,
-        imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
-        sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
-        sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
-        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : undefined,
-      });
-    });
-    return results;
-  } catch (err) {
-    console.warn('[CatalogCloud] No se pudieron leer perfiles en la nube:', err);
-    return [];
+export async function fetchCloudCatalogPerfiles(
+  forceRefresh: boolean = false
+): Promise<CloudCatalogPerfilDoc[]> {
+  if (
+    !forceRefresh &&
+    cachedCloudPerfiles &&
+    Date.now() - cachedCloudPerfiles.at < CLOUD_READ_CACHE_TTL_MS
+  ) {
+    return cachedCloudPerfiles.data;
   }
+  if (!forceRefresh && inFlightCloudPerfiles) {
+    return inFlightCloudPerfiles;
+  }
+  const task = (async () => {
+    try {
+      const snap = await runFirestoreReadWithFallback(() =>
+        getDocs(query(collection(db, CATALOG_PERFILES_COLLECTION), limit(2500)))
+      );
+      const results: CloudCatalogPerfilDoc[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        results.push({
+          docId: d.id,
+          marca: String(data.marca || '').trim(),
+          clave: String(data.clave || '').trim(),
+          nombre: String(data.nombre || '').trim(),
+          serie: typeof data.serie === 'string' ? data.serie : undefined,
+          linea: typeof data.linea === 'string' ? data.linea : undefined,
+          rolSistema: typeof data.rolSistema === 'string' ? data.rolSistema : undefined,
+          anchoPulg: typeof data.anchoPulg === 'string' ? data.anchoPulg : undefined,
+          anchoMm: typeof data.anchoMm === 'number' ? data.anchoMm : null,
+          altoPulg: typeof data.altoPulg === 'string' ? data.altoPulg : undefined,
+          altoMm: typeof data.altoMm === 'number' ? data.altoMm : null,
+          recorteUrl: typeof data.recorteUrl === 'string' ? data.recorteUrl : undefined,
+          imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
+          imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
+          sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
+          sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
+          updatedAt: extractTimestampMs(data.updatedAt) || undefined,
+        });
+      });
+      cachedCloudPerfiles = { data: results, at: Date.now() };
+      return results;
+    } catch (err) {
+      console.warn('[CatalogCloud] No se pudieron leer perfiles en la nube:', err);
+      return cachedCloudPerfiles?.data || [];
+    } finally {
+      inFlightCloudPerfiles = null;
+    }
+  })();
+  inFlightCloudPerfiles = task;
+  return task;
 }
 
 /**
- * Fetches all cloud hardware/insumos (`catalogo_herrajes`) for unified catalog search.
- * Gracefully returns `[]` if user is not signed in.
+ * Fetches all cloud hardware/insumos (`catalogo_herrajes`) for unified catalog search
+ * and admin synchronization.
  */
-export async function fetchCloudCatalogHerrajes(): Promise<CloudCatalogHerrajeDoc[]> {
-  if (!auth.currentUser) return [];
-  try {
-    const q = query(collection(db, CATALOG_HERRAJES_COLLECTION), limit(2500));
-    const snap = await getDocs(q);
-    const results: CloudCatalogHerrajeDoc[] = [];
-    snap.forEach((d) => {
-      const data = d.data() as Record<string, unknown>;
-      results.push({
-        docId: d.id,
-        marca: String(data.marca || '').trim(),
-        clave: String(data.clave || '').trim(),
-        nombre: String(data.nombre || '').trim(),
-        categoria: typeof data.categoria === 'string' ? data.categoria : undefined,
-        familia: typeof data.familia === 'string' ? data.familia : undefined,
-        presentacion: typeof data.presentacion === 'string' ? data.presentacion : undefined,
-        acabadosColores: typeof data.acabadosColores === 'string' ? data.acabadosColores : undefined,
-        aplicacion: typeof data.aplicacion === 'string' ? data.aplicacion : undefined,
-        imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
-        sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
-        sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
-        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : undefined,
-      });
-    });
-    return results;
-  } catch (err) {
-    console.warn('[CatalogCloud] No se pudieron leer herrajes en la nube:', err);
-    return [];
+export async function fetchCloudCatalogHerrajes(
+  forceRefresh: boolean = false
+): Promise<CloudCatalogHerrajeDoc[]> {
+  if (
+    !forceRefresh &&
+    cachedCloudHerrajes &&
+    Date.now() - cachedCloudHerrajes.at < CLOUD_READ_CACHE_TTL_MS
+  ) {
+    return cachedCloudHerrajes.data;
   }
+  if (!forceRefresh && inFlightCloudHerrajes) {
+    return inFlightCloudHerrajes;
+  }
+  const task = (async () => {
+    try {
+      const snap = await runFirestoreReadWithFallback(() =>
+        getDocs(query(collection(db, CATALOG_HERRAJES_COLLECTION), limit(2500)))
+      );
+      const results: CloudCatalogHerrajeDoc[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        results.push({
+          docId: d.id,
+          marca: String(data.marca || '').trim(),
+          clave: String(data.clave || '').trim(),
+          nombre: String(data.nombre || '').trim(),
+          categoria: typeof data.categoria === 'string' ? data.categoria : undefined,
+          familia: typeof data.familia === 'string' ? data.familia : undefined,
+          presentacion: typeof data.presentacion === 'string' ? data.presentacion : undefined,
+          acabadosColores: typeof data.acabadosColores === 'string' ? data.acabadosColores : undefined,
+          aplicacion: typeof data.aplicacion === 'string' ? data.aplicacion : undefined,
+          recorteUrl: typeof data.recorteUrl === 'string' ? data.recorteUrl : undefined,
+          imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
+          imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
+          sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
+          sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
+          updatedAt: extractTimestampMs(data.updatedAt) || undefined,
+        });
+      });
+      cachedCloudHerrajes = { data: results, at: Date.now() };
+      return results;
+    } catch (err) {
+      console.warn('[CatalogCloud] No se pudieron leer herrajes en la nube:', err);
+      return cachedCloudHerrajes?.data || [];
+    } finally {
+      inFlightCloudHerrajes = null;
+    }
+  })();
+  inFlightCloudHerrajes = task;
+  return task;
 }
 
 /**
@@ -172,21 +261,24 @@ export async function fetchCatalogItemsForEdit(
   mode: 'perfiles' | 'herrajes'
 ): Promise<ExtractedCatalogItem[]> {
   const colName = getCatalogCollectionName(mode);
-  if (!auth.currentUser) {
-    throw new Error('AUTH_REQUIRED');
-  }
   try {
-    const q = query(collection(db, colName), orderBy('updatedAt', 'desc'), limit(500));
-    const snap = await getDocs(q);
-    const items: ExtractedCatalogItem[] = [];
+    const snap = await runFirestoreReadWithFallback(() =>
+      getDocs(query(collection(db, colName), limit(500)))
+    );
+    const rowsWithTs: Array<{ item: ExtractedCatalogItem; ts: number }> = [];
     let idx = 0;
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
       const marca = String(data.marca || 'Proveedor').trim();
       const docId = d.id || buildCatalogDocId(marca, String(data.clave || d.id));
+      const rawImg =
+        (typeof data.imagenDataUrl === 'string' && data.imagenDataUrl.trim()) ||
+        (typeof data.recorteUrl === 'string' && data.recorteUrl.trim()) ||
+        (typeof data.imageUrl === 'string' && data.imageUrl.trim()) ||
+        '';
       const img =
-        typeof data.imagenDataUrl === 'string' && data.imagenDataUrl.startsWith('data:image/')
-          ? data.imagenDataUrl
+        rawImg && (rawImg.startsWith('data:image/') || rawImg.startsWith('https://'))
+          ? rawImg
           : undefined;
       const normalized = normalizeExtractedCatalogItem(data, {
         mode,
@@ -198,21 +290,25 @@ export async function fetchCatalogItemsForEdit(
       });
       idx += 1;
       if (normalized) {
-        items.push({
-          ...normalized,
-          docId,
-          medidas:
-            normalized.medidas ||
-            formatCatalogMedidas({
-              anchoPulg: normalized.anchoPulg,
-              anchoMm: normalized.anchoMm,
-              altoPulg: normalized.altoPulg,
-              altoMm: normalized.altoMm,
-            }),
+        rowsWithTs.push({
+          ts: extractTimestampMs(data.updatedAt) || extractTimestampMs(data.createdAt),
+          item: {
+            ...normalized,
+            docId,
+            medidas:
+              normalized.medidas ||
+              formatCatalogMedidas({
+                anchoPulg: normalized.anchoPulg,
+                anchoMm: normalized.anchoMm,
+                altoPulg: normalized.altoPulg,
+                altoMm: normalized.altoMm,
+              }),
+          },
         });
       }
     });
-    return items;
+    rowsWithTs.sort((a, b) => b.ts - a.ts);
+    return rowsWithTs.map((r) => r.item);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, colName);
   }
@@ -253,16 +349,12 @@ export async function purgeFailedCatalogImportHistoryRecords(
 }
 
 export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryRecord[]> {
-  if (!auth.currentUser) {
-    throw new Error('AUTH_REQUIRED');
-  }
   try {
-    const q = query(
-      collection(db, CATALOG_IMPORT_HISTORY_COLLECTION),
-      orderBy('uploadedAt', 'desc'),
-      limit(100)
+    // Query without orderBy so older or partially-indexed docs without uploadedAt
+    // are never silently excluded by Firestore; sort in JS descending by timestamp.
+    const snap = await runFirestoreReadWithFallback(() =>
+      getDocs(query(collection(db, CATALOG_IMPORT_HISTORY_COLLECTION), limit(200)))
     );
-    const snap = await getDocs(q);
     const records: CatalogImportHistoryRecord[] = [];
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
@@ -289,9 +381,11 @@ export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryR
         typeof data.lastProcessedPage === 'number' && Number.isFinite(data.lastProcessedPage)
           ? Math.max(0, Math.round(data.lastProcessedPage))
           : undefined;
+      const uploadedAt = extractTimestampMs(data.uploadedAt) || extractTimestampMs(data.updatedAt) || Date.now();
+      const updatedAt = extractTimestampMs(data.updatedAt) || undefined;
       records.push({
         id: d.id,
-        fileName: String(data.fileName || ''),
+        fileName: String(data.fileName || d.id),
         fileSizeBytes: Number(data.fileSizeBytes) || 0,
         totalPages: Number(data.totalPages) || 1,
         fileFingerprint: String(data.fileFingerprint || ''),
@@ -303,15 +397,16 @@ export async function fetchCatalogImportHistory(): Promise<CatalogImportHistoryR
         processedPageRanges,
         processedPagesCount,
         lastProcessedPage,
-        uploadedAt: Number(data.uploadedAt) || Date.now(),
-        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : undefined,
+        uploadedAt,
+        updatedAt,
         uploadedByUid: typeof data.uploadedByUid === 'string' ? data.uploadedByUid : undefined,
         uploadedByEmail: typeof data.uploadedByEmail === 'string' ? data.uploadedByEmail : undefined,
       });
     });
 
-    const { validRecords } = await purgeFailedCatalogImportHistoryRecords(records);
-    return validRecords;
+    // Preserve all existing Firestore import records intact (never auto-delete on read)
+    records.sort((a, b) => (b.updatedAt || b.uploadedAt || 0) - (a.updatedAt || a.uploadedAt || 0));
+    return records;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, CATALOG_IMPORT_HISTORY_COLLECTION);
   }
@@ -861,7 +956,7 @@ export async function organizeAndCleanCloudCatalogs(
  * Fetches active discount rules from `reglas_descuento_lineas` for the despiece & quoting engine.
  */
 export async function fetchActiveDiscountRules(): Promise<DiscountRuleRecord[]> {
-  if (!auth.currentUser) return [];
+  await ensureFirestoreReadAuth();
   try {
     const snap = await getDocs(query(collection(db, DISCOUNT_RULES_COLLECTION), limit(500)));
     const rules: DiscountRuleRecord[] = [];
@@ -890,9 +985,7 @@ export async function fetchActiveDiscountRules(): Promise<DiscountRuleRecord[]> 
 }
 
 export async function fetchAllDiscountRulesForAdmin(): Promise<DiscountRuleRecord[]> {
-  if (!auth.currentUser) {
-    throw new Error('AUTH_REQUIRED');
-  }
+  await ensureFirestoreReadAuth();
   try {
     const snap = await getDocs(query(collection(db, DISCOUNT_RULES_COLLECTION), limit(500)));
     const rules: DiscountRuleRecord[] = [];

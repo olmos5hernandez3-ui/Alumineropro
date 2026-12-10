@@ -4,6 +4,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -42,6 +43,45 @@ export function isFirebaseAdminUser(user: User | null = auth.currentUser): boole
 
 export function subscribeFirebaseAuth(callback: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, callback);
+}
+
+let anonReadAuthAttempted = false;
+let anonReadAuthPromise: Promise<User | null> | null = null;
+
+/**
+ * Waits for persisted Firebase Auth hydration without overwriting an existing
+ * Google Admin session or triggering unnecessary anonymous sign-up requests
+ * when public catalog reads are already permitted by Firestore rules.
+ */
+export async function ensureFirestoreReadAuth(): Promise<User | null> {
+  if (auth.currentUser) return auth.currentUser;
+  try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+  } catch {
+    // non-blocking
+  }
+  return auth.currentUser;
+}
+
+/**
+ * Automatic background `signInAnonymously()` fallback used only if a Firestore
+ * catalog read returns `permission-denied` while `auth.currentUser` is null.
+ */
+export async function tryAnonymousFallbackAuth(): Promise<User | null> {
+  if (auth.currentUser) return auth.currentUser;
+  if (anonReadAuthAttempted) return auth.currentUser;
+  if (!anonReadAuthPromise) {
+    anonReadAuthPromise = signInAnonymously(auth)
+      .then((cred) => cred.user)
+      .catch(() => null)
+      .finally(() => {
+        anonReadAuthAttempted = true;
+        anonReadAuthPromise = null;
+      });
+  }
+  return anonReadAuthPromise;
 }
 
 export type GoogleAuthFlowResult =
