@@ -4533,8 +4533,10 @@ export interface CleanupTestDevicesCloudResult {
 }
 
 /**
- * Elimina de Firestore los registros antiguos o duplicados de equipos de prueba
- * conservando estrictamente el equipo y sesión actual activos.
+ * Elimina de Firestore los registros antiguos, duplicados o de prueba en TODAS las colecciones
+ * de usuarios/equipos (`devices`, `blockedDevices`, `usuarios`, `users`, `talleres`, `accounts`, `adminKeys`)
+ * conservando estrictamente la cuenta de Administrador (`olmos5hernandez3@gmail.com`) y el equipo activo.
+ * PROHIBIDO tocar colecciones de catálogos escaneados.
  */
 export async function cleanupTestDevicesCloud(params: {
   deviceIds: string[];
@@ -4575,6 +4577,19 @@ export async function cleanupTestDevicesCloud(params: {
   let deletedKeys = 0;
   let deletedUsuarios = 0;
   const deletedUsuarioIdSet = new Set<string>();
+  const targetDeviceSet = new Set(safeDeviceIds);
+  const targetUidSet = new Set(safeUsuarioUids);
+
+  const safeDeleteDoc = async (colName: string, docId: string): Promise<boolean> => {
+    const cleanId = String(docId || '').trim();
+    if (!cleanId) return false;
+    try {
+      await deleteDoc(doc(db, colName, cleanId));
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   for (const rawDevId of safeDeviceIds) {
     const docId = toSafeDocId(rawDevId);
@@ -4587,31 +4602,72 @@ export async function cleanupTestDevicesCloud(params: {
         handleFirestoreError(err, OperationType.DELETE, `devices/${docId}`);
       }
     }
-    try {
-      await deleteDoc(doc(db, 'blockedDevices', docId));
-    } catch {
-      // ignore if doc does not exist
-    }
-    // Eliminar también posible documento espejo en `usuarios` si corresponde a un equipo de prueba
+    await safeDeleteDoc('blockedDevices', docId);
     if (docId !== keepUidClean) {
-      try {
-        await deleteDoc(doc(db, 'usuarios', docId));
+      if (await safeDeleteDoc('usuarios', docId)) {
         deletedUsuarioIdSet.add(docId);
         deletedUsuarios += 1;
-      } catch {
-        // ignore if doc does not exist
       }
+      await safeDeleteDoc('users', docId);
+      await safeDeleteDoc('talleres', docId);
+      await safeDeleteDoc('accounts', docId);
     }
   }
 
   for (const uid of safeUsuarioUids) {
-    if (deletedUsuarioIdSet.has(uid) || uid === keepUidClean) continue;
+    if (uid === keepUidClean) continue;
+    if (!deletedUsuarioIdSet.has(uid)) {
+      if (await safeDeleteDoc('usuarios', uid)) {
+        deletedUsuarioIdSet.add(uid);
+        deletedUsuarios += 1;
+      }
+    }
+    await safeDeleteDoc('users', uid);
+    await safeDeleteDoc('talleres', uid);
+    await safeDeleteDoc('accounts', uid);
+  }
+
+  // Limpiar documentos espejo en `users`, `talleres`, `accounts`, `usuarios`, `adminKeys`
+  // que coincidan por deviceId u ownerUid con los eliminados (sin tocar nunca al Admin ni catálogos)
+  const ADMIN_EMAIL = 'olmos5hernandez3@gmail.com';
+  const mirrorCollections = ['usuarios', 'users', 'talleres', 'accounts', 'adminKeys'] as const;
+  for (const colName of mirrorCollections) {
     try {
-      await deleteDoc(doc(db, 'usuarios', uid));
-      deletedUsuarioIdSet.add(uid);
-      deletedUsuarios += 1;
+      const snap = await getDocs(query(collection(db, colName), limit(500)));
+      for (const d of snap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        const docEmail = String(
+          data.email || data.correo || data.linkedEmail || ''
+        )
+          .trim()
+          .toLowerCase();
+        if (docEmail === ADMIN_EMAIL) continue;
+        const docUid = String(data.uid || data.ownerUid || '').trim();
+        if (keepUidClean && (d.id === keepUidClean || docUid === keepUidClean)) continue;
+        const docDev = normalizeDeviceIdInput(
+          String(data.deviceId || data.activeDeviceId || '')
+        );
+        if (keepDevNorm && docDev === keepDevNorm) continue;
+
+        const matchesTarget =
+          (docDev && targetDeviceSet.has(docDev)) ||
+          (docUid && targetUidSet.has(docUid)) ||
+          targetUidSet.has(d.id) ||
+          (colName === 'adminKeys' && safeKeyIds.includes(d.id));
+
+        if (matchesTarget) {
+          const ok = await safeDeleteDoc(colName, d.id);
+          if (ok) {
+            if (colName === 'adminKeys') deletedKeys += 1;
+            else if (colName === 'usuarios' && !deletedUsuarioIdSet.has(d.id)) {
+              deletedUsuarioIdSet.add(d.id);
+              deletedUsuarios += 1;
+            }
+          }
+        }
+      }
     } catch {
-      // ignore if doc does not exist
+      // ignorar si alguna colección secundaria no existe o no tiene permisos
     }
   }
 
@@ -4632,6 +4688,35 @@ export async function cleanupTestDevicesCloud(params: {
     deletedUsuarios,
     cloudSynced: true,
   };
+}
+
+/**
+ * Elimina permanentemente un usuario/dispositivo individual desde el Panel Admin
+ * en todas las colecciones de usuario de Firestore (`devices`, `blockedDevices`,
+ * `usuarios`, `users`, `talleres`, `accounts`, `adminKeys`), protegiendo siempre
+ * la cuenta de Administrador (`olmos5hernandez3@gmail.com`).
+ */
+export async function deleteSingleUserPermanentlyCloud(params: {
+  deviceId?: string | null;
+  uid?: string | null;
+  linkedEmail?: string | null;
+  adminKeyIds?: string[];
+  keepDeviceId?: string | null;
+  keepUid?: string | null;
+}): Promise<CleanupTestDevicesCloudResult> {
+  const ADMIN_EMAIL = 'olmos5hernandez3@gmail.com';
+  if (String(params.linkedEmail || '').trim().toLowerCase() === ADMIN_EMAIL) {
+    return { deletedDevices: 0, deletedKeys: 0, deletedUsuarios: 0, cloudSynced: true };
+  }
+  const normDev = normalizeDeviceIdInput(params.deviceId || '');
+  const cleanUid = String(params.uid || '').trim();
+  return cleanupTestDevicesCloud({
+    deviceIds: normDev ? [normDev] : [],
+    usuarioUids: cleanUid ? [cleanUid] : [],
+    adminKeyIds: params.adminKeyIds || [],
+    keepDeviceId: params.keepDeviceId || '',
+    keepUid: params.keepUid || null,
+  });
 }
 
 // ==================== PRESUPUESTO INTERACTIVO (APROBACIÓN EN 1 TOQUE) ====================

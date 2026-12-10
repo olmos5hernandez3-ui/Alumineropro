@@ -40,6 +40,7 @@ export type UnifiedPlanTier =
 
 export interface UnifiedAdminDeviceRow {
   deviceId: string;
+  ownerUid?: string;
   isSelf: boolean;
   tallerNombre: string;
   clienteRaw: string;
@@ -57,6 +58,8 @@ export interface UnifiedAdminDeviceRow {
   isBlocked: boolean;
   isRevoked: boolean;
   isTest: boolean;
+  hasValidPhone?: boolean;
+  isProtectedAdmin?: boolean;
   planCode: string;
   planLabel: string;
   keyCode: string;
@@ -359,14 +362,30 @@ export function countLocalTelemetryHits(): number {
   }
 }
 
+export const ADMIN_PROTECTED_EMAIL = 'olmos5hernandez3@gmail.com';
+
 const TEST_DEVICE_PATTERN = /(^|[-_\s])(TEST|DEMO|QA|PRUEBA|SANDBOX|SIMULAD|DUMMY|TEMP|MOCK|AUTO[-_]?TEST|DEV[-_]?LOCAL)/i;
 const FAKE_DEMO_WORKSHOP_NAMES = [
   'taller demo',
   'aluminio del norte',
+  'aluminios del norte',
+  'aluminio del valle',
+  'aluminios del valle',
   'aluminios sincronizados',
+  'taller movil',
 ];
 const FAKE_DEMO_DEVICE_IDS = new Set(['ALM-ADMIN01']);
-const FAKE_DEMO_PHONE_DIGITS = ['12345678', '87654321'];
+const FAKE_DEMO_PHONE_DIGITS = [
+  '12345678',
+  '87654321',
+  '5512345678',
+  '5587654321',
+  '3312345678',
+  '1234567890',
+  '0987654321',
+  '9876543210',
+  '5551234567',
+];
 
 function normalizePlainTextForTestMatch(raw?: string | null): string {
   return String(raw || '')
@@ -377,13 +396,65 @@ function normalizePlainTextForTestMatch(raw?: string | null): string {
     .trim();
 }
 
+export function isProtectedAdminAccount(params: {
+  email?: string | null;
+  linkedEmail?: string | null;
+  uid?: string | null;
+  selfUid?: string | null;
+  isSelf?: boolean;
+  deviceId?: string | null;
+  selfDeviceId?: string | null;
+}): boolean {
+  const email = String(params.email || params.linkedEmail || '').trim().toLowerCase();
+  if (email === ADMIN_PROTECTED_EMAIL) return true;
+  if (params.isSelf === true) return true;
+  const uid = String(params.uid || '').trim();
+  const selfUid = String(params.selfUid || '').trim();
+  if (uid && selfUid && uid === selfUid) return true;
+  const normDev = normalizeDeviceIdInput(params.deviceId || '');
+  const normSelf = normalizeDeviceIdInput(params.selfDeviceId || '');
+  if (normDev && normSelf && normDev === normSelf) return true;
+  return false;
+}
+
+export function hasValidWorkshopPhone(
+  telefono?: string | null,
+  clienteFallback?: string | null
+): boolean {
+  const directDigits = String(telefono || '').replace(/\D/g, '');
+  let candidate = directDigits;
+  if (candidate.length < 10 && clienteFallback) {
+    const match = String(clienteFallback).match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
+    if (match) {
+      candidate = match[1].replace(/\D/g, '');
+    }
+  }
+  if (!candidate) return false;
+  if (candidate.length === 12 && candidate.startsWith('52')) {
+    candidate = candidate.slice(2);
+  } else if (candidate.length === 13 && candidate.startsWith('521')) {
+    candidate = candidate.slice(3);
+  } else if (candidate.length > 10) {
+    candidate = candidate.slice(-10);
+  }
+  if (candidate.length !== 10) return false;
+  if (/^(\d)\1{9}$/.test(candidate)) return false;
+  if (FAKE_DEMO_PHONE_DIGITS.some((seq) => candidate.includes(seq))) return false;
+  return true;
+}
+
 export function isExplicitOrPatternTestDevice(params: {
   deviceId: string;
   tallerNombre?: string;
   cliente?: string;
   telefono?: string;
+  linkedEmail?: string;
   isTest?: boolean;
+  requireValidPhone?: boolean;
 }): boolean {
+  if (String(params.linkedEmail || '').trim().toLowerCase() === ADMIN_PROTECTED_EMAIL) {
+    return false;
+  }
   if (params.isTest === true) return true;
   const normId = normalizeDeviceIdInput(params.deviceId || '');
   if (normId && FAKE_DEMO_DEVICE_IDS.has(normId)) return true;
@@ -402,7 +473,57 @@ export function isExplicitOrPatternTestDevice(params: {
     return true;
   }
 
+  if (params.requireValidPhone && !hasValidWorkshopPhone(params.telefono, params.cliente)) {
+    return true;
+  }
+
   return false;
+}
+
+export function purgeFakeEntriesFromLocalDeviceRegistry(
+  selfDeviceId?: string | null
+): { kept: CloudDeviceRecord[]; removedIds: string[] } {
+  const current = loadLocalDeviceRegistry();
+  const cleanSelf = normalizeDeviceIdInput(selfDeviceId || '');
+  const kept: CloudDeviceRecord[] = [];
+  const removedIds: string[] = [];
+
+  for (const item of current) {
+    const normId = normalizeDeviceIdInput(item.deviceId || '');
+    const protectedAdmin = isProtectedAdminAccount({
+      email: item.linkedEmail,
+      deviceId: normId,
+      selfDeviceId: cleanSelf,
+    });
+    if (protectedAdmin) {
+      kept.push(item);
+      continue;
+    }
+    const rawItemTel =
+      item.tallerWhatsapp ||
+      (item as unknown as { telefono?: string; whatsapp?: string }).telefono ||
+      (item as unknown as { telefono?: string; whatsapp?: string }).whatsapp ||
+      '';
+    const isFakeOrInvalid = isExplicitOrPatternTestDevice({
+      deviceId: normId || item.deviceId,
+      tallerNombre: item.tallerNombre || item.nombreTaller,
+      cliente: item.cliente,
+      telefono: rawItemTel,
+      linkedEmail: item.linkedEmail,
+      isTest: item.isTest,
+      requireValidPhone: true,
+    });
+    if (isFakeOrInvalid) {
+      if (normId) removedIds.push(normId);
+    } else {
+      kept.push(item);
+    }
+  }
+
+  if (removedIds.length > 0) {
+    saveLocalDeviceRegistry(kept);
+  }
+  return { kept, removedIds };
 }
 
 /**
@@ -870,12 +991,31 @@ export function buildUnifiedAdminDevicesDirectory(params: {
       const clienteDisplay = formatClientHeaderDisplay(rawCliente) || 'Sin nombre de taller';
       const linkedEmail = dev?.linkedEmail || latestKey?.linkedEmail || '';
 
-      const phoneMatch = rawCliente.match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
-      const rawPhoneDigits = phoneMatch
-        ? phoneMatch[1].replace(/\D/g, '').slice(-10)
-        : isSelf
-          ? String(params.selfTallerTel || '').replace(/\D/g, '').slice(-10)
-          : String(dev?.tallerWhatsapp || '').replace(/\D/g, '').slice(-10);
+      const devPhoneFields = [
+        dev?.tallerWhatsapp,
+        (dev as unknown as { telefono?: string; whatsapp?: string } | undefined)?.telefono,
+        (dev as unknown as { telefono?: string; whatsapp?: string } | undefined)?.whatsapp,
+        isSelf ? params.selfTallerTel : '',
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      const phoneSearchHaystack = [
+        ...devPhoneFields,
+        dev?.cliente || '',
+        latestKey?.cliente || '',
+        rawCliente,
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      const phoneMatch = phoneSearchHaystack.match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
+      const directPhoneDigits = devPhoneFields
+        .map((p) => p.replace(/\D/g, ''))
+        .find((d) => d.length >= 10);
+      const rawPhoneDigits = directPhoneDigits
+        ? directPhoneDigits.slice(-10)
+        : phoneMatch
+          ? phoneMatch[1].replace(/\D/g, '').slice(-10)
+          : '';
       const telefonoDisplay = rawPhoneDigits ? formatMxPhoneDashed(rawPhoneDigits) : 'Sin teléfono';
       const nombreSolo =
         clienteDisplay
@@ -908,16 +1048,29 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         dev?.municipio || (isSelf ? params.selfTallerMunicipio : '') || ''
       ).trim();
 
-      const isTest = isExplicitOrPatternTestDevice({
+      const isProtectedAdmin = isProtectedAdminAccount({
+        email: linkedEmail,
+        isSelf,
         deviceId: normId,
-        tallerNombre: tallerNombreClean,
-        cliente: rawCliente,
-        telefono: `${dev?.tallerWhatsapp || ''} ${telefonoDisplay || ''}`.trim(),
-        isTest: dev?.isTest,
+        selfDeviceId: cleanSelfId,
       });
+
+      const hasValidPhone = hasValidWorkshopPhone(rawPhoneDigits, phoneSearchHaystack);
+
+      const isTest =
+        !isProtectedAdmin &&
+        isExplicitOrPatternTestDevice({
+          deviceId: normId,
+          tallerNombre: tallerNombreClean,
+          cliente: `${rawCliente} ${dev?.cliente || ''}`.trim(),
+          telefono: rawPhoneDigits || telefonoDisplay,
+          linkedEmail,
+          isTest: dev?.isTest,
+        });
 
       return {
         deviceId: normId,
+        ownerUid: dev?.ownerUid || '',
         isSelf,
         tallerNombre: tallerNombreClean,
         clienteRaw: rawCliente,
@@ -935,6 +1088,8 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         isBlocked,
         isRevoked,
         isTest,
+        hasValidPhone,
+        isProtectedAdmin,
         planCode: effectivePlanCode,
         planLabel: effectivePlanLabel,
         keyCode,
@@ -1057,23 +1212,38 @@ export function identifySafeTestCleanupPlan(params: {
 
   for (const row of params.devices) {
     const normId = normalizeDeviceIdInput(row.deviceId);
-    if (!normId || normId === cleanSelfId) {
-      protectedCount++;
-      continue;
-    }
-    const isProtectedPaidPro =
-      row.hasActivePro &&
-      (row.tier === '30d' || row.tier === '90d' || row.tier === '365d' || row.tier === 'otros_pro') &&
-      !row.isTest;
-    const isProtectedAssignedTrial =
-      (row.tier === 'colega3d' || row.promoColegaUsed) && !row.isTest;
-
-    if (isProtectedPaidPro || isProtectedAssignedTrial) {
+    const protectedAdmin =
+      row.isProtectedAdmin ||
+      isProtectedAdminAccount({
+        email: row.linkedEmail,
+        isSelf: row.isSelf,
+        deviceId: normId,
+        selfDeviceId: cleanSelfId,
+      });
+    if (!normId || protectedAdmin) {
       protectedCount++;
       continue;
     }
 
-    if (row.isTest || row.tier === 'prueba_gratis') {
+    const rowHasValidPhone =
+      typeof row.hasValidPhone === 'boolean'
+        ? row.hasValidPhone
+        : hasValidWorkshopPhone(row.telefonoDisplay, row.clienteRaw || row.clienteDisplay);
+
+    const rowLooksTest =
+      row.isTest ||
+      row.tier === 'prueba_gratis' ||
+      isExplicitOrPatternTestDevice({
+        deviceId: normId,
+        tallerNombre: row.tallerNombre,
+        cliente: `${row.clienteRaw || ''} ${row.clienteDisplay || ''}`.trim(),
+        telefono: row.telefonoDisplay,
+        linkedEmail: row.linkedEmail,
+        isTest: row.isTest,
+        requireValidPhone: true,
+      });
+
+    if (rowLooksTest || !rowHasValidPhone) {
       removableDevSet.add(normId);
     } else {
       protectedCount++;
@@ -1084,12 +1254,18 @@ export function identifySafeTestCleanupPlan(params: {
   for (const k of params.adminKeys || []) {
     const normDev = normalizeDeviceIdInput(k.deviceId);
     if (!normDev || normDev === cleanSelfId) continue;
+    if (String(k.linkedEmail || '').trim().toLowerCase() === ADMIN_PROTECTED_EMAIL) continue;
     const isTestKey =
       removableDevSet.has(normDev) ||
       isFreeTestProRecord({
         tipo: k.tipo,
         planLabel: k.planLabel,
         keyCode: k.key,
+      }) ||
+      isExplicitOrPatternTestDevice({
+        deviceId: normDev,
+        cliente: k.cliente,
+        linkedEmail: k.linkedEmail,
       });
     if (isTestKey) {
       removableAdminKeyIds.push(k.id);

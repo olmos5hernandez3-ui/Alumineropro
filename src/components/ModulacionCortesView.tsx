@@ -21,7 +21,6 @@ import {
 } from '../utils/alumineroLogic';
 import {
   aggregateModulacionJobs,
-  buildMarcoPerimetralL3Optimization,
   buildPartidaFromModulacion,
   calcularModulacionCortes,
   consolidateSectionCutRows,
@@ -67,7 +66,6 @@ import {
   resolveVidrioFromLevantamiento,
 } from '../utils/levantamientoLogic';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
-import { MarcoPerimetralL3OptimizationCard } from './MarcoPerimetralL3OptimizationCard';
 import { MisLineasQuickBar } from './MisLineasSelector';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { PerfilZoomData, PerfilZoomModal } from './PerfilZoomModal';
@@ -227,15 +225,6 @@ const STEP_ITEMS: { num: 1 | 2 | 3 | 4 | 5; short: string; full: string }[] = [
   { num: 3, short: 'Línea/Serie', full: '3. Línea / Serie' },
   { num: 4, short: 'Perfiles', full: '4. Perfiles' },
   { num: 5, short: 'Cortes', full: '5. Cortes y Tramos' },
-];
-
-const BAR_SEGMENT_COLORS = [
-  '#2563EB',
-  '#059669',
-  '#7C3AED',
-  '#0891B2',
-  '#EA580C',
-  '#4F46E5',
 ];
 
 export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
@@ -1003,56 +992,6 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     ]
   );
 
-  const marcoPerimetralL3Opt = useMemo(() => {
-    const hasL3SlidingMulti =
-      Boolean(multiJobResult && multiJobResult.totalTrabajos > 0) &&
-      multiJobResult!.items.some(
-        (it) =>
-          it.job.serieId === 'linea-3' &&
-          (it.job.modeloId === 'win-corrediza' || it.job.modeloId === 'door-corrediza')
-      );
-    const isSingleL3Sliding =
-      (!multiJobResult || multiJobResult.totalTrabajos === 0) &&
-      serieId === 'linea-3' &&
-      (modeloId === 'win-corrediza' || modeloId === 'door-corrediza');
-    if (!isSingleL3Sliding && !hasL3SlidingMulti) return null;
-    const targetRows = hasL3SlidingMulti
-      ? multiJobResult!.items
-          .filter(
-            (it) =>
-              it.job.serieId === 'linea-3' &&
-              (it.job.modeloId === 'win-corrediza' || it.job.modeloId === 'door-corrediza')
-          )
-          .flatMap((it) => it.perfilesEscalados)
-      : calculoCortes.perfiles;
-    const anyMosq = hasL3SlidingMulti
-      ? multiJobResult!.items.some((it) => it.job.serieId === 'linea-3' && it.job.conMosquitero)
-      : conMosquitero;
-    return buildMarcoPerimetralL3Optimization({
-      perfiles: targetRows,
-      brandId: preferredBrandId,
-      conMosquitero: anyMosq,
-      sobrantesInventario: sobrantes,
-      colorCompatible: colorSeleccionado,
-      largoBarraCm: resolvedOptCfg.largoBarraCm,
-      despuntePorExtremoCm: resolvedOptCfg.despuntePorExtremoCm,
-      kerfCm: Math.max(0, round2(discoKerfMm / 10)),
-      umbralRetazoUtilCm: Math.max(10, Math.round(umbralSobranteCm) || 45),
-    });
-  }, [
-    multiJobResult,
-    serieId,
-    modeloId,
-    calculoCortes.perfiles,
-    conMosquitero,
-    preferredBrandId,
-    sobrantes,
-    colorSeleccionado,
-    resolvedOptCfg,
-    discoKerfMm,
-    umbralSobranteCm,
-  ]);
-
   const sobrantesQuoteAnalysis = useMemo(
     () =>
       analyzeSobrantesForCurrentQuote({
@@ -1377,6 +1316,17 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               id="mod-tramos-610-hoja-actual"
               optimizacion={hojaOpt1D}
               compact
+              getPerfilFotoUrl={(card) => getRealCropUrl(card.perfilId, card.codigo, card.perfilNombre)}
+              cleanCodigo={cleanOfficialProfileClaveDisplay}
+              onSelectPerfil={(card, fotoRealUrl) =>
+                openZoomPerfil({
+                  perfilId: card.perfilId,
+                  codigo: cleanOfficialProfileClaveDisplay(card.codigo),
+                  nombre: card.perfilNombre,
+                  subtitulo: `${card.headerRight} · ${card.subtitulo}`,
+                  fotoRealUrl,
+                })
+              }
             />
           </div>
         )}
@@ -2248,9 +2198,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
       {/* ==================== PASO 5: CORTES AGRUPADOS + CHECKLIST + OPTIMIZADOR 1D ==================== */}
       {step === 5 && (
-        <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[20px] p-4 sm:p-5 shadow-xl flex flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+        <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[20px] p-4 sm:p-5 shadow-xl flex flex-col gap-4 min-w-0 overflow-x-clip">
+          <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="m-0 text-[18px] font-extrabold">
                 Paso 5: Medidas, Checklist de Corte y Tramos (6.10 m)
               </h2>
@@ -2259,13 +2209,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0 max-w-full">
               <select
                 id="sel-mod-marca"
                 aria-label="Marca o extrusor de perfiles"
                 value={preferredBrandId}
                 onChange={(e) => handleSelectModBrand(e.target.value)}
-                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12px] font-bold text-slate-800 cursor-pointer"
+                className="flex-1 sm:flex-initial min-w-0 max-w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-[12px] font-bold text-slate-800 cursor-pointer"
               >
                 {brandOptions.map((b) => (
                   <option key={b.id} value={b.id}>
@@ -2273,12 +2223,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-300 shrink-0">
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-300 shrink-0 max-w-full">
                 <button
                   type="button"
                   id="btn-mod-unit-cm"
                   onClick={() => handleToggleUnidad('cm')}
-                  className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[12px] font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
                     unidad === 'cm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
                   }`}
                 >
@@ -2288,7 +2238,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                   type="button"
                   id="btn-mod-unit-m"
                   onClick={() => handleToggleUnidad('m')}
-                  className={`px-3 py-1.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[12px] font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
                     unidad === 'm' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700'
                   }`}
                 >
@@ -2384,30 +2334,44 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             );
           })()}
 
-          <div className="inv-segmented-tabs grid grid-cols-2 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30">
+          <div
+            role="tablist"
+            aria-label="Vistas del Paso 5"
+            className="grid grid-cols-2 gap-2.5 w-full min-w-0"
+          >
             <button
               type="button"
+              role="tab"
               id="btn-mod-tab-cortes"
+              aria-selected={paso5Tab === 'cortes'}
+              data-tab-active={paso5Tab === 'cortes' ? 'true' : 'false'}
               onClick={() => setPaso5Tab('cortes')}
-              className={`min-h-[42px] rounded-[10px] text-[12.5px] sm:text-[13px] font-extrabold cursor-pointer transition-colors ${
+              className={`min-h-[46px] px-2.5 sm:px-4 py-2 rounded-xl border-2 text-[12px] sm:text-[13.5px] font-extrabold leading-tight cursor-pointer transition-all text-center ${
                 paso5Tab === 'cortes'
-                  ? 'bg-white text-[#1E293B] shadow'
-                  : 'bg-transparent text-slate-300'
+                  ? 'bg-blue-600 border-blue-400 text-white shadow-md ring-2 ring-blue-500/25'
+                  : 'bg-slate-100 border-slate-400 text-slate-800 hover:bg-slate-200 hover:border-slate-500'
               }`}
             >
-              Checklist de Cortes ({totalPiezasCortadas}/{totalPiezasRequeridas})
+              Checklist de Cortes{' '}
+              <span className="whitespace-nowrap">
+                ({totalPiezasCortadas}/{totalPiezasRequeridas})
+              </span>
             </button>
             <button
               type="button"
+              role="tab"
               id="btn-mod-tab-tramos"
+              aria-selected={paso5Tab === 'tramos'}
+              data-tab-active={paso5Tab === 'tramos' ? 'true' : 'false'}
               onClick={() => setPaso5Tab('tramos')}
-              className={`min-h-[42px] rounded-[10px] text-[12.5px] sm:text-[13px] font-extrabold cursor-pointer transition-colors ${
+              className={`min-h-[46px] px-2.5 sm:px-4 py-2 rounded-xl border-2 text-[12px] sm:text-[13.5px] font-extrabold leading-tight cursor-pointer transition-all text-center ${
                 paso5Tab === 'tramos'
-                  ? 'bg-white text-[#1E293B] shadow'
-                  : 'bg-transparent text-slate-300'
+                  ? 'bg-blue-600 border-blue-400 text-white shadow-md ring-2 ring-blue-500/25'
+                  : 'bg-slate-100 border-slate-400 text-slate-800 hover:bg-slate-200 hover:border-slate-500'
               }`}
             >
-              Optimización de Tramos (6.10 m)
+              Optimización de Tramos{' '}
+              <span className="whitespace-nowrap">(6.10 m)</span>
             </button>
           </div>
 
@@ -2820,251 +2784,74 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50">
-                  <span className="block text-[11px] font-bold text-blue-700 uppercase">
-                    Tramos 6.10 m nuevos
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full min-w-0">
+                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50 min-w-0">
+                  <span className="block text-[10.5px] sm:text-[11px] font-bold text-blue-700 uppercase leading-tight tracking-tight">
+                    Tramos <span className="whitespace-nowrap">6.10 m</span> nuevos
                   </span>
-                  <strong className="mono text-[20px] font-extrabold text-blue-950">
+                  <strong className="mono text-[20px] font-extrabold text-blue-950 whitespace-nowrap block mt-0.5">
                     {optimizacion1D.tramos610Totales}
                   </strong>
                 </div>
-                <div className="p-3 rounded-xl border border-amber-300 bg-amber-50">
-                  <span className="block text-[11px] font-bold text-amber-800 uppercase">
+                <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 min-w-0">
+                  <span className="block text-[10.5px] sm:text-[11px] font-bold text-amber-800 uppercase leading-tight tracking-tight">
                     Sobrantes taller usados
                   </span>
-                  <strong className="mono text-[20px] font-extrabold text-amber-950">
+                  <strong className="mono text-[20px] font-extrabold text-amber-950 whitespace-nowrap block mt-0.5">
                     {optimizacion1D.sobrantesInventarioUsados}
                   </strong>
                 </div>
-                <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50">
-                  <span className="block text-[11px] font-bold text-emerald-800 uppercase">
+                <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 min-w-0">
+                  <span className="block text-[10.5px] sm:text-[11px] font-bold text-emerald-800 uppercase leading-tight tracking-tight whitespace-nowrap">
                     Aprovechamiento
                   </span>
-                  <strong className="mono text-[20px] font-extrabold text-emerald-950">
+                  <strong className="mono text-[20px] font-extrabold text-emerald-950 whitespace-nowrap block mt-0.5">
                     {optimizacion1D.aprovechamientoGlobalPct}%
                   </strong>
                 </div>
-                <div className="p-3 rounded-xl border border-rose-300 bg-rose-50">
-                  <span className="block text-[11px] font-bold text-rose-800 uppercase">
-                    Merma real (&lt; {umbralSobranteCm} cm)
+                <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 min-w-0">
+                  <span className="block text-[10.5px] sm:text-[11px] font-bold text-rose-800 uppercase leading-tight tracking-tight">
+                    Merma real{' '}
+                    <span className="whitespace-nowrap">(&lt; {umbralSobranteCm} cm)</span>
                   </span>
-                  <strong className="mono text-[20px] font-extrabold text-rose-950">
+                  <strong className="mono text-[20px] font-extrabold text-rose-950 whitespace-nowrap block mt-0.5">
                     {optimizacion1D.mermaRealPct}%
                   </strong>
-                  <span className="block text-[10.5px] text-slate-600 mono">
-                    Merma: {(optimizacion1D.mermaTotalCm / 100).toFixed(2)} m · Usable:{' '}
-                    {(
-                      Math.max(0, optimizacion1D.sobranteTotalCm - optimizacion1D.mermaTotalCm) / 100
-                    ).toFixed(2)}{' '}
-                    m
-                  </span>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-slate-600 mono">
+                    <span className="whitespace-nowrap">
+                      Merma: {(optimizacion1D.mermaTotalCm / 100).toFixed(2)} m
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="whitespace-nowrap">
+                      Usable:{' '}
+                      {(
+                        Math.max(0, optimizacion1D.sobranteTotalCm - optimizacion1D.mermaTotalCm) /
+                        100
+                      ).toFixed(2)}{' '}
+                      m
+                    </span>
+                  </div>
                 </div>
               </div>
-
-              {marcoPerimetralL3Opt && marcoPerimetralL3Opt.perfilesMarco.length > 0 && (
-                <MarcoPerimetralL3OptimizationCard
-                  id="mod-marco-perimetral-l3-opt"
-                  optimization={marcoPerimetralL3Opt}
-                />
-              )}
 
               <Tramos610AcomodadosSection
                 id="mod-tramos-610-acomodados"
                 optimizacion={optimizacion1D}
                 defaultAcabado={COLORES_CONFIG[colorSeleccionado]?.nombre ?? 'Natural'}
-                onSelectPerfil={(card) =>
+                getPerfilFotoUrl={(card) =>
+                  getRealCropUrl(card.perfilId, card.codigo, card.perfilNombre)
+                }
+                cleanCodigo={cleanOfficialProfileClaveDisplay}
+                onSelectPerfil={(card, fotoRealUrl) =>
                   openZoomPerfil({
                     perfilId: card.perfilId,
-                    codigo: card.codigo,
+                    codigo: cleanOfficialProfileClaveDisplay(card.codigo),
                     nombre: card.perfilNombre,
                     subtitulo: `${card.headerRight} · ${card.subtitulo}`,
+                    fotoRealUrl,
                   })
                 }
               />
-
-              <div className="flex flex-col gap-3">
-                {optimizacion1D.grupos.map((grupo) => {
-                  const grupoColorCfg =
-                    COLORES_CONFIG[grupo.color || colorSeleccionado] || COLORES_CONFIG.natural;
-                  const grupoFotoRealUrl = getRealCropUrl(grupo.perfilId, grupo.codigo, grupo.perfilNombre);
-                  const cleanGrupoCodigo = cleanOfficialProfileClaveDisplay(grupo.codigo);
-                  return (
-                    <div
-                      key={`${grupo.perfilId}__${grupo.color || colorSeleccionado}`}
-                      className="rounded-2xl border-[1.5px] border-slate-300 bg-slate-50/70 p-3.5 min-w-0 overflow-hidden"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 min-w-0">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <button
-                            type="button"
-                            data-preserve-light="true"
-                            onClick={() =>
-                              openZoomPerfil({
-                                perfilId: grupo.perfilId,
-                                codigo: cleanGrupoCodigo,
-                                nombre: grupo.perfilNombre,
-                                subtitulo: `Cortes: ${grupo.metrosCortes.toFixed(2)} m · ${grupo.tramos610Requeridos} tramo(s) 6.10 m`,
-                                fotoRealUrl: grupoFotoRealUrl,
-                              })
-                            }
-                            title={`Ampliar dibujo técnico de ${grupo.perfilNombre}`}
-                            aria-label={`Ampliar dibujo técnico de ${grupo.perfilNombre}`}
-                            className="w-10 h-10 rounded-xl bg-white border border-slate-200 hover:border-blue-500 hover:ring-2 hover:ring-blue-400/40 flex items-center justify-center p-1 shrink-0 cursor-zoom-in transition-all active:scale-95"
-                          >
-                            <PerfilSectionSvg
-                              perfilId={grupo.perfilId}
-                              fotoRealUrl={grupoFotoRealUrl}
-                              size={32}
-                            />
-                          </button>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                              <span className="mono text-[10.5px] font-extrabold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                {cleanGrupoCodigo}
-                              </span>
-                              <strong className="text-[14px] font-extrabold text-slate-900 break-words">
-                                {grupo.perfilNombre}
-                              </strong>
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
-                                  style={{ background: grupoColorCfg.swatch }}
-                                />
-                                {grupoColorCfg.corto}
-                              </span>
-                            </div>
-                            <span className="block text-[11.5px] text-slate-600 mono break-words">
-                              Cortes: {grupo.metrosCortes.toFixed(2)} m · Aprovechamiento:{' '}
-                              {grupo.aprovechamientoPct}%
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                          {grupo.sobrantesUsados > 0 && (
-                            <span className="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-extrabold mono">
-                              {grupo.sobrantesUsados} sob.
-                            </span>
-                          )}
-                          <span className="px-2.5 py-0.5 rounded-lg bg-blue-100 border border-blue-300 text-blue-900 text-[11px] font-extrabold mono">
-                            {grupo.tramos610Requeridos} tramo(s) 6.10m
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-2.5">
-                        {grupo.barras.map((barra, bIdx) => {
-                          const numCortes = barra.totalCortes ?? barra.cortes.length;
-                          return (
-                            <div
-                              key={barra.id}
-                              className="p-2.5 rounded-xl bg-white border border-slate-300"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11.5px] font-bold mb-1.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                                      barra.origen === 'sobrante-inventario'
-                                        ? 'bg-amber-600 text-white'
-                                        : 'bg-[#0B2545] text-white'
-                                    }`}
-                                  >
-                                    {barra.origen === 'sobrante-inventario'
-                                      ? 'Sobrante Inventario'
-                                      : 'Tramo 6.10 m'}
-                                  </span>
-                                  <span className="text-slate-900 font-extrabold">
-                                    Tramo #{bIdx + 1} — {numCortes}{' '}
-                                    {numCortes === 1 ? 'corte' : 'cortes'}
-                                  </span>
-                                  {barra.marca && (
-                                    <span className="text-slate-500">({barra.marca})</span>
-                                  )}
-                                </div>
-                                <span className="mono text-slate-700">
-                                  Usado: <strong>{barra.usadoCm.toFixed(1)} cm</strong> ·{' '}
-                                  {barra.esMerma ? (
-                                    <strong className="text-rose-700">
-                                      Sobrante: {barra.sobranteCm.toFixed(1)} cm (merma)
-                                    </strong>
-                                  ) : (
-                                    <strong className="text-emerald-700">
-                                      Sobrante: {barra.sobranteCm.toFixed(1)} cm
-                                    </strong>
-                                  )}
-                                </span>
-                              </div>
-
-                              <div className="w-full h-8 rounded-lg border border-slate-300 bg-slate-100 overflow-hidden flex">
-                                {barra.cortes.map((c, cIdx) => {
-                                  const pct = Math.max(
-                                    4,
-                                    (c.medidaCm / Math.max(1, barra.largoTotalCm)) * 100
-                                  );
-                                  return (
-                                    <div
-                                      key={`${barra.id}-${cIdx}`}
-                                      title={`${c.nombre}: ${c.medidaCm.toFixed(1)} cm`}
-                                      style={{
-                                        width: `${pct}%`,
-                                        backgroundColor:
-                                          BAR_SEGMENT_COLORS[cIdx % BAR_SEGMENT_COLORS.length],
-                                      }}
-                                      className="h-full border-r border-white/80 flex items-center justify-center text-white text-[10px] font-extrabold mono px-1 truncate"
-                                    >
-                                      {c.medidaCm.toFixed(1)}
-                                    </div>
-                                  );
-                                })}
-                                {barra.sobranteCm > 0 && (
-                                  <div
-                                    title={`${barra.esMerma ? 'Merma' : 'Sobrante usable'}: ${barra.sobranteCm.toFixed(1)} cm`}
-                                    style={{
-                                      width: `${Math.max(
-                                        2,
-                                        (barra.sobranteCm / Math.max(1, barra.largoTotalCm)) * 100
-                                      )}%`,
-                                    }}
-                                    className={`h-full flex items-center justify-center text-[10px] font-extrabold mono px-1 truncate border-l border-dashed ${
-                                      barra.esMerma
-                                        ? 'bg-rose-100 text-rose-900 border-rose-400'
-                                        : 'bg-emerald-100 text-emerald-900 border-emerald-400'
-                                    }`}
-                                  >
-                                    {barra.sobranteCm >= 12
-                                      ? `${barra.esMerma ? 'Merma ' : 'Usable '}${barra.sobranteCm.toFixed(0)}cm`
-                                      : ''}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap gap-1.5 mt-1.5">
-                                {barra.cortes.map((c, cIdx) => (
-                                  <span
-                                    key={`${barra.id}-lbl-${cIdx}`}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10.5px] font-bold text-slate-800"
-                                  >
-                                    <span
-                                      className="w-2 h-2 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor:
-                                          BAR_SEGMENT_COLORS[cIdx % BAR_SEGMENT_COLORS.length],
-                                      }}
-                                    />
-                                    {c.nombre}:{' '}
-                                    <strong className="mono">{c.medidaCm.toFixed(1)} cm</strong>
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           )}
 

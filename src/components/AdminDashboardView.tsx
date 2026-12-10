@@ -174,6 +174,7 @@ import {
   CloudSessionFeedItem,
   CloudUsuarioRecord,
   deleteAdminMessageCloud,
+  deleteSingleUserPermanentlyCloud,
   deleteTutorialVideoCloud,
   fetchDeepHistoricalFirestoreRegistry,
   fetchLiveCloudUsuariosFromServer,
@@ -192,8 +193,9 @@ import {
   formatDeviceLastSeenLabel,
   identifySafeTestCleanupPlan,
   isExplicitOrPatternTestDevice,
-  loadLocalDeviceRegistry,
+  isProtectedAdminAccount,
   mergeConsolidatedIntoLocalRegistry,
+  purgeFakeEntriesFromLocalDeviceRegistry,
   removeDevicesFromLocalRegistry,
   UnifiedAdminDeviceRow,
   UnifiedPlanTier,
@@ -384,8 +386,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [registeredDevicesStatusFilter, setRegisteredDevicesStatusFilter] =
     useState<RegisteredDevicesFilterId>('todos');
   const [localDeviceRegistry, setLocalDeviceRegistry] = useState<CloudDeviceRecord[]>(() =>
-    loadLocalDeviceRegistry()
+    purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept
   );
+  const autoPurgedSignatureRef = useRef<string>('');
   const [telemetryRefreshTick, setTelemetryRefreshTick] = useState(0);
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
@@ -592,49 +595,184 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const syncedNow = Date.now();
       let resolvedCount = 0;
 
-      if (usuariosDirectRes.ok) {
+      // Depuración automática y permanente de registros ficticios / de prueba / sin teléfono válido
+      // (protegiendo siempre la cuenta Admin olmos5hernandez3@gmail.com y talleres reales con teléfono válido)
+      let cleanServerDevices = devicesRes.ok ? devicesRes.devices : null;
+      let cleanHistoricalDevices = historicalRes.ok ? historicalRes.devices : null;
+      let cleanServerUsuarios = usuariosRes.ok ? usuariosRes.usuarios : null;
+
+      if (isFirebaseAdminUser(auth.currentUser)) {
+        const selfUid = auth.currentUser?.uid || null;
+        const candidateDir = buildUnifiedAdminDevicesDirectory({
+          cloudDevices: cleanServerDevices || cloudDevices,
+          historicalRecords: cleanHistoricalDevices,
+          serverUsuarios: cleanServerUsuarios,
+          adminKeys,
+          localRegistry: localDeviceRegistry,
+          selfDeviceId: deviceId,
+          selfTallerNombre: backupData.taller?.nombre,
+          selfTallerTel: backupData.taller?.tel,
+          selfTallerEstado: backupData.taller?.estado,
+          selfTallerMunicipio: backupData.taller?.municipio,
+          selfTallerUbicacion: backupData.taller?.ubicacion,
+          selfClienteDefault: backupData.taller?.clienteDefault,
+          selfLicencia: licencia,
+          revokedDevicesMap,
+          revokedKeys,
+          countersResetAt: 0,
+          nowMs: syncedNow,
+        });
+        const autoPlan = identifySafeTestCleanupPlan({
+          devices: candidateDir.devices,
+          adminKeys,
+          selfDeviceId: deviceId,
+          localTelemetryHits: 0,
+        });
+        const fakeUsuarioUids = (cleanServerUsuarios || [])
+          .filter((u) => {
+            if (
+              isProtectedAdminAccount({
+                deviceId: u.deviceId || u.uid,
+                linkedEmail: u.correo,
+                uid: u.uid,
+                selfDeviceId: deviceId,
+                selfUid,
+              })
+            ) {
+              return false;
+            }
+            const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
+            if (normDev && autoPlan.removableDeviceIds.includes(normDev)) return true;
+            return isExplicitOrPatternTestDevice({
+              deviceId: u.deviceId || u.uid || '',
+              tallerNombre: u.tallerNombre,
+              cliente: u.nombreCompleto,
+              telefono: u.telefono,
+              linkedEmail: u.correo,
+              requireValidPhone: true,
+            });
+          })
+          .map((u) => u.uid);
+
+        const purgeSig = [
+          ...autoPlan.removableDeviceIds,
+          ...autoPlan.removableAdminKeyIds,
+          ...fakeUsuarioUids,
+        ]
+          .sort()
+          .join('|');
+
+        if (purgeSig) {
+          const removeDevSet = new Set(autoPlan.removableDeviceIds);
+          const removeKeySet = new Set(autoPlan.removableAdminKeyIds);
+          const removeUidSet = new Set(fakeUsuarioUids);
+
+          if (autoPurgedSignatureRef.current !== purgeSig) {
+            autoPurgedSignatureRef.current = purgeSig;
+            try {
+              await cleanupTestDevicesCloud({
+                deviceIds: autoPlan.removableDeviceIds,
+                adminKeyIds: autoPlan.removableAdminKeyIds,
+                usuarioUids: fakeUsuarioUids,
+                keepDeviceId: deviceId,
+                keepUid: selfUid,
+              });
+            } catch {
+              // Continuar depurando estado local aunque falle algún borrado parcial
+            }
+            purgeLocalTestDeviceRecords({
+              deviceIds: autoPlan.removableDeviceIds,
+              keepDeviceId: deviceId,
+            });
+            removeDevicesFromLocalRegistry(autoPlan.removableDeviceIds);
+            for (const rec of adminKeys) {
+              if (removeKeySet.has(rec.id)) {
+                onDeleteAdminKey(rec);
+              }
+            }
+          }
+
+          if (cleanServerDevices) {
+            cleanServerDevices = cleanServerDevices.filter(
+              (d) =>
+                isProtectedAdminAccount({
+                  deviceId: d.deviceId,
+                  linkedEmail: d.linkedEmail,
+                  uid: d.ownerUid,
+                  selfDeviceId: deviceId,
+                  selfUid,
+                }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
+            );
+          }
+          if (cleanHistoricalDevices) {
+            cleanHistoricalDevices = cleanHistoricalDevices.filter(
+              (d) =>
+                isProtectedAdminAccount({
+                  deviceId: d.deviceId,
+                  linkedEmail: d.linkedEmail,
+                  uid: d.ownerUid,
+                  selfDeviceId: deviceId,
+                  selfUid,
+                }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
+            );
+          }
+          if (cleanServerUsuarios) {
+            cleanServerUsuarios = cleanServerUsuarios.filter(
+              (u) =>
+                isProtectedAdminAccount({
+                  deviceId: u.deviceId || u.uid,
+                  linkedEmail: u.correo,
+                  uid: u.uid,
+                  selfDeviceId: deviceId,
+                  selfUid,
+                }) ||
+                (!removeUidSet.has(u.uid) &&
+                  !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || '')))
+            );
+          }
+        }
+      }
+
+      if (cleanServerUsuarios) {
+        setServerUsuariosCount(cleanServerUsuarios.length);
+        resolvedCount = Math.max(resolvedCount, cleanServerUsuarios.length);
+        setServerUsuariosList(cleanServerUsuarios);
+        setServerRecentSessions(usuariosRes.ok ? usuariosRes.recentSessions : []);
+      } else if (usuariosDirectRes.ok) {
         setServerUsuariosCount(usuariosDirectRes.size);
         resolvedCount = Math.max(resolvedCount, usuariosDirectRes.size);
       }
 
-      if (usuariosRes.ok) {
-        if (!usuariosDirectRes.ok) {
-          setServerUsuariosCount(usuariosRes.count);
-        }
-        resolvedCount = Math.max(resolvedCount, usuariosRes.count);
-        setServerUsuariosList(usuariosRes.usuarios);
-        setServerRecentSessions(usuariosRes.recentSessions);
-      }
-
-      if (devicesRes.ok) {
-        setServerDevicesCount(devicesRes.size);
-        setServerDevicesList(devicesRes.devices);
-        resolvedCount = Math.max(resolvedCount, devicesRes.size);
+      if (cleanServerDevices) {
+        setServerDevicesCount(cleanServerDevices.length);
+        setServerDevicesList(cleanServerDevices);
+        resolvedCount = Math.max(resolvedCount, cleanServerDevices.length);
       }
 
       const incomingToPersist: CloudDeviceRecord[] = [];
-      if (historicalRes.ok) {
-        setHistoricalFirestoreDevices(historicalRes.devices);
+      if (cleanHistoricalDevices) {
+        setHistoricalFirestoreDevices(cleanHistoricalDevices);
         setHistoricalSyncMeta({
-          totalUnique: historicalRes.totalUnique,
-          rawRecordsScanned: historicalRes.rawRecordsScanned,
-          mergedDuplicatesCount: historicalRes.mergedDuplicatesCount,
-          collectionsWithData: historicalRes.collectionsWithData,
+          totalUnique: cleanHistoricalDevices.length,
+          rawRecordsScanned: historicalRes.ok ? historicalRes.rawRecordsScanned : cleanHistoricalDevices.length,
+          mergedDuplicatesCount: historicalRes.ok ? historicalRes.mergedDuplicatesCount : 0,
+          collectionsWithData: historicalRes.ok ? historicalRes.collectionsWithData : [],
           syncedAt: syncedNow,
         });
-        incomingToPersist.push(...historicalRes.devices);
-        resolvedCount = Math.max(resolvedCount, historicalRes.totalUnique);
+        incomingToPersist.push(...cleanHistoricalDevices);
+        resolvedCount = Math.max(resolvedCount, cleanHistoricalDevices.length);
       }
-      if (devicesRes.ok && devicesRes.devices.length > 0) {
-        incomingToPersist.push(...devicesRes.devices);
+      if (cleanServerDevices && cleanServerDevices.length > 0) {
+        incomingToPersist.push(...cleanServerDevices);
       }
 
-      // Persistir localmente el padrón histórico consolidado sin eliminar ningún usuario real previo
+      // Persistir localmente el padrón histórico consolidado únicamente con usuarios reales válidos
       if (incomingToPersist.length > 0) {
-        const persisted = mergeConsolidatedIntoLocalRegistry(incomingToPersist, syncedNow);
-        setLocalDeviceRegistry(persisted);
-        resolvedCount = Math.max(resolvedCount, persisted.length);
+        mergeConsolidatedIntoLocalRegistry(incomingToPersist, syncedNow);
       }
+      const purgedLocal = purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept;
+      setLocalDeviceRegistry(purgedLocal);
+      resolvedCount = Math.max(resolvedCount, purgedLocal.length);
 
       setServerLastSyncAt(syncedNow);
 
@@ -894,8 +1032,136 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     | { type: 'blockFree'; deviceId: string; cliente: string; keyCode?: string }
     | { type: 'resetColega'; deviceId: string; cliente: string }
     | { type: 'deleteRecord'; rec: AdminKeyRecord }
+    | {
+        type: 'deleteUserPermanent';
+        deviceId?: string;
+        uid?: string;
+        linkedEmail?: string;
+        cliente: string;
+        rec?: AdminKeyRecord;
+      }
     | null
   >(null);
+
+  const handlePermanentDeleteUser = async (target: {
+    deviceId?: string;
+    uid?: string;
+    linkedEmail?: string;
+    cliente: string;
+    rec?: AdminKeyRecord;
+  }) => {
+    const selfUid = firebaseUser?.uid || auth.currentUser?.uid || null;
+    if (
+      isProtectedAdminAccount({
+        deviceId: target.deviceId,
+        linkedEmail: target.linkedEmail,
+        uid: target.uid,
+        selfDeviceId: deviceId,
+        selfUid,
+      })
+    ) {
+      onShowToast('La cuenta de Administrador está protegida y no puede eliminarse.');
+      return;
+    }
+
+    const normTargetDev = normalizeDeviceIdInput(target.deviceId || target.rec?.deviceId || '');
+    const targetUid = (target.uid || '').trim();
+    const busyKey = normTargetDev || targetUid || target.cliente;
+    setBusyDeviceId(busyKey);
+
+    try {
+      const matchingKeyRecs = adminKeys.filter(
+        (k) =>
+          (target.rec && k.id === target.rec.id) ||
+          (normTargetDev && normalizeDeviceIdInput(k.deviceId || '') === normTargetDev)
+      );
+      const adminKeyIds = Array.from(
+        new Set([
+          ...matchingKeyRecs.map((k) => k.id),
+          ...(target.rec?.id ? [target.rec.id] : []),
+        ])
+      );
+
+      const res = await deleteSingleUserPermanentlyCloud({
+        deviceId: normTargetDev || null,
+        uid: targetUid || null,
+        linkedEmail: target.linkedEmail || null,
+        adminKeyIds,
+        keepDeviceId: deviceId,
+        keepUid: selfUid,
+      });
+
+      if (normTargetDev) {
+        purgeLocalTestDeviceRecords({
+          deviceIds: [normTargetDev],
+          keepDeviceId: deviceId,
+        });
+        const nextLocal = removeDevicesFromLocalRegistry([normTargetDev]);
+        setLocalDeviceRegistry(nextLocal);
+      }
+
+      for (const rec of matchingKeyRecs) {
+        onDeleteAdminKey(rec);
+      }
+      if (target.rec && !matchingKeyRecs.some((k) => k.id === target.rec?.id)) {
+        onDeleteAdminKey(target.rec);
+      }
+
+      setServerDevicesList((prev) => {
+        if (!prev) return prev;
+        const next = prev.filter((d) => {
+          const dNorm = normalizeDeviceIdInput(d.deviceId || '');
+          if (normTargetDev && dNorm === normTargetDev) return false;
+          if (targetUid && d.ownerUid === targetUid) return false;
+          return true;
+        });
+        setServerDevicesCount(next.length);
+        return next;
+      });
+
+      setHistoricalFirestoreDevices((prev) =>
+        prev
+          ? prev.filter((d) => {
+              const dNorm = normalizeDeviceIdInput(d.deviceId || '');
+              if (normTargetDev && dNorm === normTargetDev) return false;
+              if (targetUid && d.ownerUid === targetUid) return false;
+              return true;
+            })
+          : prev
+      );
+
+      setServerUsuariosList((prev) => {
+        if (!prev) return prev;
+        const next = prev.filter((u) => {
+          if (targetUid && u.uid === targetUid) return false;
+          const uNorm = normalizeDeviceIdInput(u.deviceId || u.uid || '');
+          if (normTargetDev && uNorm === normTargetDev) return false;
+          return true;
+        });
+        setServerUsuariosCount(next.length);
+        return next;
+      });
+
+      setExpandedUserDevId((prev) => (prev && prev === normTargetDev ? null : prev));
+      setNowTick(Date.now());
+      onShowToast(
+        res.cloudSynced
+          ? `Registro "${target.cliente}" eliminado permanentemente de Firestore y del panel.`
+          : `Registro "${target.cliente}" eliminado del estado local.`,
+        true
+      );
+      try {
+        await onRefreshCloud();
+      } catch {
+        // conservar confirmación de borrado
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo eliminar el registro.';
+      onShowToast(msg);
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
 
   // Key generator tab state
   const [clienteNombre, setClienteNombre] = useState('');
@@ -3015,6 +3281,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         >
                           🚫 Revocar PRO / Prueba
                         </button>
+                        {!row.isProtectedAdmin && !row.isSelf && (
+                          <button
+                            type="button"
+                            data-action="delete-user"
+                            disabled={isBusy}
+                            title={`Eliminar permanentemente a ${row.tallerNombre || row.nombreSolo}`}
+                            aria-label={`Eliminar permanentemente a ${row.tallerNombre || row.nombreSolo}`}
+                            onClick={() =>
+                              setPendingAction({
+                                type: 'deleteUserPermanent',
+                                deviceId: row.deviceId,
+                                uid: row.ownerUid,
+                                linkedEmail: row.linkedEmail,
+                                cliente: row.tallerNombre || row.nombreSolo || row.deviceId,
+                                rec: row.deleteRecord,
+                              })
+                            }
+                            className="min-h-[36px] min-w-[36px] px-2.5 py-1.5 rounded-xl border border-red-500/55 bg-red-950/65 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white font-extrabold text-[11.5px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="hidden sm:inline">Eliminar</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -3191,11 +3480,40 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                             <span className="mono text-[11px] text-slate-400">UID: {u.uid}</span>
                           </div>
                         </div>
-                        <div className="text-[11px] text-slate-300 sm:text-right shrink-0 space-y-0.5 mono">
-                          <div>Registro: {formatDateTimeExact(u.fechaRegistroMs)}</div>
-                          <div className="text-emerald-300 font-bold">
-                            Última: {formatDateTimeExact(u.ultimaConexionMs)}
+                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                          <div className="text-[11px] text-slate-300 sm:text-right space-y-0.5 mono">
+                            <div>Registro: {formatDateTimeExact(u.fechaRegistroMs)}</div>
+                            <div className="text-emerald-300 font-bold">
+                              Última: {formatDateTimeExact(u.ultimaConexionMs)}
+                            </div>
                           </div>
+                          {!isProtectedAdminAccount({
+                            deviceId: u.deviceId || u.uid,
+                            linkedEmail: u.correo,
+                            uid: u.uid,
+                            selfDeviceId: deviceId,
+                            selfUid: firebaseUser?.uid || null,
+                          }) && (
+                            <button
+                              type="button"
+                              data-action="delete-cloud-usuario"
+                              disabled={busyDeviceId === (normalizeDeviceIdInput(u.deviceId || '') || u.uid)}
+                              title={`Eliminar usuario ${u.nombreCompleto || u.correo || u.uid}`}
+                              aria-label={`Eliminar usuario ${u.nombreCompleto || u.correo || u.uid}`}
+                              onClick={() =>
+                                setPendingAction({
+                                  type: 'deleteUserPermanent',
+                                  deviceId: u.deviceId || undefined,
+                                  uid: u.uid,
+                                  linkedEmail: u.correo || undefined,
+                                  cliente: u.nombreCompleto || u.correo || u.uid,
+                                })
+                              }
+                              className="min-h-[36px] min-w-[36px] px-2.5 py-1.5 rounded-xl border border-red-500/55 bg-red-950/65 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -3613,48 +3931,72 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           : 'border-slate-700/80 bg-slate-950/75 hover:border-slate-600'
                       }`}
                     >
-                      {/* Fila colapsada compacta: SOLO ID, Nombre, Teléfono y Tipo de promoción */}
-                      <button
-                        type="button"
-                        id={`btn-admin-user-row-${user.deviceId}`}
-                        aria-expanded={isRowOpen}
-                        onClick={() =>
-                          setExpandedUserDevId((prev) =>
-                            prev === user.deviceId ? null : user.deviceId
-                          )
-                        }
-                        className="w-full px-3.5 py-3 text-left flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 cursor-pointer bg-transparent border-0"
-                      >
-                        <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 gap-1.5 sm:gap-2.5 items-center">
-                          <div className="sm:col-span-3 flex items-center gap-1.5 min-w-0">
-                            <span className="mono text-[12.5px] font-extrabold text-sky-300 bg-sky-500/15 border border-sky-400/35 px-2 py-0.5 rounded-md truncate">
-                              {user.deviceId}
-                            </span>
+                      {/* Fila colapsada compacta: ID, Nombre, Teléfono, Tipo de promoción y botón individual de borrar */}
+                      <div className="flex items-center gap-1.5 pr-2">
+                        <button
+                          type="button"
+                          id={`btn-admin-user-row-${user.deviceId}`}
+                          aria-expanded={isRowOpen}
+                          onClick={() =>
+                            setExpandedUserDevId((prev) =>
+                              prev === user.deviceId ? null : user.deviceId
+                            )
+                          }
+                          className="flex-1 min-w-0 px-3.5 py-3 text-left flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 cursor-pointer bg-transparent border-0"
+                        >
+                          <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 gap-1.5 sm:gap-2.5 items-center">
+                            <div className="sm:col-span-3 flex items-center gap-1.5 min-w-0">
+                              <span className="mono text-[12.5px] font-extrabold text-sky-300 bg-sky-500/15 border border-sky-400/35 px-2 py-0.5 rounded-md truncate">
+                                {user.deviceId}
+                              </span>
+                            </div>
+                            <div className="sm:col-span-4 min-w-0">
+                              <strong className="block text-[13.5px] text-white font-extrabold truncate">
+                                {user.nombreSolo}
+                              </strong>
+                            </div>
+                            <div className="sm:col-span-3 min-w-0">
+                              <span className="mono text-[12px] text-slate-300 font-semibold truncate block">
+                                {user.telefonoDisplay}
+                              </span>
+                            </div>
+                            <div className="sm:col-span-2 flex items-center sm:justify-end">
+                              <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold whitespace-nowrap ${badge.cls}`}>
+                                {badge.text}
+                              </span>
+                            </div>
                           </div>
-                          <div className="sm:col-span-4 min-w-0">
-                            <strong className="block text-[13.5px] text-white font-extrabold truncate">
-                              {user.nombreSolo}
-                            </strong>
-                          </div>
-                          <div className="sm:col-span-3 min-w-0">
-                            <span className="mono text-[12px] text-slate-300 font-semibold truncate block">
-                              {user.telefonoDisplay}
-                            </span>
-                          </div>
-                          <div className="sm:col-span-2 flex items-center sm:justify-end">
-                            <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold whitespace-nowrap ${badge.cls}`}>
-                              {badge.text}
-                            </span>
-                          </div>
-                        </div>
 
-                        <ChevronDown
-                          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
-                            isRowOpen ? 'rotate-180 text-sky-300' : ''
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                          <ChevronDown
+                            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                              isRowOpen ? 'rotate-180 text-sky-300' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {!user.isProtectedAdmin && !user.isSelf && (
+                          <button
+                            type="button"
+                            data-action="delete-audit-user"
+                            disabled={isBusy}
+                            title={`Eliminar permanentemente a ${user.tallerNombre || user.nombreSolo}`}
+                            aria-label={`Eliminar permanentemente a ${user.tallerNombre || user.nombreSolo}`}
+                            onClick={() =>
+                              setPendingAction({
+                                type: 'deleteUserPermanent',
+                                deviceId: user.deviceId,
+                                uid: user.ownerUid,
+                                linkedEmail: user.linkedEmail,
+                                cliente: user.tallerNombre || user.nombreSolo || user.deviceId,
+                                rec: user.deleteRecord,
+                              })
+                            }
+                            className="min-h-[34px] min-w-[34px] p-1.5 rounded-lg border border-red-500/45 bg-red-950/60 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
 
                       {/* Detalles desplegables al hacer clic en la fila */}
                       {isRowOpen && (
@@ -3823,17 +4165,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               </button>
                             )}
 
-                            {!user.isSelf && (
+                            {!user.isProtectedAdmin && !user.isSelf && (
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() =>
                                   setPendingAction({
-                                    type: 'deleteRecord',
+                                    type: 'deleteUserPermanent',
+                                    deviceId: user.deviceId,
+                                    uid: user.ownerUid,
+                                    linkedEmail: user.linkedEmail,
+                                    cliente: user.tallerNombre || user.nombreSolo || user.deviceId,
                                     rec: user.deleteRecord,
                                   })
                                 }
-                                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-red-500/20 hover:border-red-500/40 text-slate-300 hover:text-red-200 font-bold text-[12px] inline-flex items-center gap-1 cursor-pointer transition-colors ml-auto"
+                                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-500/45 bg-red-950/50 hover:bg-red-600 hover:border-red-400 text-red-200 hover:text-white font-bold text-[12px] inline-flex items-center gap-1 cursor-pointer transition-colors ml-auto"
                               >
                                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 Eliminar
@@ -6322,73 +6668,84 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         );
       })()}
 
-      {/* Diálogo in-app de confirmación de acciones críticas */}
-      {pendingAction && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPendingAction(null);
-          }}
-        >
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
-                <h3 className="m-0 text-[16px] font-extrabold">
-                  {pendingAction.type === 'revokePromo' && '¿Revocar plan y pasar a Versión Gratuita?'}
-                  {pendingAction.type === 'blockFree' && '¿Bloquear acceso completo a este equipo?'}
-                  {pendingAction.type === 'resetColega' && '¿Restablecer permiso de Promo Colega?'}
-                  {pendingAction.type === 'deleteRecord' && '¿Eliminar registro del historial?'}
-                </h3>
-                <p className="m-0 mt-1.5 text-[12.5px] text-slate-300 leading-relaxed">
-                  {pendingAction.type === 'revokePromo' &&
-                    `El equipo ${pendingAction.deviceId} (${pendingAction.cliente}) perderá su licencia activa y regresará a Versión Gratuita. Su bandera promo_colega_usada se conserva intacta.`}
-                  {pendingAction.type === 'blockFree' &&
-                    `El equipo ${pendingAction.deviceId} (${pendingAction.cliente}) quedará bloqueado inmediatamente en la nube.`}
-                  {pendingAction.type === 'resetColega' &&
-                    `Se restablecerá manualmente promo_colega_usada = false para el equipo ${pendingAction.deviceId} (${pendingAction.cliente}), permitiéndole usar nuevamente una prueba de 3 días si así lo autorizas.`}
-                  {pendingAction.type === 'deleteRecord' &&
-                    `Se eliminará el registro de ${pendingAction.rec.deviceId} del panel de administración.`}
-                </p>
+      {/* Diálogo in-app de confirmación de acciones críticas (portaleado a document.body para centrado real) */}
+      {pendingAction && (() => {
+        const confirmNode = (
+          <div
+            id="modal-confirm-pending-action"
+            className="fixed inset-0 z-[9999] bg-slate-950/80 flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingAction(null);
+            }}
+          >
+            <div className="my-auto w-full max-w-md max-h-[88vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white shadow-2xl">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <h3 className="m-0 text-[16px] font-extrabold">
+                    {pendingAction.type === 'revokePromo' && '¿Revocar plan y pasar a Versión Gratuita?'}
+                    {pendingAction.type === 'blockFree' && '¿Bloquear acceso completo a este equipo?'}
+                    {pendingAction.type === 'resetColega' && '¿Restablecer permiso de Promo Colega?'}
+                    {pendingAction.type === 'deleteRecord' && '¿Eliminar registro del historial?'}
+                    {pendingAction.type === 'deleteUserPermanent' && '¿Eliminar usuario permanentemente?'}
+                  </h3>
+                  <p className="m-0 mt-1.5 text-[12.5px] text-slate-300 leading-relaxed">
+                    {pendingAction.type === 'revokePromo' &&
+                      `El equipo ${pendingAction.deviceId} (${pendingAction.cliente}) perderá su licencia activa y regresará a Versión Gratuita. Su bandera promo_colega_usada se conserva intacta.`}
+                    {pendingAction.type === 'blockFree' &&
+                      `El equipo ${pendingAction.deviceId} (${pendingAction.cliente}) quedará bloqueado inmediatamente en la nube.`}
+                    {pendingAction.type === 'resetColega' &&
+                      `Se restablecerá manualmente promo_colega_usada = false para el equipo ${pendingAction.deviceId} (${pendingAction.cliente}), permitiéndole usar nuevamente una prueba de 3 días si así lo autorizas.`}
+                    {pendingAction.type === 'deleteRecord' &&
+                      `Se eliminará el registro de ${pendingAction.rec.deviceId} del panel de administración.`}
+                    {pendingAction.type === 'deleteUserPermanent' &&
+                      `Se eliminará de forma permanente el registro de "${pendingAction.cliente}"${pendingAction.deviceId ? ` (${pendingAction.deviceId})` : ''} en Firestore y en el panel de administración. Esta acción no afecta ningún catálogo escaneado.`}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  id="btn-cancel-pending-action"
+                  onClick={() => setPendingAction(null)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-200 font-bold text-[12.5px] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  id="btn-confirm-pending-action"
+                  onClick={async () => {
+                    const act = pendingAction;
+                    setPendingAction(null);
+                    if (act.type === 'revokePromo') {
+                      await onRevokePromo(act.deviceId, act.keyCode);
+                    } else if (act.type === 'blockFree') {
+                      await onRevokeFreeAccess(act.deviceId, act.keyCode);
+                    } else if (act.type === 'resetColega') {
+                      await onResetPromoColega(act.deviceId);
+                    } else if (act.type === 'deleteRecord') {
+                      onDeleteAdminKey(act.rec);
+                    } else if (act.type === 'deleteUserPermanent') {
+                      await handlePermanentDeleteUser(act);
+                    }
+                  }}
+                  className={`min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-[12.5px] cursor-pointer ${
+                    pendingAction.type === 'resetColega'
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                      : 'bg-red-600 hover:bg-red-500 text-white'
+                  }`}
+                >
+                  {pendingAction.type === 'deleteUserPermanent' ? 'Eliminar permanentemente' : 'Confirmar'}
+                </button>
               </div>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingAction(null)}
-                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-200 font-bold text-[12.5px] cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const act = pendingAction;
-                  setPendingAction(null);
-                  if (act.type === 'revokePromo') {
-                    await onRevokePromo(act.deviceId, act.keyCode);
-                  } else if (act.type === 'blockFree') {
-                    await onRevokeFreeAccess(act.deviceId, act.keyCode);
-                  } else if (act.type === 'resetColega') {
-                    await onResetPromoColega(act.deviceId);
-                  } else if (act.type === 'deleteRecord') {
-                    onDeleteAdminKey(act.rec);
-                  }
-                }}
-                className={`min-h-[40px] px-4 py-2 rounded-xl font-extrabold text-[12.5px] cursor-pointer ${
-                  pendingAction.type === 'resetColega'
-                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                    : 'bg-red-600 hover:bg-red-500 text-white'
-                }`}
-              >
-                Confirmar
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(confirmNode, document.body) : confirmNode;
+      })()}
       {/* Diálogo in-app de confirmación: Limpiar datos de prueba (portaleado a document.body) */}
       {confirmCleanupTestDevicesOpen && (() => {
         const localHits = countLocalTelemetryHits();
@@ -6469,17 +6826,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     try {
                       const removeDevSet = new Set(plan.removableDeviceIds);
                       const removeKeySet = new Set(plan.removableAdminKeyIds);
+                      const selfUid = firebaseUser?.uid || auth.currentUser?.uid || null;
                       const fakeUsuarioUids = (serverUsuariosList || [])
                         .filter((u) => {
-                          if (u.uid === (firebaseUser?.uid || '')) return false;
+                          if (
+                            isProtectedAdminAccount({
+                              deviceId: u.deviceId || u.uid,
+                              linkedEmail: u.correo,
+                              uid: u.uid,
+                              selfDeviceId: deviceId,
+                              selfUid,
+                            })
+                          ) {
+                            return false;
+                          }
                           const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
-                          if (normDev && normDev === normalizeDeviceIdInput(deviceId)) return false;
                           if (normDev && removeDevSet.has(normDev)) return true;
                           return isExplicitOrPatternTestDevice({
                             deviceId: u.deviceId || u.uid || '',
                             tallerNombre: u.tallerNombre,
                             cliente: u.nombreCompleto,
                             telefono: u.telefono,
+                            linkedEmail: u.correo,
+                            requireValidPhone: true,
                           });
                         })
                         .map((u) => u.uid);
@@ -6490,14 +6859,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         adminKeyIds: plan.removableAdminKeyIds,
                         usuarioUids: fakeUsuarioUids,
                         keepDeviceId: deviceId,
-                        keepUid: firebaseUser?.uid || null,
+                        keepUid: selfUid,
                       });
                       // Limpiar registros temporales locales y telemetría de prueba del Admin
                       purgeLocalTestDeviceRecords({
                         deviceIds: plan.removableDeviceIds,
                         keepDeviceId: deviceId,
                       });
-                      const nextLocalReg = removeDevicesFromLocalRegistry(plan.removableDeviceIds);
+                      removeDevicesFromLocalRegistry(plan.removableDeviceIds);
+                      const nextLocalReg = purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept;
                       setLocalDeviceRegistry(nextLocalReg);
                       const clearedTelemetryHits = clearAdminLocalTelemetry();
                       setTelemetryRefreshTick((t) => t + 1);
@@ -6507,23 +6877,52 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           onDeleteAdminKey(rec);
                         }
                       }
-                      setServerDevicesList((prev) =>
+                      setServerDevicesList((prev) => {
+                        if (!prev) return prev;
+                        const next = prev.filter(
+                          (d) =>
+                            isProtectedAdminAccount({
+                              deviceId: d.deviceId,
+                              linkedEmail: d.linkedEmail,
+                              uid: d.ownerUid,
+                              selfDeviceId: deviceId,
+                              selfUid,
+                            }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
+                        );
+                        setServerDevicesCount(next.length);
+                        return next;
+                      });
+                      setHistoricalFirestoreDevices((prev) =>
                         prev
                           ? prev.filter(
-                              (d) => !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
+                              (d) =>
+                                isProtectedAdminAccount({
+                                  deviceId: d.deviceId,
+                                  linkedEmail: d.linkedEmail,
+                                  uid: d.ownerUid,
+                                  selfDeviceId: deviceId,
+                                  selfUid,
+                                }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
                             )
                           : prev
                       );
-                      setServerUsuariosList((prev) =>
-                        prev
-                          ? prev.filter(
-                              (u) =>
-                                u.uid === (firebaseUser?.uid || '') ||
-                                (!fakeUsuarioUidSet.has(u.uid) &&
-                                  !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || '')))
-                            )
-                          : prev
-                      );
+                      setServerUsuariosList((prev) => {
+                        if (!prev) return prev;
+                        const next = prev.filter(
+                          (u) =>
+                            isProtectedAdminAccount({
+                              deviceId: u.deviceId || u.uid,
+                              linkedEmail: u.correo,
+                              uid: u.uid,
+                              selfDeviceId: deviceId,
+                              selfUid,
+                            }) ||
+                            (!fakeUsuarioUidSet.has(u.uid) &&
+                              !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || '')))
+                        );
+                        setServerUsuariosCount(next.length);
+                        return next;
+                      });
                       setNowTick(Date.now());
                       const summaryParts: string[] = [];
                       const removedRecordsCount =

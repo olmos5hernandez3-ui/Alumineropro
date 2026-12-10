@@ -18,26 +18,26 @@ import {
 
 const ROOT = process.cwd();
 
-test('1. Version v1.0.64 is synchronized across appVersion, package.json, manifest.json, sw.js, index.html, and vite.config.ts', () => {
-  assert.equal(APP_VERSION, '1.0.64');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.64');
+test('1. Version v1.0.65 is synchronized across appVersion, package.json, manifest.json, sw.js, index.html, and vite.config.ts', () => {
+  assert.equal(APP_VERSION, '1.0.65');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.65');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version?: string };
-  assert.equal(pkg.version, '1.0.64');
+  assert.equal(pkg.version, '1.0.65');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.64');
+  assert.equal(manifest.version, '1.0.65');
 
   const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(sw, /const APP_VERSION = '1\.0\.64';/);
+  assert.match(sw, /const APP_VERSION = '1\.0\.65';/);
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(html, /meta name="app-version" content="v1\.0\.64"/);
-  assert.match(html, /manifest\.json\?v=1\.0\.64/);
-  assert.match(html, /sw\.js\?v=1\.0\.64/);
+  assert.match(html, /meta name="app-version" content="v1\.0\.65"/);
+  assert.match(html, /manifest\.json\?v=1\.0\.65/);
+  assert.match(html, /sw\.js\?v=1\.0\.65/);
 
   const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.ts'), 'utf8');
-  assert.match(viteCfg, /return '1\.0\.64';/);
+  assert.match(viteCfg, /return '1\.0\.65';/);
 });
 
 test('2. Doble Corrediza (X-X) resolves to dos-corredizas and emits HOJA MÓVIL 1 and HOJA MÓVIL 2 with zero Hoja Fija across Línea 2", Línea 3", and Extrusiones Metálicas', () => {
