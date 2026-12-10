@@ -282,8 +282,8 @@ test('incrementAndSaveCatalogVersion in storageHelpers unsticks v42 -> v43 -> v4
   }
 });
 
-test('project files reflect synchronized APP_VERSION v1.0.64 in app and sw.js, and catalogo_global rules with publico', () => {
-  assert.equal(APP_VERSION, '1.0.64');
+test('project files reflect synchronized APP_VERSION v1.0.66 in app and sw.js, and catalogo_global rules with publico', () => {
+  assert.equal(APP_VERSION, '1.0.66');
   assert.equal(CATALOG_GLOBAL_COLLECTION, 'catalogo_global');
 
   const officialJson = JSON.parse(

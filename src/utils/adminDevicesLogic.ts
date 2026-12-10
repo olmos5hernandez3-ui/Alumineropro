@@ -371,20 +371,35 @@ const FAKE_DEMO_WORKSHOP_NAMES = [
   'aluminios del norte',
   'aluminio del valle',
   'aluminios del valle',
+  'aluminios jalisco',
+  'aluminio jalisco',
   'aluminios sincronizados',
   'taller movil',
 ];
 const FAKE_DEMO_DEVICE_IDS = new Set(['ALM-ADMIN01']);
 const FAKE_DEMO_PHONE_DIGITS = [
-  '12345678',
-  '87654321',
+  '3348927104',
   '5512345678',
   '5587654321',
   '3312345678',
+  '12345678',
+  '87654321',
+  '01234567',
+  '23456789',
   '1234567890',
   '0987654321',
   '9876543210',
   '5551234567',
+  '00000000',
+  '11111111',
+  '22222222',
+  '33333333',
+  '44444444',
+  '55555555',
+  '66666666',
+  '77777777',
+  '88888888',
+  '99999999',
 ];
 
 function normalizePlainTextForTestMatch(raw?: string | null): string {
@@ -394,6 +409,35 @@ function normalizePlainTextForTestMatch(raw?: string | null): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function isFakePhoneSequence(telefono?: string | null): boolean {
+  const digitsOnly = String(telefono || '').replace(/\D/g, '');
+  if (!digitsOnly) return false;
+  if (/(\d)\1{7,}/.test(digitsOnly)) return true;
+  if (FAKE_DEMO_PHONE_DIGITS.some((seq) => digitsOnly.includes(seq))) return true;
+  return false;
+}
+
+export function validateWorkshopRegistrationPhone(
+  telefono?: string | null,
+  minDigits: number = 8
+): { ok: boolean; error?: string } {
+  const digits = String(telefono || '').replace(/\D/g, '');
+  if (digits.length < minDigits) {
+    return {
+      ok: false,
+      error: `Ingresa un número de WhatsApp real (mínimo ${minDigits} dígitos).`,
+    };
+  }
+  if (isFakePhoneSequence(digits)) {
+    return {
+      ok: false,
+      error:
+        'Ingresa un número de WhatsApp real. No se permiten teléfonos de prueba ni secuencias falsas (ej. 12345678, 00000000, 11111111).',
+    };
+  }
+  return { ok: true };
 }
 
 export function isProtectedAdminAccount(params: {
@@ -438,8 +482,7 @@ export function hasValidWorkshopPhone(
     candidate = candidate.slice(-10);
   }
   if (candidate.length !== 10) return false;
-  if (/^(\d)\1{9}$/.test(candidate)) return false;
-  if (FAKE_DEMO_PHONE_DIGITS.some((seq) => candidate.includes(seq))) return false;
+  if (isFakePhoneSequence(candidate)) return false;
   return true;
 }
 
@@ -468,8 +511,7 @@ export function isExplicitOrPatternTestDevice(params: {
   }
 
   const rawPhonePool = `${params.telefono || ''} ${params.cliente || ''}`;
-  const digitsOnly = rawPhonePool.replace(/\D/g, '');
-  if (digitsOnly && FAKE_DEMO_PHONE_DIGITS.some((seq) => digitsOnly.includes(seq))) {
+  if (isFakePhoneSequence(rawPhonePool)) {
     return true;
   }
 

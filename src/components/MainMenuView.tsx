@@ -16,11 +16,15 @@ import {
   LayoutGrid,
   Check,
   Ruler,
+  MapPin,
+  X,
 } from 'lucide-react';
 import {
   AdminMessageItem,
   CATALOGO_PERFILES,
   DEFAULT_HOME_MENU_LAYOUT,
+  ESTADOS_MEXICO,
+  EstadoMexico,
   FrequentMaterialSuggestion,
   HomeMenuCardId,
   HomeMenuLayout,
@@ -29,8 +33,14 @@ import {
   HomePromoCardMode,
   isDefaultHomeMenuLayout,
   moveHomeMenuCard,
+  normalizeEstadoMexico,
   normalizeHomeMenuLayout,
 } from '../utils/alumineroLogic';
+import {
+  dismissGentleEstadoNotice,
+  GENTLE_ESTADO_NOTICE_TEXT,
+  isGentleEstadoNoticeDismissed,
+} from '../utils/userEstadoLogic';
 import {
   EASY_MODE_CARDS,
   HomeViewMode,
@@ -96,6 +106,11 @@ interface Props {
   onActivateWelcome3Days?: () => void;
   onOpenReferralGift?: () => void;
   onReferralShareFeedback?: () => void;
+  catalogoPerfilesTotalCount?: number;
+  currentEstado?: string;
+  detectedVisitorEstado?: string;
+  onQuickSelectEstado?: (estado: EstadoMexico) => Promise<void> | void;
+  savingEstado?: boolean;
 }
 
 const FULL_WIDTH_CARD_IDS = new Set<HomeMenuCardId>(['levantamiento', 'hoja', 'videos']);
@@ -209,6 +224,11 @@ export const MainMenuView: React.FC<Props> = ({
   onActivateWelcome3Days,
   onOpenReferralGift,
   onReferralShareFeedback,
+  catalogoPerfilesTotalCount,
+  currentEstado = '',
+  detectedVisitorEstado = '',
+  onQuickSelectEstado,
+  savingEstado = false,
 }) => {
   const effectivePromoMode: HomePromoCardMode =
     homePromoMode ?? (showFreeReferral3DaysPromo ? 'referral_5d' : 'hidden');
@@ -231,10 +251,21 @@ export const MainMenuView: React.FC<Props> = ({
   const [easyWelcomeDismissed, setEasyWelcomeDismissed] = useState<boolean>(() =>
     isEasyWelcomeBannerDismissed()
   );
+  const [estadoNoticeDismissed, setEstadoNoticeDismissed] = useState<boolean>(() =>
+    isGentleEstadoNoticeDismissed()
+  );
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 
   const effectiveHomeMode: HomeViewMode = isEditModeActive ? 'full' : homeMode;
+  const resolvedCurrentEstado = normalizeEstadoMexico(currentEstado);
+  const resolvedDetectedEstado = normalizeEstadoMexico(detectedVisitorEstado);
+  const showGentleEstadoNotice =
+    !resolvedCurrentEstado && !estadoNoticeDismissed && Boolean(onQuickSelectEstado);
+  const displayedCatalogoPerfilesCount =
+    typeof catalogoPerfilesTotalCount === 'number' && catalogoPerfilesTotalCount > 0
+      ? catalogoPerfilesTotalCount
+      : CATALOGO_PERFILES.length;
 
   const handleSelectHomeMode = (nextMode: HomeViewMode) => {
     const saved = saveHomeMode(nextMode);
@@ -247,6 +278,11 @@ export const MainMenuView: React.FC<Props> = ({
   const handleDismissEasyWelcome = () => {
     dismissEasyWelcomeBanner();
     setEasyWelcomeDismissed(true);
+  };
+
+  const handleDismissGentleEstado = () => {
+    dismissGentleEstadoNotice();
+    setEstadoNoticeDismissed(true);
   };
 
   const sectionRootRef = useRef<HTMLElement | null>(null);
@@ -805,8 +841,11 @@ export const MainMenuView: React.FC<Props> = ({
                 Secciones Alumer y fotos reales
               </span>
             </div>
-            <span className="metal-cat-bottom-pill mono pointer-events-none absolute -bottom-3.5 left-1/2 -translate-x-1/2 inline-flex items-center justify-center px-3.5 py-1 rounded-full text-[11px] font-extrabold leading-none whitespace-nowrap z-10">
-              {CATALOGO_PERFILES.length} perf.
+            <span
+              data-testid="home-catalogo-perfiles-count"
+              className="metal-cat-bottom-pill mono pointer-events-none absolute -bottom-3.5 left-1/2 -translate-x-1/2 inline-flex items-center justify-center px-3.5 py-1 rounded-full text-[11px] font-extrabold leading-none whitespace-nowrap z-10"
+            >
+              {displayedCatalogoPerfilesCount} perf.
             </span>
           </button>
         );
@@ -1346,6 +1385,76 @@ export const MainMenuView: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Aviso amable de Estado para nuevos visitantes (selector rápido de 1 toque, no bloqueante) */}
+      {showGentleEstadoNotice && (
+        <div
+          id="home-gentle-estado-notice"
+          role="region"
+          aria-label="Seleccionar tu Estado"
+          className="mb-3.5 rounded-2xl border border-sky-300 dark:border-sky-500/45 bg-gradient-to-br from-sky-50 via-white to-emerald-50/70 dark:from-[#0C2234] dark:via-[#0F273B] dark:to-[#0C2A2A] p-3.5 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <span className="w-8 h-8 rounded-xl bg-sky-600/15 dark:bg-sky-400/20 border border-sky-400/40 text-sky-700 dark:text-sky-300 inline-flex items-center justify-center shrink-0 mt-0.5">
+                <MapPin className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="m-0 text-[12.5px] sm:text-[13px] font-bold text-slate-800 dark:text-slate-100 leading-snug">
+                  {GENTLE_ESTADO_NOTICE_TEXT}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <select
+                    id="sel-home-quick-estado"
+                    aria-label="Elige tu Estado en un toque"
+                    value=""
+                    disabled={savingEstado}
+                    onChange={(e) => {
+                      const picked = normalizeEstadoMexico(e.target.value);
+                      if (picked && onQuickSelectEstado) {
+                        void onQuickSelectEstado(picked);
+                      }
+                    }}
+                    className="flex-1 min-w-[205px] max-w-[300px] min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/70 dark:border-sky-400/50 bg-white dark:bg-[#081724] text-slate-900 dark:text-white text-[12.5px] font-extrabold outline-none focus:ring-2 focus:ring-sky-500/50 cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">Selecciona tu Estado (1 toque)...</option>
+                    {ESTADOS_MEXICO.map((est) => (
+                      <option key={est} value={est}>
+                        {est}
+                      </option>
+                    ))}
+                  </select>
+                  {resolvedDetectedEstado && (
+                    <button
+                      type="button"
+                      id="btn-home-quick-detected-estado"
+                      disabled={savingEstado}
+                      onClick={() => {
+                        if (onQuickSelectEstado) {
+                          void onQuickSelectEstado(resolvedDetectedEstado);
+                        }
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[12px] font-extrabold whitespace-nowrap cursor-pointer transition-all active:scale-95 disabled:opacity-60"
+                    >
+                      Usar {resolvedDetectedEstado}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-dismiss-home-estado-notice"
+              onClick={handleDismissGentleEstado}
+              aria-label="Cerrar aviso de Estado"
+              title="Cerrar aviso"
+              className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 cursor-pointer shrink-0 transition-colors"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Aviso de seguimiento de cotizaciones pendientes (si existen) */}
       {onOpenReminders && pendingRemindersCount > 0 && (() => {

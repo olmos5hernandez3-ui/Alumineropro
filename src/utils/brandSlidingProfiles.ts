@@ -102,7 +102,7 @@ export function resolveSlidingBrandKey(brandId?: string | null): {
  *   Hojas: 7836 (Cabezal), 7835 (Zoclo Ventana), 7843 (Cerco Ventana), 7844 (Traslape Ventana)
  *
  * - Cuprum / Alumer — Corrediza 3":
- *   Marco: 7825 (Jamba) + 7857 (Riel)
+ *   Marco: 7825 (Jamba) + 9957 (Riel)
  *   Hojas: 7836 (Cabezal), 7835 (Zoclo), 7847 (Cerco), 7848 (Traslape)
  */
 export function resolveSlidingBrandProfileSet(params: {
@@ -202,7 +202,7 @@ export function resolveSlidingBrandProfileSet(params: {
     marco: {
       superior: { codigo: '7825', nombre: 'Jamba Superior', perfilId: 'jamba' },
       lateral: { codigo: '7825', nombre: 'Jamba', perfilId: 'jamba' },
-      riel: { codigo: '7857', nombre: 'Riel', perfilId: 'riel' },
+      riel: { codigo: '9957', nombre: 'Riel', perfilId: 'riel' },
     },
     hoja: {
       cabezal: { codigo: '7836', nombre: 'Cabezal', perfilId: 'cabezal' },

@@ -44,6 +44,7 @@ import {
   type ReferencePricesDoc,
   type UsageStats30d,
 } from './alumineroLogic';
+import { isExplicitOrPatternTestDevice } from './adminDevicesLogic';
 import {
   loadAdminMessagesCache,
   loadCachedPromoCount,
@@ -4544,6 +4545,7 @@ export async function cleanupTestDevicesCloud(params: {
   usuarioUids?: string[];
   keepDeviceId: string;
   keepUid?: string | null;
+  sweepKnownDemos?: boolean;
 }): Promise<CleanupTestDevicesCloudResult> {
   const keepDevNorm = normalizeDeviceIdInput(params.keepDeviceId || '');
   const keepUidClean = String(params.keepUid || '').trim();
@@ -4565,7 +4567,12 @@ export async function cleanupTestDevicesCloud(params: {
     )
   );
 
-  if (safeDeviceIds.length === 0 && safeKeyIds.length === 0 && safeUsuarioUids.length === 0) {
+  if (
+    !params.sweepKnownDemos &&
+    safeDeviceIds.length === 0 &&
+    safeKeyIds.length === 0 &&
+    safeUsuarioUids.length === 0
+  ) {
     return { deletedDevices: 0, deletedKeys: 0, deletedUsuarios: 0, cloudSynced: true };
   }
 
@@ -4576,6 +4583,7 @@ export async function cleanupTestDevicesCloud(params: {
   let deletedDevices = 0;
   let deletedKeys = 0;
   let deletedUsuarios = 0;
+  const deletedDeviceIdSet = new Set<string>();
   const deletedUsuarioIdSet = new Set<string>();
   const targetDeviceSet = new Set(safeDeviceIds);
   const targetUidSet = new Set(safeUsuarioUids);
@@ -4596,6 +4604,7 @@ export async function cleanupTestDevicesCloud(params: {
     if (!docId || docId === toSafeDocId(keepDevNorm)) continue;
     try {
       await deleteDoc(doc(db, 'devices', docId));
+      deletedDeviceIdSet.add(docId);
       deletedDevices += 1;
     } catch (err) {
       if (!isFirestoreOfflineError(err) && !isFirestorePermissionDeniedError(err)) {
@@ -4627,10 +4636,18 @@ export async function cleanupTestDevicesCloud(params: {
     await safeDeleteDoc('accounts', uid);
   }
 
-  // Limpiar documentos espejo en `users`, `talleres`, `accounts`, `usuarios`, `adminKeys`
-  // que coincidan por deviceId u ownerUid con los eliminados (sin tocar nunca al Admin ni catálogos)
+  // Limpiar documentos espejo y registros demo conocidos (ej. Aluminios Jalisco / 334-892-71-04,
+  // 551-234-56-78, 558-765-43-21, nombres demo) en `devices`, `usuarios`, `users`, `talleres`,
+  // `accounts` y `adminKeys` — sin tocar nunca al Admin ni los catálogos escaneados.
   const ADMIN_EMAIL = 'olmos5hernandez3@gmail.com';
-  const mirrorCollections = ['usuarios', 'users', 'talleres', 'accounts', 'adminKeys'] as const;
+  const mirrorCollections = [
+    'devices',
+    'usuarios',
+    'users',
+    'talleres',
+    'accounts',
+    'adminKeys',
+  ] as const;
   for (const colName of mirrorCollections) {
     try {
       const snap = await getDocs(query(collection(db, colName), limit(500)));
@@ -4645,11 +4662,32 @@ export async function cleanupTestDevicesCloud(params: {
         const docUid = String(data.uid || data.ownerUid || '').trim();
         if (keepUidClean && (d.id === keepUidClean || docUid === keepUidClean)) continue;
         const docDev = normalizeDeviceIdInput(
-          String(data.deviceId || data.activeDeviceId || '')
+          String(data.deviceId || data.activeDeviceId || (colName === 'devices' ? d.id : ''))
         );
         if (keepDevNorm && docDev === keepDevNorm) continue;
 
+        const docTallerNombre = String(
+          data.tallerNombre || data.nombre || data.workshopName || ''
+        ).trim();
+        const docCliente = String(
+          data.cliente || data.nombreCompleto || data.responsable || data.tallerResponsable || ''
+        ).trim();
+        const docTelefono = String(
+          data.telefono || data.tallerWhatsapp || data.tel || data.whatsapp || ''
+        ).trim();
+
+        const isKnownDemoDoc = isExplicitOrPatternTestDevice({
+          deviceId: docDev || d.id,
+          tallerNombre: docTallerNombre,
+          cliente: docCliente,
+          telefono: docTelefono,
+          linkedEmail: docEmail,
+          isTest: data.isTest === true,
+          requireValidPhone: false,
+        });
+
         const matchesTarget =
+          isKnownDemoDoc ||
           (docDev && targetDeviceSet.has(docDev)) ||
           (docUid && targetUidSet.has(docUid)) ||
           targetUidSet.has(d.id) ||
@@ -4659,7 +4697,10 @@ export async function cleanupTestDevicesCloud(params: {
           const ok = await safeDeleteDoc(colName, d.id);
           if (ok) {
             if (colName === 'adminKeys') deletedKeys += 1;
-            else if (colName === 'usuarios' && !deletedUsuarioIdSet.has(d.id)) {
+            else if (colName === 'devices' && !deletedDeviceIdSet.has(d.id)) {
+              deletedDeviceIdSet.add(d.id);
+              deletedDevices += 1;
+            } else if (colName === 'usuarios' && !deletedUsuarioIdSet.has(d.id)) {
               deletedUsuarioIdSet.add(d.id);
               deletedUsuarios += 1;
             }

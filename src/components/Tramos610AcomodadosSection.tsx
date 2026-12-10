@@ -238,11 +238,7 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
                 {card.barras.map((barra) => (
                   <div key={barra.id} className="flex flex-col gap-1.5 w-full min-w-0">
                     <div
-                      className="w-full h-8 sm:h-9 rounded-lg overflow-hidden flex items-stretch"
-                      style={{
-                        backgroundColor: '#e2e8f0',
-                        border: '1px solid #cbd5e1',
-                      }}
+                      className="w-full h-8 sm:h-9 rounded-lg overflow-hidden flex items-stretch border border-slate-300 bg-sky-100/50"
                       role="img"
                       aria-label={barra.resumenTexto}
                     >
@@ -250,15 +246,13 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
                         <div
                           key={`${barra.id}-p-${pIdx}`}
                           title={`${pieza.nombre}: ${pieza.mm} mm`}
+                          data-segment-kind="corte"
                           style={{
                             width: `${pieza.widthPct}%`,
-                            backgroundColor: '#1b7a9c',
-                            color: '#ffffff',
-                            borderRight: '1.5px solid rgba(255, 255, 255, 0.9)',
                           }}
-                          className="h-full flex items-center justify-center text-[10px] sm:text-[11px] font-extrabold mono px-0.5 overflow-hidden select-none"
+                          className="h-full bg-emerald-600 text-white border-r-[1.5px] border-white/90 flex items-center justify-center text-[10px] sm:text-[11px] font-extrabold mono px-0.5 overflow-hidden select-none"
                         >
-                          <span className="truncate whitespace-nowrap" style={{ color: '#ffffff' }}>
+                          <span className="truncate whitespace-nowrap text-white">
                             {pieza.mm}
                           </span>
                         </div>
@@ -266,11 +260,11 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
                       {barra.sobranteMm > 0 && (
                         <div
                           title={`Sobrante: ${barra.sobranteMm} mm`}
+                          data-segment-kind="sobrante"
                           style={{
                             width: `${Math.max(0, barra.sobrantePct)}%`,
-                            backgroundColor: '#e2e8f0',
                           }}
-                          className="h-full flex-1 min-w-[4px]"
+                          className="h-full flex-1 min-w-[4px] bg-sky-200 border border-sky-400"
                         />
                       )}
                     </div>

@@ -410,12 +410,44 @@ export async function detectVisitorEstadoSilent(options?: {
   return fallback;
 }
 
+export const PRODUCTION_VISIT_HOSTNAMES = new Set(['alumineropro.pages.dev']);
+
+const NON_PRODUCTION_HOST_FRAGMENTS = [
+  'localhost',
+  '127.0.0.1',
+  '0.0.0.0',
+  'ai.studio',
+  'aistudio',
+  'webcontainer',
+  'run.app',
+  'stackblitz',
+  'codesandbox',
+  'preview',
+];
+
+export function isProductionVisitOrigin(hostname?: string | null): boolean {
+  const rawHost =
+    typeof hostname === 'string'
+      ? hostname
+      : typeof window !== 'undefined' && window.location
+        ? window.location.hostname
+        : '';
+  const clean = String(rawHost || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (NON_PRODUCTION_HOST_FRAGMENTS.some((frag) => clean.includes(frag))) {
+    return false;
+  }
+  return PRODUCTION_VISIT_HOSTNAMES.has(clean);
+}
+
 let inFlightTrackPromise: Promise<DetectedVisitorEstadoResult> | null = null;
 
 export async function trackSilentEstadoVisitOnce(): Promise<DetectedVisitorEstadoResult> {
   if (typeof window === 'undefined') {
     return { estado: 'No identificado', estadoMexico: '', source: 'fallback' };
   }
+
+  const isProdOrigin = isProductionVisitOrigin(window.location?.hostname);
 
   // If already logged in this session, return cached detected state without incrementing again
   try {
@@ -438,14 +470,21 @@ export async function trackSilentEstadoVisitOnce(): Promise<DetectedVisitorEstad
 
   inFlightTrackPromise = (async () => {
     const detected = await detectVisitorEstadoSilent();
-    const nowMs = Date.now();
-    const estadoId = toEstadoVisitDocId(detected.estado);
 
     try {
       window.sessionStorage.setItem(VISIT_LOGGED_SESSION_KEY, detected.estado);
     } catch {
       // ignore sessionStorage error
     }
+
+    // Solo contar visitas reales en producción (`alumineropro.pages.dev`).
+    // Ignorar `localhost`, `ai.studio`, `webcontainer` y entornos de vista previa.
+    if (!isProdOrigin) {
+      return detected;
+    }
+
+    const nowMs = Date.now();
+    const estadoId = toEstadoVisitDocId(detected.estado);
 
     // Mirror locally immediately so Admin panel reflects visits even offline or pre-Google sign-in
     recordLocalEstadoVisit(detected.estado, nowMs);
@@ -484,7 +523,8 @@ export async function fetchVisitasPorEstadoCloud(): Promise<{
   records: EstadoVisitRecord[];
   source: 'cloud' | 'local';
 }> {
-  const localRecords = loadLocalEstadoVisits();
+  const isProdOrigin = isProductionVisitOrigin();
+  const localRecords = isProdOrigin ? loadLocalEstadoVisits() : [];
   if (!isFirebaseAdminUser()) {
     return { records: localRecords, source: 'local' };
   }
@@ -510,7 +550,7 @@ export async function fetchVisitasPorEstadoCloud(): Promise<{
       .filter((r) => Boolean(r.estado) && r.visitas > 0);
 
     return {
-      records: mergeEstadoVisitSources(cloudRecords, localRecords),
+      records: isProdOrigin ? mergeEstadoVisitSources(cloudRecords, localRecords) : cloudRecords,
       source: 'cloud',
     };
   } catch (error) {

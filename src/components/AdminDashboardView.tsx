@@ -658,6 +658,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           ...autoPlan.removableDeviceIds,
           ...autoPlan.removableAdminKeyIds,
           ...fakeUsuarioUids,
+          'demo-sweep-v1066',
         ]
           .sort()
           .join('|');
@@ -676,15 +677,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 usuarioUids: fakeUsuarioUids,
                 keepDeviceId: deviceId,
                 keepUid: selfUid,
+                sweepKnownDemos: true,
               });
             } catch {
               // Continuar depurando estado local aunque falle algún borrado parcial
             }
-            purgeLocalTestDeviceRecords({
-              deviceIds: autoPlan.removableDeviceIds,
-              keepDeviceId: deviceId,
-            });
-            removeDevicesFromLocalRegistry(autoPlan.removableDeviceIds);
+            if (autoPlan.removableDeviceIds.length > 0) {
+              purgeLocalTestDeviceRecords({
+                deviceIds: autoPlan.removableDeviceIds,
+                keepDeviceId: deviceId,
+              });
+              removeDevicesFromLocalRegistry(autoPlan.removableDeviceIds);
+            }
             for (const rec of adminKeys) {
               if (removeKeySet.has(rec.id)) {
                 onDeleteAdminKey(rec);
@@ -6755,9 +6759,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           selfDeviceId: deviceId,
           localTelemetryHits: localHits,
         });
+        const selfUidModal = firebaseUser?.uid || auth.currentUser?.uid || null;
+        const removeDevSetModal = new Set(plan.removableDeviceIds);
+        const modalFakeUsuarioUids = (serverUsuariosList || [])
+          .filter((u) => {
+            if (
+              isProtectedAdminAccount({
+                deviceId: u.deviceId || u.uid,
+                linkedEmail: u.correo,
+                uid: u.uid,
+                selfDeviceId: deviceId,
+                selfUid: selfUidModal,
+              })
+            ) {
+              return false;
+            }
+            const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
+            if (normDev && removeDevSetModal.has(normDev)) return true;
+            return isExplicitOrPatternTestDevice({
+              deviceId: u.deviceId || u.uid || '',
+              tallerNombre: u.tallerNombre,
+              cliente: u.nombreCompleto,
+              telefono: u.telefono,
+              linkedEmail: u.correo,
+              requireValidPhone: true,
+            });
+          })
+          .map((u) => u.uid);
         const totalTargets =
           plan.removableDeviceIds.length +
           plan.removableAdminKeyIds.length +
+          modalFakeUsuarioUids.length +
           (plan.localTelemetryHits > 0 ? 1 : 0);
         const modalNode = (
           <div
@@ -6784,7 +6816,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <>
                         Se detectaron{' '}
                         <strong className="text-amber-300">
-                          {plan.removableDeviceIds.length} registro(s) de prueba
+                          {Math.max(plan.removableDeviceIds.length, modalFakeUsuarioUids.length)} registro(s) de prueba
                         </strong>
                         {plan.removableAdminKeyIds.length > 0
                           ? `, ${plan.removableAdminKeyIds.length} clave(s) de prueba`
@@ -6826,32 +6858,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     try {
                       const removeDevSet = new Set(plan.removableDeviceIds);
                       const removeKeySet = new Set(plan.removableAdminKeyIds);
-                      const selfUid = firebaseUser?.uid || auth.currentUser?.uid || null;
-                      const fakeUsuarioUids = (serverUsuariosList || [])
-                        .filter((u) => {
-                          if (
-                            isProtectedAdminAccount({
-                              deviceId: u.deviceId || u.uid,
-                              linkedEmail: u.correo,
-                              uid: u.uid,
-                              selfDeviceId: deviceId,
-                              selfUid,
-                            })
-                          ) {
-                            return false;
-                          }
-                          const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
-                          if (normDev && removeDevSet.has(normDev)) return true;
-                          return isExplicitOrPatternTestDevice({
-                            deviceId: u.deviceId || u.uid || '',
-                            tallerNombre: u.tallerNombre,
-                            cliente: u.nombreCompleto,
-                            telefono: u.telefono,
-                            linkedEmail: u.correo,
-                            requireValidPhone: true,
-                          });
-                        })
-                        .map((u) => u.uid);
+                      const selfUid = selfUidModal;
+                      const fakeUsuarioUids = modalFakeUsuarioUids;
                       const fakeUsuarioUidSet = new Set(fakeUsuarioUids);
 
                       const res = await cleanupTestDevicesCloud({
@@ -6860,6 +6868,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         usuarioUids: fakeUsuarioUids,
                         keepDeviceId: deviceId,
                         keepUid: selfUid,
+                        sweepKnownDemos: true,
                       });
                       // Limpiar registros temporales locales y telemetría de prueba del Admin
                       purgeLocalTestDeviceRecords({

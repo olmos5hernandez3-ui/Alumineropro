@@ -2239,3 +2239,43 @@ export function formatCatalogCleanupSummary(params: {
 }): string {
   return `✅ Limpieza lista: ${params.duplicadosEliminados} duplicados eliminados, ${params.marcasUnificadas} marcas unificadas`;
 }
+
+/**
+ * Computes the real combined profile count shown on the Home "Catálogo Perfiles" card:
+ * preloaded profiles (`CATALOGO_PERFILES.length`) plus unique scanned profiles stored in Firestore
+ * (`catalogo_global` and `catalogo_perfiles`), deduplicated by normalized brand + canonical clave.
+ */
+export function computeCombinedCatalogPerfilesCount(params: {
+  preloadedCount?: number;
+  globalPerfiles?: Array<Pick<CloudCatalogPerfilDoc, 'docId' | 'marca' | 'clave'>>;
+  cloudPerfiles?: Array<Pick<CloudCatalogPerfilDoc, 'docId' | 'marca' | 'clave'>>;
+}): number {
+  const baseCount =
+    typeof params.preloadedCount === 'number' && Number.isFinite(params.preloadedCount) && params.preloadedCount >= 0
+      ? Math.floor(params.preloadedCount)
+      : CATALOGO_PERFILES.length;
+
+  const uniqueScannedKeys = new Set<string>();
+  const addDocs = (docs?: Array<Pick<CloudCatalogPerfilDoc, 'docId' | 'marca' | 'clave'>>) => {
+    if (!Array.isArray(docs)) return;
+    for (const doc of docs) {
+      if (!doc) continue;
+      const brandId = normalizeCatalogBrand(doc.marca || '').brandId;
+      const canonClave = canonicalizeProfileClaveForDedup(doc.clave || '');
+      const fallbackDocId = String(doc.docId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^perfil_/, '');
+      const dedupKey = canonClave ? `${brandId}::${canonClave}` : fallbackDocId;
+      if (dedupKey) {
+        uniqueScannedKeys.add(dedupKey);
+      }
+    }
+  };
+
+  addDocs(params.globalPerfiles);
+  addDocs(params.cloudPerfiles);
+
+  return baseCount + uniqueScannedKeys.size;
+}
+

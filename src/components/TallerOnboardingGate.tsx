@@ -6,6 +6,7 @@ import {
   LEGAL_DISCLAIMER_TEXT,
 } from '../utils/alumineroLogic';
 import { TallerConfig } from '../utils/storageHelpers';
+import { validateWorkshopRegistrationPhone } from '../utils/adminDevicesLogic';
 import { AlumineroProMetallicLogo } from './MetallicIcons';
 
 interface TallerOnboardingGateProps {
@@ -45,9 +46,9 @@ export const TallerOnboardingGate: React.FC<TallerOnboardingGateProps> = ({
       setError('Escribe el nombre del responsable del taller.');
       return;
     }
-    const digits = cleanTel.replace(/\D/g, '');
-    if (digits.length < 7 && cleanTel.length < 7) {
-      setError('Ingresa un teléfono o WhatsApp válido (mínimo 7 dígitos).');
+    const phoneCheck = validateWorkshopRegistrationPhone(cleanTel, 8);
+    if (!phoneCheck.ok) {
+      setError(phoneCheck.error || 'Ingresa un teléfono o WhatsApp real (mínimo 8 dígitos).');
       return;
     }
     if (!termsAccepted) {

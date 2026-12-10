@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, MapPin, Recycle } from 'lucide-react';
+import { CheckCircle2, MapPin, Recycle, X } from 'lucide-react';
 import {
   ESTADOS_MEXICO,
   normalizeEstadoMexico,
@@ -15,6 +15,7 @@ export interface MissingEstadoModalProps {
   saving?: boolean;
   initialEstado?: string;
   onSaveEstado: (estado: EstadoMexico) => Promise<void> | void;
+  onDismiss?: () => void;
 }
 
 export const MissingEstadoModal: React.FC<MissingEstadoModalProps> = ({
@@ -22,6 +23,7 @@ export const MissingEstadoModal: React.FC<MissingEstadoModalProps> = ({
   saving = false,
   initialEstado = '',
   onSaveEstado,
+  onDismiss,
 }) => {
   const [selectedEstado, setSelectedEstado] = useState<string>(() =>
     normalizeEstadoMexico(initialEstado)
@@ -55,6 +57,11 @@ export const MissingEstadoModal: React.FC<MissingEstadoModalProps> = ({
       aria-modal="true"
       aria-labelledby="missing-estado-modal-title"
       className="fixed inset-0 z-[10040] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      onClick={(e) => {
+        if (onDismiss && !saving && e.target === e.currentTarget) {
+          onDismiss();
+        }
+      }}
     >
       <div className="w-full max-w-[490px] rounded-2xl border border-emerald-400/45 bg-[#0F172A] text-slate-100 shadow-2xl overflow-hidden">
         {/* Acento superior cálido */}
@@ -65,21 +72,35 @@ export const MissingEstadoModal: React.FC<MissingEstadoModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
           {/* Icono y Título */}
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
-              <Recycle className="w-5 h-5" aria-hidden="true" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-400/45 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+                <Recycle className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300 mb-1">
+                  Un solo paso · Red de talleres en México
+                </span>
+                <h2
+                  id="missing-estado-modal-title"
+                  className="m-0 text-[18px] sm:text-[20px] font-black text-white leading-snug"
+                >
+                  {MISSING_ESTADO_MODAL_TITLE}
+                </h2>
+              </div>
             </div>
-            <div className="min-w-0">
-              <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300 mb-1">
-                Un solo paso · Red de talleres en México
-              </span>
-              <h2
-                id="missing-estado-modal-title"
-                className="m-0 text-[18px] sm:text-[20px] font-black text-white leading-snug"
+            {onDismiss && (
+              <button
+                type="button"
+                id="btn-dismiss-missing-estado"
+                disabled={saving}
+                onClick={onDismiss}
+                aria-label="Cerrar aviso de Estado"
+                className="min-w-[34px] min-h-[34px] rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
               >
-                {MISSING_ESTADO_MODAL_TITLE}
-              </h2>
-            </div>
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           {/* Mensaje directo orientado al beneficio del taller */}

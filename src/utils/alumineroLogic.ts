@@ -1010,13 +1010,13 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     uso: 'Horizontal superior de hoja corrediza y fija Línea 3"',
     dimensiones: '25.40 × 36.12 mm · Tramo 6.10 m',
     pesoAprox: '0.68 kg/m',
-    notasTaller: 'Perfil horizontal superior exclusivo de hoja (7836). No va en el Marco perimetral (el Marco 3" usa Jamba 7825 y Riel 7857).',
+    notasTaller: 'Perfil horizontal superior exclusivo de hoja (7836). No va en el Marco perimetral (el Marco 3" usa Jamba 7825 y Riel 9957).',
   },
   {
     id: 'riel',
     familia: 'corrediza3',
-    nombre: 'Riel (7857)',
-    codigoRef: '7857 · Corrediza 3"',
+    nombre: 'Riel (9957)',
+    codigoRef: '9957 · Corrediza 3"',
     uso: 'Pista inferior de 3" (76.20 mm) donde corren o asientan las hojas corredizas',
     dimensiones: '76.20 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '1.18 kg/m',
@@ -1100,7 +1100,7 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     uso: 'Tercer carril / riel adicional para configuraciones de 3 hojas o doble corrediza 3"',
     dimensiones: '38.10 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '0.68 kg/m',
-    notasTaller: 'Se acopla al Riel (7857) en configuraciones de 3 hojas o doble corrediza.',
+    notasTaller: 'Se acopla al Riel (9957) en configuraciones de 3 hojas o doble corrediza.',
   },
   {
     id: 'zoclo1v',
@@ -3209,7 +3209,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         },
         {
           perfilId: 'riel',
-          nombre: 'Riel Base Guillotina (7857)',
+          nombre: 'Riel Base Guillotina (9957)',
           funcion: 'Marco inferior de asiento',
           pzas: 1 * qty,
           angulo: '90°',
@@ -3598,7 +3598,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         },
         {
           perfilId: 'riel',
-          nombre: 'Guía Inferior Plegable (7857)',
+          nombre: 'Guía Inferior Plegable (9957)',
           funcion: 'Canal guía inferior antidescarrilamiento',
           pzas: 1 * qty,
           angulo: '90°',

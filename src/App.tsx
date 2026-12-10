@@ -99,7 +99,18 @@ import {
 import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
 import { sanitizePartidaFotoDataUrl } from './utils/levantamientoSelection';
 import { onAuthStateChanged } from 'firebase/auth';
-import { fetchActiveDiscountRules } from './utils/catalogCloudService';
+import {
+  fetchActiveDiscountRules,
+  fetchCloudCatalogPerfiles,
+  fetchGlobalCatalogSnapshot,
+  fetchGlobalCatalogVersion,
+} from './utils/catalogCloudService';
+import {
+  computeCombinedCatalogPerfilesCount,
+  type CloudCatalogPerfilDoc,
+} from './utils/catalogFilterHelpers';
+import { shouldDownloadGlobalCatalog } from './utils/catalogGlobalLogic';
+import { validateWorkshopRegistrationPhone } from './utils/adminDevicesLogic';
 import {
   DISCOUNT_RULES_UPDATED_EVENT,
   setActiveCloudDiscountRules,
@@ -227,6 +238,9 @@ import {
   saveHomeMenuLayout,
   loadCatalogVigenciaLabel,
   saveCatalogVigenciaLabel,
+  loadGlobalCatalogCache,
+  loadLocalCatalogVersion,
+  saveGlobalCatalogCache,
   loadTheme,
   SobranteItem,
   SobranteVidrioItem,
@@ -315,7 +329,11 @@ import { InteractiveTutorialModal } from './components/InteractiveTutorialModal'
 import { OnboardingQuizModal } from './components/OnboardingQuizModal';
 import { UnifiedWorkshopGateModal } from './components/UnifiedWorkshopGateModal';
 import { MissingEstadoModal } from './components/MissingEstadoModal';
-import { shouldPromptMissingEstado } from './utils/userEstadoLogic';
+import {
+  dismissGentleEstadoNotice,
+  isGentleEstadoNoticeDismissed,
+  shouldPromptMissingEstado,
+} from './utils/userEstadoLogic';
 import { ImageCropModal, type ImageCropResult } from './components/ImageCropModal';
 import { MisLineasModal } from './components/MisLineasSelector';
 import {
@@ -595,14 +613,14 @@ function AppContent() {
   });
 
   const initialLandingView: ScreenId = (() => {
-    if (typeof window === 'undefined') return 'trabajo';
+    if (typeof window === 'undefined') return 'menu';
     try {
       const sp = new URLSearchParams(window.location.search);
-      if (sp.get('view') === 'menu') return 'menu';
+      if (sp.get('view') === 'trabajo') return 'trabajo';
     } catch {
       // ignore
     }
-    return 'trabajo';
+    return 'menu';
   })();
 
   const [detectedVisitorEstado, setDetectedVisitorEstado] = useState<string>(() =>
@@ -811,6 +829,9 @@ function AppContent() {
   const [cloudEstadoCheckDone, setCloudEstadoCheckDone] = useState<boolean>(false);
   const [cloudProfileEstado, setCloudProfileEstado] = useState<string>('');
   const [savingMissingEstado, setSavingMissingEstado] = useState<boolean>(false);
+  const [missingEstadoDismissed, setMissingEstadoDismissed] = useState<boolean>(() =>
+    isGentleEstadoNoticeDismissed()
+  );
   const pendingGoogleEstadoRef = useRef<string>('');
   const [adminShortcutOnBoot] = useState<boolean>(() =>
     typeof window !== 'undefined' ? parseAdminUrlShortcut(window.location.search) : false
@@ -880,6 +901,83 @@ function AppContent() {
   );
   const [cloudAccountSyncing, setCloudAccountSyncing] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [homeGlobalPerfiles, setHomeGlobalPerfiles] = useState<CloudCatalogPerfilDoc[]>(() => {
+    const cached = loadGlobalCatalogCache();
+    return Array.isArray(cached?.perfiles) ? cached.perfiles : [];
+  });
+  const [homeCloudPerfiles, setHomeCloudPerfiles] = useState<CloudCatalogPerfilDoc[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadCatalogCounts = async (forceRefreshGlobal: boolean) => {
+      try {
+        const cached = loadGlobalCatalogCache();
+        const cachedPerfiles = Array.isArray(cached?.perfiles) ? cached.perfiles : [];
+        if (active && cachedPerfiles.length > 0) {
+          setHomeGlobalPerfiles(cachedPerfiles);
+        }
+
+        const localVer = loadLocalCatalogVersion();
+        const meta = await fetchGlobalCatalogVersion();
+        const needsDownload =
+          forceRefreshGlobal ||
+          cachedPerfiles.length === 0 ||
+          shouldDownloadGlobalCatalog({
+            cloudVersion: meta.version,
+            localVersion: localVer,
+            hasCachedItems: cachedPerfiles.length > 0,
+          });
+        if (needsDownload) {
+          const snap = await fetchGlobalCatalogSnapshot();
+          if (active && snap.perfiles.length > 0) {
+            setHomeGlobalPerfiles(snap.perfiles);
+            saveGlobalCatalogCache({
+              version: snap.version,
+              updatedAt: snap.updatedAt,
+              perfiles: snap.perfiles,
+              herrajes: snap.herrajes,
+            });
+          }
+        }
+      } catch {
+        // Fallback silencioso a caché local / perfiles precargados
+      }
+
+      if (firebaseUser?.uid) {
+        try {
+          const cloudDocs = await fetchCloudCatalogPerfiles();
+          if (active) {
+            setHomeCloudPerfiles(cloudDocs);
+          }
+        } catch {
+          // ignore
+        }
+      } else if (active) {
+        setHomeCloudPerfiles([]);
+      }
+    };
+
+    void loadCatalogCounts(false);
+    const handleCatalogUpdated = () => {
+      void loadCatalogCounts(true);
+    };
+    window.addEventListener('aluminero:cloud-catalog-updated', handleCatalogUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('aluminero:cloud-catalog-updated', handleCatalogUpdated);
+    };
+  }, [firebaseUser?.uid]);
+
+  const catalogoPerfilesTotalCount = useMemo(
+    () =>
+      computeCombinedCatalogPerfilesCount({
+        preloadedCount: CATALOGO_PERFILES.length,
+        globalPerfiles: homeGlobalPerfiles,
+        cloudPerfiles: homeCloudPerfiles,
+      }),
+    [homeGlobalPerfiles, homeCloudPerfiles]
+  );
+
   const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const [offlineSyncQueue, setOfflineSyncQueue] = useState<OfflineCotizacionQueueItem[]>(() =>
@@ -2714,6 +2812,121 @@ function AppContent() {
   );
 
   const needsFirstTimeWorkshopGate = !isUserRegisteredAndAccepted;
+
+  const handleSaveQuickEstado = useCallback(
+    async (selectedEstado: EstadoMexico) => {
+      const validEstado = normalizeEstadoMexico(selectedEstado);
+      if (!validEstado) return;
+      setSavingMissingEstado(true);
+      try {
+        const nextUbicacion = formatEstadoMunicipio(
+          validEstado,
+          taller.municipio,
+          taller.ubicacion
+        );
+        const nextTaller: TallerConfig = {
+          ...taller,
+          estado: validEstado,
+          ubicacion: nextUbicacion,
+        };
+        saveTaller(nextTaller);
+        setTaller(nextTaller);
+        setCloudProfileEstado(validEstado);
+
+        if (isUserRegisteredAndAccepted || firebaseUser?.uid) {
+          const uid =
+            firebaseUser?.uid || registeredUserProfile?.uid || deviceId;
+          const nombreCompleto =
+            firebaseUser?.displayName?.trim() ||
+            registeredUserProfile?.nombreCompleto ||
+            nextTaller.responsable?.trim() ||
+            nextTaller.nombre?.trim() ||
+            'Usuario Aluminero Pro';
+          const correo =
+            firebaseUser?.email?.trim().toLowerCase() ||
+            registeredUserProfile?.correo ||
+            nextTaller.correo ||
+            '';
+          const authProvider: 'google' | 'manual' = firebaseUser
+            ? 'google'
+            : registeredUserProfile?.authProvider || 'manual';
+
+          await Promise.allSettled([
+            syncUsuarioToCloud({
+              uid,
+              nombreCompleto,
+              correo,
+              tallerNombre: nextTaller.nombre || nombreCompleto,
+              telefono: nextTaller.tel || '',
+              estado: validEstado,
+              municipio: nextTaller.municipio || '',
+              ubicacion: nextUbicacion,
+              deviceId,
+              authProvider,
+              plan: proActive ? 'pro' : 'gratis',
+              termsAccepted: true,
+              termsAcceptedAt:
+                registeredUserProfile?.termsAcceptedAt ||
+                nextTaller.termsAcceptedAt ||
+                Date.now(),
+              recordSession: false,
+            }),
+            syncTallerProfileToCloud({
+              deviceId,
+              nombre: nextTaller.nombre || nombreCompleto,
+              responsable: nextTaller.responsable || nombreCompleto,
+              tel: nextTaller.tel || '',
+              estado: validEstado,
+              municipio: nextTaller.municipio || '',
+              ubicacion: nextUbicacion,
+              banco: nextTaller.banco || '',
+              titularCuenta: nextTaller.titularCuenta || '',
+              clabeTarjeta: nextTaller.clabeTarjeta || '',
+              clienteDefault: nextTaller.clienteDefault || '',
+              termsAcceptedAt: nextTaller.termsAcceptedAt ?? Date.now(),
+              preferredTheme: resolvedTheme,
+              preferredSkin: skin,
+              preferredSkinVariant: normalizeSkinVariantForSkin(skin, skinVariant),
+            }),
+            syncDeviceToCloud({
+              deviceId,
+              cliente: nextTaller.nombre || nombreCompleto,
+              tallerNombre: nextTaller.nombre || nombreCompleto,
+              tallerResponsable: nextTaller.responsable || nombreCompleto,
+              tallerWhatsapp: nextTaller.tel || '',
+              estado: validEstado,
+              municipio: nextTaller.municipio || '',
+              ubicacion: nextUbicacion,
+              termsAcceptedAt: nextTaller.termsAcceptedAt ?? Date.now(),
+              deviceLabel: detectDeviceLabel(),
+              eventType: 'open',
+              minutesDelta: 0,
+              licencia: licenciaRef.current,
+            }),
+            updateUserProfileEstadoInCloud({
+              estado: validEstado,
+              ubicacion: nextUbicacion,
+            }),
+          ]);
+        }
+
+        showToast(`¡Listo! Tu Estado quedó conectado en ${validEstado}.`, true);
+      } finally {
+        setSavingMissingEstado(false);
+      }
+    },
+    [
+      taller,
+      isUserRegisteredAndAccepted,
+      firebaseUser,
+      registeredUserProfile,
+      deviceId,
+      proActive,
+      resolvedTheme,
+      skin,
+      skinVariant,
+    ]
+  );
 
   const executeActiveTool = useCallback(
     (
@@ -5148,6 +5361,11 @@ function AppContent() {
             onReferralShareFeedback={() =>
               showToast('Abriendo WhatsApp para invitar a un colega...', true)
             }
+            catalogoPerfilesTotalCount={catalogoPerfilesTotalCount}
+            currentEstado={taller.estado || cloudProfileEstado}
+            detectedVisitorEstado={detectedVisitorEstado}
+            onQuickSelectEstado={handleSaveQuickEstado}
+            savingEstado={savingMissingEstado}
           />
         )}
 
@@ -6888,6 +7106,14 @@ function AppContent() {
           setUnifiedGateTarget(null);
         }}
         onSaveManual={({ nombre, correo, tel, estado, municipio, ubicacion, termsAcceptedAt }) => {
+          const phoneGuard = validateWorkshopRegistrationPhone(tel || taller.tel || '', 8);
+          if (!phoneGuard.ok) {
+            showToast(
+              phoneGuard.error || 'Ingresa un número de WhatsApp real para completar el registro.',
+              false
+            );
+            return;
+          }
           const acceptedTs = termsAcceptedAt || Date.now();
           saveLegalDisclaimerAccepted(true);
           setLegalAccepted(true);
@@ -7012,118 +7238,27 @@ function AppContent() {
       />
 
       <MissingEstadoModal
-        open={shouldPromptMissingEstado({
-          isUserRegistered: isUserRegisteredAndAccepted,
-          isStandaloneQuote: Boolean(standaloneQuoteId),
-          isAdminView: displayedView === 'admin',
-          isAdminGateOpen: adminAuthOpen || (adminShortcutOnBoot && displayedView === 'admin'),
-          isUnifiedGateOpen: unifiedGateTarget !== null,
-          hasFirebaseUser: Boolean(firebaseUser?.uid),
-          cloudEstadoCheckDone,
-          localEstado: taller.estado,
-          cloudEstado: cloudProfileEstado,
-        })}
+        open={
+          !missingEstadoDismissed &&
+          shouldPromptMissingEstado({
+            isUserRegistered: isUserRegisteredAndAccepted,
+            isStandaloneQuote: Boolean(standaloneQuoteId),
+            isAdminView: displayedView === 'admin',
+            isAdminGateOpen: adminAuthOpen || (adminShortcutOnBoot && displayedView === 'admin'),
+            isUnifiedGateOpen: unifiedGateTarget !== null,
+            hasFirebaseUser: Boolean(firebaseUser?.uid),
+            cloudEstadoCheckDone,
+            localEstado: taller.estado,
+            cloudEstado: cloudProfileEstado,
+          })
+        }
         saving={savingMissingEstado}
         initialEstado={taller.estado || cloudProfileEstado}
-        onSaveEstado={async (selectedEstado: EstadoMexico) => {
-          const validEstado = normalizeEstadoMexico(selectedEstado);
-          if (!validEstado) return;
-          setSavingMissingEstado(true);
-          try {
-            const nextUbicacion = formatEstadoMunicipio(
-              validEstado,
-              taller.municipio,
-              taller.ubicacion
-            );
-            const nextTaller: TallerConfig = {
-              ...taller,
-              estado: validEstado,
-              ubicacion: nextUbicacion,
-            };
-            saveTaller(nextTaller);
-            setTaller(nextTaller);
-            setCloudProfileEstado(validEstado);
-
-            const uid =
-              firebaseUser?.uid || registeredUserProfile?.uid || deviceId;
-            const nombreCompleto =
-              firebaseUser?.displayName?.trim() ||
-              registeredUserProfile?.nombreCompleto ||
-              nextTaller.responsable?.trim() ||
-              nextTaller.nombre?.trim() ||
-              'Usuario Aluminero Pro';
-            const correo =
-              firebaseUser?.email?.trim().toLowerCase() ||
-              registeredUserProfile?.correo ||
-              nextTaller.correo ||
-              '';
-            const authProvider: 'google' | 'manual' = firebaseUser
-              ? 'google'
-              : registeredUserProfile?.authProvider || 'manual';
-
-            await Promise.allSettled([
-              syncUsuarioToCloud({
-                uid,
-                nombreCompleto,
-                correo,
-                tallerNombre: nextTaller.nombre || nombreCompleto,
-                telefono: nextTaller.tel || '',
-                estado: validEstado,
-                municipio: nextTaller.municipio || '',
-                ubicacion: nextUbicacion,
-                deviceId,
-                authProvider,
-                plan: proActive ? 'pro' : 'gratis',
-                termsAccepted: true,
-                termsAcceptedAt:
-                  registeredUserProfile?.termsAcceptedAt ||
-                  nextTaller.termsAcceptedAt ||
-                  Date.now(),
-                recordSession: false,
-              }),
-              syncTallerProfileToCloud({
-                deviceId,
-                nombre: nextTaller.nombre || nombreCompleto,
-                responsable: nextTaller.responsable || nombreCompleto,
-                tel: nextTaller.tel || '',
-                estado: validEstado,
-                municipio: nextTaller.municipio || '',
-                ubicacion: nextUbicacion,
-                banco: nextTaller.banco || '',
-                titularCuenta: nextTaller.titularCuenta || '',
-                clabeTarjeta: nextTaller.clabeTarjeta || '',
-                clienteDefault: nextTaller.clienteDefault || '',
-                termsAcceptedAt: nextTaller.termsAcceptedAt ?? Date.now(),
-                preferredTheme: resolvedTheme,
-                preferredSkin: skin,
-                preferredSkinVariant: normalizeSkinVariantForSkin(skin, skinVariant),
-              }),
-              syncDeviceToCloud({
-                deviceId,
-                cliente: nextTaller.nombre || nombreCompleto,
-                tallerNombre: nextTaller.nombre || nombreCompleto,
-                tallerResponsable: nextTaller.responsable || nombreCompleto,
-                tallerWhatsapp: nextTaller.tel || '',
-                estado: validEstado,
-                municipio: nextTaller.municipio || '',
-                ubicacion: nextUbicacion,
-                termsAcceptedAt: nextTaller.termsAcceptedAt ?? Date.now(),
-                deviceLabel: detectDeviceLabel(),
-                eventType: 'open',
-                minutesDelta: 0,
-                licencia: licenciaRef.current,
-              }),
-              updateUserProfileEstadoInCloud({
-                estado: validEstado,
-                ubicacion: nextUbicacion,
-              }),
-            ]);
-
-            showToast(`¡Listo! Tu taller quedó conectado en ${validEstado}.`, true);
-          } finally {
-            setSavingMissingEstado(false);
-          }
+        onDismiss={() => {
+          dismissGentleEstadoNotice();
+          setMissingEstadoDismissed(true);
         }}
+        onSaveEstado={handleSaveQuickEstado}
       />
 
       <CloudBackupModal

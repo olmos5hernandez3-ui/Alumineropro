@@ -28,6 +28,7 @@ import {
   REGISTER_ESTADO_BENEFIT_NOTE,
   validateRegistrationEstado,
 } from '../utils/userEstadoLogic';
+import { validateWorkshopRegistrationPhone } from '../utils/adminDevicesLogic';
 import type { LegalDocType } from './LegalModal';
 
 export interface UnifiedWorkshopGateModalProps {
@@ -103,11 +104,11 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
   const cleanNombre = nombre.trim();
   const cleanCorreo = correo.trim().toLowerCase();
   const cleanTel = tel.trim();
-  const phoneDigits = cleanTel.replace(/\D/g, '');
   const cleanEstado = normalizeEstadoMexico(estado);
   const cleanMunicipio = municipio.trim();
   const cleanUbicacion = formatEstadoMunicipio(cleanEstado, cleanMunicipio);
-  const isWhatsappValid = phoneDigits.length >= 8;
+  const phoneValidation = validateWorkshopRegistrationPhone(cleanTel, 8);
+  const isWhatsappValid = phoneValidation.ok;
   const isEmailValid = cleanCorreo === '' || EMAIL_RE.test(cleanCorreo);
   const isEstadoValid = Boolean(cleanEstado);
   const canSubmitManual =
@@ -128,8 +129,11 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
       setFormError('Ingresa el Nombre de tu Taller o tu nombre completo.');
       return;
     }
-    if (!isWhatsappValid) {
-      setFormError('Ingresa tu número de WhatsApp (mínimo 8 dígitos) para activar tus 3 días PRO gratis.');
+    if (!phoneValidation.ok) {
+      setFormError(
+        phoneValidation.error ||
+          'Ingresa tu número de WhatsApp real (mínimo 8 dígitos) para activar tus 3 días PRO gratis.'
+      );
       return;
     }
     if (!isEmailValid) {

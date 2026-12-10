@@ -522,7 +522,7 @@ export interface ModulacionCalculoResult {
 const PROFILE_CODES: Record<string, string> = {
   cabezal: '7836',
   jamba: '7825',
-  riel: '7857',
+  riel: '9957',
   cerco: '7847',
   traslape: '7848',
   cabecero: '7835',

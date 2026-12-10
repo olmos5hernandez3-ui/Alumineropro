@@ -36,19 +36,19 @@ export const EASY_MODE_CARDS: readonly EasyModeCardSpec[] = [
 ] as const;
 
 export function normalizeHomeMode(raw: unknown): HomeViewMode {
-  if (raw === 'full') return 'full';
-  return 'easy';
+  if (raw === 'easy') return 'easy';
+  return 'full';
 }
 
 export function loadHomeMode(storage?: Pick<Storage, 'getItem'> | null): HomeViewMode {
   try {
     const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    if (!store) return 'easy';
+    if (!store) return 'full';
     const raw = store.getItem(HOME_MODE_STORAGE_KEY);
     if (raw === 'full' || raw === 'easy') return raw;
-    return 'easy';
+    return 'full';
   } catch {
-    return 'easy';
+    return 'full';
   }
 }
 

@@ -8,6 +8,35 @@ export const MISSING_ESTADO_MODAL_CTA = 'Guardar mi estado y continuar';
 export const REGISTER_ESTADO_BENEFIT_NOTE =
   '¿Para qué pedimos tu estado? Para conectarte con talleres de tu zona y que puedas comprar o vender retazos y pedacería entre colegas sin intermediarios.';
 
+export const GENTLE_ESTADO_NOTICE_TEXT =
+  'Selecciona tu Estado para comprar o vender perfiles y retazos con otros colegas de tu zona';
+
+export const GENTLE_ESTADO_NOTICE_DISMISSED_KEY = 'aluminero_gentle_estado_notice_dismissed_v1';
+
+export function isGentleEstadoNoticeDismissed(
+  storage?: Pick<Storage, 'getItem'> | null
+): boolean {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
+    if (!store) return false;
+    return store.getItem(GENTLE_ESTADO_NOTICE_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissGentleEstadoNotice(
+  storage?: Pick<Storage, 'setItem'> | null
+): boolean {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
+    store?.setItem(GENTLE_ESTADO_NOTICE_DISMISSED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
 export interface ShouldPromptMissingEstadoInput {
   isUserRegistered: boolean;
   isStandaloneQuote: boolean;
