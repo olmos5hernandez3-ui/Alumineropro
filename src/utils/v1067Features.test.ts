@@ -184,8 +184,8 @@ describe('v1.0.67 — Sincronización de catálogos Firestore y perfil 7818 comp
   });
 
   it('3. Versión sincronizada en toda la app y acceso Admin intacto', () => {
-    assert.equal(APP_VERSION, '1.0.70');
-    assert.equal(APP_VERSION_LABEL, 'v1.0.70');
+    assert.equal(APP_VERSION, '1.0.71');
+    assert.equal(APP_VERSION_LABEL, 'v1.0.71');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
     assert.equal(pkg.version, APP_VERSION);

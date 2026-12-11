@@ -58,6 +58,7 @@ export interface PresupuestoInteractivoDoc {
 }
 
 export const PRESUPUESTO_INTERACTIVO_STORAGE_KEY = 'aluminero_presupuestos_interactivos_v1';
+export const INTERACTIVE_QUOTE_PUBLIC_ORIGIN = 'https://alumineropro.pages.dev';
 
 export function sanitizeWhatsappDigits(raw: string | undefined): string {
   const digits = String(raw || '').replace(/\D+/g, '');
@@ -100,14 +101,30 @@ export function computeAnticipoSugerido(total: number, anticipoPct = 50): {
   return { anticipoPct: pct, anticipoSugerido: amount };
 }
 
-export function generatePresupuestoInteractivoId(folio: string): string {
-  const safeFolio = cleanFolioTag(folio)
-    .replace(/[^a-zA-Z0-9_-]/g, '')
-    .slice(0, 20)
-    .toUpperCase();
-  const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
-  const ts = Date.now().toString(36).slice(-5).toUpperCase();
-  return `PI-${safeFolio || 'COT'}-${ts}${rand}`;
+function randomHexChars(length: number): string {
+  const alphabet = '0123456789ABCDEF';
+  let out = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint8Array(length);
+      crypto.getRandomValues(buf);
+      for (let i = 0; i < length; i++) {
+        out += alphabet[buf[i] % alphabet.length];
+      }
+      return out;
+    }
+  } catch {
+    // fallback to Math.random
+  }
+  for (let i = 0; i < length; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function generatePresupuestoInteractivoId(_folio?: string): string {
+  // Clean short code (e.g. COT-8A4F2B) for short WhatsApp links `/?cot=COT-8A4F2B`
+  return `COT-${randomHexChars(6)}`;
 }
 
 export function buildPresupuestoInteractivoFromHoja(params: {
@@ -402,21 +419,9 @@ export function buildInteractiveQuoteShareUrl(params: {
   origin?: string;
   publishedInCloud?: boolean;
 }): string {
-  const baseOrigin =
-    params.origin ||
-    (typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://aluminero.pro');
+  const baseOrigin = params.origin || INTERACTIVE_QUOTE_PUBLIC_ORIGIN;
   const cleanOrigin = baseOrigin.replace(/\/+$/, '');
-  const token = encodePresupuestoCompactToken(params.doc);
-  if (params.publishedInCloud) {
-    // Include compact fallback token when reasonable length so receipt works offline or across browsers too
-    if (token.length <= 2400) {
-      return `${cleanOrigin}/?presupuesto=${encodeURIComponent(params.doc.id)}&p=${encodeURIComponent(token)}`;
-    }
-    return `${cleanOrigin}/?presupuesto=${encodeURIComponent(params.doc.id)}`;
-  }
-  return `${cleanOrigin}/?presupuesto=${encodeURIComponent(params.doc.id)}&p=${encodeURIComponent(token)}`;
+  return `${cleanOrigin}/?cot=${encodeURIComponent(params.doc.id)}`;
 }
 
 export function parseInteractiveQuoteFromSearch(search: string): {
@@ -425,7 +430,7 @@ export function parseInteractiveQuoteFromSearch(search: string): {
 } {
   try {
     const qs = new URLSearchParams(search || '');
-    const id = qs.get('presupuesto')?.trim() || null;
+    const id = qs.get('cot')?.trim() || qs.get('presupuesto')?.trim() || null;
     const token = qs.get('p')?.trim() || null;
     const fallbackDoc = token ? decodePresupuestoCompactToken(token) : null;
     return {

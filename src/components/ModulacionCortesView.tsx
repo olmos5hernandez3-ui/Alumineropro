@@ -2014,7 +2014,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                         : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
                     }`}
                   >
-                    3 hojas (+ Riel 7828)
+                    3 hojas (+ Riel 7818)
                   </button>
                 )}
               </div>

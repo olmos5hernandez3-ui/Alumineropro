@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.70';
+const APP_VERSION = '1.0.71';
 const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
 // Keep precache lean so install never blocks boot; catalog JSON stays supported offline
 const APP_SHELL_ASSETS = [
@@ -6,6 +6,8 @@ const APP_SHELL_ASSETS = [
   '/index.html',
   '/manifest.json',
   '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
@@ -19,8 +21,8 @@ function normalizePushPayload(raw) {
     body: 'Tienes una cotización pendiente por dar seguimiento al cliente.',
     tag: 'aluminero-quote-push',
     renotify: true,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     requireInteraction: true,
     actions: [
       { action: 'open-quote', title: 'Abrir cotización' },

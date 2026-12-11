@@ -15,11 +15,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Aluminero" />
-    <meta name="app-version" content="v1.0.70" />
-    <link rel="manifest" href="/manifest.json?v=1.0.70" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <meta name="app-version" content="v1.0.71" />
+    <link rel="manifest" href="/manifest.json?v=1.0.71" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=1.0.71" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=1.0.71" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=1.0.71" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -221,14 +221,50 @@
         onclick="window.__alumineroHideLoader && window.__alumineroHideLoader()"
         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.__alumineroHideLoader && window.__alumineroHideLoader();}"
       >
-        <rect width="512" height="512" rx="112" fill="#1D4ED8"/>
-        <rect x="22" y="22" width="468" height="468" rx="94" fill="#1E40AF" stroke="#60A5FA" stroke-opacity="0.45" stroke-width="4"/>
-        <rect x="92" y="84" width="328" height="222" rx="18" fill="#0F172A" fill-opacity="0.25" stroke="#FFFFFF" stroke-width="24"/>
-        <rect x="114" y="106" width="130" height="178" rx="4" fill="#60A5FA" fill-opacity="0.55" stroke="#FFFFFF" stroke-width="6"/>
-        <rect x="268" y="106" width="130" height="178" rx="4" fill="#DBEAFE" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="6"/>
-        <rect x="245" y="96" width="22" height="198" rx="4" fill="#FFFFFF"/>
-        <rect x="148" y="328" width="216" height="102" rx="22" fill="#FFFFFF"/>
-        <text x="256" y="405" text-anchor="middle" fill="#1D4ED8" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="82" letter-spacing="6">AP</text>
+        <defs>
+          <linearGradient id="ldBgRoyal" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#0F294A"/>
+            <stop offset="52%" stop-color="#153B7D"/>
+            <stop offset="100%" stop-color="#1D4ED8"/>
+          </linearGradient>
+          <linearGradient id="ldAluTop" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FFFFFF"/>
+            <stop offset="100%" stop-color="#CBD5E1"/>
+          </linearGradient>
+          <linearGradient id="ldAluSide" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#FFFFFF"/>
+            <stop offset="100%" stop-color="#CBD5E1"/>
+          </linearGradient>
+          <linearGradient id="ldGlass" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.58"/>
+            <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.38"/>
+          </linearGradient>
+        </defs>
+        <rect width="512" height="512" rx="112" fill="url(#ldBgRoyal)"/>
+        <rect x="92" y="104" width="328" height="304" fill="#0B2242"/>
+        <polygon points="64,76 448,76 420,104 92,104" fill="url(#ldAluTop)"/>
+        <polygon points="92,408 420,408 448,436 64,436" fill="#CBD5E1"/>
+        <polygon points="64,76 92,104 92,408 64,436" fill="url(#ldAluSide)"/>
+        <polygon points="448,76 448,436 420,408 420,104" fill="#CBD5E1"/>
+        <g stroke="#64748B" stroke-width="3">
+          <line x1="65" y1="77" x2="92" y2="104"/>
+          <line x1="447" y1="77" x2="420" y2="104"/>
+          <line x1="65" y1="435" x2="92" y2="408"/>
+          <line x1="447" y1="435" x2="420" y2="408"/>
+        </g>
+        <rect x="100" y="112" width="176" height="288" rx="3" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+        <rect x="116" y="128" width="144" height="256" rx="2" fill="url(#ldGlass)"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="212" y1="256" x2="148" y2="256"/>
+          <polyline points="174,230 146,256 174,282"/>
+        </g>
+        <rect x="244" y="110" width="170" height="292" rx="3" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+        <rect x="244" y="110" width="18" height="292" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.5"/>
+        <rect x="262" y="128" width="134" height="256" rx="2" fill="url(#ldGlass)"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="296" y1="256" x2="360" y2="256"/>
+          <polyline points="334,230 362,256 334,282"/>
+        </g>
       </svg>
       <p class="ap-loader-title">Aluminero Pro</p>
       <p class="ap-loader-sub">Preparando taller y herramientas...</p>
@@ -314,8 +350,8 @@
         });
         window.addEventListener('load', function () {
           try {
-            var expectedCache = 'aluminero-pro-v1.0.70';
-            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.70') {
+            var expectedCache = 'aluminero-pro-v1.0.71';
+            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.71') {
               window.caches.keys().then(function (keys) {
                 return Promise.all(
                   keys.filter(function (k) { return k !== expectedCache; }).map(function (k) { return window.caches.delete(k); })
@@ -324,7 +360,7 @@
             }
           } catch (e) {}
           navigator.serviceWorker
-            .register('/sw.js?v=1.0.70', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=1.0.71', { scope: '/', updateViaCache: 'none' })
             .then(function (reg) {
               if (reg && reg.waiting) {
                 try {

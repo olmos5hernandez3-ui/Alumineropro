@@ -530,7 +530,7 @@ const PROFILE_CODES: Record<string, string> = {
   zoclo2v: '7842',
   alumer_9382: '9082',
   alumer_9382c: '9082 C',
-  alumer_7828: '7828',
+  alumer_7828: '7818',
   chambrana: 'CH-19',
   batiente: 'BAT-76',
   alumer_9135: 'ALM-9135',
@@ -705,13 +705,13 @@ export function getPerfilesBaseModulacion(
                 {
                   id: 'riel_adicional',
                   seccion: 'contramarco' as const,
-                  codigo: '7828',
+                  codigo: '7818',
                   perfilId: 'alumer_7828' as const,
-                  nombre: 'Riel Adicional',
+                  nombre: 'Riel Adaptador',
                   rol:
                     hojas === 3
-                      ? 'Tercera vía / riel adicional de 3" para configuración de 3 hojas'
-                      : 'Riel adicional de 3" para doble hoja corrediza (X-X)',
+                      ? 'Riel adaptador 7818 (27.51 × 9.75 mm) para 3ª vía / configuración de 3 hojas 3"'
+                      : 'Riel adaptador 7818 (27.51 × 9.75 mm) para doble hoja corrediza 3" (X-X)',
                   orientacion: 'horizontal' as const,
                   cantidad: 1,
                   cantidadLabel: 'x1 horizontal',
@@ -2078,8 +2078,13 @@ export function optimizarTramos1D(input: {
     const perfilId = data.perfilId;
     const targetLinea = data.linea;
     const targetColor = data.color;
-    const perfilNombre =
+    const rawPerfilNombre =
       CATALOGO_PERFILES.find((p) => p.id === perfilId)?.nombre || perfilId;
+    const cleanGroupCode = String(data.codigo || '').trim();
+    const perfilNombre =
+      perfilId === 'jamba' && /^\d{4,6}$/.test(cleanGroupCode)
+        ? rawPerfilNombre.replace(/\(\s*7825\s*\)/, `(${cleanGroupCode})`)
+        : rawPerfilNombre;
     const piezasOrdenadas = [...data.piezas].sort((a, b) => b.medidaCm - a.medidaCm);
 
     const sobrantesPool: Array<{
@@ -2693,12 +2698,19 @@ export function analyzeHojaProfileWasteVsInventory(
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
       const medidaCm = round1(Math.max(5, Number(c.medidaCm) || 0));
       const key = `${normLinea}__${c.perfilId}__${normColor}`;
-      const perfilNombre =
+      const parenCodeMatch = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/);
+      const extractedCodigo =
+        parenCodeMatch?.[1] || PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase();
+      const rawPerfilNombre =
         CATALOGO_PERFILES.find((item) => item.id === c.perfilId)?.nombre || c.nombre;
+      const perfilNombre =
+        c.perfilId === 'jamba' && /^\d{4,6}$/.test(extractedCodigo)
+          ? rawPerfilNombre.replace(/\(\s*7825\s*\)/, `(${extractedCodigo})`)
+          : rawPerfilNombre;
       const row: ModulacionPerfilCorteRow = {
         id: `${p.id}__${c.perfilId}__${idx}`,
         seccion: 'contramarco',
-        codigo: PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase(),
+        codigo: extractedCodigo,
         perfilId: c.perfilId,
         nombre: `${perfilNombre} · ${p.etiqueta || p.area || 'Partida'}`,
         rol: c.funcion || '',
@@ -3085,10 +3097,15 @@ export function buildTramos610AcomodadosCards(
     const headerRight = `${barrasCount} ${barrasCount === 1 ? 'barra' : 'barras'} de 6.10 m`;
     const subtitulo = `${totalPiezas} ${totalPiezas === 1 ? 'pieza' : 'piezas'} · ${formatMmWithCommas(netoMmTotal)} mm netos · sobrante ${formatMmWithCommas(sobranteTotalMm)} mm`;
 
+    const normalizedPerfilNombre =
+      g.perfilId === 'jamba' && /^\d{4,6}$/.test(codigo)
+        ? g.perfilNombre.replace(/\(\s*7825\s*\)/, `(${codigo})`)
+        : g.perfilNombre;
+
     return {
       perfilId: g.perfilId,
       codigo,
-      perfilNombre: g.perfilNombre,
+      perfilNombre: normalizedPerfilNombre,
       linea: g.linea,
       lineaNombre,
       color: g.color,
@@ -3209,7 +3226,7 @@ export interface MarcoPerimetralL3OptimizationResult {
   perfilesMarco: MarcoPerimetralL3PerfilResumen[];
 }
 
-const MARCO_L3_OFFICIAL_CODES = new Set(['7826', '9957', '7862', '9272', '7825', '7857', '7828']);
+const MARCO_L3_OFFICIAL_CODES = new Set(['7826', '9957', '7862', '9272', '7825', '7857', '7818', '7828']);
 
 /**
  * Adapts `CortePerfil[]` from `calcularDespiece` (Cotizador / TrabajoView) into
@@ -3337,8 +3354,8 @@ export function buildMarcoPerimetralL3Optimization(input: {
                 ? 'Jamba 3"'
                 : cleanCode === '7857'
                   ? 'Riel 3"'
-                  : cleanCode === '7828'
-                    ? 'Riel Adicional 3"'
+                  : cleanCode === '7818' || cleanCode === '7828'
+                    ? 'Riel Adaptador (7818)'
                     : g.perfilNombre;
 
     const cortesAprovechados: MarcoPerimetralL3CorteItem[] = [];

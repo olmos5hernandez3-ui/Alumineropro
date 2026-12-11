@@ -79,8 +79,10 @@ export const PerfilZoomModal: React.FC<PerfilZoomModalProps> = ({ data, onClose 
 
   if (!data || !dims) return null;
 
-  const widthLabel = `${dims.widthMm.toFixed(1)} mm / ${dims.widthIn}`;
-  const heightLabel = `${dims.heightMm.toFixed(1)} mm / ${dims.heightIn}`;
+  const formatMm = (mm: number) =>
+    Math.abs(mm * 10 - Math.round(mm * 10)) > 0.001 ? mm.toFixed(2) : mm.toFixed(1);
+  const widthLabel = `${formatMm(dims.widthMm)} mm / ${dims.widthIn}`;
+  const heightLabel = `${formatMm(dims.heightMm)} mm / ${dims.heightIn}`;
 
   const modalNode = (
     <div
@@ -216,7 +218,7 @@ export const PerfilZoomModal: React.FC<PerfilZoomModalProps> = ({ data, onClose 
               {dims.claveNumerica}
             </span>
             <span className="mono text-[11px] font-semibold text-slate-500">
-              {dims.widthMm.toFixed(1)} × {dims.heightMm.toFixed(1)} mm ({dims.widthIn} × {dims.heightIn})
+              {widthLabel} × {heightLabel}
             </span>
           </div>
         </button>

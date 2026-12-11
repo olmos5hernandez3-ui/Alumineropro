@@ -423,14 +423,14 @@ test('6. Ventana Corrediza Línea 3" MARCO uses Jamba Superior 7825 (x1 horiz), 
   assert.equal(baseMarco[2].cantidadLabel, 'x1 horizontal');
   assert.equal(baseMarco[2].nombre, 'Riel');
 
-  // 3-leaf configuration adds Riel Adicional (7828) to MARCO
+  // 3-leaf configuration adds Riel Adaptador (7818) to MARCO
   const baseMarco3Hojas = getPerfilesBaseModulacion('win-corrediza', false, 'fijo-corredizo', 'linea-3', {
     hojas: 3,
   }).filter((p) => p.seccion === 'contramarco');
   assert.equal(baseMarco3Hojas.length, 4);
-  assert.equal(baseMarco3Hojas[3].codigo, '7828');
+  assert.equal(baseMarco3Hojas[3].codigo, '7818');
   assert.equal(baseMarco3Hojas[3].perfilId, 'alumer_7828');
-  assert.equal(baseMarco3Hojas[3].nombre, 'Riel Adicional');
+  assert.equal(baseMarco3Hojas[3].nombre, 'Riel Adaptador');
   assert.equal(baseMarco3Hojas.some((p) => /7836/.test(`${p.codigo} ${p.nombre}`)), false);
 
   // Calculated cuts in Modulación (2 hojas + 3 hojas)
@@ -467,7 +467,7 @@ test('6. Ventana Corrediza Línea 3" MARCO uses Jamba Superior 7825 (x1 horiz), 
     hojas: 3,
   });
   const marcoRows3 = calc3.perfiles.filter((r) => r.seccion === 'contramarco');
-  assert.ok(marcoRows3.some((r) => r.codigo === '7828' && r.perfilId === 'alumer_7828' && r.cantidad === 1));
+  assert.ok(marcoRows3.some((r) => r.codigo === '7818' && r.perfilId === 'alumer_7828' && r.cantidad === 1));
   assert.equal(calc3.vidrios[0]?.pzas, 3, 'Configuración de 3 hojas debe calcular 3 piezas de vidrio');
 
   // Discount classification keeps horizontal Jamba Superior on cabezal width rule, vertical Jamba on jamba height rule, and leaf Cabezal 7836 on zoclo leaf-width rule
@@ -541,12 +541,12 @@ test('6. Ventana Corrediza Línea 3" MARCO uses Jamba Superior 7825 (x1 horiz), 
     invertido: false,
     tolerancias: getToleranciasDefaultParaLinea('3'),
   });
-  assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'alumer_7828' && p.nombre === 'Riel Adicional (7828)'));
+  assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'alumer_7828' && p.nombre === 'Riel Adaptador (7818)'));
   assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'zoclo2v' && p.nombre === 'Zoclo 2 Venas (7842)'));
   assert.ok(despiece3.perfiles.some((p) => p.perfilId === 'alumer_9382' && p.nombre === 'Intermedio (9082)'));
 });
 
-test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isolate Jamba (7825), Zoclo (7835/7842), Cabezal de Hoja (7836), Riel (7857/7828), and Intermedio (9082)', () => {
+test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isolate Jamba (7825), Zoclo (7835/7842), Cabezal de Hoja (7836), Riel (7857/7818), and Intermedio (9082)', () => {
   // Verify CATALOGO_PERFILES dimensions for Línea 3"
   const jambaCat = CATALOGO_PERFILES.find((p) => p.id === 'jamba');
   const rielCat = CATALOGO_PERFILES.find((p) => p.id === 'riel');
@@ -562,7 +562,9 @@ test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isola
   assert.match(zocloCat?.nombre || '', /7835/);
   assert.match(zoclo2vCat?.nombre || '', /7842/);
   assert.match(intermedioCat?.nombre || '', /9082/);
-  assert.match(rielAdicCat?.nombre || '', /7828/);
+  assert.match(rielAdicCat?.nombre || '', /7818/);
+  assert.match(rielAdicCat?.dimensiones || '', /27\.51/);
+  assert.match(rielAdicCat?.dimensiones || '', /9\.75/);
 
   // Verify PerfilSectionSvg renders distinct technical cross-sections for each profile
   const svgSrc = fs.readFileSync(path.join(ROOT, 'src/components/PerfilSectionSvg.tsx'), 'utf8');
@@ -570,7 +572,7 @@ test('7. Catalog dimensions, SVG cross-sections, and Firestore crop lookup isola
     'data-profile-svg="cabezal-hoja-7836"',
     'data-profile-svg="jamba-7825"',
     'data-profile-svg="riel-7857"',
-    'data-profile-svg="riel-adicional-7828"',
+    'data-profile-svg="riel-adaptador-7818"',
     'data-profile-svg="cerco-7847"',
     'data-profile-svg="traslape-7848"',
     'data-profile-svg="zoclo-7835"',

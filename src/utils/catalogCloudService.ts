@@ -79,9 +79,17 @@ import {
 import {
   buildDiscountRuleDocId,
   buildDiscountRuleMergePayload,
+  DISCOUNT_RULES_UPDATED_EVENT,
   normalizeExtractedDiscountRule,
+  setActiveCloudDiscountRules,
   type DiscountRuleRecord,
 } from './discountRulesLogic';
+import {
+  extractedHerrajeToCloudDoc,
+  extractedPerfilToCloudDoc,
+  mergeCatalogDocsById,
+  type ParsedCatalogJsonBackup,
+} from './catalogJsonRestore';
 
 export const CATALOG_PERFILES_COLLECTION = 'catalogo_perfiles';
 export const CATALOG_HERRAJES_COLLECTION = 'catalogo_herrajes';
@@ -2173,4 +2181,323 @@ export async function downloadUpdatedOfficialCatalogJson(options?: {
     totalWithImages: payload.resumenGlobal.totalRecortesWebp,
   };
 }
+
+export interface RestoreCatalogFromJsonResult {
+  perfilesCount: number;
+  herrajesCount: number;
+  formulasCount: number;
+  nuevos: number;
+  actualizados: number;
+  totalMergedPerfiles: number;
+  totalMergedHerrajes: number;
+  firestoreSynced: boolean;
+  version: number;
+}
+
+/**
+ * Restores a validated JSON catalog backup using non-destructive smart merge (`merge: true`).
+ * Preserves all existing profiles, hardware, formulas, custom prices, and images without
+ * duplicating keys or wiping prior records, updating both local cache and Firestore.
+ */
+export async function restoreCatalogFromBackupJson(
+  parsed: ParsedCatalogJsonBackup,
+  options?: {
+    sourceFileName?: string;
+    onProgress?: (stage: string, done: number, total: number) => void;
+  }
+): Promise<RestoreCatalogFromJsonResult> {
+  const nowMs = Date.now();
+  const sourceFileName = options?.sourceFileName || 'respaldo-catalogo.json';
+  const totalIncoming =
+    parsed.perfiles.length + parsed.herrajes.length + parsed.formulas.length;
+  const totalSteps = Math.max(1, totalIncoming);
+
+  options?.onProgress?.('Leyendo catálogos existentes para fusión inteligente...', 0, totalSteps);
+
+  const localGlobal = loadGlobalCatalogCache();
+  const [existingPerfilesCloud, existingHerrajesCloud, existingFormulasCloud] = await Promise.all([
+    fetchCloudCatalogPerfiles(false).catch(() => [] as CloudCatalogPerfilDoc[]),
+    fetchCloudCatalogHerrajes(false).catch(() => [] as CloudCatalogHerrajeDoc[]),
+    parsed.formulas.length > 0
+      ? fetchActiveDiscountRules(false).catch(() => [] as DiscountRuleRecord[])
+      : Promise.resolve([] as DiscountRuleRecord[]),
+  ]);
+
+  const basePerfiles = mergeCatalogDocsById<CloudCatalogPerfilDoc>(
+    localGlobal?.perfiles || [],
+    existingPerfilesCloud
+  ).merged;
+  const baseHerrajes = mergeCatalogDocsById<CloudCatalogHerrajeDoc>(
+    localGlobal?.herrajes || [],
+    existingHerrajesCloud
+  ).merged;
+
+  const incomingPerfilDocs = parsed.perfiles.map((item) =>
+    extractedPerfilToCloudDoc(item, nowMs, sourceFileName)
+  );
+  const incomingHerrajeDocs = parsed.herrajes.map((item) =>
+    extractedHerrajeToCloudDoc(item, nowMs, sourceFileName)
+  );
+
+  const mergedPerfilesRes = mergeCatalogDocsById<CloudCatalogPerfilDoc>(
+    basePerfiles,
+    incomingPerfilDocs
+  );
+  const mergedHerrajesRes = mergeCatalogDocsById<CloudCatalogHerrajeDoc>(
+    baseHerrajes,
+    incomingHerrajeDocs
+  );
+
+  const existingPerfilesIds = new Set(basePerfiles.map((d) => d.docId).filter(Boolean));
+  const existingHerrajesIds = new Set(baseHerrajes.map((d) => d.docId).filter(Boolean));
+
+  let formulasNuevas = 0;
+  let formulasActualizadas = 0;
+  let mergedFormulas: DiscountRuleRecord[] = existingFormulasCloud;
+  if (parsed.formulas.length > 0) {
+    const formulaMap = new Map<string, DiscountRuleRecord>();
+    for (const rule of existingFormulasCloud) {
+      if (rule.docId) formulaMap.set(rule.docId, rule);
+    }
+    for (const rule of parsed.formulas) {
+      if (!rule.docId) continue;
+      if (formulaMap.has(rule.docId)) {
+        formulasActualizadas += 1;
+      } else {
+        formulasNuevas += 1;
+      }
+      formulaMap.set(rule.docId, {
+        ...formulaMap.get(rule.docId),
+        ...rule,
+        updatedAt: nowMs,
+      });
+    }
+    mergedFormulas = Array.from(formulaMap.values());
+  }
+
+  let firestoreSynced = false;
+  let finalVersion = Math.max(
+    DEFAULT_CATALOG_VERSION,
+    loadLocalCatalogVersion(),
+    localGlobal?.version || DEFAULT_CATALOG_VERSION,
+    parsed.catalogVersion
+  );
+
+  if (auth.currentUser) {
+    try {
+      let done = 0;
+      if (parsed.perfiles.length > 0) {
+        await saveCatalogItemsMerge({
+          mode: 'perfiles',
+          items: parsed.perfiles,
+          existingIds: existingPerfilesIds,
+          sourceFileName,
+          onProgress: (saved) => {
+            options?.onProgress?.(
+              `Fusionando perfiles en Firestore (${saved}/${parsed.perfiles.length})...`,
+              saved,
+              totalSteps
+            );
+          },
+        });
+        done += parsed.perfiles.length;
+      }
+
+      if (parsed.herrajes.length > 0) {
+        const offset = done;
+        await saveCatalogItemsMerge({
+          mode: 'herrajes',
+          items: parsed.herrajes,
+          existingIds: existingHerrajesIds,
+          sourceFileName,
+          onProgress: (saved) => {
+            options?.onProgress?.(
+              `Fusionando herrajes en Firestore (${saved}/${parsed.herrajes.length})...`,
+              offset + saved,
+              totalSteps
+            );
+          },
+        });
+        done += parsed.herrajes.length;
+      }
+
+      if (parsed.formulas.length > 0) {
+        const existingFormulaIds = new Set(existingFormulasCloud.map((r) => r.docId));
+        const offset = done;
+        await saveDiscountRulesMerge({
+          rules: parsed.formulas,
+          existingIds: existingFormulaIds,
+          sourceFileName,
+          onProgress: (saved) => {
+            options?.onProgress?.(
+              `Fusionando fórmulas en Firestore (${saved}/${parsed.formulas.length})...`,
+              offset + saved,
+              totalSteps
+            );
+          },
+        });
+        done += parsed.formulas.length;
+      }
+
+      // Also merge restored items into `catalogo_global` so all mobile devices sync automatically
+      const metaInfo = await fetchGlobalCatalogVersion(true).catch(() => ({
+        version: finalVersion,
+        updatedAt: 0,
+        totalItems: mergedPerfilesRes.merged.length + mergedHerrajesRes.merged.length,
+        totalWithImages: 0,
+        hasCloudMeta: false,
+      }));
+      const nextGlobalVersion = Math.max(
+        computeNextCatalogVersion(metaInfo.version, finalVersion),
+        parsed.catalogVersion
+      );
+
+      for (const p of incomingPerfilDocs) {
+        const rawImg = resolveCatalogItemImageSrc(p);
+        const payload = buildCatalogGlobalItemPayload(
+          {
+            itemType: 'perfil',
+            docId: p.docId,
+            marca: p.marca,
+            clave: p.clave,
+            nombre: p.nombre,
+            serie: p.serie,
+            linea: p.linea,
+            rolSistema: p.rolSistema,
+            anchoPulg: p.anchoPulg,
+            anchoMm: p.anchoMm ?? null,
+            altoPulg: p.altoPulg,
+            altoMm: p.altoMm ?? null,
+            recorteUrl: rawImg ?? undefined,
+            imageUrl: rawImg && !rawImg.startsWith('data:') ? rawImg : undefined,
+            sourcePage: p.sourcePage,
+            sourceFile: sourceFileName,
+          },
+          nextGlobalVersion,
+          nowMs
+        );
+        await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, String(payload.docId)), payload, {
+          merge: true,
+        });
+      }
+
+      for (const h of incomingHerrajeDocs) {
+        const rawImg = resolveCatalogItemImageSrc(h);
+        const payload = buildCatalogGlobalItemPayload(
+          {
+            itemType: 'herraje',
+            docId: h.docId,
+            marca: h.marca,
+            clave: h.clave,
+            nombre: h.nombre,
+            categoria: h.categoria,
+            familia: h.familia,
+            presentacion: h.presentacion,
+            acabadosColores: h.acabadosColores,
+            aplicacion: h.aplicacion,
+            recorteUrl: rawImg ?? undefined,
+            imageUrl: rawImg && !rawImg.startsWith('data:') ? rawImg : undefined,
+            sourcePage: h.sourcePage,
+            sourceFile: sourceFileName,
+          },
+          nextGlobalVersion,
+          nowMs
+        );
+        await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, String(payload.docId)), payload, {
+          merge: true,
+        });
+      }
+
+      const totalMergedItems = mergedPerfilesRes.merged.length + mergedHerrajesRes.merged.length;
+      const totalWithImages =
+        mergedPerfilesRes.merged.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+        mergedHerrajesRes.merged.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+
+      const versionRes = await incrementAndSaveCatalogVersion({
+        totalItems: totalMergedItems,
+        totalWithImages,
+        publishedByEmail: auth.currentUser.email || undefined,
+        nowMs,
+        readRemoteMeta: async () => ({
+          version: metaInfo.hasCloudMeta ? metaInfo.version : 0,
+          totalItems: metaInfo.totalItems,
+          totalWithImages: metaInfo.totalWithImages,
+        }),
+      });
+      finalVersion = versionRes.version;
+      firestoreSynced = true;
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExceeded();
+      } else {
+        console.warn('[CatalogRestore] Fusión local aplicada; Firestore no sincronizado:', err);
+      }
+      firestoreSynced = false;
+    }
+  }
+
+  // Always update in-memory + IndexedDB/localStorage smart caches non-destructively
+  cachedCloudPerfiles = { data: mergedPerfilesRes.merged, at: nowMs };
+  cachedCloudHerrajes = { data: mergedHerrajesRes.merged, at: nowMs };
+
+  await Promise.all([
+    writeSmartCache('catalogo_perfiles', mergedPerfilesRes.merged, {
+      savedAt: nowMs,
+      itemCount: mergedPerfilesRes.merged.length,
+      skipLocalStorageData: true,
+    }),
+    writeSmartCache('catalogo_herrajes', mergedHerrajesRes.merged, {
+      savedAt: nowMs,
+      itemCount: mergedHerrajesRes.merged.length,
+      skipLocalStorageData: true,
+    }),
+  ]);
+
+  saveGlobalCatalogCache({
+    version: finalVersion,
+    updatedAt: nowMs,
+    perfiles: mergedPerfilesRes.merged,
+    herrajes: mergedHerrajesRes.merged,
+  });
+
+  if (parsed.formulas.length > 0) {
+    cachedDiscountRules = { data: mergedFormulas, at: nowMs };
+    setActiveCloudDiscountRules(mergedFormulas);
+    await writeSmartCache('reglas_descuento_lineas', mergedFormulas, {
+      savedAt: nowMs,
+      itemCount: mergedFormulas.length,
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(DISCOUNT_RULES_UPDATED_EVENT));
+    }
+  }
+
+  options?.onProgress?.('Catálogo restaurado correctamente desde JSON', totalSteps, totalSteps);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('aluminero:cloud-catalog-updated', {
+        detail: {
+          version: finalVersion,
+          totalItems: mergedPerfilesRes.merged.length + mergedHerrajesRes.merged.length,
+          fromJsonRestore: true,
+        },
+      })
+    );
+  }
+
+  return {
+    perfilesCount: parsed.perfiles.length,
+    herrajesCount: parsed.herrajes.length,
+    formulasCount: parsed.formulas.length,
+    nuevos: mergedPerfilesRes.nuevos + mergedHerrajesRes.nuevos + formulasNuevas,
+    actualizados:
+      mergedPerfilesRes.actualizados + mergedHerrajesRes.actualizados + formulasActualizadas,
+    totalMergedPerfiles: mergedPerfilesRes.merged.length,
+    totalMergedHerrajes: mergedHerrajesRes.merged.length,
+    firestoreSynced,
+    version: finalVersion,
+  };
+}
+
 

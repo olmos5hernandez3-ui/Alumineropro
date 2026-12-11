@@ -141,22 +141,27 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 2C. RIEL ADICIONAL 3ª VÍA (7828 — 38.10 × 25.40 mm) */}
+      {/* 2C. RIEL ADAPTADOR COMPARTIDO SERIE 2" Y 3" (7818 — 27.51 × 9.75 mm / 1.083" × 0.384") */}
       {perfilId === 'alumer_7828' && (
         <g
           fill="none"
           stroke={ink}
           strokeLinejoin="round"
           strokeLinecap="round"
-          data-profile-svg="riel-adicional-7828"
+          data-profile-svg="riel-adaptador-7818"
         >
+          {/* Base plana ancha (27.51 mm) con hombros laterales de asiento y pista central baja (9.75 mm) para corredera */}
           <path
-            d="M28,90 V83 H34 V52 H40 V68 H56 V32 C56,28.5 64,28.5 64,32 V68 H80 V56 H86 V83 H92 V90 Z"
+            d="M14,76 V64 H20 V70 H48 V48 C48,43.5 52,41 60,41 C68,41 72,43.5 72,48 V70 H100 V64 H106 V76 H96 V79 H24 V76 Z"
             strokeWidth={outerW}
           />
-          <rect x="40" y="74" width="18" height="9" rx="1.2" strokeWidth={innerW} />
-          <rect x="62" y="74" width="18" height="9" rx="1.2" strokeWidth={innerW} />
-          <rect x="58.5" y="36" width="3" height="32" rx="1" strokeWidth={0.95} />
+          {/* Cámara hueca interna de la pista central del Riel Adaptador 7818 */}
+          <path
+            d="M54,70 V49 C54,46.8 56.5,46 60,46 C63.5,46 66,46.8 66,49 V70 Z"
+            strokeWidth={innerW}
+          />
+          {/* Pequeñas venas inferiores de anclaje al riel base */}
+          <path d="M26,76 V73 M94,76 V73 M46,76 V73 M74,76 V73" strokeWidth={innerW} />
         </g>
       )}
 

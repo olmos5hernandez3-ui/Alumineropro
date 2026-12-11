@@ -1,10 +1,154 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1D4ED8"/>
-  <rect x="22" y="22" width="468" height="468" rx="94" fill="#1E40AF" stroke="#60A5FA" stroke-opacity="0.45" stroke-width="4"/>
-  <rect x="92" y="84" width="328" height="222" rx="18" fill="#0F172A" fill-opacity="0.25" stroke="#FFFFFF" stroke-width="24"/>
-  <rect x="114" y="106" width="130" height="178" rx="4" fill="#60A5FA" fill-opacity="0.55" stroke="#FFFFFF" stroke-width="6"/>
-  <rect x="268" y="106" width="130" height="178" rx="4" fill="#DBEAFE" fill-opacity="0.92" stroke="#FFFFFF" stroke-width="6"/>
-  <rect x="245" y="96" width="22" height="198" rx="4" fill="#FFFFFF"/>
-  <rect x="148" y="328" width="216" height="102" rx="22" fill="#FFFFFF"/>
-  <text x="256" y="405" text-anchor="middle" fill="#1D4ED8" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="82" letter-spacing="6">AP</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Aluminero Pro - Ventana Corrediza">
+  <defs>
+    <!-- Fondo azul rey degradado (#0F294A a #1D4ED8) -->
+    <linearGradient id="bgRoyal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F294A"/>
+      <stop offset="52%" stop-color="#153B7D"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="bgGlow" cx="0.28" cy="0.2" r="0.72">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0F294A" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Aluminio blanco y plata para marco perimetral a 45° -->
+    <linearGradient id="aluTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="aluLeft" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="aluBottom" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="45%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="aluRight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#CBD5E1"/>
+      <stop offset="55%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+
+    <!-- Hojas de aluminio blanco / plata -->
+    <linearGradient id="sashBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="sashFront" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+
+    <!-- Vidrio azul claro con brillo sutil -->
+    <linearGradient id="glassBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.48"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.42"/>
+    </linearGradient>
+    <linearGradient id="glassFront" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#7DD3FC" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.46"/>
+    </linearGradient>
+
+    <filter id="frameShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#061224" flood-opacity="0.5"/>
+    </filter>
+    <filter id="overlapShadow" x="-25%" y="-8%" width="150%" height="120%">
+      <feDropShadow dx="-8" dy="3" stdDeviation="6" flood-color="#07152B" flood-opacity="0.55"/>
+    </filter>
+    <filter id="arrowShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#0B2244" flood-opacity="0.55"/>
+    </filter>
+
+    <clipPath id="clipGlassBack">
+      <rect x="116" y="128" width="144" height="256" rx="2"/>
+    </clipPath>
+    <clipPath id="clipGlassFront">
+      <rect x="262" y="128" width="134" height="256" rx="2"/>
+    </clipPath>
+  </defs>
+
+  <!-- Fondo azul rey degradado -->
+  <rect width="512" height="512" rx="112" fill="url(#bgRoyal)"/>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)"/>
+  <rect x="14" y="14" width="484" height="484" rx="100" fill="none" stroke="#93C5FD" stroke-opacity="0.22" stroke-width="3"/>
+
+  <!-- Ventana corrediza de aluminio ocupando ~75% del área (384x360 centrado) -->
+  <g filter="url(#frameShadow)">
+    <!-- Riel / hueco interior oscuro del marco -->
+    <rect x="92" y="104" width="328" height="304" fill="#0B2242"/>
+
+    <!-- Marco perimetral grueso con esquinas exactas a 45° -->
+    <!-- Cabezal superior (45° izq y der) -->
+    <polygon points="64,76 448,76 420,104 92,104" fill="url(#aluTop)"/>
+    <!-- Riel inferior (45° izq y der) -->
+    <polygon points="92,408 420,408 448,436 64,436" fill="url(#aluBottom)"/>
+    <!-- Jamba izquierda (45° sup e inf) -->
+    <polygon points="64,76 92,104 92,408 64,436" fill="url(#aluLeft)"/>
+    <!-- Jamba derecha (45° sup e inf) -->
+    <polygon points="448,76 448,436 420,408 420,104" fill="url(#aluRight)"/>
+
+    <!-- Contorno limpio y cortes visibles a 45° en las 4 esquinas -->
+    <rect x="64" y="76" width="384" height="360" rx="6" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2.5"/>
+    <rect x="92" y="104" width="328" height="304" fill="none" stroke="#64748B" stroke-width="2.5"/>
+    <g stroke="#64748B" stroke-width="2.5" stroke-linecap="round">
+      <line x1="65" y1="77" x2="92" y2="104"/>
+      <line x1="447" y1="77" x2="420" y2="104"/>
+      <line x1="65" y1="435" x2="92" y2="408"/>
+      <line x1="447" y1="435" x2="420" y2="408"/>
+    </g>
+
+    <!-- Línea plateada del riel inferior -->
+    <rect x="92" y="401" width="328" height="7" fill="#94A3B8" fill-opacity="0.7"/>
+
+    <!-- HOJA TRASERA (IZQUIERDA) -->
+    <g>
+      <!-- Bastidor de hoja izquierda -->
+      <rect x="100" y="112" width="176" height="288" rx="3" fill="url(#sashBack)" stroke="#94A3B8" stroke-width="2"/>
+      <!-- Vidrio hoja izquierda -->
+      <rect x="116" y="128" width="144" height="256" rx="2" fill="#0F2E5A"/>
+      <rect x="116" y="128" width="144" height="256" rx="2" fill="url(#glassBack)"/>
+      <!-- Brillo diagonal sutil del vidrio -->
+      <g clip-path="url(#clipGlassBack)">
+        <polygon points="104,240 232,112 268,112 104,276" fill="#FFFFFF" fill-opacity="0.22"/>
+        <polygon points="104,296 276,124 292,124 104,312" fill="#FFFFFF" fill-opacity="0.12"/>
+      </g>
+      <rect x="116" y="128" width="144" height="256" rx="2" fill="none" stroke="#64748B" stroke-opacity="0.65" stroke-width="2"/>
+      <!-- Flecha horizontal de deslizamiento izquierda (←) -->
+      <g filter="url(#arrowShadow)" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="212" y1="256" x2="148" y2="256"/>
+        <polyline points="174,230 146,256 174,282"/>
+      </g>
+    </g>
+
+    <!-- HOJA DELANTERA (DERECHA, TRASLAPADA AL CENTRO SOBRE LA HOJA IZQUIERDA) -->
+    <g filter="url(#overlapShadow)">
+      <!-- Bastidor de hoja derecha traslapada -->
+      <rect x="244" y="110" width="170" height="292" rx="3" fill="url(#sashFront)" stroke="#FFFFFF" stroke-width="2"/>
+      <!-- Cerco traslape central reforzado -->
+      <rect x="244" y="110" width="18" height="292" fill="url(#aluLeft)" stroke="#94A3B8" stroke-width="1.5"/>
+      <!-- Vidrio hoja derecha -->
+      <rect x="262" y="128" width="134" height="256" rx="2" fill="#133A74"/>
+      <rect x="262" y="128" width="134" height="256" rx="2" fill="url(#glassFront)"/>
+      <!-- Brillo diagonal sutil del vidrio -->
+      <g clip-path="url(#clipGlassFront)">
+        <polygon points="248,256 382,122 418,122 248,292" fill="#FFFFFF" fill-opacity="0.28"/>
+        <polygon points="248,314 414,148 430,148 248,330" fill="#FFFFFF" fill-opacity="0.14"/>
+      </g>
+      <rect x="262" y="128" width="134" height="256" rx="2" fill="none" stroke="#64748B" stroke-opacity="0.65" stroke-width="2"/>
+      <!-- Jaladera / embutido sutil en el cerco derecho -->
+      <rect x="401" y="226" width="6" height="60" rx="3" fill="#64748B"/>
+      <!-- Flecha horizontal de deslizamiento derecha (→) -->
+      <g filter="url(#arrowShadow)" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="296" y1="256" x2="360" y2="256"/>
+        <polyline points="334,230 362,256 334,282"/>
+      </g>
+    </g>
+  </g>
 </svg>

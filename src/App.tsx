@@ -5089,6 +5089,7 @@ function AppContent() {
             if (!isRunningInIframe() && typeof window !== 'undefined') {
               try {
                 const url = new URL(window.location.href);
+                url.searchParams.delete('cot');
                 url.searchParams.delete('presupuesto');
                 url.searchParams.delete('p');
                 window.history.replaceState({}, '', url.toString());

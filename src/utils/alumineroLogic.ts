@@ -1095,12 +1095,12 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
   {
     id: 'alumer_7828',
     familia: 'corrediza3',
-    nombre: 'Riel Adicional (7828)',
-    codigoRef: '7828 · Corrediza 3"',
-    uso: 'Tercer carril / riel adicional para configuraciones de 3 hojas o doble corrediza 3"',
-    dimensiones: '38.10 × 25.40 mm · Tramo 6.10 m',
-    pesoAprox: '0.68 kg/m',
-    notasTaller: 'Se acopla al Riel (9957) en configuraciones de 3 hojas o doble corrediza.',
+    nombre: 'Riel Adaptador (7818)',
+    codigoRef: '7818 · Corrediza 2" y 3"',
+    uso: 'Riel adaptador auxiliar compartido (Serie 2" y Serie 3") para 3 hojas o doble corrediza',
+    dimensiones: '27.51 × 9.75 mm · Tramo 6.10 m',
+    pesoAprox: '0.32 kg/m',
+    notasTaller: 'Mismo Riel Adaptador 7818 de Serie 2" (27.51 mm / 1.083" × 9.75 mm / 0.384"). Compatible con Corrediza Serie 2" y Serie 3".',
   },
   {
     id: 'zoclo1v',
@@ -3851,11 +3851,11 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       if (esL3 && (isDosCorredizasEffective || numHojas === 3)) {
         perfiles.push({
           perfilId: 'alumer_7828',
-          nombre: 'Riel Adicional (7828)',
+          nombre: 'Riel Adaptador (7818)',
           funcion:
             numHojas === 3
-              ? `Marco 3ª vía para configuración de 3 hojas 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`
-              : `Doble corrediza 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`,
+              ? `Riel adaptador 3ª vía para configuración de 3 hojas 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`
+              : `Riel adaptador para doble corrediza 3" (Ancho - ${adj.l3RielAdicionalAncho.toFixed(1)} cm)`,
           pzas: 1 * qty,
           angulo: '90°',
           medidaCm: round1(Math.max(10, A - adj.l3RielAdicionalAncho)),

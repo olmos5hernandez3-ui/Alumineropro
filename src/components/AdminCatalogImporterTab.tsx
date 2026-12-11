@@ -99,13 +99,16 @@ import {
   organizeAndCleanCloudCatalogs,
   publishGlobalCatalogAndImages,
   recordCatalogImportHistory,
+  restoreCatalogFromBackupJson,
   saveCatalogItemsMerge,
   saveDiscountRulesMerge,
   upsertCatalogImportHistoryProgress,
   type OrganizeCleanCatalogsReport,
   type PublishGlobalCatalogProgress,
   type PublishGlobalCatalogResult,
+  type RestoreCatalogFromJsonResult,
 } from '../utils/catalogCloudService';
+import { parseAndValidateCatalogBackupJson } from '../utils/catalogJsonRestore';
 import {
   DEFAULT_CATALOG_VERSION,
   formatCatalogVersionBadge,
@@ -472,6 +475,19 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   } | null>(null);
   const [organizeResult, setOrganizeResult] = useState<OrganizeCleanCatalogsReport | null>(null);
 
+  // Restore catalog from JSON backup state
+  const [isRestoringJson, setIsRestoringJson] = useState<boolean>(false);
+  const [restoreJsonSummary, setRestoreJsonSummary] = useState<string | null>(null);
+  const [restoreJsonProgress, setRestoreJsonProgress] = useState<{
+    stage: string;
+    done: number;
+    total: number;
+  } | null>(null);
+  const [restoreJsonResult, setRestoreJsonResult] = useState<RestoreCatalogFromJsonResult | null>(
+    null
+  );
+  const [restoreJsonError, setRestoreJsonError] = useState<string | null>(null);
+
   // Refs for pause / resume loop control, 15-page auto-save, & bounded PDF page previews
   const pauseRequestedRef = useRef<boolean>(false);
   const pdfDocRef = useRef<any>(null);
@@ -489,6 +505,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
   const newlyProcessedPagesRef = useRef<number[]>([]);
   const pagesProcessedSinceAutosaveRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const restoreJsonInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -2119,6 +2136,57 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     }
   };
 
+  const handleRestoreCatalogJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || isRestoringJson) return;
+
+    setRestoreJsonError(null);
+    setRestoreJsonResult(null);
+    setRestoreJsonSummary(null);
+
+    try {
+      const text = await file.text();
+      const parsed = parseAndValidateCatalogBackupJson(text);
+      if (!parsed.ok) {
+        setRestoreJsonError(parsed.error);
+        onShowToast(parsed.error);
+        return;
+      }
+
+      setRestoreJsonSummary(parsed.summaryText);
+      setIsRestoringJson(true);
+      setRestoreJsonProgress({
+        stage: `${parsed.summaryText}. Fusionando sin duplicar...`,
+        done: 0,
+        total: Math.max(1, parsed.perfiles.length + parsed.herrajes.length + parsed.formulas.length),
+      });
+
+      const result = await restoreCatalogFromBackupJson(parsed, {
+        sourceFileName: file.name,
+        onProgress: (stage, done, total) => setRestoreJsonProgress({ stage, done, total }),
+      });
+
+      setGlobalCatalogVersion(result.version);
+      setRestoreJsonResult(result);
+      await loadHistoryAndExisting(mode, false);
+      onShowToast(
+        `✅ Catálogo restaurado correctamente desde JSON (${parsed.summaryText} · ${result.nuevos} nuevos, ${result.actualizados} fusionados).`,
+        true
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo restaurar el respaldo JSON del catálogo.';
+      setRestoreJsonError(msg);
+      onShowToast(msg);
+    } finally {
+      setIsRestoringJson(false);
+      setRestoreJsonProgress(null);
+    }
+  };
+
   const cropTargetItem = useMemo(
     () => (cropTargetTempId ? items.find((it) => it.tempId === cropTargetTempId) ?? null : null),
     [cropTargetTempId, items]
@@ -2536,13 +2604,41 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             <button
               type="button"
               id="btn-importer-download-official-catalog-json"
-              disabled={isPublishingGlobal}
+              disabled={isPublishingGlobal || isRestoringJson}
               onClick={() => void handleDownloadUpdatedCatalogJson()}
               title="Descargar respaldo actualizado de catalogos-oficiales.json para el repositorio"
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-400/45 text-emerald-100 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
             >
               <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Respaldar JSON</span>
+            </button>
+            <input
+              ref={restoreJsonInputRef}
+              id="input-importer-restore-catalog-json"
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleRestoreCatalogJsonFile(e)}
+            />
+            <button
+              type="button"
+              id="btn-importer-restore-catalog-json"
+              disabled={
+                isProcessing ||
+                isSaving ||
+                isCleaningResidues ||
+                isOrganizingCatalogs ||
+                isPublishingGlobal ||
+                isRestoringJson
+              }
+              onClick={() => restoreJsonInputRef.current?.click()}
+              title="Restaurar y fusionar un archivo de respaldo .json de catálogos sin borrar datos previos"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/55 text-sky-100 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              {isRestoringJson ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : null}
+              <span>{isRestoringJson ? 'Restaurando JSON...' : '📂 Restaurar desde JSON'}</span>
             </button>
             <button
               type="button"
@@ -2578,6 +2674,74 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             </button>
           </div>
         </div>
+
+        {/* Progreso / Resultado de Restauración desde JSON */}
+        {isRestoringJson && restoreJsonProgress && (
+          <div
+            id="importer-restore-json-progress"
+            className="mb-4 rounded-xl border border-sky-400/50 bg-sky-500/10 p-3 text-sky-100 flex items-center justify-between gap-3 text-[12.5px]"
+          >
+            <div className="flex items-center gap-2 font-bold">
+              <Loader2 className="w-4 h-4 animate-spin text-sky-300 shrink-0" aria-hidden="true" />
+              <span>{restoreJsonProgress.stage}</span>
+            </div>
+            <span className="font-mono font-bold tabular-nums text-sky-200">
+              {restoreJsonProgress.done} / {restoreJsonProgress.total}
+            </span>
+          </div>
+        )}
+
+        {restoreJsonError && !isRestoringJson && (
+          <div
+            id="importer-restore-json-error"
+            className="mb-4 rounded-xl border border-rose-400/50 bg-rose-500/15 p-3 text-rose-100 flex items-center justify-between gap-3 text-[12.5px]"
+          >
+            <div className="flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" aria-hidden="true" />
+              <span>{restoreJsonError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRestoreJsonError(null)}
+              className="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-bold cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
+        {restoreJsonResult && !isRestoringJson && (
+          <div
+            id="importer-restore-json-result"
+            className="mb-4 rounded-xl border border-emerald-400/55 bg-emerald-500/15 p-3.5 text-emerald-50 flex flex-wrap items-center justify-between gap-3 text-[12.5px]"
+          >
+            <div className="flex flex-col gap-0.5">
+              <div className="font-black text-emerald-200">
+                ✅ Catálogo restaurado correctamente desde JSON
+              </div>
+              {restoreJsonSummary && (
+                <div className="text-[12px] text-emerald-100/95 font-semibold">
+                  {restoreJsonSummary} · {restoreJsonResult.nuevos} nuevos y{' '}
+                  {restoreJsonResult.actualizados} fusionados sin duplicados (
+                  {restoreJsonResult.firestoreSynced
+                    ? 'caché local y Firestore actualizados'
+                    : 'caché local actualizado'}
+                  ).
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setRestoreJsonResult(null);
+                setRestoreJsonSummary(null);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer"
+            >
+              Entendido
+            </button>
+          </div>
+        )}
 
         {/* Progreso / Resultado de Publicación Global (`catalogo_global`) */}
         {isPublishingGlobal && publishGlobalProgress && (

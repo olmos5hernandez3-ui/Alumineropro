@@ -210,11 +210,11 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       className="w-full max-w-[520px] mx-auto rounded-[24px] bg-white text-slate-900 border border-slate-200 shadow-2xl overflow-hidden"
     >
       {/* Encabezado estilo comprobante */}
-      <header className="bg-gradient-to-br from-[#0B2545] via-[#133866] to-[#1D4ED8] text-white px-5 py-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <header className="bg-gradient-to-br from-[#0B2545] via-[#133866] to-[#1D4ED8] text-white px-4 sm:px-5 py-4 sm:py-5">
+        <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-x-3 gap-y-2.5">
+          <div className="flex items-start gap-2.5 sm:gap-3 flex-1 min-w-[200px]">
             {quoteDoc.tallerLogoDataUrl ? (
-              <div className="w-14 h-14 rounded-2xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-md overflow-hidden">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-md overflow-hidden">
                 <img
                   src={quoteDoc.tallerLogoDataUrl}
                   alt={`Logo de ${quoteDoc.tallerNombre}`}
@@ -222,30 +222,35 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                 />
               </div>
             ) : (
-              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                <Building2 className="w-6 h-6 text-sky-200" aria-hidden="true" />
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <Building2 className="w-5 h-5 sm:w-6 sm:h-6 text-sky-200" aria-hidden="true" />
               </div>
             )}
-            <div className="min-w-0">
+            <div className="flex-1 min-w-0">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-sky-200">
                 Presupuesto Interactivo
               </div>
-              <h1 className="m-0 text-[17px] font-black leading-tight text-white break-words">
+              <h1
+                id="presupuesto-interactivo-taller-nombre"
+                className="m-0 mt-0.5 text-base font-bold leading-tight text-white break-words"
+              >
                 {quoteDoc.tallerNombre}
               </h1>
               {(quoteDoc.tallerTel || quoteDoc.tallerUbicacion) && (
-                <p className="m-0 mt-0.5 text-[11.5px] text-sky-100/90 truncate">
+                <p className="m-0 mt-0.5 text-[11.5px] text-sky-100/90 break-words">
                   {[quoteDoc.tallerTel, quoteDoc.tallerUbicacion].filter(Boolean).join(' · ')}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="text-right shrink-0">
-            <div className="inline-block px-2.5 py-1 rounded-xl bg-white/15 border border-white/25 mono text-[12px] font-black text-white whitespace-nowrap">
+          <div className="shrink-0 ml-auto flex sm:flex-col items-center sm:items-end gap-2 sm:gap-1 text-right">
+            <div className="inline-block px-2.5 py-1 rounded-xl bg-white/15 border border-white/25 mono text-[11.5px] font-black text-white whitespace-nowrap">
               Folio #{cleanFolio}
             </div>
-            <div className="text-[11px] text-sky-100/85 mt-1 mono">{quoteDoc.fechaLabel}</div>
+            <div className="text-[11px] text-sky-100/85 mono whitespace-nowrap">
+              {quoteDoc.fechaLabel}
+            </div>
           </div>
         </div>
 

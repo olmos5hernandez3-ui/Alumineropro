@@ -4904,9 +4904,21 @@ export async function deleteSingleUserPermanentlyCloud(params: {
 export async function publishPresupuestoInteractivoCloud(
   quote: PresupuestoInteractivoDoc
 ): Promise<boolean> {
-  if (!isFirebaseSignedIn() || !auth.currentUser?.uid) return false;
   const safeId = toSafeDocId(quote.id);
   if (!safeId) return false;
+  if (!isFirebaseSignedIn() || !auth.currentUser?.uid) {
+    try {
+      await signInAnonymously(auth);
+    } catch {
+      // Anonymous auth may be disabled; fall back to validated deviceId ownership
+    }
+  }
+  const cleanDeviceId = String(quote.deviceId || '').trim().slice(0, 64);
+  const resolvedOwnerUid =
+    auth.currentUser?.uid ||
+    (/^ALM-[A-Z0-9_-]{3,40}$/i.test(cleanDeviceId) ? `device_${cleanDeviceId}` : '');
+  if (!resolvedOwnerUid) return false;
+
   const now = Date.now();
   const payload: Record<string, unknown> = {
     id: safeId,
@@ -4946,8 +4958,8 @@ export async function publishPresupuestoInteractivoCloud(
     banco: String(quote.banco || '').slice(0, 80),
     titularCuenta: String(quote.titularCuenta || '').slice(0, 140),
     clabeTarjeta: String(quote.clabeTarjeta || '').slice(0, 32),
-    ownerUid: auth.currentUser.uid,
-    deviceId: String(quote.deviceId || '').slice(0, 64),
+    ownerUid: resolvedOwnerUid,
+    deviceId: cleanDeviceId,
     createdAt: Math.round(quote.createdAt || now),
     updatedAt: now,
     aprobadoPorClienteAt:

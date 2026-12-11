@@ -221,7 +221,7 @@ test('2. Base de datos de perfiles Alumer incluye Fijo 3", Corrediza 3", Puerta 
     assert.ok(byId.get(id), `Falta perfil Corrediza 3": ${id}`);
   }
   assert.match(byId.get('alumer_9382c')!.nombre, /9382 C/);
-  assert.match(byId.get('alumer_7828')!.nombre, /7828/);
+  assert.match(byId.get('alumer_7828')!.nombre, /7818/);
 
   // Puerta Batiente
   for (const id of [
@@ -9070,12 +9070,13 @@ test('141. Datos Bancarios para Anticipo en Mi Taller, Presupuesto Interactivo c
 
   const shareUrl = buildInteractiveQuoteShareUrl({
     doc: interactiveDoc,
-    origin: 'https://aluminero.pro',
+    origin: 'https://alumineropro.pages.dev',
     publishedInCloud: true,
   });
+  assert.ok(!shareUrl.includes('&p='), 'El enlace corto no debe incluir el payload Base64 &p=');
+  assert.equal(shareUrl, `https://alumineropro.pages.dev/?cot=${interactiveDoc.id}`);
   const parsedQs = parseInteractiveQuoteFromSearch(new URL(shareUrl).search);
   assert.equal(parsedQs.id, interactiveDoc.id);
-  assert.equal(parsedQs.fallbackDoc?.folio, 'COT-0042');
 
   const waMsg = buildApprovalWhatsappMessage('COT-0042', 10260);
   assert.equal(

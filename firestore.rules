@@ -982,13 +982,22 @@ service cloud.firestore {
         && isValidOptionalTimestampMs(data, 'aprobadoPorClienteAt');
     }
 
+    function isSafeDevicePresupuestoCreate(data, quoteId) {
+      return quoteId.matches('^COT-[A-Z0-9]{6,10}$')
+        && ('deviceId' in data) && data.deviceId is string
+        && data.deviceId.matches('^ALM-[A-Z0-9_-]{3,40}$')
+        && data.ownerUid == ('device_' + data.deviceId);
+    }
+
     match /presupuestos_interactivos/{quoteId} {
       allow get: if isValidId(quoteId);
       allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
       allow create: if isValidId(quoteId)
-        && isSignedIn()
         && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
-        && incoming().ownerUid == request.auth.uid
+        && (
+          (isSignedIn() && incoming().ownerUid == request.auth.uid)
+          || isSafeDevicePresupuestoCreate(incoming(), quoteId)
+        )
         && incoming().estatus == 'enviado'
         && (!('aprobadoPorClienteAt' in incoming()) || incoming().aprobadoPorClienteAt == null);
       allow update: if isValidId(quoteId)

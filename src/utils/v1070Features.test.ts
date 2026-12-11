@@ -38,19 +38,19 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-test('v1.0.70 version and public/sw.js are synchronized and Admin credentials remain untouched', () => {
-  assert.equal(APP_VERSION, '1.0.70');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.70');
+test('v1.0.71 version and public/sw.js are synchronized and Admin credentials remain untouched', () => {
+  assert.equal(APP_VERSION, '1.0.71');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.71');
 
   const sw = readRepoFile('public/sw.js');
-  assert.match(sw, /^const APP_VERSION = '1\.0\.70';/m);
+  assert.match(sw, /^const APP_VERSION = '1\.0\.71';/m);
   const pkg = JSON.parse(readRepoFile('package.json'));
-  assert.equal(pkg.version, '1.0.70');
+  assert.equal(pkg.version, '1.0.71');
   const manifest = JSON.parse(readRepoFile('public/manifest.json'));
-  assert.equal(manifest.version, '1.0.70');
+  assert.equal(manifest.version, '1.0.71');
   const html = readRepoFile('index.html');
-  assert.ok(html.includes('content="v1.0.70"'));
-  assert.ok(html.includes('/sw.js?v=1.0.70'));
+  assert.ok(html.includes('content="v1.0.71"'));
+  assert.ok(html.includes('/sw.js?v=1.0.71'));
 
   // Regla quirúrgica #1: acceso y credenciales de Admin intactos
   assert.equal(verifyAdminPassword('1983'), true);
