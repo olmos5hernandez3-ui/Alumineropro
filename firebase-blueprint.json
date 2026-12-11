@@ -148,8 +148,17 @@
         },
         "plan": {
           "type": "string",
-          "description": "Plan simplificado del dispositivo ('gratis' o 'pro').",
+          "description": "Plan simplificado del dispositivo ('gratis', 'pro' o 'vitalicia').",
           "maxLength": 16
+        },
+        "tipo": {
+          "type": "string",
+          "description": "Tipo de licencia del dispositivo ('pagado' o 'prueba_gratis').",
+          "maxLength": 24
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Bandera booleana que indica si la licencia vitalicia/cortesía está activa."
         },
         "ultimaConexion": {
           "type": "number",

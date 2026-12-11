@@ -38,22 +38,54 @@ export const LEV_LINEA_PERFIL_OPTS = [
 ] as const;
 
 export const LEV_COLOR_ALUMINIO_OPTS = [
-  { id: 'natural', label: 'Natural', hex: '#C0C5CE' },
+  { id: 'natural', label: 'Natural (Anodizado)', hex: '#C0C5CE' },
   { id: 'blanco', label: 'Blanco', hex: '#F8FAFC' },
   { id: 'negro', label: 'Negro', hex: '#1E293B' },
   { id: 'bronce', label: 'Bronce / Champagne', hex: '#8C6D46' },
-  { id: 'madera', label: 'Madera', hex: '#7C4A27' },
+  { id: 'madera', label: 'Madera / Sublimado', hex: '#7C4A27' },
   { id: 'otro', label: 'Otro', hex: null },
 ] as const;
 
 export const LEV_COLOR_VIDRIO_OPTS = [
-  { id: 'claro', label: 'Vidrio claro', hex: '#E0F2FE' },
-  { id: 'filtrasol', label: 'Filtrasol', hex: '#64748B' },
-  { id: 'tintex', label: 'Tintex', hex: '#34D399' },
-  { id: 'esmerilado', label: 'Esmerilado', hex: '#CBD5E1' },
-  { id: 'reflecta', label: 'Reflecta', hex: '#38BDF8' },
-  { id: 'sin-vidrio', label: 'Sin vidrio', hex: null },
+  { id: 'claro', label: 'Claro (Transparente)', hex: '#E0F2FE' },
+  { id: 'tintex', label: 'Tintex (Verde)', hex: '#34D399' },
+  { id: 'filtrasol', label: 'Filtrasol (Gris/Humo)', hex: '#64748B' },
+  { id: 'esmerilado', label: 'Esmerilado / Satinado', hex: '#CBD5E1' },
+  { id: 'reflecta', label: 'Reflecta / Bronce', hex: '#38BDF8' },
+  { id: 'sin-vidrio', label: 'Sin vidrio (Solo estructura)', hex: null },
 ] as const;
+
+export const DEFAULT_LEV_COLOR_ALUMINIO = 'Natural (Anodizado)';
+export const DEFAULT_LEV_COLOR_VIDRIO = 'Claro (Transparente)';
+export const SIN_VIDRIO_LEV_LABEL = 'Sin vidrio (Solo estructura)';
+
+export function normalizeLevColorAluminioLabel(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return DEFAULT_LEV_COLOR_ALUMINIO;
+  const low = trimmed.toLowerCase();
+  if (low === 'natural' || low.includes('anodizado')) return 'Natural (Anodizado)';
+  if (low === 'blanco') return 'Blanco';
+  if (low === 'negro') return 'Negro';
+  if (low.includes('bronce') || low.includes('champagne')) return 'Bronce / Champagne';
+  if (low === 'madera' || low.includes('sublimado')) return 'Madera / Sublimado';
+  if (low === 'otro') return 'Otro';
+  return trimmed;
+}
+
+export function normalizeLevColorVidrioLabel(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return DEFAULT_LEV_COLOR_VIDRIO;
+  const low = trimmed.toLowerCase();
+  if (low.includes('sin vidrio') || low.includes('solo estructura')) return SIN_VIDRIO_LEV_LABEL;
+  if (low.includes('tintex') || low.includes('verde')) return 'Tintex (Verde)';
+  if (low.includes('filtrasol') || low.includes('gris') || low.includes('humo')) return 'Filtrasol (Gris/Humo)';
+  if (low.includes('esmerilado') || low.includes('satinado')) return 'Esmerilado / Satinado';
+  if (low.includes('reflecta') || low.includes('bronce')) return 'Reflecta / Bronce';
+  if (low === 'claro' || low === 'vidrio claro' || low.includes('transparente')) {
+    return DEFAULT_LEV_COLOR_VIDRIO;
+  }
+  return trimmed;
+}
 
 export const LEV_MOSQUITERO_OPTS = [
   { id: 'sin', label: 'Sin mosquitero' },
@@ -419,9 +451,16 @@ export function resolveHojasFromLevantamiento(
 
 export function resolveColorAluminioFromLevantamiento(colorAluminio?: string): ColorId {
   const clean = String(colorAluminio || '').trim().toLowerCase();
-  if (clean === 'blanco') return 'blanco';
-  if (clean === 'negro') return 'negro';
-  if (clean === 'madera' || clean.includes('bronce') || clean.includes('champagne')) return 'madera';
+  if (clean.includes('blanco')) return 'blanco';
+  if (clean.includes('negro')) return 'negro';
+  if (
+    clean.includes('madera') ||
+    clean.includes('sublimado') ||
+    clean.includes('bronce') ||
+    clean.includes('champagne')
+  ) {
+    return 'madera';
+  }
   return 'natural';
 }
 
@@ -431,47 +470,59 @@ export function resolveVidrioFromLevantamiento(colorVidrio?: string): {
   sinVidrio: boolean;
 } {
   const clean = String(colorVidrio || '').trim().toLowerCase();
-  if (clean === 'filtrasol') {
-    return {
-      vidrio: 'filtrasol6',
-      relleno: getDefaultRellenoFromVidrio('filtrasol6'),
-      sinVidrio: false,
-    };
-  }
-  if (clean === 'tintex') {
-    return {
-      vidrio: 'tintex6',
-      relleno: getDefaultRellenoFromVidrio('tintex6'),
-      sinVidrio: false,
-    };
-  }
-  if (clean === 'esmerilado') {
-    return {
-      vidrio: 'claro6',
-      relleno: { categoria: 'templado', materialId: 'temp-esmerilado', espesorMm: 6 },
-      sinVidrio: false,
-    };
-  }
-  if (clean === 'reflecta') {
-    return {
-      vidrio: 'claro6',
-      relleno: { categoria: 'flotado', materialId: 'flot-reflecta-azul', espesorMm: 6 },
-      sinVidrio: false,
-    };
-  }
-  if (clean === 'sin vidrio') {
+  if (clean.includes('sin vidrio') || clean.includes('solo estructura')) {
     return {
       vidrio: 'claro6',
       relleno: getDefaultRellenoFromVidrio('claro6'),
       sinVidrio: true,
     };
   }
-  // Tanto 'claro' como 'vidrio claro' mapean a Vidrio claro 6 mm
+  if (clean.includes('filtrasol') || clean.includes('gris') || clean.includes('humo')) {
+    return {
+      vidrio: 'filtrasol6',
+      relleno: getDefaultRellenoFromVidrio('filtrasol6'),
+      sinVidrio: false,
+    };
+  }
+  if (clean.includes('tintex') || clean.includes('verde')) {
+    return {
+      vidrio: 'tintex6',
+      relleno: getDefaultRellenoFromVidrio('tintex6'),
+      sinVidrio: false,
+    };
+  }
+  if (clean.includes('esmerilado') || clean.includes('satinado')) {
+    return {
+      vidrio: 'claro6',
+      relleno: { categoria: 'templado', materialId: 'temp-esmerilado', espesorMm: 6 },
+      sinVidrio: false,
+    };
+  }
+  if (clean.includes('reflecta') || clean.includes('bronce')) {
+    return {
+      vidrio: 'claro6',
+      relleno: { categoria: 'flotado', materialId: 'flot-reflecta-azul', espesorMm: 6 },
+      sinVidrio: false,
+    };
+  }
+  // Tanto 'claro', 'vidrio claro' como 'Claro (Transparente)' mapean a Vidrio claro 6 mm
   return {
     vidrio: 'claro6',
     relleno: getDefaultRellenoFromVidrio('claro6'),
     sinVidrio: false,
   };
+}
+
+export function formatVidrioLabelForModulacion(colorVidrio?: string): string {
+  const normalized = normalizeLevColorVidrioLabel(colorVidrio);
+  const low = normalized.toLowerCase();
+  if (low.includes('sin vidrio') || low.includes('solo estructura')) {
+    return SIN_VIDRIO_LEV_LABEL;
+  }
+  if (low.includes('claro') || low.includes('transparente')) {
+    return 'Vidrio claro 6 mm';
+  }
+  return `${normalized} 6 mm`;
 }
 
 export function resolveMosquiteroFromLevantamiento(mosquitero?: string): boolean {
@@ -1420,8 +1471,8 @@ export function buildLevantamientoPiezasFromMultiSketch(
       altoCm,
       cant: 1,
       lineaPerfil: getDefaultLineaPerfilForTipo(item.tipo),
-      colorAluminio: defaultSpecs.colorAluminio || 'Natural',
-      colorVidrio: isMosqAbatible ? 'Sin vidrio' : defaultSpecs.colorVidrio || 'Vidrio claro',
+      colorAluminio: defaultSpecs.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO,
+      colorVidrio: isMosqAbatible ? SIN_VIDRIO_LEV_LABEL : defaultSpecs.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO,
       mosquitero: isMosqAbatible ? 'Mosquitero abatible' : defaultSpecs.mosquitero || 'Sin mosquitero',
       ...(hojasStr ? { hojas: hojasStr } : {}),
       ...(fijoSup ? { fijoSuperior: fijoSup } : {}),

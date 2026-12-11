@@ -127,6 +127,7 @@ export const KEYS = {
   CATALOG_GLOBAL_CACHE: CATALOG_GLOBAL_CACHE_STORAGE_KEY,
   REFERRAL_5D_BONUS: 'aluminero_referral_5d_bonus_v1',
   INVENTARIO_ALERTAS: 'aluminero_inv_alertas_v1',
+  CORTESIAS_VITALICIAS: 'aluminero_cortesias_vitalicias_v1',
 };
 
 export const REFERRED_BY_ID_STORAGE_KEY = 'referred_by_id';
@@ -136,6 +137,7 @@ export type AppTheme = 'light' | 'dark' | 'system';
 
 export interface LicenciaState {
   active: boolean;
+  plan?: 'gratis' | 'pro' | 'vitalicia';
   planCode: string;
   planLabel: string;
   expiresAt: number | null;
@@ -144,6 +146,16 @@ export interface LicenciaState {
   adminAssigned?: boolean;
   linkedEmail?: string;
   tipo?: 'pagado' | 'prueba_gratis';
+}
+
+export interface CortesiaVitaliciaRecord {
+  deviceId: string;
+  plan: 'vitalicia';
+  tipo: 'prueba_gratis';
+  active: true;
+  key: string;
+  nota: string;
+  updatedAt: number;
 }
 
 export interface AdminKeyRecord {
@@ -511,6 +523,55 @@ export function saveLicencia(lic: LicenciaState | null): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function loadCortesiasVitalicias(): Record<string, CortesiaVitaliciaRecord> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const parsed = safeJsonParse<unknown>(safeStorageGet(KEYS.CORTESIAS_VITALICIAS), {});
+    const rec = safeRecord(parsed);
+    const out: Record<string, CortesiaVitaliciaRecord> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const obj = safeRecord(v);
+      const devId = safeString(obj.deviceId || k, '').trim().toUpperCase();
+      if (!devId) continue;
+      out[devId] = {
+        deviceId: devId,
+        plan: 'vitalicia',
+        tipo: 'prueba_gratis',
+        active: true,
+        key: safeString(obj.key, '').trim().toUpperCase(),
+        nota: safeString(obj.nota, 'Prueba interna / Cortesía').trim(),
+        updatedAt: safeNumber(obj.updatedAt, Date.now()),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCortesiaVitalicia(record: CortesiaVitaliciaRecord): Record<string, CortesiaVitaliciaRecord> {
+  const current = loadCortesiasVitalicias();
+  const normId = record.deviceId.trim().toUpperCase();
+  const next: Record<string, CortesiaVitaliciaRecord> = {
+    ...current,
+    [normId]: {
+      ...record,
+      deviceId: normId,
+      plan: 'vitalicia',
+      tipo: 'prueba_gratis',
+      active: true,
+    },
+  };
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(KEYS.CORTESIAS_VITALICIAS, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
 }
 
 export function clearTrialStart(): void {

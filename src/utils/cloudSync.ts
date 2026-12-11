@@ -14,6 +14,7 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { signInAnonymously } from 'firebase/auth';
 import {
   auth,
   db,
@@ -224,7 +225,18 @@ function buildSafeDeviceRecord(
   const resolvedMunicipio = String(input.municipio ?? existing?.municipio ?? '')
     .trim()
     .slice(0, 100);
-  const derivedPlan: 'gratis' | 'pro' = derivedStatus === 'pro' ? 'pro' : 'gratis';
+  const derivedPlan: 'gratis' | 'pro' | 'vitalicia' =
+    input.plan === 'vitalicia'
+      ? 'vitalicia'
+      : derivedStatus === 'pro'
+        ? 'pro'
+        : 'gratis';
+  const resolvedTipo =
+    input.tipo === 'pagado' || input.tipo === 'prueba_gratis'
+      ? input.tipo
+      : existing?.tipo === 'pagado' || existing?.tipo === 'prueba_gratis'
+        ? existing.tipo
+        : undefined;
 
   const base: CloudDeviceRecord = {
     deviceId: safeId,
@@ -242,6 +254,8 @@ function buildSafeDeviceRecord(
     activeDays,
     proActive: proVal,
     plan: derivedPlan,
+    ...(resolvedTipo ? { tipo: resolvedTipo } : {}),
+    ...(input.active !== undefined ? { active: Boolean(input.active) } : {}),
     planCode: planCodeClean,
     planLabel: String(input.planLabel || 'Versión Gratuita').trim().slice(0, 80) || 'Versión Gratuita',
     status: derivedStatus,
@@ -2311,6 +2325,184 @@ export async function updateDeviceLicenseInCloud(params: {
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return null;
     throw err;
   }
+}
+
+export interface PermanentCortesiaCloudResult {
+  ok: boolean;
+  deviceId: string;
+  key: string;
+  error?: string;
+  snapshot?: CloudSyncSnapshot | null;
+}
+
+/**
+ * Activa una licencia PRO Permanente ($0 MXN · plan: 'vitalicia', tipo: 'prueba_gratis', active: true)
+ * en Firestore (`devices/{deviceId}`), garantizando sesión Firebase Auth válida (signInAnonymously
+ * si auth.currentUser es null) y devolviendo el resultado o el error exacto si falla.
+ */
+export async function activatePermanentCortesiaInCloud(params: {
+  deviceId: string;
+  nota?: string;
+  key: string;
+  planLabel?: string;
+}): Promise<PermanentCortesiaCloudResult> {
+  const normId = toSafeDocId(normalizeDeviceIdInput(params.deviceId));
+  const keyClean = String(params.key || '').trim().toUpperCase().slice(0, 40);
+  if (!normId || normId.length < 3) {
+    return {
+      ok: false,
+      deviceId: normId,
+      key: keyClean,
+      error: 'Escribe un ID de Equipo destino válido (mínimo 3 caracteres, letras, números y guiones).',
+    };
+  }
+
+  try {
+    if (!auth.currentUser) {
+      await signInAnonymously(auth);
+    }
+  } catch (authErr) {
+    const authCode =
+      authErr && typeof authErr === 'object' && 'code' in authErr
+        ? String((authErr as { code?: unknown }).code || '')
+        : '';
+    const authMsg = authErr instanceof Error ? authErr.message : String(authErr);
+    return {
+      ok: false,
+      deviceId: normId,
+      key: keyClean,
+      error: `No se pudo iniciar sesión de Firebase Auth${authCode ? ` (${authCode})` : ''}: ${authMsg}`,
+    };
+  }
+
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const planLabel = String(params.planLabel || 'PRO Permanente (Prueba / Cortesía)').trim().slice(0, 80);
+  const cleanNota = String(params.nota || '').trim() || 'Prueba interna / Cortesía';
+  const clienteLabel = `${cleanNota} · $0 MXN`.slice(0, 120);
+
+  let existing: CloudDeviceRecord | null = null;
+  try {
+    existing = await readServerDoc<CloudDeviceRecord>('devices', normId);
+  } catch {
+    // Si la lectura previa no tiene permiso o el documento aún no existe, continuamos con creación limpia.
+    existing = null;
+  }
+
+  const activeDaysSet = new Set<string>(Array.isArray(existing?.activeDays) ? existing.activeDays : []);
+  if (activeDaysSet.size === 0) activeDaysSet.add(today);
+
+  const safeRecord = buildSafeDeviceRecord(
+    {
+      deviceId: normId,
+      cliente: clienteLabel,
+      deviceLabel: existing?.deviceLabel || 'Equipo Remoto',
+      firstSeenAt: existing?.firstSeenAt ?? now,
+      lastSeenAt: existing?.lastSeenAt ?? now,
+      totalSessions: existing?.totalSessions ?? 0,
+      totalMinutes: existing?.totalMinutes ?? 0,
+      activeDays: Array.from(activeDaysSet).sort().slice(-60),
+      proActive: true,
+      plan: 'vitalicia',
+      tipo: 'prueba_gratis',
+      active: true,
+      planCode: 'P',
+      planLabel,
+      status: 'pro',
+      expiresAt: null,
+      lastKey: keyClean || existing?.lastKey || '',
+      updatedAt: now,
+      revoked: false,
+      revokedAt: null,
+      blocked: false,
+      blockedAt: null,
+      trialActive: false,
+      adminAssigned: true,
+      linkedEmail: existing?.linkedEmail,
+    },
+    existing,
+    now
+  );
+
+  const ownerUid =
+    existing?.ownerUid || auth.currentUser?.uid || `free_${normId}`;
+
+  const firestorePayload = cleanForFirestore({
+    ...safeRecord,
+    ownerUid,
+    plan: 'vitalicia',
+    tipo: 'prueba_gratis',
+    active: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'devices', normId), firestorePayload, { merge: true });
+  } catch (writeErr) {
+    const code =
+      writeErr && typeof writeErr === 'object' && 'code' in writeErr
+        ? String((writeErr as { code?: unknown }).code || '')
+        : '';
+    const msg = writeErr instanceof Error ? writeErr.message : String(writeErr);
+    const adminHint =
+      code === 'permission-denied' && !isFirebaseAdminUser()
+        ? ' Inicia sesión con tu cuenta Google Admin en la barra superior para autorizar la escritura en Firestore.'
+        : '';
+    return {
+      ok: false,
+      deviceId: normId,
+      key: keyClean,
+      error: `Error al guardar en Firestore (${code || 'write-error'}): ${msg}.${adminHint}`.trim(),
+    };
+  }
+
+  // Registrar clave y limpiar bloqueo si la sesión tiene privilegios de admin en Firestore
+  if (isFirebaseAdminUser()) {
+    try {
+      const existingBlocked = await readServerDoc<{ deviceId: string }>('blockedDevices', normId);
+      if (existingBlocked) {
+        await deleteDoc(doc(db, 'blockedDevices', normId));
+      }
+    } catch {
+      // no bloquear éxito principal
+    }
+    if (keyClean) {
+      try {
+        const keyRecId = toSafeKeyRecordId(`ak-test-${now}-${Math.random().toString(36).slice(2, 6)}`);
+        const safeKeyRec = buildSafeAdminKeyRecord({
+          id: keyRecId,
+          cliente: clienteLabel,
+          deviceId: normId,
+          planLabel,
+          dias: null,
+          key: keyClean,
+          createdAt: now,
+          expiresAt: null,
+          revoked: false,
+          revokedAt: null,
+          tipo: 'prueba_gratis',
+          ...(existing?.linkedEmail ? { linkedEmail: existing.linkedEmail } : {}),
+        });
+        await setDoc(doc(db, 'adminKeys', keyRecId), safeKeyRec);
+      } catch {
+        // no bloquear éxito principal
+      }
+    }
+    try {
+      const snap = await fetchAllCollectionsSnapshot(now, {
+        ...safeRecord,
+        ownerUid,
+        plan: 'vitalicia',
+        tipo: 'prueba_gratis',
+        active: true,
+      });
+      return { ok: true, deviceId: normId, key: keyClean, snapshot: snap };
+    } catch {
+      return { ok: true, deviceId: normId, key: keyClean, snapshot: null };
+    }
+  }
+
+  return { ok: true, deviceId: normId, key: keyClean, snapshot: null };
 }
 
 export async function deleteAdminKeyInCloud(params: {

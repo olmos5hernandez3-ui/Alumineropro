@@ -165,9 +165,16 @@ export function normalizeLicenciaState(raw: unknown): LicenciaState | null {
   const linkedEmail = safeString(obj.linkedEmail, '').trim().toLowerCase();
   const tipo =
     obj.tipo === 'pagado' || obj.tipo === 'prueba_gratis' ? obj.tipo : undefined;
+  const plan =
+    obj.plan === 'gratis' || obj.plan === 'pro' || obj.plan === 'vitalicia'
+      ? obj.plan
+      : tipo === 'prueba_gratis' && expiresAt === null && active
+        ? 'vitalicia'
+        : undefined;
 
   return {
     active,
+    ...(plan ? { plan } : {}),
     planCode: planCodeRaw || (expiresAt === null && active ? 'V' : 'PRO'),
     planLabel: planLabelRaw || (expiresAt === null && active ? 'PRO Vitalicia' : 'PRO'),
     expiresAt,
@@ -758,14 +765,35 @@ export function sanitizeTallerPartial(raw: unknown): Partial<TallerConfig> {
   };
 }
 
-const PRESERVE_KEYS_ON_REPAIR = new Set([
+export const PRESERVE_KEYS_ON_REPAIR = new Set([
   'aluminero_device_id_v1',
   'aluminero_admin_pwd_v2',
+  'aluminero_licencia_v1',
+  'aluminero_cortesias_vitalicias_v1',
+  'aluminero_admin_keys_v1',
+  'aluminero_taller_v1',
+  'aluminero_inventario_v1',
+  'aluminero_inv_herrajes_v1',
+  'aluminero_inv_vidrios_v1',
+  'aluminero_sobrantes_v1',
+  'aluminero_sobrantes_vidrio_v1',
+  'aluminero_inv_alertas_v1',
+  'aluminero_comprometidos_v1',
+  'aluminero_obras_aprobadas_v1',
+  'aluminero_formulas_v1',
+  'aluminero_hoja_v1',
+  'aluminero_cotizaciones_v1',
+  'aluminero_clientes_v1',
+  'aluminero_theme_v1',
+  'aluminero_skin_v1',
+  'aluminero_skin_variant_v1',
+  'aluminero_home_menu_layout_v1',
+  'aluminero-avatar-tips',
 ]);
 
 /**
- * Limpia cachés corruptas locales y Service Workers obsoletos sin tocar Admin Password ni Device ID,
- * luego recarga limpiamente la aplicación.
+ * Limpia cachés corruptas locales y Service Workers obsoletos sin tocar Admin Password, Device ID,
+ * licencias vitalicias/cortesías, inventario ni configuraciones guardadas del usuario, luego recarga limpiamente.
  */
 export async function repairCorruptLocalDataAndReload(): Promise<void> {
   if (typeof window === 'undefined') return;

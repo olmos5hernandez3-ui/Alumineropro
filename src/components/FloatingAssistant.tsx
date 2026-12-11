@@ -38,11 +38,16 @@ import {
 } from './RobotClassicImmediate';
 import {
   ASSISTANT_CELEBRATE_EVENT_NAME,
+  ASSISTANT_DIALOGS_ENABLED_TOAST,
+  ASSISTANT_DIALOGS_MUTED_TOAST,
+  ASSISTANT_MULTI_TAP_WINDOW_MS,
   ASSISTANT_TAP_PARTICLES,
+  ASSISTANT_TAP_TOAST_DURATION_MS,
   AssistantCelebrateDetail,
   AssistantSoundKind,
   AVATAR_SOUND_EVENT_NAME,
   AVATAR_TIPS_EVENT_NAME,
+  classifyAssistantMultiTap,
   computeDragTiltDegrees,
   computeSmartBubblePosition,
   getCharacterCelebrationText,
@@ -51,7 +56,9 @@ import {
   isGhostClickShieldActive,
   loadAvatarSoundEnabled,
   loadAvatarTipsEnabled,
+  PREVIEW_MODAL_VISIBILITY_EVENT,
   saveAvatarSoundEnabled,
+  saveAvatarTipsEnabledSync,
   shouldBlockGhostClickTarget,
 } from '../utils/assistantUiHelpers';
 
@@ -260,6 +267,11 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const tapReactTimerRef = useRef<number | null>(null);
   const gazeResetTimerRef = useRef<number | null>(null);
   const [gestureBanner, setGestureBanner] = useState<string | null>(null);
+  const [tapToast, setTapToast] = useState<string | null>(null);
+  const [previewModalOpen, setPreviewModalOpen] = useState<boolean>(false);
+  const multiTapCountRef = useRef<number>(0);
+  const multiTapTimerRef = useRef<number | null>(null);
+  const tapToastTimerRef = useRef<number | null>(null);
   const [dismissedTipIds, setDismissedTipIds] = useState<Record<string, boolean>>({});
   const [activeTip, setActiveTip] = useState<ProactiveTip | null>(null);
   const prevPartidasCountRef = useRef<number>(partidasCount);
@@ -349,17 +361,31 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       const detail = (ev as CustomEvent<AssistantCelebrateDetail>).detail;
       triggerCelebration(detail?.reason || 'piece', detail?.message);
     };
+    const onPreviewVisEv = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ open?: boolean }>).detail;
+      setPreviewModalOpen(Boolean(detail?.open));
+    };
     window.addEventListener(AVATAR_EVENT_NAME, onAvatarEv);
     window.addEventListener(AVATAR_VISIBLE_EVENT_NAME, onVisEv);
     window.addEventListener(AVATAR_SOUND_EVENT_NAME, onSoundEv);
     window.addEventListener(AVATAR_TIPS_EVENT_NAME, onTipsEv);
     window.addEventListener(ASSISTANT_CELEBRATE_EVENT_NAME, onCelebrateEv);
+    window.addEventListener(PREVIEW_MODAL_VISIBILITY_EVENT, onPreviewVisEv);
     return () => {
       window.removeEventListener(AVATAR_EVENT_NAME, onAvatarEv);
       window.removeEventListener(AVATAR_VISIBLE_EVENT_NAME, onVisEv);
       window.removeEventListener(AVATAR_SOUND_EVENT_NAME, onSoundEv);
       window.removeEventListener(AVATAR_TIPS_EVENT_NAME, onTipsEv);
       window.removeEventListener(ASSISTANT_CELEBRATE_EVENT_NAME, onCelebrateEv);
+      window.removeEventListener(PREVIEW_MODAL_VISIBILITY_EVENT, onPreviewVisEv);
+      if (multiTapTimerRef.current !== null) {
+        window.clearTimeout(multiTapTimerRef.current);
+        multiTapTimerRef.current = null;
+      }
+      if (tapToastTimerRef.current !== null) {
+        window.clearTimeout(tapToastTimerRef.current);
+        tapToastTimerRef.current = null;
+      }
     };
   }, [avatarId, avatarVisible, soundEnabled]);
 
@@ -783,7 +809,56 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     }
     e.preventDefault();
     if (!wasLongPressed) {
-      handleToggleAssistant();
+      if (open) {
+        handleToggleAssistant();
+        return;
+      }
+      const showQuickTapToast = (msg: string) => {
+        if (tapToastTimerRef.current !== null) {
+          window.clearTimeout(tapToastTimerRef.current);
+        }
+        setTapToast(msg);
+        tapToastTimerRef.current = window.setTimeout(() => {
+          tapToastTimerRef.current = null;
+          setTapToast(null);
+        }, ASSISTANT_TAP_TOAST_DURATION_MS);
+      };
+
+      const applyMultiTapCount = (count: number) => {
+        const action = classifyAssistantMultiTap(count);
+        if (action === 'mute_dialogs') {
+          setTipsEnabled(false);
+          saveAvatarTipsEnabledSync(false);
+          setActiveTip(null);
+          setGestureBanner(null);
+          showQuickTapToast(ASSISTANT_DIALOGS_MUTED_TOAST);
+        } else if (action === 'enable_dialogs') {
+          setTipsEnabled(true);
+          saveAvatarTipsEnabledSync(true);
+          showQuickTapToast(ASSISTANT_DIALOGS_ENABLED_TOAST);
+        } else {
+          handleToggleAssistant();
+        }
+      };
+
+      multiTapCountRef.current += 1;
+      if (multiTapTimerRef.current !== null) {
+        window.clearTimeout(multiTapTimerRef.current);
+        multiTapTimerRef.current = null;
+      }
+
+      if (multiTapCountRef.current >= 3) {
+        const count = multiTapCountRef.current;
+        multiTapCountRef.current = 0;
+        applyMultiTapCount(count);
+      } else {
+        multiTapTimerRef.current = window.setTimeout(() => {
+          multiTapTimerRef.current = null;
+          const count = multiTapCountRef.current;
+          multiTapCountRef.current = 0;
+          applyMultiTapCount(count);
+        }, ASSISTANT_MULTI_TAP_WINDOW_MS);
+      }
     }
   };
 
@@ -1122,6 +1197,10 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
         bottom: 'auto',
       }
     : undefined;
+
+  if (previewModalOpen && !open) {
+    return null;
+  }
 
   return (
     <div
@@ -2171,6 +2250,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 data-mood={currentMood}
                 data-drag-tilt={String(dragTiltDeg)}
                 data-sound-enabled={soundEnabled ? 'true' : 'false'}
+                data-tips-enabled={tipsEnabled ? 'true' : 'false'}
                 data-skin={skin}
                 data-skin-variant={skinVariant}
                 aria-label={
@@ -2329,6 +2409,17 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
             </div>
           );
         })()}
+
+      {tapToast && (
+        <div
+          id="floating-assistant-tap-toast"
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[10000] max-w-[92vw] px-3.5 py-2 rounded-xl border border-sky-400/60 bg-slate-950/95 text-white text-[12px] font-extrabold shadow-2xl text-center pointer-events-none"
+        >
+          {tapToast}
+        </div>
+      )}
     </div>
   );
 };

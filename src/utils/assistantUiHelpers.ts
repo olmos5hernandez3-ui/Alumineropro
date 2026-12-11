@@ -5,8 +5,35 @@ export const AVATAR_SOUND_EVENT_NAME = 'aluminero-avatar-sound';
 export const AVATAR_TIPS_KEY = 'aluminero-avatar-tips';
 export const AVATAR_TIPS_EVENT_NAME = 'aluminero-avatar-tips';
 export const ASSISTANT_CELEBRATE_EVENT_NAME = 'aluminero:assistant-celebrate';
+export const PREVIEW_MODAL_VISIBILITY_EVENT = 'aluminero:preview-modal-visibility';
+export const ASSISTANT_MULTI_TAP_WINDOW_MS = 500;
+export const ASSISTANT_TAP_TOAST_DURATION_MS = 2000;
+export const ASSISTANT_DIALOGS_MUTED_TOAST =
+  '🔇 Diálogos del asistente desactivados (3 toques para activar)';
+export const ASSISTANT_DIALOGS_ENABLED_TOAST =
+  '💬 Diálogos del asistente activados';
 export const GHOST_CLICK_SHIELD_MS = 300;
 export const ASSISTANT_TAP_PARTICLES = ['🔩', '🔧', '📏', '⚙️', '✨'] as const;
+
+export type AssistantMultiTapAction = 'open_modal' | 'mute_dialogs' | 'enable_dialogs';
+
+export function classifyAssistantMultiTap(tapCount: number): AssistantMultiTapAction {
+  if (!Number.isFinite(tapCount) || tapCount <= 1) return 'open_modal';
+  if (tapCount === 2) return 'mute_dialogs';
+  return 'enable_dialogs';
+}
+
+export function saveAvatarTipsEnabledSync(enabled: boolean): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(AVATAR_TIPS_KEY, enabled ? '1' : '0');
+      window.dispatchEvent(new CustomEvent(AVATAR_TIPS_EVENT_NAME, { detail: enabled }));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return enabled;
+}
 
 export type AssistantSoundKind =
   | 'tap'

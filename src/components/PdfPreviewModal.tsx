@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   COLORES_CONFIG,
   getRellenoLabel,
@@ -107,7 +108,27 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       sheetHistoryPushedRef.current = false;
     }
 
+    const prevBodyOverflow =
+      typeof document !== 'undefined' ? document.body.style.overflow : '';
+    if (typeof document !== 'undefined') {
+      document.body.style.overflow = 'hidden';
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('aluminero:preview-modal-visibility', { detail: { open: true } })
+      );
+    }
+
     return () => {
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = prevBodyOverflow;
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('aluminero:preview-modal-visibility', { detail: { open: false } })
+        );
+      }
       removeHistoryOverlay(sheetOverlayTokenRef.current);
       sheetOverlayTokenRef.current = null;
     };
@@ -387,85 +408,98 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     day: 'numeric',
   });
 
-  return (
+  const modalMarkup = (
     <>
       <div
         id="modal-pdf-viewer"
-        className="fixed inset-0 z-[65] bg-[#07111F]/92 backdrop-blur-sm text-white flex flex-col"
+        className="fixed inset-0 z-[120] h-[100dvh] w-full bg-[#07111F]/95 backdrop-blur-sm text-white flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label={`Vista previa de cotización ${folioDisplay}`}
       >
-        {/* Barra superior */}
-        <div className="shrink-0 px-3 sm:px-5 py-2.5 bg-[#0f172a] border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Barra superior fija */}
+        <div
+          id="pdf-preview-topbar"
+          className="shrink-0 px-2.5 sm:px-4 py-2 bg-[#0f172a] border-b border-slate-700/80 flex items-center justify-between gap-2 z-20"
+        >
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               id="btn-pdf-preview-close"
               onClick={requestClose}
               aria-label="Cerrar vista previa de cotización"
-              className="min-w-[38px] min-h-[38px] rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer shrink-0"
+              className="min-w-[36px] min-h-[36px] rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer shrink-0 flex items-center justify-center"
             >
               ←
             </button>
-            <div className="min-w-0">
-              <div className="text-[14px] font-extrabold text-white truncate">
-                Vista Previa de Cotización · <span className="mono text-sky-300">{folioDisplay}</span>
+            <div className="min-w-0 leading-tight">
+              <div className="text-[12.5px] sm:text-[14px] font-extrabold text-white truncate">
+                <span className="hidden sm:inline">Cotización · </span>
+                <span className="mono text-sky-300">{folioDisplay}</span>
               </div>
-              <div id="pdf-preview-filename" className="text-[11px] text-slate-300 mono truncate">
+              <div id="pdf-preview-filename" className="hidden sm:block text-[10.5px] text-slate-300 mono truncate">
                 {generatingBlob ? 'Preparando archivo PDF...' : displayFilename}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5">
-              <button
-                type="button"
-                id="btn-pdf-mode-doc"
-                onClick={() => setViewMode('documento')}
-                className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-extrabold cursor-pointer border-0 ${
-                  viewMode === 'documento'
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-transparent text-slate-300 hover:text-white'
-                }`}
-              >
-                Vista Documento
-              </button>
-              <button
-                type="button"
-                id="btn-pdf-mode-canvas"
-                disabled={generatingBlob || !previewResult}
-                onClick={() => setViewMode('pdf_canvas')}
-                className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-extrabold cursor-pointer border-0 disabled:opacity-45 ${
-                  viewMode === 'pdf_canvas'
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-transparent text-slate-300 hover:text-white'
-                }`}
-              >
-                Vista PDF {pageCount > 0 ? `(${pageCount})` : ''}
-              </button>
-            </div>
-
+          <div
+            role="tablist"
+            aria-label="Vistas y firma de cotización"
+            className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900/95 p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              id="btn-pdf-mode-doc"
+              aria-selected={viewMode === 'documento'}
+              onClick={() => setViewMode('documento')}
+              className={`min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-[11.5px] font-extrabold cursor-pointer border-0 whitespace-nowrap transition-colors ${
+                viewMode === 'documento'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              Documento
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="btn-pdf-mode-canvas"
+              aria-selected={viewMode === 'pdf_canvas'}
+              disabled={generatingBlob || !previewResult}
+              onClick={() => setViewMode('pdf_canvas')}
+              className={`min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-[11.5px] font-extrabold cursor-pointer border-0 whitespace-nowrap transition-colors disabled:opacity-45 ${
+                viewMode === 'pdf_canvas'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              PDF{pageCount > 0 ? ` (${pageCount})` : ''}
+            </button>
             <button
               type="button"
               id="btn-pdf-preview-sign"
               onClick={() => setSignatureOpen(true)}
-              className="min-h-[36px] px-3 rounded-xl border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-[12px] font-extrabold cursor-pointer"
+              className={`min-h-[32px] px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap transition-colors ${
+                signatureDataUrl
+                  ? 'border border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                  : 'border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100'
+              }`}
             >
-              {signatureDataUrl ? '✓ Firma aplicada' : '✍️ Firma del Cliente'}
+              {signatureDataUrl ? '✓ Firma' : '✍️ Firma'}
             </button>
           </div>
         </div>
 
-        {/* Cuerpo scrolleable con Vista Documento (nunca en blanco) o Canvas PDF */}
-        <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
+        {/* Cuerpo central desplazable con Vista Documento o Visor PDF */}
+        <div className="flex-1 overflow-y-auto px-3 py-3">
           {viewMode === 'documento' ? (
             <div
               id="cotizacion-preview-document"
               data-preserve-light="true"
               style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
-              className="max-w-[820px] mx-auto bg-white text-slate-900 rounded-2xl border border-slate-300 shadow-2xl p-4 sm:p-7"
+              className="max-w-[820px] mx-auto bg-white text-slate-900 rounded-2xl border border-slate-300 shadow-2xl p-3.5 sm:p-7"
             >
               {/* Encabezado Taller y Folio */}
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-4 border-b-2 border-[#0B2545]">
@@ -504,7 +538,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
                 <div
                   style={{ backgroundColor: '#0B2545', color: '#ffffff' }}
-                  className="rounded-xl px-4 py-3 text-left sm:text-right shrink-0 min-w-[205px]"
+                  className="rounded-xl px-4 py-3 text-left sm:text-right shrink-0 w-full sm:w-auto sm:min-w-[205px]"
                 >
                   <div className="text-[10.5px] uppercase tracking-wider font-extrabold text-sky-200">
                     Folio de Cotización
@@ -524,28 +558,31 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   Datos del Cliente y Obra
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  <div>
+                  <div className="break-words">
                     <strong>Cliente / Proyecto:</strong> {clienteNombre}
                   </div>
-                  <div>
+                  <div className="break-words">
                     <strong>Teléfono:</strong> {clienteTel || 'No especificado'}
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-2 break-words">
                     <strong>Dirección de obra:</strong> {clienteDir || 'Por confirmar en sitio'}
                   </div>
                 </div>
               </div>
 
-              {/* Tabla de Partidas */}
-              <div className="mt-4 overflow-x-auto border border-slate-300 rounded-xl">
-                <table className="w-full border-collapse text-[12px] min-w-[520px]">
+              {/* Tabla de Partidas 100% responsiva sin desbordamiento horizontal en móvil */}
+              <div className="mt-4 overflow-hidden border border-slate-300 rounded-xl">
+                <table
+                  id="pdf-preview-partidas-table"
+                  className="w-full table-fixed border-collapse text-[11.5px] sm:text-[12px]"
+                >
                   <thead>
                     <tr style={{ backgroundColor: '#0B2545', color: '#ffffff' }}>
-                      <th className="p-2.5 text-left w-[36px]">#</th>
-                      <th className="p-2.5 text-left">Descripción Técnica</th>
-                      <th className="p-2.5 text-center w-[95px]">Medidas</th>
-                      <th className="p-2.5 text-center w-[62px]">Cant.</th>
-                      <th className="p-2.5 text-right w-[112px]">Importe</th>
+                      <th className="px-1.5 py-2 sm:p-2.5 text-left w-[24px] sm:w-[36px]">#</th>
+                      <th className="px-1.5 py-2 sm:p-2.5 text-left">Descripción Técnica</th>
+                      <th className="hidden sm:table-cell p-2.5 text-center sm:w-[95px]">Medidas</th>
+                      <th className="px-1 py-2 sm:p-2.5 text-center w-[40px] sm:w-[60px]">Cant.</th>
+                      <th className="px-1.5 py-2 sm:p-2.5 text-right w-[86px] sm:w-[112px]">Importe</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -569,31 +606,34 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                         const unitPrice =
                           item.cantidad > 0 ? item.totalLinea / item.cantidad : item.totalLinea;
                         return (
-                          <tr key={item.id || `cot-row-${idx}`} className="border-b border-slate-200 last:border-b-0">
-                            <td className="p-2.5 font-extrabold mono text-slate-600">{idx + 1}</td>
-                            <td className="p-2.5">
-                              <div className="font-extrabold text-slate-900">
+                          <tr key={item.id || `cot-row-${idx}`} className="border-b border-slate-200 last:border-b-0 align-top">
+                            <td className="px-1.5 py-2 sm:p-2.5 font-extrabold mono text-slate-600">{idx + 1}</td>
+                            <td className="px-1.5 py-2 sm:p-2.5 min-w-0 break-words">
+                              <div className="font-extrabold text-slate-900 leading-snug break-words">
                                 {item.etiqueta ? `${item.etiqueta} — ` : ''}
                                 {linea.nombre}
                                 {apLabel}
                               </div>
-                              <div className="text-[11.5px] text-slate-600 mt-0.5">
+                              <div className="text-[10.5px] sm:text-[11.5px] text-slate-600 mt-0.5 leading-snug break-words">
                                 Color: <strong>{color.nombre}</strong> · {panelDesc}
                                 {item.area ? ` · Área: ${item.area}` : ''}
                               </div>
+                              <div className="sm:hidden mt-1 text-[10.5px] mono font-bold text-slate-800">
+                                {item.anchoCm} × {item.altoCm} cm
+                              </div>
                             </td>
-                            <td className="p-2.5 text-center mono font-bold text-slate-800">
+                            <td className="hidden sm:table-cell p-2.5 text-center mono font-bold text-slate-800 align-middle">
                               {item.anchoCm} × {item.altoCm} cm
                             </td>
-                            <td className="p-2.5 text-center mono font-bold text-slate-900">
+                            <td className="px-1 py-2 sm:p-2.5 text-center mono font-bold text-slate-900 align-middle">
                               {item.cantidad}
                             </td>
-                            <td className="p-2.5 text-right">
-                              <strong className="mono font-extrabold text-[#0B2545] block">
+                            <td className="px-1.5 py-2 sm:p-2.5 text-right align-middle break-words">
+                              <strong className="mono font-extrabold text-[#0B2545] block text-[11px] sm:text-[12px]">
                                 {formatMXN(item.totalLinea)}
                               </strong>
                               {item.cantidad > 1 && (
-                                <span className="mono text-[10.5px] text-slate-500">
+                                <span className="mono text-[9.5px] sm:text-[10.5px] text-slate-500 block">
                                   {formatMXN(unitPrice)} c/u
                                 </span>
                               )}
@@ -744,34 +784,41 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
           )}
         </div>
 
-        {/* Barra inferior de acciones funcionales */}
-        <div className="shrink-0 px-3 sm:px-5 py-3 bg-[#0f172a] border-t border-slate-800 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            id="btn-pdf-viewer-whatsapp"
-            onClick={() => void handleSendWhatsapp()}
-            className="flex-1 min-w-[160px] max-w-[260px] min-h-[46px] px-4 rounded-xl bg-green-600 hover:bg-green-700 text-white font-extrabold text-[13.5px] cursor-pointer shadow-lg"
-          >
-            💬 Compartir PDF / WhatsApp
-          </button>
-          <button
-            type="button"
-            id="btn-pdf-viewer-save"
-            onClick={() => void handleSaveToDevice()}
-            className="flex-1 min-w-[150px] max-w-[230px] min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[13.5px] cursor-pointer shadow-lg"
-          >
-            💾 Descargar PDF
-          </button>
-          {onOpenInteractiveQuote && (
-            <button
-              type="button"
-              id="btn-pdf-viewer-interactive"
-              onClick={onOpenInteractiveQuote}
-              className="flex-1 min-w-[210px] max-w-[300px] min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[12.5px] leading-tight cursor-pointer shadow-lg"
-            >
-              ✅ Enviar Cotización Interactiva (Aprobar en 1 toque)
-            </button>
-          )}
+        {/* Barra inferior fija de acciones (siempre visible sin scroll) */}
+        <div
+          id="pdf-preview-bottom-actions"
+          className="shrink-0 border-t border-slate-700/80 bg-slate-900/95 backdrop-blur px-3 py-2.5 z-30"
+        >
+          <div className="max-w-[820px] mx-auto">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                id="btn-pdf-viewer-whatsapp"
+                onClick={() => void handleSendWhatsapp()}
+                className="min-h-[44px] px-2.5 sm:px-4 rounded-xl bg-green-600 hover:bg-green-700 text-white font-extrabold text-[12.5px] sm:text-[13.5px] cursor-pointer shadow-lg flex items-center justify-center gap-1.5"
+              >
+                <span>💬 WhatsApp / Compartir</span>
+              </button>
+              <button
+                type="button"
+                id="btn-pdf-viewer-save"
+                onClick={() => void handleSaveToDevice()}
+                className="min-h-[44px] px-2.5 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[12.5px] sm:text-[13.5px] cursor-pointer shadow-lg flex items-center justify-center gap-1.5"
+              >
+                <span>💾 Descargar PDF</span>
+              </button>
+            </div>
+            {onOpenInteractiveQuote && (
+              <button
+                type="button"
+                id="btn-pdf-viewer-interactive"
+                onClick={onOpenInteractiveQuote}
+                className="w-full mt-1.5 min-h-[44px] px-3 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[12.5px] sm:text-[13px] leading-tight cursor-pointer shadow-lg flex items-center justify-center"
+              >
+                ✅ Enviar Cotización Interactiva (1 toque)
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -794,4 +841,6 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       />
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalMarkup, document.body) : modalMarkup;
 };

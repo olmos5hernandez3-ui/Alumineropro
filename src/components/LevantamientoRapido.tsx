@@ -7,6 +7,8 @@ import {
   buildLevantamientoWhatsappText,
   cmFromUnit,
   createEmptyLevantamiento,
+  DEFAULT_LEV_COLOR_ALUMINIO,
+  DEFAULT_LEV_COLOR_VIDRIO,
   EditableMultiSketchItem,
   evaluateLevantamientoLineLimits,
   formatMedida,
@@ -26,6 +28,8 @@ import {
   LevantamientoPieza,
   LevantamientoUnidad,
   mergeLevantamientosBackup,
+  normalizeLevColorAluminioLabel,
+  normalizeLevColorVidrioLabel,
   normalizeLevantamientoDraft,
   normalizeLevantamientoList,
   NormalizedSketchScanResult,
@@ -37,6 +41,7 @@ import {
   resolveLineaFromLevantamiento,
   resolveVidrioFromLevantamiento,
   resumenLevantamiento,
+  SIN_VIDRIO_LEV_LABEL,
   SKETCH_SCANNER_OFFLINE_MESSAGE,
   SketchFijoSuperior,
   SketchHojaDetalle,
@@ -150,8 +155,8 @@ function createEmptyForm(
     hojas: '',
     marcaPerfil: specs?.marcaPerfil || loadPreferredBrand(),
     lineaPerfil: specs?.lineaPerfil || getDefaultLineaPerfilForTipo(tipo),
-    colorAluminio: specs?.colorAluminio || 'Natural',
-    colorVidrio: specs?.colorVidrio || 'Vidrio claro',
+    colorAluminio: normalizeLevColorAluminioLabel(specs?.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO),
+    colorVidrio: normalizeLevColorVidrioLabel(specs?.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
     mosquitero: specs?.mosquitero || 'Sin mosquitero',
     piezasCatalogoSeleccionadas: [],
     notas: '',
@@ -575,12 +580,37 @@ export const LevantamientoRapido: React.FC<Props> = ({
       cant: Math.max(1, Number(p.cant) || 1),
       marcaPerfil: resolveCanonicalBrandId(p.marcaPerfil),
       lineaPerfil: p.lineaPerfil || getDefaultLineaPerfilForTipo(p.tipo),
-      colorAluminio: p.colorAluminio || 'Natural',
-      colorVidrio: p.colorVidrio || (p.tipo === 'Mosquitero abatible' ? 'Sin vidrio' : 'Vidrio claro'),
+      colorAluminio: normalizeLevColorAluminioLabel(p.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO),
+      colorVidrio: normalizeLevColorVidrioLabel(
+        p.colorVidrio || (p.tipo === 'Mosquitero abatible' ? SIN_VIDRIO_LEV_LABEL : DEFAULT_LEV_COLOR_VIDRIO)
+      ),
       mosquitero: p.mosquitero || (p.tipo === 'Mosquitero abatible' ? 'Mosquitero abatible' : 'Sin mosquitero'),
       hojas: p.hojas || '',
       notas: p.notas || '',
     });
+  };
+
+  const handleQuickUpdatePieceColors = (
+    pieceId: string,
+    patch: { colorAluminio?: string; colorVidrio?: string }
+  ) => {
+    const nextPiezas = draft.piezas.map((x) =>
+      x.id === pieceId
+        ? {
+            ...x,
+            ...(patch.colorAluminio !== undefined
+              ? { colorAluminio: normalizeLevColorAluminioLabel(patch.colorAluminio) }
+              : {}),
+            ...(patch.colorVidrio !== undefined
+              ? { colorVidrio: normalizeLevColorVidrioLabel(patch.colorVidrio) }
+              : {}),
+          }
+        : x
+    );
+    const updatedDraft: LevantamientoDraft = { ...draft, piezas: nextPiezas };
+    persistDraft(updatedDraft);
+    safeSave(LEV_KEYS.activo, updatedDraft);
+    window.dispatchEvent(new CustomEvent('aluminero:lev-activo-updated'));
   };
 
   const handleSavePieceEditModal = () => {
@@ -620,8 +650,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 ? editModalPiece.marcaPerfil
                 : undefined,
             lineaPerfil: editModalPiece.lineaPerfil.trim() || getDefaultLineaPerfilForTipo(editModalPiece.tipo),
-            colorAluminio: editModalPiece.colorAluminio || 'Natural',
-            colorVidrio: editModalPiece.colorVidrio || 'Vidrio claro',
+            colorAluminio: normalizeLevColorAluminioLabel(editModalPiece.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO),
+            colorVidrio: normalizeLevColorVidrioLabel(editModalPiece.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
             mosquitero: editModalPiece.mosquitero || 'Sin mosquitero',
             hojas: editModalPiece.hojas.trim().toUpperCase() || undefined,
             notas: editModalPiece.notas.trim(),
@@ -711,8 +741,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
         ? { marcaPerfil: form.marcaPerfil }
         : {}),
       lineaPerfil: lineaFinal,
-      colorAluminio: form.colorAluminio,
-      colorVidrio: form.colorVidrio || 'Vidrio claro',
+      colorAluminio: normalizeLevColorAluminioLabel(form.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO),
+      colorVidrio: normalizeLevColorVidrioLabel(form.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
       mosquitero: form.mosquitero,
       hojas: form.hojas.trim() || undefined,
       ...(form.fijoSuperior?.activo ? { fijoSuperior: form.fijoSuperior } : {}),
@@ -737,8 +767,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
       createEmptyForm(form.u, form.tipo, {
         marcaPerfil: form.marcaPerfil,
         lineaPerfil: lineaFinal,
-        colorAluminio: form.colorAluminio,
-        colorVidrio: form.colorVidrio || 'Vidrio claro',
+        colorAluminio: normalizeLevColorAluminioLabel(form.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO),
+        colorVidrio: normalizeLevColorVidrioLabel(form.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
         mosquitero: form.mosquitero,
       })
     );
@@ -1911,9 +1941,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                               ? 'O-X'
                               : prev.hojas,
                     colorVidrio: isMosqAbatible
-                      ? 'Sin vidrio'
-                      : prev.colorVidrio === 'Sin vidrio'
-                        ? 'Vidrio claro'
+                      ? SIN_VIDRIO_LEV_LABEL
+                      : prev.colorVidrio.toLowerCase().includes('sin vidrio')
+                        ? DEFAULT_LEV_COLOR_VIDRIO
                         : prev.colorVidrio,
                     mosquitero: isMosqAbatible ? 'Mosquitero abatible' : prev.mosquitero,
                   }));
@@ -2413,6 +2443,88 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       ))}
                     </div>
                   )}
+
+                  {/* Selectores rápidos siempre visibles: Color de Perfil / Aluminio y Color / Tipo de Vidrio */}
+                  <div id="lv-quick-color-vidrio-box" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '4px' }}>
+                    <div>
+                      <label style={{ marginTop: 0 }}>Color de Perfil / Aluminio</label>
+                      <div className="lev-chip-group" role="group" aria-label="Color de Perfil / Aluminio">
+                        {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
+                          const currentNorm = normalizeLevColorAluminioLabel(form.colorAluminio);
+                          const isKnown = LEV_COLOR_ALUMINIO_OPTS.some((o) => o.label === currentNorm);
+                          const active =
+                            opt.id === 'otro'
+                              ? currentNorm === 'Otro' || !isKnown
+                              : currentNorm === opt.label;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              id={`lv-color-perfil-${opt.id}`}
+                              className={`lev-chip${active ? ' on' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => setForm((prev) => ({ ...prev, colorAluminio: opt.label }))}
+                            >
+                              {opt.hex && (
+                                <span
+                                  className="lev-swatch"
+                                  style={{ backgroundColor: opt.hex }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {(form.colorAluminio === 'Otro' ||
+                        !LEV_COLOR_ALUMINIO_OPTS.some(
+                          (o) => o.label === normalizeLevColorAluminioLabel(form.colorAluminio)
+                        )) && (
+                        <input
+                          id="lv-custom-color-aluminio"
+                          type="text"
+                          value={form.colorAluminio === 'Otro' ? '' : form.colorAluminio}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              colorAluminio: e.target.value.trim() ? e.target.value : 'Otro',
+                            }))
+                          }
+                          placeholder="Especifica otro acabado/color (ej. Gris Europa, Duránodik)..."
+                          style={{ marginTop: '6px' }}
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label style={{ marginTop: 0 }}>Color / Tipo de Vidrio</label>
+                      <div className="lev-chip-group" role="group" aria-label="Color / Tipo de Vidrio">
+                        {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
+                          const active = normalizeLevColorVidrioLabel(form.colorVidrio) === opt.label;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              id={`lv-color-vidrio-${opt.id}`}
+                              className={`lev-chip${active ? ' on' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => setForm((prev) => ({ ...prev, colorVidrio: opt.label }))}
+                            >
+                              {opt.hex && (
+                                <span
+                                  className="lev-swatch"
+                                  style={{ backgroundColor: opt.hex }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {accEspecificacionesOpen && (
@@ -2530,49 +2642,6 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         />
                       </div>
                     )}
-
-                    <label>Color de aluminio</label>
-                    <div className="lev-chip-group" role="group" aria-label="Color de aluminio">
-                      {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
-                        const active = form.colorAluminio === opt.label;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => setForm((prev) => ({ ...prev, colorAluminio: opt.label }))}
-                          >
-                            {opt.hex && (
-                              <span
-                                className="lev-swatch"
-                                style={{ backgroundColor: opt.hex }}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <label>Vidrio</label>
-                    <div className="lev-chip-group" role="group" aria-label="Vidrio">
-                      {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
-                        const active = form.colorVidrio === opt.label;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => setForm((prev) => ({ ...prev, colorVidrio: opt.label }))}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
 
                     <label>Mosquitero</label>
                     <div className="lev-chip-group" role="group" aria-label="Mosquitero">
@@ -3057,8 +3126,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                         <span className="lev-piece-badge">{p.lineaPerfil}</span>
                                       )}
                                       {p.colorAluminio && (() => {
+                                        const normAlum = normalizeLevColorAluminioLabel(p.colorAluminio);
                                         const alumOpt = LEV_COLOR_ALUMINIO_OPTS.find(
-                                          (o) => o.label === p.colorAluminio
+                                          (o) => o.label === normAlum
                                         );
                                         return (
                                           <span className="lev-piece-badge">
@@ -3069,18 +3139,94 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                                 aria-hidden="true"
                                               />
                                             )}
-                                            {p.colorAluminio}
+                                            {normAlum}
                                           </span>
                                         );
                                       })()}
                                       {p.colorVidrio && (
-                                        <span className="lev-piece-badge">Vidrio: {p.colorVidrio}</span>
+                                        <span className="lev-piece-badge">
+                                          Vidrio: {normalizeLevColorVidrioLabel(p.colorVidrio)}
+                                        </span>
                                       )}
                                       {p.mosquitero && (
                                         <span className="lev-piece-badge">{p.mosquitero}</span>
                                       )}
                                     </div>
                                   )}
+
+                                  {/* Selectores táctiles rápidos por partida: Color de Perfil y Color de Vidrio */}
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                                      gap: '6px',
+                                      marginTop: '6px',
+                                    }}
+                                  >
+                                    <label style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '10px', fontWeight: 800, color: '#94a3b8' }}>
+                                      <span>Color Perfil</span>
+                                      <select
+                                        aria-label={`Color de perfil partida ${idx + 1}`}
+                                        data-lev-piece-color={p.id}
+                                        value={normalizeLevColorAluminioLabel(p.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO)}
+                                        onChange={(e) =>
+                                          handleQuickUpdatePieceColors(p.id, { colorAluminio: e.target.value })
+                                        }
+                                        style={{
+                                          margin: 0,
+                                          minHeight: '32px',
+                                          padding: '4px 8px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          borderRadius: '8px',
+                                          border: '1px solid rgba(148,163,184,0.45)',
+                                          background: '#0f172a',
+                                          color: '#f8fafc',
+                                        }}
+                                      >
+                                        {LEV_COLOR_ALUMINIO_OPTS.map((opt) => (
+                                          <option key={opt.id} value={opt.label}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                        {p.colorAluminio &&
+                                          !LEV_COLOR_ALUMINIO_OPTS.some(
+                                            (o) => o.label === normalizeLevColorAluminioLabel(p.colorAluminio)
+                                          ) && (
+                                            <option value={p.colorAluminio}>{p.colorAluminio}</option>
+                                          )}
+                                      </select>
+                                    </label>
+                                    <label style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '10px', fontWeight: 800, color: '#94a3b8' }}>
+                                      <span>Color Vidrio</span>
+                                      <select
+                                        aria-label={`Color de vidrio partida ${idx + 1}`}
+                                        data-lev-piece-vidrio={p.id}
+                                        value={normalizeLevColorVidrioLabel(p.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO)}
+                                        onChange={(e) =>
+                                          handleQuickUpdatePieceColors(p.id, { colorVidrio: e.target.value })
+                                        }
+                                        style={{
+                                          margin: 0,
+                                          minHeight: '32px',
+                                          padding: '4px 8px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          borderRadius: '8px',
+                                          border: '1px solid rgba(56,189,248,0.45)',
+                                          background: '#0f172a',
+                                          color: '#f8fafc',
+                                        }}
+                                      >
+                                        {LEV_COLOR_VIDRIO_OPTS.map((opt) => (
+                                          <option key={opt.id} value={opt.label}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                  </div>
                                   {p.piezasCatalogoSeleccionadas && p.piezasCatalogoSeleccionadas.length > 0 && (
                                     <div className="lev-piece-badges" style={{ marginTop: '4px' }}>
                                       {p.piezasCatalogoSeleccionadas.map((sel) => (
@@ -3577,10 +3723,10 @@ export const LevantamientoRapido: React.FC<Props> = ({
 
               <div className="row">
                 <div style={{ flex: 1 }}>
-                  <label htmlFor="lv-edit-color">Color aluminio</label>
+                  <label htmlFor="lv-edit-color">Color de Perfil / Aluminio</label>
                   <select
                     id="lv-edit-color"
-                    value={editModalPiece.colorAluminio}
+                    value={normalizeLevColorAluminioLabel(editModalPiece.colorAluminio)}
                     onChange={(e) =>
                       setEditModalPiece((prev) =>
                         prev ? { ...prev, colorAluminio: e.target.value } : prev
@@ -3592,13 +3738,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         {opt.label}
                       </option>
                     ))}
+                    {editModalPiece.colorAluminio &&
+                      !LEV_COLOR_ALUMINIO_OPTS.some(
+                        (o) => o.label === normalizeLevColorAluminioLabel(editModalPiece.colorAluminio)
+                      ) && (
+                        <option value={editModalPiece.colorAluminio}>{editModalPiece.colorAluminio}</option>
+                      )}
                   </select>
                 </div>
                 <div style={{ flex: 1 }}>
-                  <label htmlFor="lv-edit-vidrio">Tipo de vidrio</label>
+                  <label htmlFor="lv-edit-vidrio">Color / Tipo de Vidrio</label>
                   <select
                     id="lv-edit-vidrio"
-                    value={editModalPiece.colorVidrio}
+                    value={normalizeLevColorVidrioLabel(editModalPiece.colorVidrio)}
                     onChange={(e) =>
                       setEditModalPiece((prev) =>
                         prev ? { ...prev, colorVidrio: e.target.value } : prev

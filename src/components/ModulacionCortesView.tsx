@@ -55,6 +55,7 @@ import {
 import {
   formatMedidaText,
   formatPiezaSpecs,
+  formatVidrioLabelForModulacion,
   LEV_KEYS,
   LevantamientoDraft,
   LevantamientoPieza,
@@ -473,14 +474,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
       }
       if (p.colorVidrio) {
-        const vLow = p.colorVidrio.trim().toLowerCase();
-        setVidrioSeleccionado(
-          vLow === 'claro' || vLow === 'vidrio claro'
-            ? 'Vidrio claro 6 mm'
-            : vLow === 'sin vidrio'
-              ? 'Sin vidrio'
-              : `${p.colorVidrio} 6 mm`
-        );
+        setVidrioSeleccionado(formatVidrioLabelForModulacion(p.colorVidrio));
       }
       transferredMetaRef.current = {
         area: p.area || undefined,
@@ -579,15 +573,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     );
     setConMosquitero(resolveMosquiteroFromLevantamiento(p.mosquitero));
     setColorSeleccionado(resolveColorAluminioFromLevantamiento(p.colorAluminio));
-    const vRaw = String(p.colorVidrio || 'Vidrio claro').trim();
     const resolvedVid = resolveVidrioFromLevantamiento(p.colorVidrio);
-    setVidrioSeleccionado(
-      vRaw.toLowerCase() === 'claro' || vRaw.toLowerCase() === 'vidrio claro'
-        ? 'Vidrio claro 6 mm'
-        : vRaw.toLowerCase() === 'sin vidrio'
-          ? 'Sin vidrio'
-          : `${vRaw} 6 mm`
-    );
+    setVidrioSeleccionado(formatVidrioLabelForModulacion(p.colorVidrio));
     transferredMetaRef.current = {
       area: p.area?.trim() || undefined,
       notas: mergePiezaSpecsAndNotes(p) || undefined,

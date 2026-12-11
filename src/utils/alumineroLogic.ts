@@ -5215,7 +5215,8 @@ export interface CloudDeviceRecord {
   estado?: string;
   municipio?: string;
   ubicacion?: string;
-  plan?: 'gratis' | 'pro';
+  plan?: 'gratis' | 'pro' | 'vitalicia';
+  active?: boolean;
   ultimaConexion?: number;
   homeMenuLayout?: unknown;
   termsAcceptedAt?: number | null;
