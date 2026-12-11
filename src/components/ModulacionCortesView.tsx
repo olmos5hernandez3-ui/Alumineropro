@@ -1263,12 +1263,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="m-0 text-[21px] font-extrabold text-white">Modulación y Cortes</h1>
-            <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600/15 border border-emerald-500/50 text-emerald-700 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-200 text-[11px] font-extrabold">
+            <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">Modulación y Cortes</h1>
+            <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600/15 border border-emerald-500/50 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-200 text-[11px] font-extrabold">
               Gratis
             </span>
           </div>
-          <p className="m-0 text-[12.5px] text-slate-300 mt-0.5">
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5">
             Asistente técnico en 5 pasos con checklist de taller y optimizador 1D de tramos (6.10 m)
           </p>
         </div>

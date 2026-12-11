@@ -426,10 +426,10 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
       className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
         hasFilter
           ? isDark
-            ? 'border-emerald-400/50 bg-emerald-950/40 text-emerald-50'
-            : 'border-emerald-300 bg-emerald-50/80 text-slate-900'
+            ? 'border-emerald-400 bg-emerald-50 text-emerald-950 dark:border-emerald-400/50 dark:bg-emerald-950/40 dark:text-emerald-50'
+            : 'border-emerald-300 bg-emerald-50/90 text-emerald-950'
           : isDark
-            ? 'border-white/15 bg-white/5 text-slate-200'
+            ? 'border-slate-300 bg-white text-slate-900 dark:border-white/15 dark:bg-white/5 dark:text-slate-200'
             : 'border-slate-200 bg-slate-50 text-slate-800'
       }`}
     >
@@ -441,10 +441,10 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
           className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
             hasFilter
               ? isDark
-                ? 'border-emerald-400/70 bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100'
-                : 'border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white'
+                ? 'border-emerald-700 bg-emerald-700 hover:bg-emerald-800 text-white dark:border-emerald-400/70 dark:bg-emerald-500/25 dark:hover:bg-emerald-500/35 dark:text-emerald-100'
+                : 'border-emerald-700 bg-emerald-700 hover:bg-emerald-800 text-white'
               : isDark
-                ? 'border-sky-400/50 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100'
+                ? 'border-blue-600 bg-blue-600 hover:bg-blue-700 text-white dark:border-sky-400/50 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 dark:text-sky-100'
                 : 'border-blue-300 bg-white hover:bg-blue-50 text-blue-800'
           }`}
         >
@@ -457,7 +457,7 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
         {hasFilter ? (
           <span
             className={`text-[11.5px] font-semibold ${
-              isDark ? 'text-emerald-100/90' : 'text-slate-700'
+              isDark ? 'text-emerald-950 dark:text-emerald-100/90' : 'text-emerald-950'
             }`}
           >
             {fellBackToAll
@@ -469,7 +469,7 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
         ) : (
           <span
             className={`text-[11.5px] font-semibold ${
-              isDark ? 'text-slate-300' : 'text-slate-600'
+              isDark ? 'text-slate-700 dark:text-slate-300' : 'text-slate-700'
             }`}
           >
             Filtra solo las líneas que trabajas en tu taller
@@ -484,7 +484,7 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
         >
           <span
             className={`text-[11.5px] font-extrabold ${
-              isDark ? 'text-slate-200' : 'text-slate-700'
+              isDark ? 'text-slate-900 dark:text-slate-200' : 'text-slate-900'
             }`}
           >
             Ver todas las líneas
@@ -500,7 +500,7 @@ export const MisLineasQuickBar: React.FC<QuickBarProps> = ({
               showAllLines
                 ? 'bg-blue-600 border-blue-500'
                 : isDark
-                  ? 'bg-slate-700 border-slate-500'
+                  ? 'bg-slate-300 border-slate-400 dark:bg-slate-700 dark:border-slate-500'
                   : 'bg-slate-300 border-slate-400'
             }`}
           >

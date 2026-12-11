@@ -161,10 +161,10 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     <section id="view-cotizaciones" className="screen-animate">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">
+          <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
             Historial de Cotizaciones por Estatus
           </h1>
-          <p className="m-0 text-[12.5px] text-slate-300 mt-0.5">
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5">
             Conectado a tu Inventario y Sobrantes: aparta al emitir, libera al cancelar, descuenta y genera Contrato al aprobar.
           </p>
         </div>
@@ -231,10 +231,10 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
         <div
           id="cotizaciones-sync-queue-bar"
           role="status"
-          className="mb-4 px-3.5 py-2.5 rounded-xl border border-amber-400/70 bg-amber-500/15 text-amber-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2"
+          className="mb-4 px-3.5 py-2.5 rounded-xl border border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-400/70 dark:bg-amber-500/15 dark:text-amber-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
-            <CloudUpload className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <CloudUpload className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
             <span>
               {isOnline
                 ? `${pendingQueue.length} cotización(es) pendiente(s) de sincronizar con la nube.`

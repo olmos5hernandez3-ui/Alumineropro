@@ -246,7 +246,7 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
           <div className={`text-[11.5px] font-extrabold leading-tight ${isDark ? 'text-sky-200' : 'text-slate-800'}`}>
             Catálogo visual de perfiles y herrajes (+1,500 pzs bajo demanda)
           </div>
-          <div className={`text-[10.5px] leading-snug ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+          <div className={`text-[10.5px] leading-snug ${isDark ? 'text-slate-200' : 'text-slate-600'}`}>
             Toca para cargar las piezas compatibles de esta línea sin frenar el cotizador.
           </div>
         </div>
@@ -352,7 +352,7 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
           </div>
           <div
             className={`text-[10.5px] leading-snug ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
+              isDark ? 'text-slate-200' : 'text-slate-600'
             }`}
           >
             Toca cualquier perfil o herraje para ampliarlo o seleccionarlo para esta partida.
@@ -412,8 +412,8 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
         <div
           className={`text-[11.5px] py-3 px-2 text-center rounded-lg border border-dashed ${
             isDark
-              ? 'border-slate-700 text-slate-400'
-              : 'border-slate-300 text-slate-500'
+              ? 'border-slate-700 text-slate-200'
+              : 'border-slate-300 text-slate-600'
           }`}
         >
           No se encontraron {activeSubTab === 'perfiles' ? 'perfiles' : 'herrajes'} registrados para esta combinación.
@@ -526,7 +526,7 @@ export const BrandCatalogPreviewStrip: React.FC<BrandCatalogPreviewStripProps> =
                   </div>
                   <div
                     className={`text-[9.5px] truncate mt-0.5 ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
+                      isDark ? 'text-slate-200' : 'text-slate-600'
                     }`}
                   >
                     {entry.item.brandLabel}

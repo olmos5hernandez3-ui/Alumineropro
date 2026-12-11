@@ -753,17 +753,27 @@ html[data-theme="dark"] button[data-serie-active="true"] span {
   color: #dbeafe;
 }
 
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
 html[data-theme="light"] body {
   color: #1e293b;
   background: #eef3f9;
 }
 
-html[data-theme="light"] section:not(#view-admin-dashboard) > div:first-child:not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]) h1,
+html[data-skin="ejecutiva"][data-theme="light"] header #title-ap,
+html[data-skin="industrial"][data-theme="light"] header #title-ap,
+html[data-skin="navidena"][data-theme="light"] header #title-ap {
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] section:not(#view-admin-dashboard):not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]):not([class*="from-[#0"]):not([class*="from-[#1"]):not([class*="bg-emerald-9"]) > div:first-child:not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]) h1,
 html[data-theme="light"] #menu-device-id {
   color: #0f172a;
 }
 
-html[data-theme="light"] section:not(#view-admin-dashboard) > div:first-child:not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]) p,
+html[data-theme="light"] section:not(#view-admin-dashboard):not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]):not([class*="from-[#0"]):not([class*="from-[#1"]):not([class*="bg-emerald-9"]) > div:first-child:not([class*="bg-slate-9"]):not([class*="bg-[#0"]):not([class*="bg-[#1"]) p,
 html[data-theme="light"] #view-menu > div:first-child > div {
   color: #475569;
 }
@@ -785,24 +795,52 @@ html[data-theme="light"] .text-slate-400 {
 html[data-theme="light"] #view-admin-dashboard h1,
 html[data-theme="light"] #view-admin-dashboard .text-white,
 html[data-theme="light"] [class*="bg-slate-9"] .text-white,
-html[data-theme="light"] [class*="bg-slate-8"] .text-white {
+html[data-theme="light"] [class*="bg-slate-8"] .text-white,
+html[data-theme="light"] [class*="bg-[#0"]:not(.inv-segmented-tabs) .text-white,
+html[data-theme="light"] [class*="bg-[#1"]:not(.inv-segmented-tabs) .text-white,
+html[data-theme="light"] [class*="from-[#0"] .text-white,
+html[data-theme="light"] [class*="from-[#1"] .text-white,
+html[data-theme="light"] [class*="bg-emerald-9"] .text-white,
+html[data-theme="light"] [class*="bg-emerald-8"] .text-white,
+html[data-theme="light"] [class*="bg-blue-9"] .text-white,
+html[data-theme="light"] [class*="bg-indigo-9"] .text-white {
   color: #ffffff !important;
 }
 
 html[data-theme="light"] #view-admin-dashboard .text-slate-100,
-html[data-theme="light"] #view-admin-dashboard .text-slate-200 {
+html[data-theme="light"] #view-admin-dashboard .text-slate-200,
+html[data-theme="light"] [class*="bg-slate-9"] .text-slate-100,
+html[data-theme="light"] [class*="bg-slate-9"] .text-slate-200,
+html[data-theme="light"] [class*="bg-slate-8"] .text-slate-100,
+html[data-theme="light"] [class*="bg-slate-8"] .text-slate-200,
+html[data-theme="light"] [class*="bg-[#0"]:not(.inv-segmented-tabs) .text-slate-100,
+html[data-theme="light"] [class*="bg-[#0"]:not(.inv-segmented-tabs) .text-slate-200,
+html[data-theme="light"] [class*="bg-[#1"]:not(.inv-segmented-tabs) .text-slate-100,
+html[data-theme="light"] [class*="bg-[#1"]:not(.inv-segmented-tabs) .text-slate-200,
+html[data-theme="light"] [class*="from-[#0"] .text-slate-100,
+html[data-theme="light"] [class*="from-[#0"] .text-slate-200,
+html[data-theme="light"] [class*="from-[#1"] .text-slate-100,
+html[data-theme="light"] [class*="from-[#1"] .text-slate-200 {
   color: #f1f5f9 !important;
 }
 
 html[data-theme="light"] #view-admin-dashboard .text-slate-400,
 html[data-theme="light"] [class*="bg-slate-9"] .text-slate-400,
-html[data-theme="light"] [class*="bg-slate-8"] .text-slate-400 {
+html[data-theme="light"] [class*="bg-slate-8"] .text-slate-400,
+html[data-theme="light"] [class*="bg-[#0"]:not(.inv-segmented-tabs) .text-slate-400,
+html[data-theme="light"] [class*="bg-[#1"]:not(.inv-segmented-tabs) .text-slate-400,
+html[data-theme="light"] [class*="from-[#0"] .text-slate-400,
+html[data-theme="light"] [class*="from-[#1"] .text-slate-400 {
   color: #cbd5e1 !important;
 }
 
 html[data-theme="light"] #view-admin-dashboard .text-slate-300,
 html[data-theme="light"] [class*="bg-slate-9"] .text-slate-300,
-html[data-theme="light"] [class*="bg-slate-8"] .text-slate-300 {
+html[data-theme="light"] [class*="bg-slate-8"] .text-slate-300,
+html[data-theme="light"] [class*="bg-[#0"]:not(.inv-segmented-tabs) .text-slate-300,
+html[data-theme="light"] [class*="bg-[#1"]:not(.inv-segmented-tabs) .text-slate-300,
+html[data-theme="light"] [class*="from-[#0"] .text-slate-300,
+html[data-theme="light"] [class*="from-[#1"] .text-slate-300 {
   color: #e2e8f0 !important;
 }
 

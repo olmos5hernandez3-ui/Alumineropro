@@ -309,7 +309,11 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
               id="btn-unified-gate-google"
               disabled={!canUseGoogle}
               onClick={() => onContinueWithGoogle(cleanEstado || undefined)}
-              className="w-full min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-100 disabled:bg-slate-700 disabled:text-slate-400 disabled:border-slate-600 disabled:cursor-not-allowed text-slate-900 font-extrabold text-[14px] flex items-center justify-center gap-2.5 cursor-pointer shadow-md border border-slate-200 transition-colors"
+              className={`w-full min-h-[44px] px-4 rounded-xl font-extrabold text-[14px] flex items-center justify-center gap-2.5 shadow-md border transition-colors ${
+                canUseGoogle
+                  ? 'bg-white hover:bg-slate-100 text-slate-900 border-slate-200 cursor-pointer'
+                  : 'bg-slate-700 text-slate-200 border-slate-500 cursor-not-allowed'
+              }`}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0" aria-hidden="true">
                 <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z" />

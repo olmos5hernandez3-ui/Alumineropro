@@ -177,7 +177,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className={`inline-flex items-center justify-center gap-1 min-w-[30px] min-h-[30px] sm:min-w-[34px] sm:min-h-[36px] px-1.5 sm:px-2.5 py-1 rounded-[11px] border text-[12px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-transform active:scale-95 ${
                 isDark
                   ? 'metal-icon-btn'
-                  : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900'
               }`}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -329,7 +329,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className={`inline-flex items-center justify-center min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] px-1.5 sm:px-2 py-1 rounded-[10px] sm:rounded-[11px] border cursor-pointer shrink-0 transition-all active:scale-95 ${
                 isDark
                   ? 'metal-icon-btn text-amber-300'
-                  : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900'
               }`}
             >
               {isDark ? (
@@ -349,7 +349,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`inline-flex items-center justify-center gap-1.5 min-w-[30px] min-h-[30px] sm:min-h-[36px] px-1.5 sm:px-2 py-1 rounded-[10px] sm:rounded-[11px] border text-[12px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-95 ${
               isDark
                 ? 'metal-icon-btn'
-                : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900'
             }`}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -391,7 +391,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-[10px] sm:rounded-[11px] border inline-flex items-center justify-center cursor-pointer shrink-0 transition-all active:scale-95 ${
               isDark
                 ? 'metal-icon-btn'
-                : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900'
             }`}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" aria-hidden="true">
@@ -1702,7 +1702,13 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 : 'Recuperación por cambio o robo de celular'}
           </div>
           {pendingSyncCount > 0 && (
-            <div className="relative z-10 mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-extrabold">
+            <div
+              className={`relative z-10 mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${
+                isDark
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-amber-100 border-amber-400 text-amber-950'
+              }`}
+            >
               <CloudUpload className="w-3 h-3 shrink-0" aria-hidden="true" />
               <span>{pendingSyncCount} cotización(es) en cola offline</span>
             </div>

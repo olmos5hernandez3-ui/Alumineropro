@@ -397,8 +397,8 @@ export const NotasView: React.FC<NotasProps> = ({
       {/* Header + View Mode Switcher */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">Notas de Obra</h1>
-          <p className="m-0 text-[12.5px] text-slate-300 tabular-nums">
+          <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">Notas de Obra</h1>
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300 tabular-nums">
             {notas.length} {notas.length === 1 ? 'apunte guardado' : 'apuntes guardados'} · Toca cualquier nota para abrirla, editarla o cotizarla
           </p>
         </div>
@@ -1517,18 +1517,18 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-white">
+            <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-slate-900 dark:text-white">
               Catálogo Técnico Unificado
             </h1>
             <span
               id="catalog-synced-version-badge"
               data-catalog-version={syncedCatalogVersion}
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[12px] font-black tabular-nums"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-100 border border-emerald-500/60 text-emerald-950 dark:bg-emerald-500/20 dark:border-emerald-400/50 dark:text-emerald-200 text-[12px] font-black tabular-nums"
             >
               {formatCatalogVersionBadge(syncedCatalogVersion)}
             </span>
           </div>
-          <p className="m-0 mt-0.5 text-[12.5px] text-slate-300 tabular-nums">
+          <p className="m-0 mt-0.5 text-[12.5px] text-slate-600 dark:text-slate-300 tabular-nums">
             {catalogVigenciaLabel || DEFAULT_CATALOG_VIGENCIA_LABEL} · {unifiedItems.length} piezas
             {cloudCatalogLoading ? ' · Sincronizando catálogo global...' : ''}
             {catalogAutoUpdatedNotice ? ` · ${catalogAutoUpdatedNotice}` : ''}
@@ -1541,7 +1541,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             id="btn-catalogo-refresh-cloud"
             disabled={cloudCatalogLoading}
             onClick={() => void handleManualRefreshCloudCatalog()}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-sky-600/25 hover:bg-sky-600/35 disabled:opacity-60 border border-sky-400/50 text-sky-100 text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-sky-100 hover:bg-sky-200 disabled:opacity-60 border border-sky-400 text-sky-950 dark:bg-sky-600/25 dark:hover:bg-sky-600/35 dark:border-sky-400/50 dark:text-sky-100 text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 shrink-0 ${cloudCatalogLoading ? 'animate-spin' : ''}`}

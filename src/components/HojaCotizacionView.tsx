@@ -649,8 +649,8 @@ export const HojaCotizacionView: React.FC<Props> = ({
     <section id="view-hoja" className="screen-animate pb-6">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">Hoja de Cotización</h1>
-          <p className="m-0 text-[12.5px] text-slate-300">
+          <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">Hoja de Cotización</h1>
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
             Partidas de la obra agrupadas por área, descuento y PDF limpio
           </p>
         </div>

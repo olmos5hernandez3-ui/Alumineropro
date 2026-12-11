@@ -450,11 +450,11 @@ export const VideoTutorialesView: React.FC<VideoTutorialesViewProps> = ({ onShow
     <section id="view-videos" className="screen-animate pb-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-white flex items-center gap-2">
-            <Film className="w-6 h-6 text-sky-300" aria-hidden="true" />
+          <h1 className="m-0 text-[21px] sm:text-[23px] font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <Film className="w-6 h-6 text-blue-700 dark:text-sky-300" aria-hidden="true" />
             Video Tutoriales
           </h1>
-          <p className="m-0 text-[12.5px] text-[#B0C4D4] mt-0.5">
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-[#B0C4D4] mt-0.5">
             Aprende a sacar el máximo provecho a Aluminero Pro paso a paso
           </p>
         </div>
@@ -473,8 +473,8 @@ export const VideoTutorialesView: React.FC<VideoTutorialesViewProps> = ({ onShow
           }}
           className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
             adminUnlocked
-              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-              : 'border-[#4A6072]/70 bg-[#0B1924]/90 text-[#B0C4D4] hover:text-white'
+              ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-400/60 dark:bg-emerald-500/20 dark:text-emerald-200'
+              : 'border-[#4A6072]/70 bg-[#0B1924]/90 text-[#E2E8F0] hover:text-white'
           }`}
         >
           {adminUnlocked ? (
@@ -504,8 +504,8 @@ export const VideoTutorialesView: React.FC<VideoTutorialesViewProps> = ({ onShow
           onClick={() => setActiveCategory('todos')}
           className={`min-h-[36px] px-3.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-all ${
             activeCategory === 'todos'
-              ? 'border-sky-400 bg-sky-500/25 text-white shadow-sm'
-              : 'border-[#4A6072]/60 bg-[#0B1924]/85 text-[#B0C4D4] hover:text-white'
+              ? 'border-blue-600 bg-blue-600 text-white dark:border-sky-400 dark:bg-sky-500/25 shadow-sm'
+              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#4A6072]/60 dark:bg-[#0B1924]/85 dark:text-[#B0C4D4] dark:hover:text-white'
           }`}
         >
           Todos ({allVideos.length})
@@ -522,8 +522,8 @@ export const VideoTutorialesView: React.FC<VideoTutorialesViewProps> = ({ onShow
               onClick={() => setActiveCategory(cat.id)}
               className={`min-h-[36px] px-3.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-all ${
                 active
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 shadow-sm'
-                  : 'border-[#4A6072]/60 bg-[#0B1924]/85 text-[#B0C4D4] hover:text-white'
+                  ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-100 shadow-sm'
+                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#4A6072]/60 dark:bg-[#0B1924]/85 dark:text-[#B0C4D4] dark:hover:text-white'
               }`}
             >
               {cat.label} ({count})

@@ -813,8 +813,8 @@ export const InventarioView: React.FC<Props> = ({
     <section id="view-inventario" className="screen-animate pb-6">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">Mi Inventario de Taller</h1>
-          <p className="m-0 text-[12.5px] text-slate-300">
+          <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">Mi Inventario de Taller</h1>
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
             Existencias reales en bodega, tramos 6.10 m, hojas de vidrio y herrajes
           </p>
         </div>
@@ -822,7 +822,7 @@ export const InventarioView: React.FC<Props> = ({
           <button
             type="button"
             onClick={onGoVidrioOptimizer}
-            className="min-h-[40px] px-3 rounded-xl border border-cyan-400/50 bg-cyan-500/20 text-cyan-100 text-[12px] font-bold cursor-pointer"
+            className="min-h-[40px] px-3 rounded-xl border border-cyan-600/60 bg-cyan-100 hover:bg-cyan-200 text-cyan-950 dark:border-cyan-400/50 dark:bg-cyan-500/20 dark:hover:bg-cyan-500/30 dark:text-cyan-100 text-[12px] font-bold cursor-pointer"
           >
             ✂️ Optimizador Vidrio 2D
           </button>
@@ -974,8 +974,8 @@ export const InventarioView: React.FC<Props> = ({
           onClick={() => setInvTab('existencias')}
           className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'existencias'
-              ? 'bg-emerald-500 text-white shadow'
-              : 'bg-transparent text-emerald-200 hover:bg-white/5'
+              ? 'bg-emerald-600 text-white shadow'
+              : 'bg-transparent text-emerald-950 dark:text-emerald-200 hover:bg-white/40 dark:hover:bg-white/5'
           }`}
         >
           En Inventario ({compactExistencias.length})
@@ -987,7 +987,7 @@ export const InventarioView: React.FC<Props> = ({
           className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
             invTab === 'sobrantes'
               ? 'bg-amber-400 text-slate-950 shadow'
-              : 'bg-transparent text-amber-200 hover:bg-white/5'
+              : 'bg-transparent text-amber-950 dark:text-amber-200 hover:bg-white/40 dark:hover:bg-white/5'
           }`}
         >
           ♻️ Mis Sobrantes ({sobrantes.length + sobrantesVidrio.length})
@@ -997,7 +997,7 @@ export const InventarioView: React.FC<Props> = ({
           id="inv-tab-perfiles"
           onClick={() => setInvTab('perfiles')}
           className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
-            invTab === 'perfiles' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
+            invTab === 'perfiles' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
           }`}
         >
           Perfiles (6.10 m)
@@ -1007,7 +1007,7 @@ export const InventarioView: React.FC<Props> = ({
           id="inv-tab-vidrios"
           onClick={() => setInvTab('vidrios')}
           className={`min-h-[44px] rounded-[10px] text-[12px] font-extrabold cursor-pointer transition-colors px-2 ${
-            invTab === 'vidrios' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
+            invTab === 'vidrios' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
           }`}
         >
           Hojas Vidrio ({totalHojasVidrio})

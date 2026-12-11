@@ -1473,18 +1473,18 @@ export const MainMenuView: React.FC<Props> = ({
             onClick={onOpenReminders}
             className={`mb-3.5 w-full rounded-2xl px-4 py-3 text-left cursor-pointer border transition-all active:scale-[0.98] flex items-center justify-between gap-3 shadow-lg ${
               dueRemindersCount > 0 || pushPermission === 'denied'
-                ? 'border-amber-400/70 bg-amber-500/18 hover:bg-amber-500/26 text-white'
-                : 'border-sky-400/50 bg-sky-500/15 hover:bg-sky-500/24 text-white'
+                ? 'border-amber-400 bg-amber-100 hover:bg-amber-200 text-slate-900 dark:border-amber-400/70 dark:bg-amber-500/18 dark:hover:bg-amber-500/26 dark:text-white'
+                : 'border-sky-400 bg-sky-100 hover:bg-sky-200 text-slate-900 dark:border-sky-400/50 dark:bg-sky-500/15 dark:hover:bg-sky-500/24 dark:text-white'
             }`}
           >
             <div className="min-w-0">
-              <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-amber-200 truncate">
+              <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-200 truncate">
                 {dueRemindersCount > 0
                   ? `🔔 ${dueRemindersCount} seguimiento(s) vencido(s)`
                   : '🔔 Recordatorios de Cotizaciones'}
                 {needsPushActivation ? ' · Falta activar avisos Push' : ''}
               </span>
-              <span className="block text-[13px] font-extrabold text-white leading-snug mt-0.5">
+              <span className="block text-[13px] font-extrabold text-slate-900 dark:text-white leading-snug mt-0.5">
                 {pushPermission === 'denied'
                   ? `Las notificaciones están bloqueadas: desbloquéalas para tus ${pendingRemindersCount} cotización(es) pendiente(s)`
                   : pushPermission === 'default'
@@ -1545,10 +1545,10 @@ export const MainMenuView: React.FC<Props> = ({
                     }
                   }}
                 >
-                  <span className="block text-[15px] sm:text-[16.5px] font-extrabold text-[#78F5BA] tracking-[-0.01em] leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] truncate">
+                  <span className="block text-[15px] sm:text-[16.5px] font-extrabold text-emerald-950 dark:text-[#78F5BA] tracking-[-0.01em] leading-tight dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] truncate">
                     Invitado por: {inviterDisplayName}
                   </span>
-                  <span className="block text-[11px] font-semibold text-emerald-100/90 mt-0.5 truncate">
+                  <span className="block text-[11px] font-semibold text-emerald-900 dark:text-emerald-100/90 mt-0.5 truncate">
                     {savedReferral
                       ? `Promo #${savedReferral.promoNumber} · 3 días PRO gratis`
                       : '3 días PRO gratis por invitación de colega'}
@@ -1565,12 +1565,12 @@ export const MainMenuView: React.FC<Props> = ({
               </div>
 
               {savedReferral && onOpenPro && (
-                <div className="flex items-center justify-end pt-1 border-t border-emerald-300/20">
+                <div className="flex items-center justify-end pt-1 border-t border-emerald-600/20 dark:border-emerald-300/20">
                   <button
                     type="button"
                     id="btn-menu-enter-colleague-pin"
                     onClick={onOpenPro}
-                    className="text-[11.5px] font-bold text-emerald-100 hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0"
+                    className="text-[11.5px] font-bold text-emerald-900 hover:text-emerald-950 dark:text-emerald-100 dark:hover:text-white underline underline-offset-2 cursor-pointer bg-transparent border-0 p-0"
                   >
                     Ya tengo mi PIN →
                   </button>
@@ -1801,7 +1801,7 @@ export const MainMenuView: React.FC<Props> = ({
                 activePage === 1 ? 'w-7 bg-blue-500' : 'w-2 bg-slate-500/60 hover:bg-slate-400'
               }`}
             />
-            <span className="ml-1 text-[10.5px] font-semibold text-slate-400">
+            <span className="ml-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-400">
               Desliza ↔ para cambiar página ({activePage + 1}/2)
             </span>
           </div>

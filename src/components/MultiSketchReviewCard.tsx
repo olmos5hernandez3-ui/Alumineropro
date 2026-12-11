@@ -47,15 +47,15 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
       data-testid="multi-sketch-review-card"
       data-detected-count={count}
       aria-label={headerTitle}
-      className="mt-2.5 scroll-mt-20 rounded-xl border-[1.5px] border-emerald-400/70 bg-emerald-950/30 p-3 text-slate-100"
+      className="mt-2.5 scroll-mt-20 rounded-xl border-[1.5px] border-emerald-400 bg-emerald-50 p-3 text-slate-900 dark:border-emerald-400/70 dark:bg-emerald-950/30 dark:text-slate-100"
     >
       {/* Encabezado del resumen multi-croquis */}
-      <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-emerald-500/25">
+      <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-emerald-300 dark:border-emerald-500/25">
         <div className="min-w-0 flex-1">
-          <h3 className="m-0 text-[14.5px] font-extrabold text-emerald-300 leading-tight">
+          <h3 className="m-0 text-[14.5px] font-extrabold text-emerald-900 dark:text-emerald-300 leading-tight">
             {headerTitle}
           </h3>
-          <p className="mt-1 mb-0 text-[11.5px] font-medium text-emerald-100/85 leading-snug">
+          <p className="mt-1 mb-0 text-[11.5px] font-medium text-emerald-950 dark:text-emerald-100/85 leading-snug">
             Revisa cada plano digitalizado, asigna su ubicación y pulsa el botón verde para guardarlas juntas.
           </p>
         </div>

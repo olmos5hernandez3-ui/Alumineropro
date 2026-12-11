@@ -1820,7 +1820,11 @@ export const TallerView: React.FC<Props> = ({
               {tolLineaHasCustom && (
                 <span
                   data-tol-custom-badge={tolLineaSelected}
-                  className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10.5px] font-extrabold"
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${
+                    isDark
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                      : 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                  }`}
                 >
                   Personalizada activa
                 </span>

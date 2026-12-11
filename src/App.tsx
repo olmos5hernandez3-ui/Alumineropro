@@ -1701,9 +1701,14 @@ function AppContent() {
     document.documentElement.setAttribute('data-color-mode', resolvedTheme);
     document.documentElement.setAttribute('data-theme-preference', themePreference);
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
+    document.documentElement.style.colorScheme = resolvedTheme;
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      metaThemeColor.setAttribute('content', resolvedTheme === 'dark' ? '#090d16' : '#F1F5F9');
+      metaThemeColor.setAttribute('content', resolvedTheme === 'dark' ? '#090d16' : '#FFFFFF');
+    }
+    const metaAppleStatusBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (metaAppleStatusBar) {
+      metaAppleStatusBar.setAttribute('content', resolvedTheme === 'dark' ? 'black-translucent' : 'default');
     }
   }, [themePreference, resolvedTheme]);
 
@@ -5211,10 +5216,10 @@ function AppContent() {
             id="offline-banner"
             role="status"
             aria-live="polite"
-            className="mb-3 px-3.5 py-2.5 rounded-xl border border-rose-400/70 bg-rose-600/20 text-rose-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2 shadow-sm"
+            className="mb-3 px-3.5 py-2.5 rounded-xl border border-rose-400 bg-rose-100 text-rose-950 dark:border-rose-400/70 dark:bg-rose-600/20 dark:text-rose-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2 shadow-sm"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0" aria-hidden="true" />
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" aria-hidden="true" />
               <span>
                 Sin conexión a internet · Modo offline activo.{' '}
                 {offlineSyncQueue.length > 0
@@ -5228,7 +5233,7 @@ function AppContent() {
             id="offline-pending-sync-banner"
             role="status"
             aria-live="polite"
-            className="mb-3 px-3.5 py-2.5 rounded-xl border border-amber-400/70 bg-amber-500/20 text-amber-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2 shadow-sm"
+            className="mb-3 px-3.5 py-2.5 rounded-xl border border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-400/70 dark:bg-amber-500/20 dark:text-amber-100 text-[12px] font-bold flex flex-wrap items-center justify-between gap-2 shadow-sm"
           >
             <span>
               {syncingOfflineQueue

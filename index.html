@@ -15,8 +15,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Aluminero" />
-    <meta name="app-version" content="v1.0.68" />
-    <link rel="manifest" href="/manifest.json?v=1.0.68" />
+    <meta name="app-version" content="v1.0.69" />
+    <link rel="manifest" href="/manifest.json?v=1.0.69" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -41,9 +41,14 @@
           } else {
             document.documentElement.classList.remove('dark');
           }
+          document.documentElement.style.colorScheme = theme;
           var metaThemeColor = document.querySelector('meta[name="theme-color"]');
           if (metaThemeColor) {
-            metaThemeColor.setAttribute('content', theme === 'dark' ? '#090d16' : '#F1F5F9');
+            metaThemeColor.setAttribute('content', theme === 'dark' ? '#090d16' : '#FFFFFF');
+          }
+          var metaAppleStatusBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+          if (metaAppleStatusBar) {
+            metaAppleStatusBar.setAttribute('content', theme === 'dark' ? 'black-translucent' : 'default');
           }
           var s = localStorage.getItem('aluminero_skin_v1');
           var skin = s === 'basica' || s === 'navidena' || s === 'ejecutiva' || s === 'industrial' ? s : 'basica';
@@ -309,8 +314,8 @@
         });
         window.addEventListener('load', function () {
           try {
-            var expectedCache = 'aluminero-pro-v1.0.68';
-            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.68') {
+            var expectedCache = 'aluminero-pro-v1.0.69';
+            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.69') {
               window.caches.keys().then(function (keys) {
                 return Promise.all(
                   keys.filter(function (k) { return k !== expectedCache; }).map(function (k) { return window.caches.delete(k); })
@@ -319,7 +324,7 @@
             }
           } catch (e) {}
           navigator.serviceWorker
-            .register('/sw.js?v=1.0.68', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=1.0.69', { scope: '/', updateViaCache: 'none' })
             .then(function (reg) {
               if (reg && reg.waiting) {
                 try {

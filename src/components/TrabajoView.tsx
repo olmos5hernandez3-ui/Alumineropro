@@ -716,10 +716,10 @@ export const TrabajoView: React.FC<Props> = ({
     <section id="view-trabajo" className="screen-animate">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
-          <h1 id="work-screen-title" className="m-0 text-[21px] font-extrabold text-white">
+          <h1 id="work-screen-title" className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
             {lineaCfg.nombre}
           </h1>
-          <p id="work-screen-sub" className="m-0 text-[12.5px] text-slate-300">
+          <p id="work-screen-sub" className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
             {params.anchoCm} × {params.altoCm} cm ({cot.areaRealM2.toFixed(2)} m²) · {colorCfg.nombre} ·{' '}
             {esMosq ? `${despiece.telaMosquiteraM2.toFixed(2)} m² malla` : rellenoLabel}
           </p>
@@ -729,7 +729,7 @@ export const TrabajoView: React.FC<Props> = ({
             type="button"
             id="btn-top-crear-formula"
             onClick={onOpenFormulaModal}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-[12px] font-bold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 dark:border-emerald-400/60 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 dark:text-emerald-200 text-[12px] font-bold cursor-pointer whitespace-nowrap"
           >
             <span>+ Crear mi propia fórmula de corte</span>
           </button>
@@ -766,7 +766,7 @@ export const TrabajoView: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-2">
           <label
             htmlFor="sel-trabajo-marca"
-            className="text-[11.5px] font-extrabold uppercase tracking-wider text-sky-200"
+            className="text-[11.5px] font-bold uppercase tracking-wider text-slate-700 dark:text-sky-200 dark:font-extrabold"
           >
             Marca / Extrusor
           </label>
@@ -786,7 +786,7 @@ export const TrabajoView: React.FC<Props> = ({
 
           <label
             htmlFor="sel-trabajo-linea-serie"
-            className="text-[11.5px] font-extrabold uppercase tracking-wider text-slate-300"
+            className="text-[11.5px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 dark:font-extrabold"
           >
             Línea y Serie
           </label>
@@ -808,9 +808,9 @@ export const TrabajoView: React.FC<Props> = ({
         </div>
         <div
           id="trabajo-catalog-vigencia-badge"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-400/50 bg-emerald-500/15 text-emerald-100 text-[11.5px] font-extrabold shadow-sm"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-500/60 bg-emerald-100 text-emerald-950 font-semibold dark:border-emerald-400/50 dark:bg-emerald-500/15 dark:text-emerald-100 text-[11.5px] dark:font-extrabold shadow-sm"
         >
-          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+          <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 shrink-0" aria-hidden="true" />
           <span>
             {catalogVigenciaLabel ||
               'Catálogos Oficiales Vigentes 2026 • Próxima Actualización Anual: 2027'}
@@ -894,7 +894,7 @@ export const TrabajoView: React.FC<Props> = ({
         {selectedBrandId !== UNIVERSAL_BRAND_ID &&
           (params.perfilesSeleccionados?.length || 0) > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-extrabold text-emerald-300">
+              <span className="font-extrabold text-emerald-900 dark:text-emerald-300">
                 Perfiles seleccionados ({getBrandDisplayLabel(selectedBrandId, brandOptions)}):
               </span>
               {(params.perfilesSeleccionados || []).map((p) => (
@@ -911,7 +911,7 @@ export const TrabajoView: React.FC<Props> = ({
                       roleLabel: 'Perfil',
                     })
                   }
-                  className="px-2 py-0.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 text-emerald-100 font-bold cursor-pointer hover:bg-emerald-500/25"
+                  className="px-2 py-0.5 rounded-lg border border-emerald-500/60 bg-emerald-100 text-emerald-950 hover:bg-emerald-200 dark:border-emerald-400/50 dark:bg-emerald-500/15 dark:text-emerald-100 dark:hover:bg-emerald-500/25 font-bold cursor-pointer"
                 >
                   ✓ {p.clave} · {p.nombre} ×
                 </button>
@@ -927,7 +927,7 @@ export const TrabajoView: React.FC<Props> = ({
           id="wtab-btn-descuentos"
           onClick={() => setWorkTab('descuentos')}
           className={`min-h-[46px] rounded-[10px] text-[13.5px] font-extrabold tracking-wide cursor-pointer transition-colors ${
-            workTab === 'descuentos' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
+            workTab === 'descuentos' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
           }`}
         >
           DESCUENTOS
@@ -937,7 +937,7 @@ export const TrabajoView: React.FC<Props> = ({
           id="wtab-btn-cotizacion"
           onClick={() => setWorkTab('cotizacion')}
           className={`min-h-[46px] rounded-[10px] text-[13.5px] font-extrabold tracking-wide cursor-pointer transition-colors ${
-            workTab === 'cotizacion' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-300'
+            workTab === 'cotizacion' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
           }`}
         >
           COTIZACIÓN

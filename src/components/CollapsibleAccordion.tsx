@@ -164,7 +164,7 @@ export const CollapsibleAccordion: React.FC<CollapsibleAccordionProps> = ({
               {summary && (
                 <span
                   className={`block text-[11.5px] font-semibold leading-snug mt-0.5 break-words ${
-                    isDark ? 'text-slate-400' : 'text-slate-500'
+                    isDark ? 'text-slate-200' : 'text-slate-600'
                   }`}
                 >
                   {summary}

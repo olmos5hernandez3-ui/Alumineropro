@@ -313,8 +313,8 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
     <section id="view-vidrio" className="screen-animate">
       <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
         <div>
-          <h1 className="m-0 text-[21px] font-extrabold text-white">Optimizador de Corte de Vidrio (2D)</h1>
-          <p className="m-0 text-[12.5px] text-slate-300">
+          <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">Optimizador de Corte de Vidrio (2D)</h1>
+          <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
             Cortes tipo guillotina sobre hojas del taller, rotación 90°, kerf de disco y % de merma
           </p>
         </div>
@@ -339,14 +339,14 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
             type="button"
             id="btn-vidrio-limpiar"
             onClick={handleLimpiarTodo}
-            className="min-h-[40px] px-3 rounded-xl border border-rose-400/60 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 text-[12px] font-extrabold cursor-pointer"
+            className="min-h-[40px] px-3 rounded-xl border border-rose-400 bg-rose-100 hover:bg-rose-200 text-rose-950 dark:border-rose-400/60 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 dark:text-rose-100 text-[12px] font-extrabold cursor-pointer"
           >
             🧹 Limpiar
           </button>
           <button
             type="button"
             onClick={onGoInventarioVidrios}
-            className="min-h-[40px] px-3 rounded-xl border border-cyan-300/60 bg-cyan-500/20 text-cyan-100 text-[12px] font-extrabold cursor-pointer"
+            className="min-h-[40px] px-3 rounded-xl border border-cyan-500 bg-cyan-100 hover:bg-cyan-200 text-cyan-950 dark:border-cyan-300/60 dark:bg-cyan-500/20 dark:hover:bg-cyan-500/30 dark:text-cyan-100 text-[12px] font-extrabold cursor-pointer"
           >
             📦 Stock Hojas ({totalHojasStock})
           </button>
@@ -356,17 +356,17 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
       {importedClient && (
         <div
           id="vidrio-imported-client-banner"
-          className="mb-4 rounded-2xl border border-emerald-400/50 bg-emerald-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
+          className="mb-4 rounded-2xl border border-emerald-400 bg-emerald-50 text-emerald-950 dark:border-emerald-400/50 dark:bg-emerald-950/60 dark:text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
         >
           <div className="min-w-0">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
               ✅ Datos importados automáticamente de Levantamiento Rápido
             </div>
-            <div className="text-[14.5px] font-extrabold text-white mt-0.5 truncate">
+            <div className="text-[14.5px] font-extrabold text-slate-900 dark:text-white mt-0.5 truncate">
               Cliente: {importedClient.cliente}
             </div>
             {(importedClient.telefono || importedClient.direccion || importedClient.fecha) && (
-              <div className="text-[12px] text-emerald-100/85 mt-0.5 truncate">
+              <div className="text-[12px] text-emerald-900 dark:text-emerald-100/85 mt-0.5 truncate">
                 {[
                   importedClient.telefono ? `Tel: ${importedClient.telefono}` : '',
                   importedClient.direccion || '',
@@ -380,7 +380,7 @@ export const VidrioOptimizerView: React.FC<VidrioOptimizerViewProps> = ({
           <button
             type="button"
             onClick={handleLimpiarTodo}
-            className="min-h-[36px] px-3 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-white text-[12px] font-extrabold cursor-pointer"
+            className="min-h-[36px] px-3 rounded-xl border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 text-white dark:border-white/25 dark:bg-white/10 dark:hover:bg-white/20 text-[12px] font-extrabold cursor-pointer"
           >
             Limpiar para entrada manual
           </button>
