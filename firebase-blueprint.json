@@ -987,6 +987,38 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["estadoId", "estado", "visitas", "ultimaVisita", "updatedAt"]
+    },
+    "CatalogoMasterDoc": {
+      "title": "CatalogoMasterDoc",
+      "description": "Documento único del catálogo unificado (config/catalogo_master) que serializa perfiles, herrajes, fórmulas y versión en 1 sola lectura de Firestore sin PII.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "enum": ["catalogo_master"] },
+        "publico": { "type": "boolean" },
+        "versionActual": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "totalPerfiles": { "type": "number" },
+        "totalHerrajes": { "type": "number" },
+        "totalFormulas": { "type": "number" },
+        "totalItems": { "type": "number" },
+        "totalWithImages": { "type": "number" },
+        "imagesOmittedForSizeLimit": { "type": "number" },
+        "publishedByEmail": { "type": "string", "maxLength": 160 },
+        "catalogoJson": { "type": "string", "maxLength": 920000 }
+      },
+      "required": [
+        "docId",
+        "publico",
+        "versionActual",
+        "updatedAt",
+        "totalPerfiles",
+        "totalHerrajes",
+        "totalFormulas",
+        "totalItems",
+        "totalWithImages",
+        "imagesOmittedForSizeLimit",
+        "catalogoJson"
+      ]
     }
   },
   "firestore": {
@@ -1028,7 +1060,11 @@
     },
     "/config/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Configuración segura del Panel de Administrador (solo administrador)."
+      "description": "Configuración segura del Panel de Administrador (solo administrador). Excepción pública sin PII: `config/catalogo_master` (`CatalogoMasterDoc`), lectura puntual `get` para sincronizar el catálogo completo en 1 sola lectura y escritura exclusiva de administrador."
+    },
+    "/config/catalogo_master": {
+      "schema": { "$ref": "#/entities/CatalogoMasterDoc" },
+      "description": "Documento único del catálogo unificado (perfiles, herrajes, fórmulas, versionActual, updatedAt) para reducir 1,547 lecturas por dispositivo a 1 sola lectura."
     },
     "/tutorial_videos/{videoId}": {
       "schema": { "$ref": "#/entities/TutorialVideo" },

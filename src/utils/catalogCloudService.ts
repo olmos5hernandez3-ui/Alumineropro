@@ -90,12 +90,28 @@ import {
   mergeCatalogDocsById,
   type ParsedCatalogJsonBackup,
 } from './catalogJsonRestore';
+import {
+  buildCatalogoMasterDocPayload,
+  CATALOGO_MASTER_COLLECTION,
+  CATALOGO_MASTER_DOC_ID,
+  CATALOGO_MASTER_PATH,
+  parseCatalogoMasterDoc,
+  preserveCachedImagesOnMasterItems,
+  type CatalogoMasterFirestoreDoc,
+  type ParsedCatalogoMasterDoc,
+} from './catalogoMasterLogic';
 
 export const CATALOG_PERFILES_COLLECTION = 'catalogo_perfiles';
 export const CATALOG_HERRAJES_COLLECTION = 'catalogo_herrajes';
 export const CATALOG_IMPORT_HISTORY_COLLECTION = 'historial_importaciones_catalogo';
 export const DISCOUNT_RULES_COLLECTION = 'reglas_descuento_lineas';
-export { CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID };
+export {
+  CATALOG_GLOBAL_COLLECTION,
+  CATALOG_GLOBAL_META_DOC_ID,
+  CATALOGO_MASTER_COLLECTION,
+  CATALOGO_MASTER_DOC_ID,
+  CATALOGO_MASTER_PATH,
+};
 
 export function getCatalogCollectionName(mode: CatalogImporterMode): string {
   if (mode === 'descuentos') return DISCOUNT_RULES_COLLECTION;
@@ -137,28 +153,35 @@ let cachedCloudPerfiles: { data: CloudCatalogPerfilDoc[]; at: number } | null = 
 let cachedCloudHerrajes: { data: CloudCatalogHerrajeDoc[]; at: number } | null = null;
 let cachedImportHistory: { data: CatalogImportHistoryRecord[]; at: number } | null = null;
 let cachedDiscountRules: { data: DiscountRuleRecord[]; at: number } | null = null;
-let inFlightCloudPerfiles: Promise<CloudCatalogPerfilDoc[]> | null = null;
-let inFlightCloudHerrajes: Promise<CloudCatalogHerrajeDoc[]> | null = null;
+let cachedCatalogoMaster: { data: CatalogoMasterReadResult; at: number } | null = null;
 let inFlightImportHistory: Promise<CatalogImportHistoryRecord[]> | null = null;
-let inFlightGlobalSnapshot: Promise<GlobalCatalogSnapshot> | null = null;
-let inFlightGlobalVersion: Promise<{
-  version: number;
+let inFlightCatalogoMaster: Promise<CatalogoMasterReadResult> | null = null;
+let lastForcedMasterFetchAt = 0;
+
+export interface CatalogoMasterReadResult {
+  exists: boolean;
+  fromCache: boolean;
+  versionActual: number;
   updatedAt: number;
   totalItems: number;
   totalWithImages: number;
-  hasCloudMeta: boolean;
-}> | null = null;
+  perfiles: CloudCatalogPerfilDoc[];
+  herrajes: CloudCatalogHerrajeDoc[];
+  formulas: DiscountRuleRecord[];
+}
 
 export function invalidateCloudCatalogReadCache(): void {
   cachedCloudPerfiles = null;
   cachedCloudHerrajes = null;
   cachedImportHistory = null;
   cachedDiscountRules = null;
+  cachedCatalogoMaster = null;
 }
 
 export async function clearSmartCatalogCaches(): Promise<void> {
   invalidateCloudCatalogReadCache();
   await Promise.all([
+    invalidateSmartCache('catalogo_master'),
     invalidateSmartCache('catalogo_perfiles'),
     invalidateSmartCache('catalogo_herrajes'),
     invalidateSmartCache('catalogo_global'),
@@ -166,6 +189,392 @@ export async function clearSmartCatalogCaches(): Promise<void> {
     invalidateSmartCache('historial_importaciones_catalogo'),
     invalidateSmartCache('reglas_descuento_lineas'),
   ]);
+}
+
+/**
+ * Persists the entire unified catalog (perfiles, herrajes, formulas, versionActual, updatedAt)
+ * serialized into a single Firestore document: `config/catalogo_master`.
+ * Also synchronizes all local caches (memory + IndexedDB + localStorage) so subsequent reads
+ * consume 0 Firestore reads until `versionActual` changes or the user presses "Actualizar Nube".
+ */
+export async function saveCatalogoMasterDoc(params: {
+  versionActual: number;
+  updatedAt?: number;
+  perfiles: CloudCatalogPerfilDoc[];
+  herrajes: CloudCatalogHerrajeDoc[];
+  formulas?: DiscountRuleRecord[];
+  publishedByEmail?: string;
+}): Promise<CatalogoMasterFirestoreDoc> {
+  if (!auth.currentUser) {
+    throw new Error('AUTH_REQUIRED');
+  }
+  const nowMs = Math.round(params.updatedAt || Date.now());
+  const payload = buildCatalogoMasterDocPayload({
+    versionActual: params.versionActual,
+    updatedAt: nowMs,
+    perfiles: params.perfiles,
+    herrajes: params.herrajes,
+    formulas: params.formulas || [],
+    publishedByEmail: params.publishedByEmail || auth.currentUser.email || undefined,
+  });
+
+  try {
+    await setDoc(doc(db, CATALOGO_MASTER_COLLECTION, CATALOGO_MASTER_DOC_ID), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, CATALOGO_MASTER_PATH);
+  }
+
+  const parsed: ParsedCatalogoMasterDoc | null = parseCatalogoMasterDoc(
+    payload as unknown as Record<string, unknown>
+  );
+  const savedPerfiles = params.perfiles;
+  const savedHerrajes = params.herrajes;
+  const savedFormulas = params.formulas || parsed?.formulas || [];
+  const totalWithImages =
+    savedPerfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+    savedHerrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+
+  const masterResult: CatalogoMasterReadResult = {
+    exists: true,
+    fromCache: false,
+    versionActual: payload.versionActual,
+    updatedAt: payload.updatedAt,
+    totalItems: savedPerfiles.length + savedHerrajes.length,
+    totalWithImages,
+    perfiles: savedPerfiles,
+    herrajes: savedHerrajes,
+    formulas: savedFormulas,
+  };
+
+  cachedCatalogoMaster = { data: masterResult, at: nowMs };
+  cachedCloudPerfiles = { data: savedPerfiles, at: nowMs };
+  cachedCloudHerrajes = { data: savedHerrajes, at: nowMs };
+  cachedDiscountRules = { data: savedFormulas.filter((r) => r.activo !== false), at: nowMs };
+
+  saveGlobalCatalogCache({
+    version: payload.versionActual,
+    updatedAt: payload.updatedAt,
+    perfiles: savedPerfiles,
+    herrajes: savedHerrajes,
+  });
+
+  await Promise.all([
+    writeSmartCache('catalogo_master', masterResult, {
+      savedAt: nowMs,
+      version: payload.versionActual,
+      itemCount: masterResult.totalItems,
+      skipLocalStorageData: true,
+    }),
+    writeSmartCache(
+      'catalogo_global_meta',
+      {
+        version: payload.versionActual,
+        updatedAt: payload.updatedAt,
+        totalItems: masterResult.totalItems,
+        totalWithImages,
+        hasCloudMeta: true,
+      },
+      { savedAt: nowMs, version: payload.versionActual }
+    ),
+    writeSmartCache('catalogo_perfiles', savedPerfiles, {
+      savedAt: nowMs,
+      itemCount: savedPerfiles.length,
+      skipLocalStorageData: true,
+    }),
+    writeSmartCache('catalogo_herrajes', savedHerrajes, {
+      savedAt: nowMs,
+      itemCount: savedHerrajes.length,
+      skipLocalStorageData: true,
+    }),
+    ...(savedFormulas.length > 0
+      ? [
+          writeSmartCache('reglas_descuento_lineas', savedFormulas, {
+            savedAt: nowMs,
+            itemCount: savedFormulas.length,
+          }),
+        ]
+      : []),
+  ]);
+
+  return payload;
+}
+
+/**
+ * Single-document catalog reader (1 LECTURA = CATÁLOGO COMPLETO):
+ * Reads ONLY `getDoc(doc(db, 'config', 'catalogo_master'))` instead of scanning 1,500+ documents
+ * with `getDocs()`. Uses Memory -> IndexedDB -> localStorage cache so once downloaded it will NOT
+ * hit Firestore again until `versionActual` changes, TTL expires, or the user taps "Actualizar Nube".
+ */
+export async function fetchCatalogoMasterDoc(
+  forceRefresh: boolean = false
+): Promise<CatalogoMasterReadResult> {
+  const now = Date.now();
+
+  // Coalesce rapid back-to-back forceRefresh calls (e.g. parallel handlers on "Actualizar Nube")
+  // into 1 single Firestore read.
+  if (forceRefresh && inFlightCatalogoMaster) {
+    return inFlightCatalogoMaster;
+  }
+  if (
+    forceRefresh &&
+    cachedCatalogoMaster &&
+    now - lastForcedMasterFetchAt < 1500
+  ) {
+    return cachedCatalogoMaster.data;
+  }
+
+  if (
+    !forceRefresh &&
+    cachedCatalogoMaster &&
+    now - cachedCatalogoMaster.at < CLOUD_READ_CACHE_TTL_MS
+  ) {
+    return cachedCatalogoMaster.data;
+  }
+
+  const [persistedMaster, persistedGlobal, persistedPerfiles, persistedHerrajes, persistedRules] =
+    await Promise.all([
+      readSmartCache<CatalogoMasterReadResult>('catalogo_master'),
+      loadGlobalCatalogCacheAsync(),
+      readSmartCache<CloudCatalogPerfilDoc[]>('catalogo_perfiles'),
+      readSmartCache<CloudCatalogHerrajeDoc[]>('catalogo_herrajes'),
+      readSmartCache<DiscountRuleRecord[]>('reglas_descuento_lineas'),
+    ]);
+
+  const localCachedPerfiles =
+    persistedMaster?.data?.perfiles?.length
+      ? persistedMaster.data.perfiles
+      : persistedGlobal?.snapshot?.perfiles?.length
+        ? persistedGlobal.snapshot.perfiles
+        : persistedPerfiles?.data || cachedCloudPerfiles?.data || [];
+
+  const localCachedHerrajes =
+    persistedMaster?.data?.herrajes?.length
+      ? persistedMaster.data.herrajes
+      : persistedGlobal?.snapshot?.herrajes?.length
+        ? persistedGlobal.snapshot.herrajes
+        : persistedHerrajes?.data || cachedCloudHerrajes?.data || [];
+
+  const localCachedFormulas =
+    persistedMaster?.data?.formulas?.length
+      ? persistedMaster.data.formulas
+      : persistedRules?.data || cachedDiscountRules?.data || [];
+
+  const bestSavedAt = Math.max(
+    persistedMaster?.savedAt ?? 0,
+    persistedGlobal?.savedAt ?? 0
+  );
+  const hasAnyCachedCatalog =
+    localCachedPerfiles.length > 0 ||
+    localCachedHerrajes.length > 0 ||
+    Boolean(persistedMaster?.data?.exists);
+
+  const decision = shouldFetchFromFirestore({
+    hasCache: hasAnyCachedCatalog,
+    savedAt: bestSavedAt,
+    forceRefresh,
+    ttlMs: CLOUD_READ_CACHE_TTL_MS,
+    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+  });
+
+  if (!decision.shouldFetch) {
+    const cachedVersion = Math.max(
+      DEFAULT_CATALOG_VERSION,
+      loadLocalCatalogVersion(),
+      persistedMaster?.data?.versionActual || 0,
+      persistedGlobal?.snapshot?.version || 0
+    );
+    const totalWithImages =
+      localCachedPerfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+      localCachedHerrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+    const result: CatalogoMasterReadResult = {
+      exists: hasAnyCachedCatalog,
+      fromCache: true,
+      versionActual: cachedVersion,
+      updatedAt: persistedMaster?.data?.updatedAt || persistedGlobal?.snapshot?.updatedAt || bestSavedAt,
+      totalItems: localCachedPerfiles.length + localCachedHerrajes.length,
+      totalWithImages,
+      perfiles: localCachedPerfiles,
+      herrajes: localCachedHerrajes,
+      formulas: localCachedFormulas,
+    };
+    if (bestSavedAt > 0) {
+      cachedCatalogoMaster = { data: result, at: bestSavedAt };
+      cachedCloudPerfiles = { data: localCachedPerfiles, at: bestSavedAt };
+      cachedCloudHerrajes = { data: localCachedHerrajes, at: bestSavedAt };
+      cachedDiscountRules = {
+        data: localCachedFormulas.filter((r) => r.activo !== false),
+        at: bestSavedAt,
+      };
+    }
+    return result;
+  }
+
+  if (inFlightCatalogoMaster) {
+    return inFlightCatalogoMaster;
+  }
+
+  const task = (async (): Promise<CatalogoMasterReadResult> => {
+    const staticFloor = await fetchStaticOfficialCatalogVersion();
+    try {
+      // EXACTLY 1 Firestore read for the complete unified catalog (perfiles + herrajes + formulas + versionActual)
+      const snap = await runFirestoreReadWithFallback(() =>
+        getDoc(doc(db, CATALOGO_MASTER_COLLECTION, CATALOGO_MASTER_DOC_ID))
+      );
+      const fetchedAt = Date.now();
+      if (forceRefresh) {
+        lastForcedMasterFetchAt = fetchedAt;
+      }
+
+      if (snap.exists()) {
+        const parsed = parseCatalogoMasterDoc(snap.data() as Record<string, unknown>);
+        if (parsed) {
+          const perfiles = preserveCachedImagesOnMasterItems(
+            parsed.perfiles,
+            localCachedPerfiles
+          );
+          const herrajes = preserveCachedImagesOnMasterItems(
+            parsed.herrajes,
+            localCachedHerrajes
+          );
+          const formulas = parsed.formulas;
+          const resolvedVersion = Math.max(staticFloor, parsed.versionActual);
+          const totalWithImages =
+            perfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+            herrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+
+          const result: CatalogoMasterReadResult = {
+            exists: true,
+            fromCache: false,
+            versionActual: resolvedVersion,
+            updatedAt: parsed.updatedAt || fetchedAt,
+            totalItems: perfiles.length + herrajes.length,
+            totalWithImages,
+            perfiles,
+            herrajes,
+            formulas,
+          };
+
+          clearFirestoreQuotaCircuit();
+          cachedCatalogoMaster = { data: result, at: fetchedAt };
+          cachedCloudPerfiles = { data: perfiles, at: fetchedAt };
+          cachedCloudHerrajes = { data: herrajes, at: fetchedAt };
+          const activeFormulas = formulas.filter((r) => r.activo !== false);
+          cachedDiscountRules = { data: activeFormulas, at: fetchedAt };
+          if (activeFormulas.length > 0) {
+            setActiveCloudDiscountRules(activeFormulas);
+          }
+
+          saveGlobalCatalogCache({
+            version: resolvedVersion,
+            updatedAt: result.updatedAt,
+            perfiles,
+            herrajes,
+          });
+
+          await Promise.all([
+            writeSmartCache('catalogo_master', result, {
+              savedAt: fetchedAt,
+              version: resolvedVersion,
+              itemCount: result.totalItems,
+              skipLocalStorageData: true,
+            }),
+            writeSmartCache(
+              'catalogo_global_meta',
+              {
+                version: resolvedVersion,
+                updatedAt: result.updatedAt,
+                totalItems: result.totalItems,
+                totalWithImages,
+                hasCloudMeta: true,
+              },
+              { savedAt: fetchedAt, version: resolvedVersion }
+            ),
+            writeSmartCache('catalogo_perfiles', perfiles, {
+              savedAt: fetchedAt,
+              itemCount: perfiles.length,
+              skipLocalStorageData: true,
+            }),
+            writeSmartCache('catalogo_herrajes', herrajes, {
+              savedAt: fetchedAt,
+              itemCount: herrajes.length,
+              skipLocalStorageData: true,
+            }),
+            writeSmartCache('reglas_descuento_lineas', activeFormulas, {
+              savedAt: fetchedAt,
+              itemCount: activeFormulas.length,
+            }),
+          ]);
+
+          return result;
+        }
+      }
+
+      // Master document not published yet: cache local fallback for TTL so phones never spam reads
+      const fallbackVersion = Math.max(
+        staticFloor,
+        loadLocalCatalogVersion(),
+        persistedGlobal?.snapshot?.version || DEFAULT_CATALOG_VERSION
+      );
+      const fallbackWithImages =
+        localCachedPerfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+        localCachedHerrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+      const fallbackResult: CatalogoMasterReadResult = {
+        exists: false,
+        fromCache: true,
+        versionActual: fallbackVersion,
+        updatedAt: persistedGlobal?.snapshot?.updatedAt || 0,
+        totalItems: localCachedPerfiles.length + localCachedHerrajes.length,
+        totalWithImages: fallbackWithImages,
+        perfiles: localCachedPerfiles,
+        herrajes: localCachedHerrajes,
+        formulas: localCachedFormulas,
+      };
+      cachedCatalogoMaster = { data: fallbackResult, at: fetchedAt };
+      await writeSmartCache(
+        'catalogo_global_meta',
+        {
+          version: fallbackVersion,
+          updatedAt: fallbackResult.updatedAt,
+          totalItems: fallbackResult.totalItems,
+          totalWithImages: fallbackWithImages,
+          hasCloudMeta: false,
+        },
+        { savedAt: fetchedAt, version: fallbackVersion }
+      );
+      return fallbackResult;
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExceeded();
+      } else {
+        console.warn('[CatalogoMaster] No se pudo leer config/catalogo_master:', err);
+      }
+      const fallbackVersion = Math.max(
+        staticFloor,
+        loadLocalCatalogVersion(),
+        persistedMaster?.data?.versionActual || 0,
+        persistedGlobal?.snapshot?.version || 0
+      );
+      const fallbackWithImages =
+        localCachedPerfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+        localCachedHerrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+      return {
+        exists: hasAnyCachedCatalog,
+        fromCache: true,
+        versionActual: fallbackVersion,
+        updatedAt: persistedMaster?.data?.updatedAt || persistedGlobal?.snapshot?.updatedAt || 0,
+        totalItems: localCachedPerfiles.length + localCachedHerrajes.length,
+        totalWithImages: fallbackWithImages,
+        perfiles: localCachedPerfiles,
+        herrajes: localCachedHerrajes,
+        formulas: localCachedFormulas,
+      };
+    } finally {
+      inFlightCatalogoMaster = null;
+    }
+  })();
+
+  inFlightCatalogoMaster = task;
+  return task;
 }
 
 export async function fetchExistingCatalogIds(
@@ -186,8 +595,8 @@ export async function fetchExistingCatalogIds(
 }
 
 /**
- * Fetches all cloud profiles (`catalogo_perfiles`) using smart 12h IndexedDB/localStorage cache first.
- * Only queries Firestore when no local cache exists (or TTL 12h expired) or `forceRefresh === true`.
+ * Fetches all cloud profiles using local IndexedDB/localStorage cache first and the single-document
+ * master catalog (`config/catalogo_master`, 1 Firestore read total) instead of `getDocs()` on 1,500+ docs.
  */
 export async function fetchCloudCatalogPerfiles(
   forceRefresh: boolean = false
@@ -202,7 +611,7 @@ export async function fetchCloudCatalogPerfiles(
 
   const persisted = await readSmartCache<CloudCatalogPerfilDoc[]>('catalogo_perfiles');
   const decision = shouldFetchFromFirestore({
-    hasCache: Boolean(persisted && Array.isArray(persisted.data)),
+    hasCache: Boolean(persisted && Array.isArray(persisted.data) && persisted.data.length > 0),
     savedAt: persisted?.savedAt ?? 0,
     forceRefresh,
     ttlMs: CLOUD_READ_CACHE_TTL_MS,
@@ -217,63 +626,17 @@ export async function fetchCloudCatalogPerfiles(
     return fallback;
   }
 
-  if (!forceRefresh && inFlightCloudPerfiles) {
-    return inFlightCloudPerfiles;
+  // Single-doc unified read (`config/catalogo_master`) wrapped with runFirestoreReadWithFallback
+  const master = await runFirestoreReadWithFallback(() => fetchCatalogoMasterDoc(forceRefresh));
+  if (master.perfiles.length > 0 || master.exists) {
+    return master.perfiles;
   }
-  const task = (async () => {
-    try {
-      const snap = await runFirestoreReadWithFallback(() =>
-        getDocs(query(collection(db, CATALOG_PERFILES_COLLECTION), limit(2500)))
-      );
-      const results: CloudCatalogPerfilDoc[] = [];
-      snap.forEach((d) => {
-        const data = d.data() as Record<string, unknown>;
-        results.push({
-          docId: d.id,
-          marca: String(data.marca || '').trim(),
-          clave: String(data.clave || '').trim(),
-          nombre: String(data.nombre || '').trim(),
-          serie: typeof data.serie === 'string' ? data.serie : undefined,
-          linea: typeof data.linea === 'string' ? data.linea : undefined,
-          rolSistema: typeof data.rolSistema === 'string' ? data.rolSistema : undefined,
-          anchoPulg: typeof data.anchoPulg === 'string' ? data.anchoPulg : undefined,
-          anchoMm: typeof data.anchoMm === 'number' ? data.anchoMm : null,
-          altoPulg: typeof data.altoPulg === 'string' ? data.altoPulg : undefined,
-          altoMm: typeof data.altoMm === 'number' ? data.altoMm : null,
-          recorteUrl: typeof data.recorteUrl === 'string' ? data.recorteUrl : undefined,
-          imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
-          imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
-          sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
-          sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
-          updatedAt: extractTimestampMs(data.updatedAt) || undefined,
-        });
-      });
-      const now = Date.now();
-      cachedCloudPerfiles = { data: results, at: now };
-      clearFirestoreQuotaCircuit();
-      await writeSmartCache('catalogo_perfiles', results, {
-        savedAt: now,
-        itemCount: results.length,
-        skipLocalStorageData: true,
-      });
-      return results;
-    } catch (err) {
-      if (isFirestoreQuotaExceededError(err)) {
-        markFirestoreQuotaExceeded();
-      } else {
-        console.warn('[CatalogCloud] No se pudieron leer perfiles en la nube:', err);
-      }
-      return persisted?.data || cachedCloudPerfiles?.data || [];
-    } finally {
-      inFlightCloudPerfiles = null;
-    }
-  })();
-  inFlightCloudPerfiles = task;
-  return task;
+  return persisted?.data || cachedCloudPerfiles?.data || [];
 }
 
 /**
- * Fetches all cloud hardware/insumos (`catalogo_herrajes`) using smart 12h IndexedDB/localStorage cache first.
+ * Fetches all cloud hardware/insumos using local IndexedDB/localStorage cache first and the single-document
+ * master catalog (`config/catalogo_master`, 1 Firestore read total) instead of `getDocs()` on 1,500+ docs.
  */
 export async function fetchCloudCatalogHerrajes(
   forceRefresh: boolean = false
@@ -288,7 +651,7 @@ export async function fetchCloudCatalogHerrajes(
 
   const persisted = await readSmartCache<CloudCatalogHerrajeDoc[]>('catalogo_herrajes');
   const decision = shouldFetchFromFirestore({
-    hasCache: Boolean(persisted && Array.isArray(persisted.data)),
+    hasCache: Boolean(persisted && Array.isArray(persisted.data) && persisted.data.length > 0),
     savedAt: persisted?.savedAt ?? 0,
     forceRefresh,
     ttlMs: CLOUD_READ_CACHE_TTL_MS,
@@ -303,57 +666,12 @@ export async function fetchCloudCatalogHerrajes(
     return fallback;
   }
 
-  if (!forceRefresh && inFlightCloudHerrajes) {
-    return inFlightCloudHerrajes;
+  // Single-doc unified read (`config/catalogo_master`) wrapped with runFirestoreReadWithFallback
+  const master = await runFirestoreReadWithFallback(() => fetchCatalogoMasterDoc(forceRefresh));
+  if (master.herrajes.length > 0 || master.exists) {
+    return master.herrajes;
   }
-  const task = (async () => {
-    try {
-      const snap = await runFirestoreReadWithFallback(() =>
-        getDocs(query(collection(db, CATALOG_HERRAJES_COLLECTION), limit(2500)))
-      );
-      const results: CloudCatalogHerrajeDoc[] = [];
-      snap.forEach((d) => {
-        const data = d.data() as Record<string, unknown>;
-        results.push({
-          docId: d.id,
-          marca: String(data.marca || '').trim(),
-          clave: String(data.clave || '').trim(),
-          nombre: String(data.nombre || '').trim(),
-          categoria: typeof data.categoria === 'string' ? data.categoria : undefined,
-          familia: typeof data.familia === 'string' ? data.familia : undefined,
-          presentacion: typeof data.presentacion === 'string' ? data.presentacion : undefined,
-          acabadosColores: typeof data.acabadosColores === 'string' ? data.acabadosColores : undefined,
-          aplicacion: typeof data.aplicacion === 'string' ? data.aplicacion : undefined,
-          recorteUrl: typeof data.recorteUrl === 'string' ? data.recorteUrl : undefined,
-          imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
-          imagenDataUrl: typeof data.imagenDataUrl === 'string' ? data.imagenDataUrl : undefined,
-          sourcePage: typeof data.sourcePage === 'number' ? data.sourcePage : undefined,
-          sourceFile: typeof data.sourceFile === 'string' ? data.sourceFile : undefined,
-          updatedAt: extractTimestampMs(data.updatedAt) || undefined,
-        });
-      });
-      const now = Date.now();
-      cachedCloudHerrajes = { data: results, at: now };
-      clearFirestoreQuotaCircuit();
-      await writeSmartCache('catalogo_herrajes', results, {
-        savedAt: now,
-        itemCount: results.length,
-        skipLocalStorageData: true,
-      });
-      return results;
-    } catch (err) {
-      if (isFirestoreQuotaExceededError(err)) {
-        markFirestoreQuotaExceeded();
-      } else {
-        console.warn('[CatalogCloud] No se pudieron leer herrajes en la nube:', err);
-      }
-      return persisted?.data || cachedCloudHerrajes?.data || [];
-    } finally {
-      inFlightCloudHerrajes = null;
-    }
-  })();
-  inFlightCloudHerrajes = task;
-  return task;
+  return persisted?.data || cachedCloudHerrajes?.data || [];
 }
 
 /**
@@ -1239,7 +1557,8 @@ export async function organizeAndCleanCloudCatalogs(
 }
 
 /**
- * Fetches active discount rules from `reglas_descuento_lineas` using 12h smart local cache first.
+ * Fetches active discount rules using local IndexedDB/localStorage cache first and the single-document
+ * master catalog (`config/catalogo_master`, 1 Firestore read total) instead of scanning collections.
  */
 export async function fetchActiveDiscountRules(
   forceRefresh: boolean = false
@@ -1269,43 +1588,12 @@ export async function fetchActiveDiscountRules(
     return fallback;
   }
 
-  await ensureFirestoreReadAuth();
-  try {
-    const snap = await getDocs(query(collection(db, DISCOUNT_RULES_COLLECTION), limit(500)));
-    const rules: DiscountRuleRecord[] = [];
-    let idx = 0;
-    snap.forEach((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const normalized = normalizeExtractedDiscountRule(data, {
-        tempId: `cloud_rule_${d.id}`,
-        index: idx,
-      });
-      idx += 1;
-      if (normalized && normalized.activo !== false) {
-        rules.push({
-          ...normalized,
-          docId: d.id,
-          createdAt: typeof data.createdAt === 'number' ? data.createdAt : undefined,
-          updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : undefined,
-        });
-      }
-    });
-    const now = Date.now();
-    cachedDiscountRules = { data: rules, at: now };
-    clearFirestoreQuotaCircuit();
-    await writeSmartCache('reglas_descuento_lineas', rules, {
-      savedAt: now,
-      itemCount: rules.length,
-    });
-    return rules;
-  } catch (err) {
-    if (isFirestoreQuotaExceededError(err)) {
-      markFirestoreQuotaExceeded();
-    } else {
-      console.warn('[DiscountRules] No se pudieron leer reglas_descuento_lineas:', err);
-    }
-    return persisted?.data || cachedDiscountRules?.data || [];
+  const master = await fetchCatalogoMasterDoc(forceRefresh);
+  const active = master.formulas.filter((r) => r.activo !== false);
+  if (active.length > 0 || master.exists) {
+    return active;
   }
+  return persisted?.data || cachedDiscountRules?.data || [];
 }
 
 export async function fetchAllDiscountRulesForAdmin(
@@ -1470,9 +1758,8 @@ async function fetchStaticOfficialCatalogVersion(): Promise<number> {
 }
 
 /**
- * Reads the global catalog version using 12h smart local cache first.
- * Only queries Firestore `catalogo_global/catalog_meta` when no cache exists, TTL expired,
- * or `forceRefresh === true`.
+ * Reads the global catalog version using 12h smart local cache first, and when syncing from cloud
+ * reads ONLY the single document `config/catalogo_master` (1 read total, hydrating the full catalog).
  */
 export async function fetchGlobalCatalogVersion(
   forceRefresh: boolean = false
@@ -1483,233 +1770,56 @@ export async function fetchGlobalCatalogVersion(
   totalWithImages: number;
   hasCloudMeta: boolean;
 }> {
-  const cachedMeta = await readSmartCache<{
-    version: number;
-    updatedAt: number;
-    totalItems: number;
-    totalWithImages: number;
-    hasCloudMeta: boolean;
-  }>('catalogo_global_meta');
+  if (!forceRefresh) {
+    const cachedMeta = await readSmartCache<{
+      version: number;
+      updatedAt: number;
+      totalItems: number;
+      totalWithImages: number;
+      hasCloudMeta: boolean;
+    }>('catalogo_global_meta');
 
-  const decision = shouldFetchFromFirestore({
-    hasCache: Boolean(cachedMeta?.data),
-    savedAt: cachedMeta?.savedAt ?? 0,
-    forceRefresh,
-    ttlMs: CLOUD_READ_CACHE_TTL_MS,
-    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
-  });
+    const decision = shouldFetchFromFirestore({
+      hasCache: Boolean(cachedMeta?.data),
+      savedAt: cachedMeta?.savedAt ?? 0,
+      forceRefresh: false,
+      ttlMs: CLOUD_READ_CACHE_TTL_MS,
+      quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
+    });
 
-  if (!decision.shouldFetch) {
-    if (cachedMeta?.data) {
+    if (!decision.shouldFetch && cachedMeta?.data) {
       return cachedMeta.data;
     }
-    return {
-      version: Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION),
-      updatedAt: 0,
-      totalItems: 0,
-      totalWithImages: 0,
-      hasCloudMeta: false,
-    };
   }
 
-  if (!forceRefresh && inFlightGlobalVersion) {
-    return inFlightGlobalVersion;
-  }
-
-  const task = (async () => {
-    const staticFloor = await fetchStaticOfficialCatalogVersion();
-    try {
-      const snap = await getDoc(doc(db, CATALOG_GLOBAL_COLLECTION, CATALOG_GLOBAL_META_DOC_ID));
-      if (snap.exists()) {
-        const data = snap.data() as Record<string, unknown>;
-        const cloudVer = parseCatalogVersionNumber(data.version);
-        const result = {
-          version: Math.max(staticFloor, cloudVer),
-          updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
-          totalItems: typeof data.totalItems === 'number' ? data.totalItems : 0,
-          totalWithImages: typeof data.totalWithImages === 'number' ? data.totalWithImages : 0,
-          hasCloudMeta: true,
-        };
-        clearFirestoreQuotaCircuit();
-        await writeSmartCache('catalogo_global_meta', result, {
-          savedAt: Date.now(),
-          version: result.version,
-        });
-        return result;
-      }
-    } catch (err) {
-      if (isFirestoreQuotaExceededError(err)) {
-        markFirestoreQuotaExceeded();
-      } else {
-        console.warn('[CatalogGlobal] No se pudo leer catalogo_global/catalog_meta:', err);
-      }
-      if (cachedMeta?.data) return cachedMeta.data;
-    }
-    const fallback = {
-      version: Math.max(staticFloor, loadLocalCatalogVersion()),
-      updatedAt: 0,
-      totalItems: 0,
-      totalWithImages: 0,
-      hasCloudMeta: false,
-    };
-    await writeSmartCache('catalogo_global_meta', fallback, {
-      savedAt: Date.now(),
-      version: fallback.version,
-    });
-    return fallback;
-  })();
-
-  inFlightGlobalVersion = task;
-  try {
-    return await task;
-  } finally {
-    inFlightGlobalVersion = null;
-  }
+  const master = await fetchCatalogoMasterDoc(forceRefresh);
+  return {
+    version: Math.max(DEFAULT_CATALOG_VERSION, master.versionActual),
+    updatedAt: master.updatedAt,
+    totalItems: master.totalItems,
+    totalWithImages: master.totalWithImages,
+    hasCloudMeta: master.exists,
+  };
 }
 
 /**
- * Downloads the full public global catalog (`catalogo_global`) including all WebP image crops
- * using 12-hour IndexedDB + localStorage smart cache first.
- * Never queries Firestore on navigation when local cache is fresh unless `forceRefresh === true`.
+ * Downloads the full public global catalog using ONLY 1 Firestore document read
+ * (`getDoc(doc(db, 'config', 'catalogo_master'))`) instead of `getDocs()` on 1,500+ docs.
+ * Serves from IndexedDB / localStorage cache with 0 Firestore reads until `versionActual`
+ * changes, TTL expires, or the user presses "Actualizar Nube".
  */
 export async function fetchGlobalCatalogSnapshot(
   forceRefresh: boolean = false
 ): Promise<GlobalCatalogSnapshot> {
-  const cachedEntry = await loadGlobalCatalogCacheAsync();
-  const hasCachedSnapshot = Boolean(cachedEntry?.snapshot);
-  const decision = shouldFetchFromFirestore({
-    hasCache: hasCachedSnapshot,
-    savedAt: cachedEntry?.savedAt ?? 0,
-    forceRefresh,
-    ttlMs: CLOUD_READ_CACHE_TTL_MS,
-    quotaCircuitOpenUntil: getFirestoreQuotaCircuitUntil(),
-  });
-
-  if (!decision.shouldFetch && cachedEntry?.snapshot) {
-    const snap = cachedEntry.snapshot;
-    const totalWithImages =
-      snap.perfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
-      snap.herrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
-    return {
-      version: Math.max(DEFAULT_CATALOG_VERSION, snap.version),
-      updatedAt: snap.updatedAt || cachedEntry.savedAt,
-      totalItems: snap.perfiles.length + snap.herrajes.length,
-      totalWithImages,
-      perfiles: snap.perfiles,
-      herrajes: snap.herrajes,
-    };
-  }
-
-  if (!decision.shouldFetch && !cachedEntry?.snapshot) {
-    return {
-      version: Math.max(DEFAULT_CATALOG_VERSION, loadLocalCatalogVersion()),
-      updatedAt: 0,
-      totalItems: 0,
-      totalWithImages: 0,
-      perfiles: [],
-      herrajes: [],
-    };
-  }
-
-  if (!forceRefresh && inFlightGlobalSnapshot) {
-    return inFlightGlobalSnapshot;
-  }
-
-  const task = (async (): Promise<GlobalCatalogSnapshot> => {
-    const staticFloor = await fetchStaticOfficialCatalogVersion();
-    const perfiles: CloudCatalogPerfilDoc[] = [];
-    const herrajes: CloudCatalogHerrajeDoc[] = [];
-    let cloudVersion = staticFloor;
-    let updatedAt = Date.now();
-    let totalWithImages = 0;
-
-    try {
-      const q = query(collection(db, CATALOG_GLOBAL_COLLECTION), limit(5000));
-      const snap = await getDocs(q);
-      snap.forEach((d) => {
-        const data = d.data() as Record<string, unknown>;
-        if (d.id === CATALOG_GLOBAL_META_DOC_ID || data.docType === 'meta') {
-          const parsedV = parseCatalogVersionNumber(data.version);
-          if (parsedV > cloudVersion) cloudVersion = parsedV;
-          if (typeof data.updatedAt === 'number') updatedAt = data.updatedAt;
-          return;
-        }
-        const hydrated = hydrateGlobalCatalogDoc(d.id, data);
-        if (!hydrated) return;
-        if (hydrated.kind === 'perfil') {
-          if (hydrated.doc.recorteUrl) totalWithImages += 1;
-          perfiles.push(hydrated.doc);
-        } else {
-          if (hydrated.doc.recorteUrl) totalWithImages += 1;
-          herrajes.push(hydrated.doc);
-        }
-      });
-
-      const resolvedVersion = Math.max(staticFloor, cloudVersion);
-      clearFirestoreQuotaCircuit();
-      saveGlobalCatalogCache({
-        version: resolvedVersion,
-        updatedAt,
-        perfiles,
-        herrajes,
-      });
-      await writeSmartCache(
-        'catalogo_global_meta',
-        {
-          version: resolvedVersion,
-          updatedAt,
-          totalItems: perfiles.length + herrajes.length,
-          totalWithImages,
-          hasCloudMeta: true,
-        },
-        { savedAt: Date.now(), version: resolvedVersion }
-      );
-
-      return {
-        version: resolvedVersion,
-        updatedAt,
-        totalItems: perfiles.length + herrajes.length,
-        totalWithImages,
-        perfiles,
-        herrajes,
-      };
-    } catch (err) {
-      if (isFirestoreQuotaExceededError(err)) {
-        markFirestoreQuotaExceeded();
-      } else {
-        console.warn('[CatalogGlobal] No se pudo descargar catalogo_global:', err);
-      }
-      if (cachedEntry?.snapshot) {
-        const fallback = cachedEntry.snapshot;
-        const cachedWithImgs =
-          fallback.perfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
-          fallback.herrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
-        return {
-          version: Math.max(staticFloor, fallback.version),
-          updatedAt: fallback.updatedAt || cachedEntry.savedAt,
-          totalItems: fallback.perfiles.length + fallback.herrajes.length,
-          totalWithImages: cachedWithImgs,
-          perfiles: fallback.perfiles,
-          herrajes: fallback.herrajes,
-        };
-      }
-      return {
-        version: Math.max(staticFloor, loadLocalCatalogVersion()),
-        updatedAt,
-        totalItems: 0,
-        totalWithImages: 0,
-        perfiles: [],
-        herrajes: [],
-      };
-    }
-  })();
-
-  inFlightGlobalSnapshot = task;
-  try {
-    return await task;
-  } finally {
-    inFlightGlobalSnapshot = null;
-  }
+  const master = await fetchCatalogoMasterDoc(forceRefresh);
+  return {
+    version: Math.max(DEFAULT_CATALOG_VERSION, master.versionActual),
+    updatedAt: master.updatedAt,
+    totalItems: master.totalItems,
+    totalWithImages: master.totalWithImages,
+    perfiles: master.perfiles,
+    herrajes: master.herrajes,
+  };
 }
 
 /**
@@ -1854,12 +1964,153 @@ export async function publishGlobalCatalogAndImages(params?: {
   const onProgress = params?.onProgress;
   onProgress?.({ stage: 'Leyendo catálogos y recortes actuales...', done: 0, total: 1 });
 
-  const [metaInfo, cloudPerfiles, cloudHerrajes, existingGlobal] = await Promise.all([
+  let [metaInfo, cloudPerfiles, cloudHerrajes, existingGlobal] = await Promise.all([
     fetchGlobalCatalogVersion(),
     fetchCloudCatalogPerfiles(),
     fetchCloudCatalogHerrajes(),
     fetchGlobalCatalogSnapshot(),
   ]);
+  let legacyBootstrapFormulas: DiscountRuleRecord[] = [];
+
+  // Admin-only one-time bootstrap: if `config/catalogo_master` has not been created yet and
+  // this admin device has no local cache, hydrate once from legacy collections so the first
+  // Publish captures 100% of existing perfiles, herrajes, and cutting discount rules.
+  if (
+    existingGlobal.perfiles.length === 0 &&
+    existingGlobal.herrajes.length === 0 &&
+    cloudPerfiles.length === 0 &&
+    cloudHerrajes.length === 0 &&
+    (params?.pendingItems?.length || 0) === 0
+  ) {
+    onProgress?.({
+      stage: 'Migrando catálogo previo hacia documento único (config/catalogo_master)...',
+      done: 0,
+      total: 1,
+    });
+    try {
+      const [legacyGlobalSnap, legacyPerfilesSnap, legacyHerrajesSnap, legacyRulesSnap] =
+        await Promise.all([
+          getDocs(collection(db, CATALOG_GLOBAL_COLLECTION)).catch(() => null),
+          getDocs(collection(db, CATALOG_PERFILES_COLLECTION)).catch(() => null),
+          getDocs(collection(db, CATALOG_HERRAJES_COLLECTION)).catch(() => null),
+          getDocs(collection(db, DISCOUNT_RULES_COLLECTION)).catch(() => null),
+        ]);
+
+      if (legacyGlobalSnap && !legacyGlobalSnap.empty) {
+        const legPerfiles: CloudCatalogPerfilDoc[] = [];
+        const legHerrajes: CloudCatalogHerrajeDoc[] = [];
+        let legVersion = metaInfo.version;
+        let legUpdatedAt = existingGlobal.updatedAt;
+        legacyGlobalSnap.forEach((docSnap) => {
+          const data = docSnap.data() as Record<string, unknown>;
+          if (docSnap.id === CATALOG_GLOBAL_META_DOC_ID || data.docType === 'meta') {
+            legVersion = Math.max(legVersion, parseCatalogVersionNumber(data.version));
+            if (typeof data.updatedAt === 'number') legUpdatedAt = Math.max(legUpdatedAt, data.updatedAt);
+            return;
+          }
+          const hydrated = hydrateGlobalCatalogDoc(docSnap.id, data);
+          if (hydrated?.kind === 'perfil') legPerfiles.push(hydrated.doc);
+          else if (hydrated?.kind === 'herraje') legHerrajes.push(hydrated.doc);
+        });
+        const legTotalWithImages =
+          legPerfiles.filter((p) => Boolean(resolveCatalogItemImageSrc(p))).length +
+          legHerrajes.filter((h) => Boolean(resolveCatalogItemImageSrc(h))).length;
+        existingGlobal = {
+          version: Math.max(existingGlobal.version, legVersion),
+          updatedAt: legUpdatedAt,
+          totalItems: legPerfiles.length + legHerrajes.length,
+          totalWithImages: legTotalWithImages,
+          perfiles: legPerfiles,
+          herrajes: legHerrajes,
+        };
+        if (legVersion > metaInfo.version) {
+          metaInfo = { ...metaInfo, version: legVersion, hasCloudMeta: true };
+        }
+      }
+
+      if (legacyPerfilesSnap && !legacyPerfilesSnap.empty) {
+        const items: CloudCatalogPerfilDoc[] = [];
+        legacyPerfilesSnap.forEach((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          if (isCatalogResidueDoc(d)) return;
+          items.push({
+            docId: String(d.docId || docSnap.id),
+            marca: String(d.marca || 'Proveedor'),
+            clave: String(d.clave || ''),
+            nombre: String(d.nombre || ''),
+            serie: typeof d.serie === 'string' ? d.serie : undefined,
+            linea: typeof d.linea === 'string' ? d.linea : undefined,
+            rolSistema: typeof d.rolSistema === 'string' ? d.rolSistema : undefined,
+            anchoPulg: typeof d.anchoPulg === 'string' ? d.anchoPulg : undefined,
+            anchoMm: typeof d.anchoMm === 'number' ? d.anchoMm : undefined,
+            altoPulg: typeof d.altoPulg === 'string' ? d.altoPulg : undefined,
+            altoMm: typeof d.altoMm === 'number' ? d.altoMm : undefined,
+            imagenDataUrl: typeof d.imagenDataUrl === 'string' ? d.imagenDataUrl : undefined,
+            sourcePage: typeof d.sourcePage === 'number' ? d.sourcePage : undefined,
+            sourceFile: typeof d.sourceFile === 'string' ? d.sourceFile : undefined,
+            updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : undefined,
+          });
+        });
+        cloudPerfiles = items;
+      }
+
+      if (legacyHerrajesSnap && !legacyHerrajesSnap.empty) {
+        const items: CloudCatalogHerrajeDoc[] = [];
+        legacyHerrajesSnap.forEach((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          if (isCatalogResidueDoc(d)) return;
+          items.push({
+            docId: String(d.docId || docSnap.id),
+            marca: String(d.marca || 'Proveedor'),
+            clave: String(d.clave || ''),
+            nombre: String(d.nombre || ''),
+            categoria: String(d.categoria || 'herrajes'),
+            familia: typeof d.familia === 'string' ? d.familia : undefined,
+            presentacion: typeof d.presentacion === 'string' ? d.presentacion : undefined,
+            acabadosColores: typeof d.acabadosColores === 'string' ? d.acabadosColores : undefined,
+            aplicacion: typeof d.aplicacion === 'string' ? d.aplicacion : undefined,
+            imagenDataUrl: typeof d.imagenDataUrl === 'string' ? d.imagenDataUrl : undefined,
+            sourcePage: typeof d.sourcePage === 'number' ? d.sourcePage : undefined,
+            sourceFile: typeof d.sourceFile === 'string' ? d.sourceFile : undefined,
+            updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : undefined,
+          });
+        });
+        cloudHerrajes = items;
+      }
+
+      if (legacyRulesSnap && !legacyRulesSnap.empty) {
+        const rules: DiscountRuleRecord[] = [];
+        legacyRulesSnap.forEach((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          const normalized = normalizeExtractedDiscountRule({
+            linea: String(d.linea || ''),
+            tipoAbertura: d.tipoAbertura as DiscountRuleRecord['tipoAbertura'],
+            perfil: d.perfil as DiscountRuleRecord['perfil'],
+            formulaTexto: typeof d.formulaTexto === 'string' ? d.formulaTexto : undefined,
+            descuentoAnchoMm: typeof d.descuentoAnchoMm === 'number' ? d.descuentoAnchoMm : undefined,
+            descuentoAltoMm: typeof d.descuentoAltoMm === 'number' ? d.descuentoAltoMm : undefined,
+            cantidadPiezas: typeof d.cantidadPiezas === 'number' ? d.cantidadPiezas : 1,
+            activo: d.activo !== false,
+            marca: typeof d.marca === 'string' ? d.marca : undefined,
+            notas: typeof d.notas === 'string' ? d.notas : undefined,
+            sourceFile: typeof d.sourceFile === 'string' ? d.sourceFile : undefined,
+            sourcePage: typeof d.sourcePage === 'number' ? d.sourcePage : undefined,
+          });
+          if (normalized) {
+            rules.push({
+              ...normalized,
+              docId: String(d.docId || docSnap.id),
+              createdAt: typeof d.createdAt === 'number' ? d.createdAt : undefined,
+              updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : undefined,
+            });
+          }
+        });
+        legacyBootstrapFormulas = rules;
+      }
+    } catch {
+      // Non-blocking bootstrap; continue with whatever items are available
+    }
+  }
 
   const previousVersion = Math.max(
     metaInfo.hasCloudMeta ? metaInfo.version : 0,
@@ -1975,6 +2226,7 @@ export async function publishGlobalCatalogAndImages(params?: {
   let herrajesPublished = 0;
   let totalWithImages = 0;
   let optimizedToWebpCount = 0;
+  let legacyPerDocWriteQuotaHit = false;
   const cachedPerfiles: CloudCatalogPerfilDoc[] = [];
   const cachedHerrajes: CloudCatalogHerrajeDoc[] = [];
 
@@ -2001,10 +2253,18 @@ export async function publishGlobalCatalogAndImages(params?: {
     );
     const docId = String(payload.docId);
 
-    try {
-      await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, docId), payload, { merge: true });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `${CATALOG_GLOBAL_COLLECTION}/${docId}`);
+    if (!legacyPerDocWriteQuotaHit) {
+      try {
+        await setDoc(doc(db, CATALOG_GLOBAL_COLLECTION, docId), payload, { merge: true });
+      } catch (err) {
+        if (isFirestoreQuotaExceededError(err)) {
+          // Stop per-doc legacy writes so the single master document `config/catalogo_master`
+          // still completes in 1 write without losing any items.
+          legacyPerDocWriteQuotaHit = true;
+        } else {
+          handleFirestoreError(err, OperationType.WRITE, `${CATALOG_GLOBAL_COLLECTION}/${docId}`);
+        }
+      }
     }
 
     if (finalCropUrl) totalWithImages += 1;
@@ -2025,9 +2285,8 @@ export async function publishGlobalCatalogAndImages(params?: {
     });
   }
 
-  // Write the version metadata document last via `incrementAndSaveCatalogVersion`
-  // so mobile clients only start downloading once all items & crops for `nextVersion`
-  // are committed in Firestore, and `alumpro_catalog_version` updates automatically.
+  // Write the version metadata document via `incrementAndSaveCatalogVersion`
+  // so `alumpro_catalog_version` and legacy `catalogo_global/catalog_meta` stay aligned.
   let savedVersion = nextVersion;
   let savedPreviousVersion = previousVersion;
   try {
@@ -2045,38 +2304,36 @@ export async function publishGlobalCatalogAndImages(params?: {
     savedVersion = versionResult.version;
     savedPreviousVersion = versionResult.previousVersion;
   } catch (err) {
-    handleFirestoreError(
-      err,
-      OperationType.WRITE,
-      `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
-    );
+    if (!isFirestoreQuotaExceededError(err)) {
+      handleFirestoreError(
+        err,
+        OperationType.WRITE,
+        `${CATALOG_GLOBAL_COLLECTION}/${CATALOG_GLOBAL_META_DOC_ID}`
+      );
+    }
   }
 
-  done += 1;
-  onProgress?.({
-    stage: `Catálogo global v${savedVersion} publicado para todos los dispositivos`,
-    done: totalSteps,
-    total: totalSteps,
-  });
-
-  saveGlobalCatalogCache({
-    version: savedVersion,
+  // Save unified master document `config/catalogo_master` (perfiles + herrajes + formulas + versionActual + updatedAt)
+  // so every phone downloads the entire catalog in 1 single Firestore read (`getDoc`).
+  const currentFormulas =
+    legacyBootstrapFormulas.length > 0
+      ? legacyBootstrapFormulas
+      : await fetchActiveDiscountRules(false).catch(() => [] as DiscountRuleRecord[]);
+  await saveCatalogoMasterDoc({
+    versionActual: savedVersion,
     updatedAt: nowMs,
     perfiles: cachedPerfiles,
     herrajes: cachedHerrajes,
+    formulas: currentFormulas,
+    publishedByEmail: auth.currentUser.email || undefined,
   });
 
-  await writeSmartCache(
-    'catalogo_global_meta',
-    {
-      version: savedVersion,
-      updatedAt: nowMs,
-      totalItems: allItems.length,
-      totalWithImages,
-      hasCloudMeta: true,
-    },
-    { savedAt: nowMs, version: savedVersion }
-  );
+  done += 1;
+  onProgress?.({
+    stage: `Catálogo global v${savedVersion} publicado en documento único (config/catalogo_master)`,
+    done: totalSteps,
+    total: totalSteps,
+  });
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -2430,9 +2687,35 @@ export async function restoreCatalogFromBackupJson(
       if (isFirestoreQuotaExceededError(err)) {
         markFirestoreQuotaExceeded();
       } else {
-        console.warn('[CatalogRestore] Fusión local aplicada; Firestore no sincronizado:', err);
+        console.warn('[CatalogRestore] Fusión local aplicada; colecciones individuales no sincronizadas:', err);
       }
-      firestoreSynced = false;
+    }
+
+    // Always write unified single document `config/catalogo_master` (1 single write = full catalog)
+    // so every phone receives the restored catalog in 1 single read (`getDoc`).
+    try {
+      const masterVersion = Math.max(
+        finalVersion,
+        computeNextCatalogVersion(loadLocalCatalogVersion(), parsed.catalogVersion)
+      );
+      await saveCatalogoMasterDoc({
+        versionActual: firestoreSynced ? finalVersion : masterVersion,
+        updatedAt: nowMs,
+        perfiles: mergedPerfilesRes.merged,
+        herrajes: mergedHerrajesRes.merged,
+        formulas: mergedFormulas,
+        publishedByEmail: auth.currentUser.email || undefined,
+      });
+      if (!firestoreSynced) {
+        finalVersion = masterVersion;
+      }
+      firestoreSynced = true;
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markFirestoreQuotaExceeded();
+      } else {
+        console.warn('[CatalogRestore] No se pudo guardar config/catalogo_master:', err);
+      }
     }
   }
 

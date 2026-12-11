@@ -37,6 +37,7 @@ export interface UnifiedWorkshopGateModalProps {
   taller: TallerConfig;
   detectedEstado?: string;
   targetToolLabel?: string;
+  customSubtitle?: string;
   googleAuthLoading?: boolean;
   googleAuthError?: string | null;
   onOpenLegalDoc?: (doc: Exclude<LegalDocType, null>) => void;
@@ -61,6 +62,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
   taller,
   detectedEstado = '',
   targetToolLabel,
+  customSubtitle,
   googleAuthLoading = false,
   googleAuthError = null,
   onOpenLegalDoc,
@@ -166,7 +168,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-workshop-gate-title"
-      className="fixed inset-0 z-[9995] bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[10060] bg-slate-950/88 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={(e) => {
         if (!blocking && e.target === e.currentTarget) onClose();
       }}
@@ -190,6 +192,14 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
               >
                 Registra tu Taller y Activa 3 Días Gratis
               </h2>
+              {customSubtitle && (
+                <p
+                  id="unified-workshop-gate-subtitle"
+                  className="m-0 mt-1 text-[12px] font-semibold text-slate-200 leading-snug"
+                >
+                  {customSubtitle}
+                </p>
+              )}
             </div>
           </div>
           {!blocking && (

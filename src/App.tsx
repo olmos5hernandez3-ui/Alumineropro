@@ -190,6 +190,7 @@ import {
   resolveAppTheme,
   ResolvedAppTheme,
   loadAdminMessagesCache,
+  loadCortesiasVitalicias,
   loadLegalDisclaimerAccepted,
   loadPromoColegaUsage,
   loadReferral5dBonus,
@@ -413,6 +414,7 @@ import { FloatingInstallButton } from './components/FloatingInstallButton';
 import { CalculadoraModal } from './components/CalculadoraModal';
 import {
   AlumBridgePayload,
+  hasActivePlanForLevantamientoOutput,
   LevantamientoDraft,
   LevantamientoPieza,
   mergePiezaSpecsAndNotes,
@@ -661,6 +663,7 @@ function AppContent() {
       | 'proveedores'
       | 'custom-action';
     label: string;
+    subtitle?: string;
   }>(null);
   const pendingGateCallbackRef = useRef<(() => void) | null>(null);
   const [modStep, setModStep] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -2974,6 +2977,11 @@ function AppContent() {
         | 'proveedores',
       label: string
     ) => {
+      // Acceso libre al proceso de medición en Levantamiento Rápido para todos los usuarios
+      if (tool === 'levantamiento') {
+        openLevantamientoLazy();
+        return;
+      }
       if (needsFirstTimeWorkshopGate) {
         pendingGateCallbackRef.current = null;
         setUnifiedGateTarget({ tool, label });
@@ -2981,19 +2989,37 @@ function AppContent() {
       }
       executeActiveTool(tool);
     },
-    [needsFirstTimeWorkshopGate, executeActiveTool]
+    [needsFirstTimeWorkshopGate, executeActiveTool, openLevantamientoLazy]
   );
 
   const requestRegistrationForAction = useCallback(
-    (label: string, onAllowed: () => void) => {
+    (label: string, onAllowed: () => void, customSubtitle?: string) => {
+      const currentLic = licenciaRef.current ?? licencia;
+      const cortesiasMap = loadCortesiasVitalicias();
+      const normDeviceId = deviceId.trim().toUpperCase();
+      const hasCortesia = Boolean(
+        cortesiasMap[normDeviceId]?.active || currentLic?.tipo === 'prueba_gratis'
+      );
+      const hasActivePlan = hasActivePlanForLevantamientoOutput({
+        isPro: proActive,
+        proActive,
+        plan: currentLic?.plan,
+        tipo: currentLic?.tipo,
+        cortesia: hasCortesia,
+        licencia: currentLic,
+      });
+      if (hasActivePlan) {
+        onAllowed();
+        return;
+      }
       if (needsFirstTimeWorkshopGate) {
         pendingGateCallbackRef.current = onAllowed;
-        setUnifiedGateTarget({ tool: 'custom-action', label });
+        setUnifiedGateTarget({ tool: 'custom-action', label, subtitle: customSubtitle });
         return;
       }
       onAllowed();
     },
-    [needsFirstTimeWorkshopGate]
+    [needsFirstTimeWorkshopGate, proActive, licencia, deviceId]
   );
 
   const handleEntrarTrabajo = (cat: CategoriaTrabajo) => {
@@ -4364,7 +4390,8 @@ function AppContent() {
         const apertura =
           resolved.apertura || (lineaCfg.categoria === 'puertas' ? 'abatible' : 'corrediza');
         const qty = Math.max(1, Number(p.cant) || 1);
-        if (!proActive && (lineaCfg.pro || isFeatureProRequired(resolved.linea, apertura, qty))) {
+        const effectiveProActive = proActive || isProActive(licenciaRef.current);
+        if (!effectiveProActive && (lineaCfg.pro || isFeatureProRequired(resolved.linea, apertura, qty))) {
           skippedProCount += 1;
           continue;
         }
@@ -5313,9 +5340,7 @@ function AppContent() {
               navigateTo(view);
             }}
             onOpenAntesDespues={() => openGlobalModal('antesDespues')}
-            onOpenLevantamiento={() =>
-              requestActiveToolAccess('levantamiento', 'Levantamiento Rápido')
-            }
+            onOpenLevantamiento={openLevantamientoLazy}
             onOpenReminders={() => openGlobalModal('reminders')}
             menuTier={homeMenuTier}
             menuLayout={homeMenuLayout}
@@ -7070,6 +7095,7 @@ function AppContent() {
         open={unifiedGateTarget !== null}
         blocking={false}
         targetToolLabel={unifiedGateTarget?.label || 'Cotización y Cortes'}
+        customSubtitle={unifiedGateTarget?.subtitle}
         taller={taller}
         detectedEstado={detectedVisitorEstado}
         googleAuthLoading={googleAuthLoading}
@@ -7568,7 +7594,7 @@ function AppContent() {
             } else if (target === 'hoja') {
               handleEntrarHoja();
             } else if (target === 'levantamiento') {
-              requestActiveToolAccess('levantamiento', 'Levantamiento Rápido');
+              openLevantamientoLazy();
             } else if (target === 'modulacion') {
               requestActiveToolAccess('modulacion', 'Optimizar Cortes');
             }
@@ -7629,6 +7655,7 @@ function AppContent() {
             onSetHojaProyecto={handleSetHojaProyectoFromLev}
             onBatchSendToHoja={handleBatchSendToHojaFromLev}
             onOpenModulacion={() => navigateTo('modulacion', { modStep: 1 })}
+            onRequireRegistration={requestRegistrationForAction}
             onShowToast={showToast}
           />
         </Suspense>

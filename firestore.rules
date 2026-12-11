@@ -348,6 +348,33 @@ service cloud.firestore {
         && isValidTimestampMs(data.updatedAt);
     }
 
+    function isValidCatalogoMasterDoc(data) {
+      return data.keys().hasOnly([
+          'docId', 'publico', 'versionActual', 'updatedAt',
+          'totalPerfiles', 'totalHerrajes', 'totalFormulas',
+          'totalItems', 'totalWithImages', 'imagesOmittedForSizeLimit',
+          'publishedByEmail', 'catalogoJson'
+        ])
+        && data.docId == 'catalogo_master'
+        && data.publico == true
+        && data.versionActual is int
+        && data.versionActual >= 1
+        && data.versionActual <= 1000000
+        && isValidTimestampMs(data.updatedAt)
+        && data.totalPerfiles is int && data.totalPerfiles >= 0 && data.totalPerfiles <= 100000
+        && data.totalHerrajes is int && data.totalHerrajes >= 0 && data.totalHerrajes <= 100000
+        && data.totalFormulas is int && data.totalFormulas >= 0 && data.totalFormulas <= 100000
+        && data.totalItems is int && data.totalItems >= 0 && data.totalItems <= 200000
+        && data.totalWithImages is int && data.totalWithImages >= 0 && data.totalWithImages <= 200000
+        && data.imagesOmittedForSizeLimit is int
+        && data.imagesOmittedForSizeLimit >= 0
+        && data.imagesOmittedForSizeLimit <= 200000
+        && isValidOptString(data, 'publishedByEmail', 160)
+        && data.catalogoJson is string
+        && data.catalogoJson.size() >= 2
+        && data.catalogoJson.size() <= 920000;
+    }
+
     function isValidTutorialVideoDoc(data, videoId) {
       return data.keys().hasOnly([
           'id', 'titulo', 'categoria', 'descripcion', 'url', 'orden', 'createdAt', 'updatedAt'
@@ -614,16 +641,25 @@ service cloud.firestore {
     }
 
     match /config/{configId} {
-      allow read: if isValidId(configId) && isAdmin();
+      // `config/catalogo_master` holds the unified non-PII public catalog snapshot (1 read = full catalog).
+      // All other config documents (e.g. `config/admin`) and collection listing remain strictly admin-only.
+      allow get: if isValidId(configId) && (configId == 'catalogo_master' || isAdmin());
+      allow list: if isAdmin();
       allow create, update: if isValidId(configId)
         && isAdmin()
-        && isValidConfigDoc(incoming())
         && (
-          resource == null
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'passwordHash', 'passwordSalt', 'updatedAt', 'promocionesEnviadas',
-            'maintenanceMode', 'minAppVersion', 'announcement'
-          ])
+          (configId == 'catalogo_master' && isValidCatalogoMasterDoc(incoming()))
+          || (
+            configId != 'catalogo_master'
+            && isValidConfigDoc(incoming())
+            && (
+              resource == null
+              || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'passwordHash', 'passwordSalt', 'updatedAt', 'promocionesEnviadas',
+                'maintenanceMode', 'minAppVersion', 'announcement'
+              ])
+            )
+          )
         );
       allow delete: if isValidId(configId) && isAdmin();
     }

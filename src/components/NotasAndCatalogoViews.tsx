@@ -1165,12 +1165,8 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         setGlobalHerrajes(cachedHerrajes);
       }
 
-      const hasCachedValidImages = Boolean(
-        cachedPerfiles.some((p: CloudCatalogPerfilDoc) => Boolean(resolveCatalogItemImageSrc(p))) ||
-          cachedHerrajes.some((h: CloudCatalogHerrajeDoc) => Boolean(resolveCatalogItemImageSrc(h)))
-      );
-      const cacheIsFresh =
-        hasCachedValidImages && hasFreshSmartCacheSync('catalogo_global');
+      const hasCachedItems = cachedPerfiles.length > 0 || cachedHerrajes.length > 0;
+      const cacheIsFresh = hasCachedItems && hasFreshSmartCacheSync('catalogo_global');
 
       if (!forceDownload && cacheIsFresh) {
         const resolvedVer = Math.max(
@@ -1186,11 +1182,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
       const targetVersion = Math.max(meta.version, DEFAULT_CATALOG_VERSION);
       const needsDownload =
         forceDownload ||
-        !hasCachedValidImages ||
+        !hasCachedItems ||
         shouldDownloadGlobalCatalog({
           cloudVersion: targetVersion,
           localVersion,
-          hasCachedItems: hasCachedValidImages,
+          hasCachedItems,
         });
 
       if (needsDownload) {
@@ -1198,9 +1194,11 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         const appliedVersion = Math.max(snapshot.version, targetVersion, DEFAULT_CATALOG_VERSION);
         if (snapshot.perfiles.length > 0) {
           setGlobalPerfiles(snapshot.perfiles);
+          setCloudPerfiles(snapshot.perfiles);
         }
         if (snapshot.herrajes.length > 0) {
           setGlobalHerrajes(snapshot.herrajes);
+          setCloudHerrajes(snapshot.herrajes);
         }
         setSyncedCatalogVersion(appliedVersion);
         setBrokenImageUrls(new Set());
@@ -1353,6 +1351,14 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             Boolean(resolveCatalogItemImageSrc(item, undefined, brokenImageUrls))
           );
     if (resolvedCloud.length > 0) return resolvedCloud;
+    if (mergedCloudPerfiles.length > 0 || mergedCloudHerrajes.length > 0) {
+      return buildUnifiedCatalogItems([], mergedCloudPerfiles, mergedCloudHerrajes, {
+        includeWorkshopBase: false,
+        includeGlassBase: false,
+        includeHerrajesBase: false,
+        requireValidImage: false,
+      });
+    }
     if (!cloudCatalogLoading && (quotaNotice || isFirestoreQuotaCircuitOpen())) {
       return buildUnifiedCatalogItems([], [], [], {
         includeWorkshopBase: true,

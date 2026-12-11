@@ -22,6 +22,7 @@ import {
   LEV_LINEA_PERFIL_OPTS,
   LEV_MOSQUITERO_OPTS,
   LEV_TIPOS,
+  LEVANTAMIENTO_OUTPUT_REGISTER_SUBTITLE,
   LevantamientoCatalogoSeleccion,
   LevantamientoDestino,
   LevantamientoDraft,
@@ -195,6 +196,11 @@ interface Props {
   onSetHojaProyecto: (cliente: string, telefono?: string, direccion?: string) => void;
   onBatchSendToHoja?: (draft: LevantamientoDraft) => void;
   onOpenModulacion?: () => void;
+  onRequireRegistration?: (
+    label: string,
+    onAllowed: () => void,
+    customSubtitle?: string
+  ) => void;
   onShowToast?: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -205,6 +211,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
   onSetHojaProyecto,
   onBatchSendToHoja,
   onOpenModulacion,
+  onRequireRegistration,
   onShowToast,
 }) => {
   const [draft, setDraft] = useState<LevantamientoDraft>(() => {
@@ -1114,19 +1121,34 @@ export const LevantamientoRapido: React.FC<Props> = ({
     );
   };
 
-  const handleCopySummary = async () => {
+  const runOutputWithRegistration = useCallback(
+    (actionLabel: string, onAllowed: () => void) => {
+      if (onRequireRegistration) {
+        onRequireRegistration(actionLabel, onAllowed, LEVANTAMIENTO_OUTPUT_REGISTER_SUBTITLE);
+        return;
+      }
+      onAllowed();
+    },
+    [onRequireRegistration]
+  );
+
+  const handleCopySummary = () => {
     if (!ensureCliente()) return;
     if (draft.piezas.length === 0) {
       notify('Agrega al menos una medida.');
       return;
     }
     const text = buildLevantamientoWhatsappText(draft);
-    try {
-      await navigator.clipboard.writeText(text);
-      notify('Resumen copiado al portapapeles.', true);
-    } catch {
-      notify('No se pudo copiar al portapapeles.');
-    }
+    runOutputWithRegistration('Copiar resumen de levantamiento', () => {
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          notify('Resumen copiado al portapapeles.', true);
+        })
+        .catch(() => {
+          notify('No se pudo copiar al portapapeles.');
+        });
+    });
   };
 
   const handleShareWhatsapp = () => {
@@ -1136,7 +1158,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
       return;
     }
     const url = `https://wa.me/?text=${encodeURIComponent(buildLevantamientoWhatsappText(draft))}`;
-    openExternalLinkSafe(url);
+    runOutputWithRegistration('Enviar por WhatsApp', () => {
+      openExternalLinkSafe(url);
+    });
   };
 
   const handleSaveLevantamiento = () => {
@@ -1190,23 +1214,25 @@ export const LevantamientoRapido: React.FC<Props> = ({
   };
 
   const handleExportBackupJson = () => {
-    const payload = {
-      app: 'Aluminero Pro',
-      tipo: 'levantamientos',
-      exportedAt: new Date().toISOString(),
-      levantamientos: savedList,
-    };
-    const json = JSON.stringify(payload, null, 2);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `levantamientos-aluminero-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify('Respaldo de levantamientos exportado (.json).', true);
+    runOutputWithRegistration('Exportar respaldo de levantamientos', () => {
+      const payload = {
+        app: 'Aluminero Pro',
+        tipo: 'levantamientos',
+        exportedAt: new Date().toISOString(),
+        levantamientos: savedList,
+      };
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `levantamientos-aluminero-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify('Respaldo de levantamientos exportado (.json).', true);
+    });
   };
 
   const handleImportBackupJson = (file: File) => {
@@ -1242,19 +1268,23 @@ export const LevantamientoRapido: React.FC<Props> = ({
       notify('Agrega al menos una medida.');
       return;
     }
-    const nextClientes = upsertCliente({
-      nombre: cli,
-      telefono: draft.telefono,
-      direccion: draft.direccion,
+    runOutputWithRegistration('Pasar a Cotizador / Modulación de Cortes', () => {
+      const latestDraft = draftRef.current;
+      const latestCli = latestDraft.cliente.trim() || cli;
+      const nextClientes = upsertCliente({
+        nombre: latestCli,
+        telefono: latestDraft.telefono,
+        direccion: latestDraft.direccion,
+      });
+      setClientesGuardados(nextClientes);
+      applyClienteToHoja(latestCli, latestDraft.telefono, latestDraft.direccion);
+      safeSave(LEV_KEYS.draft, latestDraft);
+      pushView('dest');
     });
-    setClientesGuardados(nextClientes);
-    applyClienteToHoja(cli, draft.telefono, draft.direccion);
-    safeSave(LEV_KEYS.draft, draft);
-    pushView('dest');
   };
 
   const handleLaunchDestino = (dest: LevantamientoDestino) => {
-    const normalized = normalizeLevantamientoDraft(draft);
+    const normalized = normalizeLevantamientoDraft(draftRef.current);
     const outOfRange = normalized.piezas.find(
       (p) => !validateLevantamientoStrictRange(p.anchoCm, p.altoCm).valid
     );
@@ -1266,40 +1296,50 @@ export const LevantamientoRapido: React.FC<Props> = ({
       notify(msg);
       return;
     }
-    const piecesCopy = normalized.piezas.slice();
-    const clienteCopy = normalized.cliente.trim();
-    applyClienteToHoja(clienteCopy, normalized.telefono, normalized.direccion);
-    setClientesGuardados(
-      upsertCliente({
-        nombre: clienteCopy,
-        telefono: normalized.telefono,
-        direccion: normalized.direccion,
-      })
-    );
 
-    if (dest === 'cotizacion' && onBatchSendToHoja) {
+    const destLabel =
+      dest === 'modulacion'
+        ? 'Pasar a Modulación de Cortes'
+        : dest === 'cortes'
+          ? 'Pasar a Lista de Cortes'
+          : 'Pasar a Cotizador';
+
+    runOutputWithRegistration(destLabel, () => {
+      const piecesCopy = normalized.piezas.slice();
+      const clienteCopy = normalized.cliente.trim();
+      applyClienteToHoja(clienteCopy, normalized.telefono, normalized.direccion);
+      setClientesGuardados(
+        upsertCliente({
+          nombre: clienteCopy,
+          telefono: normalized.telefono,
+          direccion: normalized.direccion,
+        })
+      );
+
+      if (dest === 'cotizacion' && onBatchSendToHoja) {
+        closeAllViews(() => {
+          onBatchSendToHoja(normalized);
+        });
+        return;
+      }
+
+      safeSave(LEV_KEYS.activo, normalized);
+      window.dispatchEvent(new CustomEvent('aluminero:lev-activo-updated'));
+
+      if (dest === 'modulacion' && onOpenModulacion) {
+        closeAllViews(() => {
+          onOpenModulacion();
+        });
+        return;
+      }
+
       closeAllViews(() => {
-        onBatchSendToHoja(normalized);
+        setQueue(piecesCopy);
+        setQueueIdx(0);
+        setQueueCli(clienteCopy);
+        setQueueDest(dest);
+        enviarPieza(0, piecesCopy, clienteCopy, dest);
       });
-      return;
-    }
-
-    safeSave(LEV_KEYS.activo, normalized);
-    window.dispatchEvent(new CustomEvent('aluminero:lev-activo-updated'));
-
-    if (dest === 'modulacion' && onOpenModulacion) {
-      closeAllViews(() => {
-        onOpenModulacion();
-      });
-      return;
-    }
-
-    closeAllViews(() => {
-      setQueue(piecesCopy);
-      setQueueIdx(0);
-      setQueueCli(clienteCopy);
-      setQueueDest(dest);
-      enviarPieza(0, piecesCopy, clienteCopy, dest);
     });
   };
 
@@ -3345,14 +3385,15 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 ⚙️ Enviar a Cotizador / Lista de Cortes
               </button>
               <div className="row">
-                <button type="button" className="gr" onClick={handleShareWhatsapp}>
+                <button type="button" id="lv-btn-whatsapp" className="gr" onClick={handleShareWhatsapp}>
                   💬 Compartir por WhatsApp
                 </button>
                 <button
                   type="button"
+                  id="lv-btn-copy"
                   className="gh"
                   style={{ flex: '0 0 auto' }}
-                  onClick={() => void handleCopySummary()}
+                  onClick={handleCopySummary}
                 >
                   📋 Copiar
                 </button>

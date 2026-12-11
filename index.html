@@ -15,11 +15,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Aluminero" />
-    <meta name="app-version" content="v1.0.71" />
-    <link rel="manifest" href="/manifest.json?v=1.0.71" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=1.0.71" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=1.0.71" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=1.0.71" />
+    <meta name="app-version" content="v1.0.73" />
+    <link rel="manifest" href="/manifest.json?v=1.0.73" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=1.0.73" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=1.0.73" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=1.0.73" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -350,8 +350,8 @@
         });
         window.addEventListener('load', function () {
           try {
-            var expectedCache = 'aluminero-pro-v1.0.71';
-            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.71') {
+            var expectedCache = 'aluminero-pro-v1.0.73';
+            if ('caches' in window && localStorage.getItem('aluminero_last_app_version_v1') !== '1.0.73') {
               window.caches.keys().then(function (keys) {
                 return Promise.all(
                   keys.filter(function (k) { return k !== expectedCache; }).map(function (k) { return window.caches.delete(k); })
@@ -360,7 +360,7 @@
             }
           } catch (e) {}
           navigator.serviceWorker
-            .register('/sw.js?v=1.0.71', { scope: '/', updateViaCache: 'none' })
+            .register('/sw.js?v=1.0.73', { scope: '/', updateViaCache: 'none' })
             .then(function (reg) {
               if (reg && reg.waiting) {
                 try {

@@ -1728,4 +1728,67 @@ export function evaluateLevantamientoLineLimits(
   };
 }
 
+export const LEVANTAMIENTO_OUTPUT_REGISTER_SUBTITLE =
+  'Registra tu taller gratis para descargar el PDF, enviarlo por WhatsApp o pasarlo a cotización';
+
+export interface LevantamientoAccountStatusInput {
+  isPro?: boolean;
+  proActive?: boolean;
+  plan?: string | null;
+  tipo?: string | null;
+  cortesia?: boolean;
+  isRegistered?: boolean;
+  licencia?: {
+    active?: boolean;
+    plan?: string | null;
+    planCode?: string | null;
+    tipo?: string | null;
+    cortesia?: boolean;
+    expiresAt?: number | null;
+  } | null;
+}
+
+/**
+ * Determina si el usuario ya cuenta con un plan activo (PRO, vitalicia, prueba_gratis o cortesía)
+ * que debe ejecutar directamente las acciones finales de salida en Levantamiento Rápido
+ * sin mostrar el modal de registro ni promoción.
+ */
+export function hasActivePlanForLevantamientoOutput(
+  state: LevantamientoAccountStatusInput,
+  now: number = Date.now()
+): boolean {
+  if (state.isPro === true || state.proActive === true) return true;
+  if (state.cortesia === true) return true;
+  if (state.plan === 'vitalicia' || state.plan === 'pro') return true;
+  if (state.tipo === 'prueba_gratis') return true;
+
+  const lic = state.licencia;
+  if (lic && lic.active !== false) {
+    const notExpired = lic.expiresAt == null || lic.expiresAt > now;
+    if (notExpired) {
+      if (lic.cortesia === true) return true;
+      if (lic.plan === 'vitalicia' || lic.plan === 'pro') return true;
+      if (lic.tipo === 'prueba_gratis') return true;
+      if (lic.active === true) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * En Levantamiento Rápido, la entrada y medición son 100% libres.
+ * El registro se solicita únicamente al intentar exportar, enviar o transferir
+ * cuando el usuario está en Versión Gratuita y aún no se ha registrado.
+ */
+export function shouldRequireRegistrationForLevantamientoOutput(
+  state: LevantamientoAccountStatusInput,
+  now: number = Date.now()
+): boolean {
+  if (hasActivePlanForLevantamientoOutput(state, now)) return false;
+  if (state.isRegistered === true) return false;
+  return true;
+}
+
+
 

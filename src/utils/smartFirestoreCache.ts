@@ -30,6 +30,7 @@ const LS_DATA_PREFIX = 'alumpro_smart_cache_data_v1_';
 const LS_QUOTA_UNTIL_KEY = 'alumpro_firestore_quota_until_v1';
 
 export type SmartCacheKey =
+  | 'catalogo_master'
   | 'catalogo_global'
   | 'catalogo_global_meta'
   | 'catalogo_perfiles'
