@@ -146,6 +146,9 @@ export interface LicenciaState {
   adminAssigned?: boolean;
   linkedEmail?: string;
   tipo?: 'pagado' | 'prueba_gratis';
+  cortesia?: boolean;
+  isVitalicia?: boolean;
+  isPro?: boolean;
 }
 
 export interface CortesiaVitaliciaRecord {
@@ -501,6 +504,18 @@ export function getOrCreateDeviceId(): string {
     }
   }
   return id;
+}
+
+export function loadRawLicenciaRecord(): Record<string, unknown> | null {
+  try {
+    const parsed = safeJsonParse<unknown>(safeStorageGet(KEYS.LICENCIA), null);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function loadLicencia(): LicenciaState | null {
@@ -2442,7 +2457,20 @@ export function getUnlockedSkinsForLicense(
   proActive: boolean
 ): AppSkin[] {
   // Básica y Navideña disponibles en Versión Gratuita y en todos los planes PRO
-  if (!proActive || !licencia || !licencia.active) {
+  if (!proActive) {
+    return ['basica', 'navidena'];
+  }
+  const hasExplicitPermanentFlag = Boolean(
+    licencia &&
+      (licencia.plan === 'vitalicia' ||
+        licencia.tipo === 'prueba_gratis' ||
+        licencia.cortesia === true ||
+        licencia.isVitalicia === true)
+  );
+  if (hasExplicitPermanentFlag) {
+    return ['basica', 'navidena', 'ejecutiva', 'industrial'];
+  }
+  if (!licencia || !licencia.active) {
     return ['basica', 'navidena'];
   }
   const code = String(licencia.planCode || '').trim().toUpperCase();

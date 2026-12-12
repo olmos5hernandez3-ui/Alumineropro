@@ -33,6 +33,7 @@ import { formatMXN } from '../utils/storageHelpers';
 
 interface Props {
   isVitalicio: boolean;
+  hasFullAccess?: boolean;
   deviceId: string;
   tallerNombre: string;
   tallerTelefono: string;
@@ -43,6 +44,7 @@ interface Props {
 
 export const PedidosProveedoresPanel: React.FC<Props> = ({
   isVitalicio,
+  hasFullAccess = false,
   deviceId,
   tallerNombre,
   tallerTelefono,
@@ -50,6 +52,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
   onOpenProModal,
   onShowToast,
 }) => {
+  const effectiveFullAccess = Boolean(isVitalicio || hasFullAccess);
   const [proveedores, setProveedores] = useState<ProveedorRegistro[]>([]);
   const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
   const [selectedProveedorId, setSelectedProveedorId] = useState<string>('');
@@ -62,7 +65,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
   const [savingReceiptId, setSavingReceiptId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isVitalicio) return;
+    if (!effectiveFullAccess) return;
     const unsubProv = subscribeProveedores((list) => {
       const activos = list.filter((p) => p.activo);
       setProveedores(activos);
@@ -78,7 +81,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
       unsubProv();
       unsubPed();
     };
-  }, [isVitalicio, deviceId]);
+  }, [effectiveFullAccess, deviceId]);
 
   const filteredProveedores = useMemo(() => {
     if (estadoFilter === TODO_MEXICO_FILTER) return proveedores;
@@ -105,7 +108,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
   );
 
   const handleSendOrder = async () => {
-    if (!isVitalicio) {
+    if (!effectiveFullAccess) {
       onOpenProModal?.();
       return;
     }
@@ -239,7 +242,7 @@ export const PedidosProveedoresPanel: React.FC<Props> = ({
         </div>
       </div>
 
-      {!isVitalicio ? (
+      {!effectiveFullAccess ? (
         <div
           id="pedidos-vitalicio-locked"
           className="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-white/90 dark:bg-slate-950/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"

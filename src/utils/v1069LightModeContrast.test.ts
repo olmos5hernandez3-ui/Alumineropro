@@ -10,24 +10,24 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-test('v1.0.73 version and Service Worker cache are synchronized', () => {
-  assert.equal(APP_VERSION, '1.0.73');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.73');
+test('v1.0.74 version and Service Worker cache are synchronized', () => {
+  assert.equal(APP_VERSION, '1.0.74');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.74');
 
   const sw = readRepoFile('public/sw.js');
-  assert.match(sw, /^const APP_VERSION = '1\.0\.73';/m);
+  assert.match(sw, /^const APP_VERSION = '1\.0\.74';/m);
   assert.match(sw, /const CACHE_NAME = `aluminero-pro-v\$\{APP_VERSION\}`;/);
 
   const manifest = JSON.parse(readRepoFile('public/manifest.json'));
-  assert.equal(manifest.version, '1.0.73');
+  assert.equal(manifest.version, '1.0.74');
 
   const pkg = JSON.parse(readRepoFile('package.json'));
-  assert.equal(pkg.version, '1.0.73');
+  assert.equal(pkg.version, '1.0.74');
 
   const html = readRepoFile('index.html');
-  assert.ok(html.includes('content="v1.0.73"'));
-  assert.ok(html.includes('/sw.js?v=1.0.73'));
-  assert.ok(html.includes("aluminero-pro-v1.0.73"));
+  assert.ok(html.includes('content="v1.0.74"'));
+  assert.ok(html.includes('/sw.js?v=1.0.74'));
+  assert.ok(html.includes("aluminero-pro-v1.0.74"));
 });
 
 test('Light Mode status bar metadata syncs apple-mobile-web-app-status-bar-style and colorScheme', () => {

@@ -91,6 +91,8 @@ interface TopBarProps {
   currentView: ScreenId;
   title: string;
   proActive: boolean;
+  hasFullAccess?: boolean;
+  planBadgeText?: string;
   licencia: LicenciaState | null;
   trialExpiresAt: number | null;
   theme: ResolvedAppTheme;
@@ -113,6 +115,8 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   currentView,
   proActive,
+  hasFullAccess = false,
+  planBadgeText,
   licencia,
   trialExpiresAt,
   theme,
@@ -149,12 +153,23 @@ export const TopBar: React.FC<TopBarProps> = ({
     licencia && licencia.active && licencia.planCode !== 'G' && isProActive(licencia, nowTs)
   );
   const badge = formatLicenseCountdownBadge(
-    licencia && licencia.active ? licencia : null,
+    licencia && licencia.active !== false ? licencia : null,
     trialExpiresAt,
     nowTs
   );
-  const effectiveIsPro = badge.isPro || paidLicenseActive || proActive;
-  const licChipText = badge.text;
+  const effectiveIsPro = hasFullAccess || badge.isPro || paidLicenseActive || proActive;
+  const fallbackFullAccessBadge =
+    planBadgeText && planBadgeText !== 'Versión Gratuita'
+      ? planBadgeText
+      : licencia?.cortesia === true || licencia?.tipo === 'prueba_gratis' || licencia?.planCode === 'P'
+        ? 'PRO · Cortesía'
+        : 'PRO · Vitalicia';
+  const licChipText =
+    effectiveIsPro && (badge.text === 'Versión Gratuita' || (planBadgeText && (planBadgeText === 'PRO · Vitalicia' || planBadgeText === 'PRO · Cortesía')))
+      ? fallbackFullAccessBadge
+      : effectiveIsPro
+        ? badge.text
+        : 'Versión Gratuita';
 
   return (
     <header
@@ -409,6 +424,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 interface SideDrawerProps {
   open: boolean;
   proActive: boolean;
+  hasFullAccess?: boolean;
+  planBadgeText?: string;
   isTrialActive?: boolean;
   licencia?: LicenciaState | null;
   deviceId: string;
@@ -522,6 +539,8 @@ const SKIN_OPTIONS: SkinOptionMeta[] = [
 export const SideDrawer: React.FC<SideDrawerProps> = ({
   open,
   proActive,
+  hasFullAccess = false,
+  planBadgeText,
   isTrialActive = false,
   licencia = null,
   deviceId,
@@ -1653,7 +1672,17 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   : isDark ? 'text-sky-300' : 'text-blue-700'
               }`}
             >
-              {proActive ? (isTrialActive ? 'Prueba PRO' : 'Activa') : 'Gratuita'}
+              {proActive || hasFullAccess
+                ? isTrialActive
+                  ? 'Prueba PRO'
+                  : planBadgeText && planBadgeText !== 'Versión Gratuita'
+                    ? planBadgeText
+                    : licencia?.cortesia === true || licencia?.tipo === 'prueba_gratis'
+                      ? 'PRO · Cortesía'
+                      : licencia?.plan === 'vitalicia' || licencia?.isVitalicia === true || licencia?.expiresAt === null
+                        ? 'PRO · Vitalicia'
+                        : 'Activa'
+                : 'Gratuita'}
             </span>
           </div>
           <div className={`mt-1 text-[11.5px] leading-snug ${subTextClass}`}>

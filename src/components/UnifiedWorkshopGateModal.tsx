@@ -33,6 +33,7 @@ import type { LegalDocType } from './LegalModal';
 
 export interface UnifiedWorkshopGateModalProps {
   open: boolean;
+  hasFullAccess?: boolean;
   blocking?: boolean;
   taller: TallerConfig;
   detectedEstado?: string;
@@ -58,6 +59,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> = ({
   open,
+  hasFullAccess = false,
   blocking = false,
   taller,
   detectedEstado = '',
@@ -101,6 +103,7 @@ export const UnifiedWorkshopGateModal: React.FC<UnifiedWorkshopGateModalProps> =
     });
   }, [open, taller.estado, taller.ubicacion, normalizedDetectedEstado]);
 
+  if (hasFullAccess) return null;
   if (!open) return null;
 
   const cleanNombre = nombre.trim();

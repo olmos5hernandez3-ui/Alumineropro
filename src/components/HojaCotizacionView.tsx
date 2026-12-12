@@ -150,6 +150,7 @@ interface Props {
   onRequestPushPermission?: () => Promise<NotificationPermission | 'unsupported'>;
   onRecordFinalPdf?: (res: CotizacionPdfBlobResult) => void;
   proActive?: boolean;
+  hasFullAccess?: boolean;
   isVitalicio?: boolean;
   deviceId?: string;
   onOpenProModal?: () => void;
@@ -195,6 +196,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   onRequestPushPermission,
   onRecordFinalPdf,
   proActive = false,
+  hasFullAccess = false,
   isVitalicio = false,
   deviceId = '',
   onOpenProModal,
@@ -1813,6 +1815,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
                   {/* Envío y seguimiento visual de pedidos a proveedores (Exclusivo Versión Vitalicia) */}
                   <PedidosProveedoresPanel
                     isVitalicio={isVitalicio}
+                    hasFullAccess={hasFullAccess}
                     deviceId={deviceId}
                     tallerNombre={taller.nombre}
                     tallerTelefono={taller.tel}

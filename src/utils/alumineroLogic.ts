@@ -4671,10 +4671,29 @@ export function formatCountdownTimer(expiresAt: number | null, now: number = Dat
 }
 
 export function isEligibleForCloudBackup(
-  licencia: { active: boolean; planCode: string; planLabel?: string; expiresAt: number | null } | null,
+  licencia: {
+    active: boolean;
+    plan?: string | null;
+    planCode: string;
+    planLabel?: string;
+    tipo?: string | null;
+    cortesia?: boolean;
+    isVitalicia?: boolean;
+    expiresAt: number | null;
+  } | null,
   isTrialActive: boolean,
   now: number = Date.now()
 ): boolean {
+  if (
+    licencia &&
+    licencia.active !== false &&
+    (licencia.plan === 'vitalicia' ||
+      licencia.isVitalicia === true ||
+      licencia.cortesia === true ||
+      licencia.tipo === 'prueba_gratis')
+  ) {
+    return true;
+  }
   if (isTrialActive) return false;
   if (!licencia || !licencia.active || !isProActive(licencia, now)) return false;
   if (licencia.expiresAt === null) return true;
@@ -4694,7 +4713,8 @@ export function isEligibleForCloudBackup(
     lbl.includes('1 ano') ||
     lbl.includes('vitalici') ||
     lbl.includes('permanent') ||
-    lbl.includes('ilimitad')
+    lbl.includes('ilimitad') ||
+    lbl.includes('cortes')
   ) {
     return true;
   }
@@ -5132,8 +5152,13 @@ export type HomeMenuTier = 'free' | 'pro_paged' | 'pro_annual';
 export function getHomeMenuTier(
   licencia: {
     active: boolean;
+    plan?: string | null;
     planCode?: string | null;
     planLabel?: string | null;
+    tipo?: string | null;
+    cortesia?: boolean;
+    isVitalicia?: boolean;
+    isPro?: boolean;
     expiresAt: number | null;
     activatedAt?: number | null;
     activatedKey?: string | null;
@@ -5141,7 +5166,17 @@ export function getHomeMenuTier(
   proActive: boolean,
   nowTs: number = Date.now()
 ): HomeMenuTier {
-  if (!proActive || !licencia || !licencia.active) return 'free';
+  if (!proActive || !licencia) return 'free';
+  if (
+    licencia.active !== false &&
+    (licencia.plan === 'vitalicia' ||
+      licencia.isVitalicia === true ||
+      licencia.cortesia === true ||
+      licencia.tipo === 'prueba_gratis')
+  ) {
+    return 'pro_annual';
+  }
+  if (!licencia.active) return 'free';
   const code = String(licencia.planCode || '').trim().toUpperCase();
   const label = String(licencia.planLabel || '').toLowerCase();
   const key = String(licencia.activatedKey || '').trim().toUpperCase();
@@ -5164,7 +5199,7 @@ export function getHomeMenuTier(
     code === 'V' ||
     code === 'P' ||
     /^AP-[AVP]-/i.test(key) ||
-    /1\s*a[ñn]o|anual|365|vitalici|permanente/.test(label)
+    /1\s*a[ñn]o|anual|365|vitalici|permanente|cortes[ií]a/.test(label)
   ) {
     return 'pro_annual';
   }
@@ -5217,6 +5252,9 @@ export interface CloudDeviceRecord {
   ubicacion?: string;
   plan?: 'gratis' | 'pro' | 'vitalicia';
   active?: boolean;
+  cortesia?: boolean;
+  isVitalicia?: boolean;
+  isPro?: boolean;
   ultimaConexion?: number;
   homeMenuLayout?: unknown;
   termsAcceptedAt?: number | null;
@@ -5262,11 +5300,36 @@ export function isFreeTestProRecord(params: {
 
 export function isUnassignedAutoTrialDevice(
   dev:
-    | Partial<Pick<CloudDeviceRecord, 'lastKey' | 'adminAssigned' | 'trialActive' | 'planCode' | 'proActive'>>
+    | Partial<
+        Pick<
+          CloudDeviceRecord,
+          | 'lastKey'
+          | 'adminAssigned'
+          | 'trialActive'
+          | 'planCode'
+          | 'proActive'
+          | 'plan'
+          | 'tipo'
+          | 'cortesia'
+          | 'isVitalicia'
+          | 'isPro'
+        >
+      >
     | null
     | undefined
 ): boolean {
   if (!dev) return false;
+  // Nunca degradar ni sobrescribir cuentas con banderas de acceso completo (Vitalicia / PRO / Cortesía)
+  if (
+    dev.plan === 'vitalicia' ||
+    dev.plan === 'pro' ||
+    dev.tipo === 'prueba_gratis' ||
+    dev.cortesia === true ||
+    dev.isVitalicia === true ||
+    dev.isPro === true
+  ) {
+    return false;
+  }
   const hasKey = Boolean(String(dev.lastKey || '').trim());
   const isAssigned = Boolean(dev.adminAssigned);
   if (hasKey || isAssigned) return false;
@@ -6708,12 +6771,46 @@ export interface LicenseCountdownBadgeResult {
 }
 
 export function formatLicenseCountdownBadge(
-  licencia: { active: boolean; planCode?: string; planLabel?: string; expiresAt: number | null } | null | undefined,
+  licencia:
+    | {
+        active?: boolean;
+        plan?: string | null;
+        planCode?: string;
+        planLabel?: string;
+        tipo?: string | null;
+        cortesia?: boolean;
+        isVitalicia?: boolean;
+        isPro?: boolean;
+        expiresAt: number | null;
+      }
+    | null
+    | undefined,
   trialExpiresAt: number | null | undefined,
   nowTs: number = Date.now()
 ): LicenseCountdownBadgeResult {
-  if (licencia?.active) {
-    if (licencia.expiresAt === null) {
+  const isExplicitCortesia = Boolean(
+    licencia &&
+      licencia.active !== false &&
+      (licencia.cortesia === true || licencia.tipo === 'prueba_gratis')
+  );
+  const isExplicitVitalicia = Boolean(
+    licencia &&
+      licencia.active !== false &&
+      (licencia.plan === 'vitalicia' || licencia.isVitalicia === true)
+  );
+  const isExplicitPro = Boolean(
+    licencia &&
+      licencia.active !== false &&
+      (licencia.plan === 'pro' || licencia.isPro === true)
+  );
+
+  if (licencia?.active || isExplicitCortesia || isExplicitVitalicia || isExplicitPro) {
+    if (isExplicitCortesia) {
+      if (licencia?.expiresAt === null || licencia?.expiresAt === undefined || licencia.expiresAt > nowTs) {
+        return { text: 'PRO · Cortesía', isPro: true, isTrial: false, days: 9999, hours: 0 };
+      }
+    }
+    if (isExplicitVitalicia || licencia?.expiresAt === null || licencia?.expiresAt === undefined) {
       return { text: 'PRO · Vitalicia', isPro: true, isTrial: false, days: 9999, hours: 0 };
     }
     if (licencia.expiresAt > nowTs) {

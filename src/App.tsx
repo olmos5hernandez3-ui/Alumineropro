@@ -113,6 +113,12 @@ import {
   setActiveCloudDiscountRules,
   type DiscountRuleRecord,
 } from './utils/discountRulesLogic';
+import {
+  hasExplicitFullAccessFlag,
+  hasFullAccessFromRecord,
+  resolveGlobalFullAccess,
+  shouldBypassAllGates,
+} from './utils/fullAccessLogic';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
@@ -150,6 +156,7 @@ import {
   loadInventario,
   loadInventarioHerrajes,
   loadLicencia,
+  loadRawLicenciaRecord,
   loadNotas,
   loadObrasAprobadas,
   loadPerfilFotos,
@@ -476,8 +483,21 @@ function AppContent() {
     try {
       clearTrialStart();
       const loaded = normalizeLicenciaState(loadLicencia());
+      const rawLocal = loadRawLicenciaRecord();
+      const cortesiasMap = loadCortesiasVitalicias();
+      const bootFullAccess = resolveGlobalFullAccess({
+        deviceId,
+        licencia: loaded,
+        rawLocalLicencia: rawLocal,
+        cortesiasMap,
+      });
+      if (bootFullAccess.hasFullAccess && bootFullAccess.effectiveLicencia) {
+        return bootFullAccess.effectiveLicencia;
+      }
       if (!loaded || !loaded.active) return null;
-      const hasAuthorization = Boolean(loaded.activatedKey?.trim() || loaded.adminAssigned);
+      const hasAuthorization = Boolean(
+        loaded.activatedKey?.trim() || loaded.adminAssigned || hasExplicitFullAccessFlag(loaded)
+      );
       if (!hasAuthorization || !isProActive(loaded)) {
         saveLicencia(null);
         return null;
@@ -487,21 +507,38 @@ function AppContent() {
       return null;
     }
   });
+  const [cloudSelfDevice, setCloudSelfDevice] = useState<CloudDeviceRecord | null>(null);
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
 
-  const hasPaidOrManualPro = useMemo(() => isProActive(licencia, nowTs), [licencia, nowTs]);
+  const fullAccess = useMemo(
+    () =>
+      resolveGlobalFullAccess({
+        deviceId,
+        licencia,
+        rawLocalLicencia: loadRawLicenciaRecord(),
+        cloudDevice: cloudSelfDevice,
+        cortesiasMap: loadCortesiasVitalicias(),
+        now: nowTs,
+      }),
+    [deviceId, licencia, cloudSelfDevice, nowTs]
+  );
+
+  const hasFullAccess = fullAccess.hasFullAccess;
+  const isPro = hasFullAccess;
+  const effectiveLicencia = fullAccess.effectiveLicencia ?? licencia;
+  const hasPaidOrManualPro = useMemo(
+    () => hasFullAccess || isProActive(effectiveLicencia, nowTs),
+    [hasFullAccess, effectiveLicencia, nowTs]
+  );
+  const isTrialActive = fullAccess.isTimedTrial;
   const trialExpiresAt = useMemo<number | null>(
-    () => (hasPaidOrManualPro && licencia?.planCode === 'G' ? licencia.expiresAt : null),
-    [hasPaidOrManualPro, licencia]
+    () => (isTrialActive ? (effectiveLicencia?.expiresAt ?? null) : null),
+    [isTrialActive, effectiveLicencia]
   );
-  const isTrialActive = useMemo(
-    () => Boolean(hasPaidOrManualPro && licencia?.planCode === 'G'),
-    [hasPaidOrManualPro, licencia]
-  );
-  const proActive = hasPaidOrManualPro;
+  const proActive = hasFullAccess || isPro || hasPaidOrManualPro;
 
   useEffect(() => {
-    const nextExpiry = hasPaidOrManualPro ? (licencia?.expiresAt ?? null) : null;
+    const nextExpiry = hasPaidOrManualPro ? (effectiveLicencia?.expiresAt ?? null) : null;
     if (nextExpiry === null) return;
     const delay = nextExpiry - Date.now();
     if (delay <= 0) {
@@ -514,7 +551,7 @@ function AppContent() {
       setNowTs(Date.now());
     }, boundedDelay);
     return () => window.clearTimeout(timer);
-  }, [hasPaidOrManualPro, licencia, nowTs]);
+  }, [hasPaidOrManualPro, effectiveLicencia, nowTs]);
 
   type GlobalModalId =
     | 'drawer'
@@ -1043,8 +1080,8 @@ function AppContent() {
   };
 
   const unlockedSkins = useMemo(
-    () => getUnlockedSkinsForLicense(licencia, proActive),
-    [licencia, proActive]
+    () => getUnlockedSkinsForLicense(effectiveLicencia, proActive),
+    [effectiveLicencia, proActive]
   );
 
   const unreadAdminMessages = useMemo(() => {
@@ -1084,8 +1121,8 @@ function AppContent() {
   }, [resolvedTheme]);
 
   const homeMenuTier = useMemo(
-    () => getHomeMenuTier(licencia, proActive),
-    [licencia, proActive]
+    () => getHomeMenuTier(effectiveLicencia, proActive),
+    [effectiveLicencia, proActive]
   );
 
   const handleSelectSkin = useCallback((nextSkin: AppSkin) => {
@@ -1229,8 +1266,11 @@ function AppContent() {
   const revokedKeysRef = useRef<Set<string>>(new Set());
 
   const isCloudBackupEligible = useMemo(
-    () => isEligibleForCloudBackup(licencia, isTrialActive, nowTs),
-    [licencia, isTrialActive, nowTs]
+    () =>
+      fullAccess.isVitalicia ||
+      fullAccess.isCortesia ||
+      isEligibleForCloudBackup(effectiveLicencia, isTrialActive, nowTs),
+    [fullAccess.isVitalicia, fullAccess.isCortesia, effectiveLicencia, isTrialActive, nowTs]
   );
 
   const [cloudDevices, setCloudDevices] = useState<CloudDeviceRecord[]>([]);
@@ -1394,6 +1434,7 @@ function AppContent() {
         (d) => String(d.deviceId || '').trim().toUpperCase() === normSelfId
       );
       if (myCloudRec) {
+        setCloudSelfDevice(myCloudRec);
         // Sincroniza la bandera permanente promo_colega_usada desde Firestore hacia el respaldo local
         if (myCloudRec.promo_colega_usada === true) {
           const savedUsage = savePromoColegaUsage(
@@ -1415,8 +1456,16 @@ function AppContent() {
         const isCloudBlocked = Boolean(myCloudRec.blocked || myCloudRec.planCode === 'BLOCKED');
         const isCloudRevoked = Boolean(myCloudRec.revoked || myCloudRec.planCode === 'REVOKED');
         const isPlainLocalTrial = isUnassignedAutoTrialDevice(myCloudRec);
+        const hasCloudFullAccessFlag = hasExplicitFullAccessFlag(myCloudRec);
         const hasCloudAssignment = Boolean(
-          myCloudRec.adminAssigned || String(myCloudRec.lastKey || '').trim()
+          myCloudRec.adminAssigned ||
+            String(myCloudRec.lastKey || '').trim() ||
+            hasCloudFullAccessFlag
+        );
+        const isCloudLifetime = Boolean(
+          myCloudRec.plan === 'vitalicia' ||
+            myCloudRec.isVitalicia === true ||
+            myCloudRec.expiresAt === null
         );
         const cloudProValid =
           !isCloudBlocked &&
@@ -1424,9 +1473,14 @@ function AppContent() {
           !isCloudRevoked &&
           !isPlainLocalTrial &&
           hasCloudAssignment &&
-          myCloudRec.planCode !== 'FREE' &&
-          myCloudRec.proActive &&
-          (myCloudRec.expiresAt === null || myCloudRec.expiresAt > now);
+          (hasCloudFullAccessFlag || (myCloudRec.planCode !== 'FREE' && myCloudRec.proActive)) &&
+          (isCloudLifetime || (typeof myCloudRec.expiresAt === 'number' && myCloudRec.expiresAt > now));
+
+        const localHasProtectedFullAccess = Boolean(
+          hasExplicitFullAccessFlag(localLic) ||
+            hasExplicitFullAccessFlag(loadRawLicenciaRecord()) ||
+            loadCortesiasVitalicias()[normSelfId]?.active
+        );
 
         if (isCloudBlocked) {
           setAccessBlockedSync(true);
@@ -1440,20 +1494,47 @@ function AppContent() {
           } else if (isCloudRevoked) {
             revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
           } else if (cloudProValid) {
+            const cloudIsCortesia = Boolean(
+              myCloudRec.cortesia === true || myCloudRec.tipo === 'prueba_gratis'
+            );
+            const cloudIsVitalicia = Boolean(
+              myCloudRec.plan === 'vitalicia' || myCloudRec.isVitalicia === true || isCloudLifetime
+            );
+            const resolvedPlanCode =
+              myCloudRec.planCode && myCloudRec.planCode !== 'FREE'
+                ? myCloudRec.planCode
+                : cloudIsCortesia
+                  ? 'P'
+                  : 'V';
+            const resolvedPlanLabel =
+              myCloudRec.planLabel && myCloudRec.planLabel !== 'Versión Gratuita'
+                ? myCloudRec.planLabel
+                : cloudIsCortesia
+                  ? 'PRO · Cortesía'
+                  : 'PRO · Vitalicia';
             const needsSync =
               !localLic?.active ||
-              localLic.planCode !== myCloudRec.planCode ||
+              localLic.planCode !== resolvedPlanCode ||
               localLic.expiresAt !== myCloudRec.expiresAt ||
+              localLic.plan !== myCloudRec.plan ||
+              localLic.tipo !== myCloudRec.tipo ||
+              Boolean(localLic.cortesia) !== cloudIsCortesia ||
+              Boolean(localLic.isVitalicia) !== cloudIsVitalicia ||
               (Boolean(myCloudRec.lastKey) && localLic.activatedKey !== myCloudRec.lastKey);
             if (needsSync) {
               const syncedLic = normalizeLicenciaState({
                 active: true,
-                planCode: myCloudRec.planCode,
-                planLabel: myCloudRec.planLabel,
-                expiresAt: myCloudRec.expiresAt,
+                plan: myCloudRec.plan ?? (cloudIsVitalicia ? 'vitalicia' : 'pro'),
+                planCode: resolvedPlanCode,
+                planLabel: resolvedPlanLabel,
+                expiresAt: myCloudRec.expiresAt ?? null,
                 activatedAt: myCloudRec.updatedAt || now,
                 ...(myCloudRec.lastKey ? { activatedKey: myCloudRec.lastKey } : {}),
-                ...(myCloudRec.adminAssigned ? { adminAssigned: true } : {}),
+                ...(myCloudRec.adminAssigned || hasCloudFullAccessFlag ? { adminAssigned: true } : {}),
+                ...(myCloudRec.tipo ? { tipo: myCloudRec.tipo } : {}),
+                ...(cloudIsCortesia ? { cortesia: true } : {}),
+                ...(cloudIsVitalicia ? { isVitalicia: true } : {}),
+                isPro: true,
               });
               if (syncedLic) {
                 trialRevokedRef.current = false;
@@ -1464,7 +1545,7 @@ function AppContent() {
                 setLicencia(syncedLic);
               }
             }
-          } else if (!cloudProValid && localLic?.active) {
+          } else if (!cloudProValid && localLic?.active && !localHasProtectedFullAccess) {
             revokeLocalProAccess({
               showMessage: true,
               markTrialRevoked: false,
@@ -1487,6 +1568,10 @@ function AppContent() {
       if (!res || !res.ok || res.offline) return;
       clearTrialStart();
 
+      if (res.device) {
+        setCloudSelfDevice(res.device);
+      }
+
       if (Array.isArray(res.revokedKeys)) {
         const normalizedKeys = res.revokedKeys
           .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
@@ -1494,6 +1579,13 @@ function AppContent() {
         revokedKeysRef.current = new Set(normalizedKeys);
         setRevokedKeys(normalizedKeys);
       }
+
+      const normSelfId = String(deviceId || '').trim().toUpperCase();
+      const localHasProtectedFullAccess = Boolean(
+        hasExplicitFullAccessFlag(licenciaRef.current) ||
+          hasExplicitFullAccessFlag(loadRawLicenciaRecord()) ||
+          loadCortesiasVitalicias()[normSelfId]?.active
+      );
 
       if (res.blocked) {
         setAccessBlockedSync(true);
@@ -1504,8 +1596,57 @@ function AppContent() {
           handleRemoteSessionClosed();
         } else if (res.revoked || res.keyRevoked) {
           revokeLocalProAccess({ showMessage: true, markTrialRevoked: true });
+        } else if (res.device && (res.proActive || hasFullAccessFromRecord(res.device))) {
+          const dev = res.device;
+          const devIsCortesia = Boolean(dev.cortesia === true || dev.tipo === 'prueba_gratis');
+          const devIsVitalicia = Boolean(
+            dev.plan === 'vitalicia' || dev.isVitalicia === true || dev.expiresAt === null
+          );
+          const syncedLic = normalizeLicenciaState({
+            active: true,
+            plan: dev.plan ?? (devIsVitalicia ? 'vitalicia' : 'pro'),
+            planCode:
+              dev.planCode && dev.planCode !== 'FREE'
+                ? dev.planCode
+                : devIsCortesia
+                  ? 'P'
+                  : 'V',
+            planLabel:
+              dev.planLabel && dev.planLabel !== 'Versión Gratuita'
+                ? dev.planLabel
+                : devIsCortesia
+                  ? 'PRO · Cortesía'
+                  : 'PRO · Vitalicia',
+            expiresAt: dev.expiresAt ?? null,
+            activatedAt: dev.updatedAt || Date.now(),
+            ...(dev.lastKey ? { activatedKey: dev.lastKey } : {}),
+            ...(dev.adminAssigned || hasExplicitFullAccessFlag(dev) ? { adminAssigned: true } : {}),
+            ...(dev.tipo ? { tipo: dev.tipo } : {}),
+            ...(devIsCortesia ? { cortesia: true } : {}),
+            ...(devIsVitalicia ? { isVitalicia: true } : {}),
+            isPro: true,
+          });
+          if (syncedLic) {
+            const cur = licenciaRef.current;
+            const changed =
+              !cur?.active ||
+              cur.planCode !== syncedLic.planCode ||
+              cur.expiresAt !== syncedLic.expiresAt ||
+              cur.plan !== syncedLic.plan ||
+              cur.tipo !== syncedLic.tipo ||
+              Boolean(cur.cortesia) !== Boolean(syncedLic.cortesia) ||
+              Boolean(cur.isVitalicia) !== Boolean(syncedLic.isVitalicia);
+            if (changed) {
+              trialRevokedRef.current = false;
+              licenciaRef.current = syncedLic;
+              saveTrialRevoked(false);
+              setTrialRevoked(false);
+              saveLicencia(syncedLic);
+              setLicencia(syncedLic);
+            }
+          }
         } else if (res.existsInCloud === false || res.hasValidAssignment === false) {
-          if (licenciaRef.current?.active) {
+          if (licenciaRef.current?.active && !localHasProtectedFullAccess) {
             revokeLocalProAccess({
               showMessage: true,
               markTrialRevoked: false,
@@ -1513,7 +1654,7 @@ function AppContent() {
             });
           }
         } else if (!res.proActive) {
-          if (licenciaRef.current?.active) {
+          if (licenciaRef.current?.active && !localHasProtectedFullAccess) {
             revokeLocalProAccess({
               showMessage: true,
               markTrialRevoked: false,
@@ -2803,7 +2944,14 @@ function AppContent() {
           (Boolean(taller.correo?.trim()) || (taller.tel || '').replace(/\D/g, '').length >= 8)))
   );
 
-  const needsFirstTimeWorkshopGate = !isUserRegisteredAndAccepted;
+  const needsFirstTimeWorkshopGate = hasFullAccess ? false : !isUserRegisteredAndAccepted;
+
+  useEffect(() => {
+    if (hasFullAccess && unifiedGateTarget !== null) {
+      pendingGateCallbackRef.current = null;
+      setUnifiedGateTarget(null);
+    }
+  }, [hasFullAccess, unifiedGateTarget]);
 
   const handleSaveQuickEstado = useCallback(
     async (selectedEstado: EstadoMexico) => {
@@ -2982,6 +3130,11 @@ function AppContent() {
         openLevantamientoLazy();
         return;
       }
+      // Desbloqueo total directo para cuentas Vitalicia / PRO / Cortesía sin pedir registro
+      if (shouldBypassAllGates(hasFullAccess)) {
+        executeActiveTool(tool);
+        return;
+      }
       if (needsFirstTimeWorkshopGate) {
         pendingGateCallbackRef.current = null;
         setUnifiedGateTarget({ tool, label });
@@ -2989,19 +3142,27 @@ function AppContent() {
       }
       executeActiveTool(tool);
     },
-    [needsFirstTimeWorkshopGate, executeActiveTool, openLevantamientoLazy]
+    [hasFullAccess, needsFirstTimeWorkshopGate, executeActiveTool, openLevantamientoLazy]
   );
 
   const requestRegistrationForAction = useCallback(
     (label: string, onAllowed: () => void, customSubtitle?: string) => {
-      const currentLic = licenciaRef.current ?? licencia;
+      if (shouldBypassAllGates(hasFullAccess)) {
+        onAllowed();
+        return;
+      }
+      const currentLic = licenciaRef.current ?? effectiveLicencia;
       const cortesiasMap = loadCortesiasVitalicias();
       const normDeviceId = deviceId.trim().toUpperCase();
       const hasCortesia = Boolean(
-        cortesiasMap[normDeviceId]?.active || currentLic?.tipo === 'prueba_gratis'
+        cortesiasMap[normDeviceId]?.active ||
+          currentLic?.cortesia === true ||
+          currentLic?.tipo === 'prueba_gratis'
       );
       const hasActivePlan = hasActivePlanForLevantamientoOutput({
+        hasFullAccess,
         isPro: proActive,
+        isVitalicia: fullAccess.isVitalicia,
         proActive,
         plan: currentLic?.plan,
         tipo: currentLic?.tipo,
@@ -3019,11 +3180,22 @@ function AppContent() {
       }
       onAllowed();
     },
-    [needsFirstTimeWorkshopGate, proActive, licencia, deviceId]
+    [
+      hasFullAccess,
+      fullAccess.isVitalicia,
+      needsFirstTimeWorkshopGate,
+      proActive,
+      effectiveLicencia,
+      deviceId,
+    ]
   );
 
   const handleEntrarTrabajo = (cat: CategoriaTrabajo) => {
     if (cat === 'puertas') {
+      if (shouldBypassAllGates(hasFullAccess)) {
+        enterTrabajoDirect('puertas');
+        return;
+      }
       if (needsFirstTimeWorkshopGate) {
         requestActiveToolAccess('trabajo-puertas', 'Cotización y Cortes (Puertas)');
         return;
@@ -3062,24 +3234,36 @@ function AppContent() {
   );
 
   const showFreeReferral3DaysPromo = useMemo(
-    () => canShowFreeReferral3DaysPromo(proActive, promoColegaUsage.promo_colega_usada),
-    [proActive, promoColegaUsage.promo_colega_usada]
+    () => (hasFullAccess ? false : canShowFreeReferral3DaysPromo(proActive, promoColegaUsage.promo_colega_usada)),
+    [hasFullAccess, proActive, promoColegaUsage.promo_colega_usada]
   );
 
-  const homePromoMode: HomePromoCardMode = useMemo(
-    () =>
-      resolveHomePromoCardMode({
-        proActive,
-        welcomeTrialUsed: promoColegaUsage.promo_colega_usada,
-        referral5dBonusClaimed: referral5dBonus.claimed,
-        isLifetimePro: Boolean(licencia?.active && licencia.expiresAt === null),
-      }),
-    [proActive, promoColegaUsage.promo_colega_usada, referral5dBonus.claimed, licencia]
-  );
+  const homePromoMode: HomePromoCardMode = useMemo(() => {
+    if (hasFullAccess && !isTrialActive) return 'hidden';
+    return resolveHomePromoCardMode({
+      proActive,
+      welcomeTrialUsed: promoColegaUsage.promo_colega_usada,
+      referral5dBonusClaimed: referral5dBonus.claimed,
+      isLifetimePro: Boolean(
+        fullAccess.isVitalicia ||
+          fullAccess.isCortesia ||
+          (effectiveLicencia?.active && effectiveLicencia.expiresAt === null)
+      ),
+    });
+  }, [
+    hasFullAccess,
+    isTrialActive,
+    proActive,
+    promoColegaUsage.promo_colega_usada,
+    referral5dBonus.claimed,
+    fullAccess.isVitalicia,
+    fullAccess.isCortesia,
+    effectiveLicencia,
+  ]);
 
   const handleQuickCreateFromFrequentMaterial = useCallback(
     (item: FrequentMaterialSuggestion) => {
-      if (item.categoria === 'puertas' && !proActive) {
+      if (item.categoria === 'puertas' && !hasFullAccess && !proActive) {
         openGlobalModal('pro');
         return;
       }
@@ -3106,7 +3290,7 @@ function AppContent() {
       setParams(nextParams);
       setPrecioInput(taller.tarifasBase[item.linea] ?? cfg.tarifaBaseDefault);
       setReferencia(item.vidrioLabel || '');
-      if (needsFirstTimeWorkshopGate) {
+      if (!hasFullAccess && needsFirstTimeWorkshopGate) {
         requestActiveToolAccess(
           item.categoria === 'puertas' ? 'trabajo-puertas' : 'trabajo-ventanas',
           `Cotización rápida · ${item.title}`
@@ -3117,9 +3301,11 @@ function AppContent() {
       showToast(`Listo para crear nueva pieza con ${item.title}`, true);
     },
     [
+      hasFullAccess,
       proActive,
       openGlobalModal,
       taller.tarifasBase,
+      taller.toleranciasPorLinea,
       needsFirstTimeWorkshopGate,
       requestActiveToolAccess,
       navigateTo,
@@ -3317,6 +3503,10 @@ function AppContent() {
   const handleEntrarInventario = (
     tab?: 'existencias' | 'sobrantes' | 'perfiles' | 'vidrios' | 'herrajes'
   ) => {
+    if (shouldBypassAllGates(hasFullAccess)) {
+      navigateTo('inventario', tab ? { invTab: tab } : undefined);
+      return;
+    }
     if (needsFirstTimeWorkshopGate) {
       requestRegistrationForAction('Inventario de Taller', () => {
         navigateTo('inventario', tab ? { invTab: tab } : undefined);
@@ -4244,7 +4434,7 @@ function AppContent() {
         // Optimización v1.0.68: no escanear la colección /devices al iniciar sesión con Google.
         // Los registros de administración se consultan únicamente bajo demanda desde "Actualizar Nube".
 
-        if (!proActive && !promoColegaUsage.promo_colega_usada) {
+        if (!hasFullAccess && !proActive && !promoColegaUsage.promo_colega_usada) {
           handleActivateWelcome3DaysTrial();
         }
         if (unifiedGateTarget?.tool) {
@@ -4390,7 +4580,7 @@ function AppContent() {
         const apertura =
           resolved.apertura || (lineaCfg.categoria === 'puertas' ? 'abatible' : 'corrediza');
         const qty = Math.max(1, Number(p.cant) || 1);
-        const effectiveProActive = proActive || isProActive(licenciaRef.current);
+        const effectiveProActive = hasFullAccess || proActive || isProActive(licenciaRef.current);
         if (!effectiveProActive && (lineaCfg.pro || isFeatureProRequired(resolved.linea, apertura, qty))) {
           skippedProCount += 1;
           continue;
@@ -5201,7 +5391,9 @@ function AppContent() {
         currentView={currentView}
         title={screenTitleMap[currentView]}
         proActive={proActive}
-        licencia={licencia}
+        hasFullAccess={hasFullAccess}
+        planBadgeText={fullAccess.badgeText}
+        licencia={effectiveLicencia}
         trialExpiresAt={trialExpiresAt}
         theme={resolvedTheme}
         isOnline={isOnline}
@@ -5505,6 +5697,7 @@ function AppContent() {
             obrasAprobadas={obrasAprobadas}
             perfilFotos={perfilFotos}
             proActive={proActive}
+            hasFullAccess={hasFullAccess}
             isVitalicio={isVitalicioLicense(licencia)}
             deviceId={deviceId}
             isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
@@ -6335,8 +6528,10 @@ function AppContent() {
       <SideDrawer
         open={drawerOpen}
         proActive={proActive}
+        hasFullAccess={hasFullAccess}
+        planBadgeText={fullAccess.badgeText}
         isTrialActive={isTrialActive}
-        licencia={licencia}
+        licencia={effectiveLicencia}
         deviceId={deviceId}
         theme={resolvedTheme}
         themePreference={themePreference}
@@ -6458,8 +6653,10 @@ function AppContent() {
       <ProModal
         open={proModalOpen}
         deviceId={deviceId}
-        licencia={licencia}
+        licencia={effectiveLicencia}
         proActive={proActive}
+        hasFullAccess={hasFullAccess}
+        planBadgeText={fullAccess.badgeText}
         promoColegaUsed={promoColegaUsage.promo_colega_usada}
         trialExpiresAt={trialExpiresAt}
         whatsappNumber={sugerenciasWhatsapp}
@@ -7092,7 +7289,8 @@ function AppContent() {
       />
 
       <UnifiedWorkshopGateModal
-        open={unifiedGateTarget !== null}
+        open={!hasFullAccess && unifiedGateTarget !== null}
+        hasFullAccess={hasFullAccess}
         blocking={false}
         targetToolLabel={unifiedGateTarget?.label || 'Cotización y Cortes'}
         customSubtitle={unifiedGateTarget?.subtitle}
@@ -7227,7 +7425,7 @@ function AppContent() {
 
           const targetTool = unifiedGateTarget?.tool;
           setUnifiedGateTarget(null);
-          if (!proActive && !promoColegaUsage.promo_colega_usada) {
+          if (!hasFullAccess && !proActive && !promoColegaUsage.promo_colega_usada) {
             handleActivateWelcome3DaysTrial();
           } else {
             showToast(`¡Bienvenido, ${nombre}! Registro guardado en la nube.`, true);
@@ -7265,7 +7463,7 @@ function AppContent() {
       <CloudBackupModal
         open={cloudBackupOpen}
         deviceId={deviceId}
-        licencia={licencia}
+        licencia={effectiveLicencia}
         session={cloudAccountSession}
         isEligible={isCloudBackupEligible}
         proActive={proActive}

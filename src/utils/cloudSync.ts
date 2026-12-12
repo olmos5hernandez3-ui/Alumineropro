@@ -226,9 +226,9 @@ function buildSafeDeviceRecord(
     .trim()
     .slice(0, 100);
   const derivedPlan: 'gratis' | 'pro' | 'vitalicia' =
-    input.plan === 'vitalicia'
+    input.plan === 'vitalicia' || input.isVitalicia === true || existing?.plan === 'vitalicia' && !blockedVal && !input.revoked && proVal
       ? 'vitalicia'
-      : derivedStatus === 'pro'
+      : input.plan === 'pro' || input.isPro === true || derivedStatus === 'pro'
         ? 'pro'
         : 'gratis';
   const resolvedTipo =
@@ -237,6 +237,30 @@ function buildSafeDeviceRecord(
       : existing?.tipo === 'pagado' || existing?.tipo === 'prueba_gratis'
         ? existing.tipo
         : undefined;
+  const resolvedCortesia =
+    input.cortesia !== undefined
+      ? Boolean(input.cortesia)
+      : existing?.cortesia !== undefined
+        ? Boolean(existing.cortesia)
+        : resolvedTipo === 'prueba_gratis'
+          ? true
+          : undefined;
+  const resolvedIsVitalicia =
+    input.isVitalicia !== undefined
+      ? Boolean(input.isVitalicia)
+      : existing?.isVitalicia !== undefined
+        ? Boolean(existing.isVitalicia)
+        : derivedPlan === 'vitalicia' && !blockedVal && !input.revoked
+          ? true
+          : undefined;
+  const resolvedIsPro =
+    input.isPro !== undefined
+      ? Boolean(input.isPro)
+      : existing?.isPro !== undefined
+        ? Boolean(existing.isPro)
+        : proVal && !blockedVal && !input.revoked
+          ? true
+          : undefined;
 
   const base: CloudDeviceRecord = {
     deviceId: safeId,
@@ -255,6 +279,9 @@ function buildSafeDeviceRecord(
     proActive: proVal,
     plan: derivedPlan,
     ...(resolvedTipo ? { tipo: resolvedTipo } : {}),
+    ...(resolvedCortesia !== undefined ? { cortesia: resolvedCortesia } : {}),
+    ...(resolvedIsVitalicia !== undefined ? { isVitalicia: resolvedIsVitalicia } : {}),
+    ...(resolvedIsPro !== undefined ? { isPro: resolvedIsPro } : {}),
     ...(input.active !== undefined ? { active: Boolean(input.active) } : {}),
     planCode: planCodeClean,
     planLabel: String(input.planLabel || 'Versión Gratuita').trim().slice(0, 80) || 'Versión Gratuita',
@@ -1194,6 +1221,28 @@ export async function syncDeviceToCloud(params: {
     const deviceLockedByRevocation =
       revoked && (submittedKeyRevoked || !cleanLicKey || (revokedAt ?? updatedAt) >= clientActivatedAt);
 
+    const existingHasExplicitFullAccess = Boolean(
+      existing &&
+        !blocked &&
+        !revoked &&
+        (existing.plan === 'vitalicia' ||
+          existing.plan === 'pro' ||
+          existing.tipo === 'prueba_gratis' ||
+          existing.cortesia === true ||
+          existing.isVitalicia === true ||
+          existing.isPro === true)
+    );
+    const incomingHasExplicitFullAccess = Boolean(
+      params.licencia &&
+        params.licencia.active !== false &&
+        (params.licencia.plan === 'vitalicia' ||
+          params.licencia.plan === 'pro' ||
+          params.licencia.tipo === 'prueba_gratis' ||
+          params.licencia.cortesia === true ||
+          params.licencia.isVitalicia === true ||
+          params.licencia.isPro === true)
+    );
+
     if (blocked) {
       proActive = false;
       planCode = 'BLOCKED';
@@ -1223,19 +1272,34 @@ export async function syncDeviceToCloud(params: {
       trialActive = false;
       adminAssigned = false;
     } else if (eventType === 'license_sync') {
-      if (params.licencia && params.licencia.active && (hasValidNonRevokedKey || adminAssigned)) {
+      if (
+        params.licencia &&
+        (params.licencia.active || incomingHasExplicitFullAccess) &&
+        (hasValidNonRevokedKey || adminAssigned || incomingHasExplicitFullAccess)
+      ) {
         proActive =
+          params.licencia.plan === 'vitalicia' ||
+          params.licencia.isVitalicia === true ||
           params.licencia.expiresAt === null ||
           params.licencia.expiresAt === undefined ||
           params.licencia.expiresAt > now;
-        planCode = String(params.licencia.planCode || 'M');
-        planLabel = String(params.licencia.planLabel || 'PRO');
+        planCode = String(
+          params.licencia.planCode ||
+            (params.licencia.cortesia || params.licencia.tipo === 'prueba_gratis' ? 'P' : 'V')
+        );
+        planLabel = String(
+          params.licencia.planLabel ||
+            (params.licencia.cortesia || params.licencia.tipo === 'prueba_gratis'
+              ? 'PRO · Cortesía'
+              : 'PRO · Vitalicia')
+        );
         expiresAt = params.licencia.expiresAt ?? null;
         revoked = false;
         revokedAt = null;
         trialActive = planCode === 'G';
+        if (incomingHasExplicitFullAccess) adminAssigned = true;
         if (cleanLicKey) lastKey = cleanLicKey;
-      } else {
+      } else if (!existingHasExplicitFullAccess) {
         proActive = false;
         planCode = 'FREE';
         planLabel = 'Versión Gratuita';
@@ -1244,21 +1308,38 @@ export async function syncDeviceToCloud(params: {
         adminAssigned = false;
       }
       updatedAt = now;
-    } else if (params.licencia && params.licencia.active) {
+    } else if (params.licencia && (params.licencia.active || incomingHasExplicitFullAccess)) {
       const serverHasNewerDecision = existing && existing.updatedAt > clientActivatedAt + 1000;
-      if (!serverHasNewerDecision && hasValidNonRevokedKey && (!existing || !existing.revoked)) {
+      if (
+        !serverHasNewerDecision &&
+        (hasValidNonRevokedKey || incomingHasExplicitFullAccess) &&
+        (!existing || !existing.revoked)
+      ) {
         proActive =
+          params.licencia.plan === 'vitalicia' ||
+          params.licencia.isVitalicia === true ||
           params.licencia.expiresAt === null ||
           params.licencia.expiresAt === undefined ||
           params.licencia.expiresAt > now;
-        planCode = String(params.licencia.planCode || 'M');
-        planLabel = String(params.licencia.planLabel || 'PRO');
+        planCode = String(
+          params.licencia.planCode ||
+            (params.licencia.cortesia || params.licencia.tipo === 'prueba_gratis' ? 'P' : 'V')
+        );
+        planLabel = String(
+          params.licencia.planLabel ||
+            (params.licencia.cortesia || params.licencia.tipo === 'prueba_gratis'
+              ? 'PRO · Cortesía'
+              : 'PRO · Vitalicia')
+        );
         expiresAt = params.licencia.expiresAt ?? null;
         updatedAt = Math.max(updatedAt, clientActivatedAt || now);
         revoked = false;
         revokedAt = null;
         trialActive = planCode === 'G';
-        lastKey = cleanLicKey;
+        if (incomingHasExplicitFullAccess) adminAssigned = true;
+        if (cleanLicKey) lastKey = cleanLicKey;
+      } else if (existingHasExplicitFullAccess) {
+        proActive = true;
       }
     } else if (!existing) {
       proActive = false;
@@ -1270,7 +1351,32 @@ export async function syncDeviceToCloud(params: {
       revokedAt = null;
       trialActive = false;
       adminAssigned = false;
-    } else if (isUnassignedAutoTrialDevice({ lastKey, adminAssigned, trialActive, planCode, proActive })) {
+    } else if (existingHasExplicitFullAccess) {
+      // Nunca degradar un dispositivo con bandera Vitalicia / PRO / Cortesía en Firestore
+      proActive = true;
+      if (planCode === 'FREE') {
+        planCode = existing.cortesia || existing.tipo === 'prueba_gratis' ? 'P' : 'V';
+      }
+      if (!planLabel || planLabel === 'Versión Gratuita') {
+        planLabel =
+          existing.cortesia || existing.tipo === 'prueba_gratis'
+            ? 'PRO · Cortesía'
+            : 'PRO · Vitalicia';
+      }
+    } else if (
+      isUnassignedAutoTrialDevice({
+        lastKey,
+        adminAssigned,
+        trialActive,
+        planCode,
+        proActive,
+        plan: existing.plan,
+        tipo: existing.tipo,
+        cortesia: existing.cortesia,
+        isVitalicia: existing.isVitalicia,
+        isPro: existing.isPro,
+      })
+    ) {
       proActive = false;
       planCode = 'FREE';
       planLabel = 'Versión Gratuita';
@@ -1285,7 +1391,15 @@ export async function syncDeviceToCloud(params: {
       trialActive = false;
     }
 
-    if (proActive && expiresAt !== null && expiresAt <= now) {
+    if (
+      proActive &&
+      expiresAt !== null &&
+      expiresAt <= now &&
+      existing?.plan !== 'vitalicia' &&
+      existing?.isVitalicia !== true &&
+      params.licencia?.plan !== 'vitalicia' &&
+      params.licencia?.isVitalicia !== true
+    ) {
       proActive = false;
     }
 
@@ -1329,6 +1443,23 @@ export async function syncDeviceToCloud(params: {
         totalMinutes: (existing?.totalMinutes ?? 0) + minsDelta,
         activeDays,
         proActive,
+        plan:
+          params.licencia?.plan ||
+          existing?.plan ||
+          (proActive && expiresAt === null ? 'vitalicia' : proActive ? 'pro' : 'gratis'),
+        tipo: params.licencia?.tipo || existing?.tipo,
+        cortesia:
+          params.licencia?.cortesia !== undefined
+            ? params.licencia.cortesia
+            : existing?.cortesia,
+        isVitalicia:
+          params.licencia?.isVitalicia !== undefined
+            ? params.licencia.isVitalicia
+            : existing?.isVitalicia,
+        isPro:
+          params.licencia?.isPro !== undefined
+            ? params.licencia.isPro
+            : existing?.isPro ?? (proActive ? true : undefined),
         planCode,
         planLabel,
         expiresAt,
@@ -1684,8 +1815,23 @@ export async function verifyDeviceStatusInCloud(params: {
       }
     }
 
+    const hasExplicitFullAccessFlag = Boolean(
+      latestDevice &&
+        (latestDevice.plan === 'vitalicia' ||
+          latestDevice.plan === 'pro' ||
+          latestDevice.tipo === 'prueba_gratis' ||
+          latestDevice.cortesia === true ||
+          latestDevice.isVitalicia === true ||
+          latestDevice.isPro === true)
+    );
     const hasValidAssignment = Boolean(
-      latestDevice && (String(latestDevice.lastKey || '').trim() || latestDevice.adminAssigned)
+      latestDevice &&
+        (String(latestDevice.lastKey || '').trim() ||
+          latestDevice.adminAssigned ||
+          hasExplicitFullAccessFlag)
+    );
+    const isLifetimeVitalicia = Boolean(
+      latestDevice && (latestDevice.plan === 'vitalicia' || latestDevice.isVitalicia === true)
     );
     const effectivePro = Boolean(
       latestDevice &&
@@ -1694,10 +1840,27 @@ export async function verifyDeviceStatusInCloud(params: {
         !keyRevoked &&
         !deviceRevoked &&
         !sessionMoved &&
-        !expired &&
-        latestDevice.planCode !== 'FREE' &&
-        latestDevice.proActive
+        (!expired || isLifetimeVitalicia) &&
+        (hasExplicitFullAccessFlag || (latestDevice.planCode !== 'FREE' && latestDevice.proActive))
     );
+
+    const resolvedCloudPlanCode = isBlocked
+      ? 'BLOCKED'
+      : latestDevice?.planCode && latestDevice.planCode !== 'FREE'
+        ? latestDevice.planCode
+        : effectivePro
+          ? latestDevice?.cortesia || latestDevice?.tipo === 'prueba_gratis'
+            ? 'P'
+            : 'V'
+          : 'FREE';
+    const resolvedCloudPlanLabel = isBlocked
+      ? 'Bloqueado'
+      : effectivePro &&
+          (!latestDevice?.planLabel || latestDevice.planLabel === 'Versión Gratuita')
+        ? latestDevice?.cortesia || latestDevice?.tipo === 'prueba_gratis'
+          ? 'PRO · Cortesía'
+          : 'PRO · Vitalicia'
+        : latestDevice?.planLabel || 'Versión Gratuita';
 
     // Nunca ejecutar fetchAllCollectionsSnapshot en verificaciones periódicas de dispositivo:
     // solo validar el documento propio `devices/{normId}` para proteger la cuota diaria de 50k lecturas.
@@ -1705,15 +1868,15 @@ export async function verifyDeviceStatusInCloud(params: {
       ok: true,
       existsInCloud,
       hasValidAssignment,
-      adminAssigned: Boolean(latestDevice?.adminAssigned),
+      adminAssigned: Boolean(latestDevice?.adminAssigned || hasExplicitFullAccessFlag),
       blocked: isBlocked,
       revoked: keyRevoked || deviceRevoked || isBlocked,
       keyRevoked,
-      expired,
+      expired: isLifetimeVitalicia ? false : expired,
       sessionMoved,
       proActive: effectivePro,
-      planCode: isBlocked ? 'BLOCKED' : latestDevice?.planCode || 'FREE',
-      planLabel: isBlocked ? 'Bloqueado' : latestDevice?.planLabel || 'Versión Gratuita',
+      planCode: resolvedCloudPlanCode,
+      planLabel: resolvedCloudPlanLabel,
       expiresAt: isBlocked ? null : latestDevice?.expiresAt ?? null,
       device: latestDevice,
       serverTime: now,

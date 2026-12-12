@@ -116,6 +116,8 @@ interface ProModalProps {
   deviceId: string;
   licencia: LicenciaState | null;
   proActive: boolean;
+  hasFullAccess?: boolean;
+  planBadgeText?: string;
   promoColegaUsed?: boolean;
   trialExpiresAt?: number | null;
   whatsappNumber?: string;
@@ -134,6 +136,8 @@ export const ProModal: React.FC<ProModalProps> = ({
   deviceId,
   licencia,
   proActive,
+  hasFullAccess = false,
+  planBadgeText,
   promoColegaUsed = false,
   trialExpiresAt = null,
   whatsappNumber = '',
@@ -366,12 +370,19 @@ export const ProModal: React.FC<ProModalProps> = ({
           </div>
         )}
 
-        {proActive && licencia ? (
+        {(proActive || hasFullAccess) ? (
           <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[12.5px]">
-            <strong className="block">✓ Licencia Activa: {licencia?.planLabel || 'PRO'}</strong>
+            <strong className="block">
+              ✓ Licencia Activa:{' '}
+              {planBadgeText && planBadgeText !== 'Versión Gratuita'
+                ? planBadgeText
+                : licencia?.planLabel || 'PRO · Vitalicia'}
+            </strong>
             <span>
               {licencia?.expiresAt === null || licencia?.expiresAt === undefined
-                ? 'Vigencia vitalicia'
+                ? licencia?.cortesia || licencia?.tipo === 'prueba_gratis'
+                  ? 'Vigencia vitalicia · Cortesía PRO'
+                  : 'Vigencia vitalicia'
                 : Number.isFinite(licencia.expiresAt)
                   ? `Vence: ${new Date(licencia.expiresAt).toLocaleString('es-MX')}`
                   : 'Licencia activa'}
@@ -400,7 +411,8 @@ export const ProModal: React.FC<ProModalProps> = ({
           </div>
         )}
 
-        {/* Sección Adquirir Licencia PRO */}
+        {/* Sección Adquirir Licencia PRO (oculta en cuentas Vitalicia / PRO / Cortesía vigentes sin límite de prueba 3 días) */}
+        {!((proActive || hasFullAccess) && !(licencia?.planCode === 'G' && trialInfo?.active)) && (
         <div
           id="pro-adquirir-section"
           className="mt-3.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col gap-3"
@@ -634,6 +646,7 @@ export const ProModal: React.FC<ProModalProps> = ({
             <span>Activar por WhatsApp (Transferencia SPEI / OXXO)</span>
           </a>
         </div>
+        )}
 
         {/* Separador visual claro entre Pagos / Comprobante y Canje de Clave / PIN */}
         <div className="my-5 flex items-center gap-3" aria-hidden="true">
@@ -5032,11 +5045,18 @@ export const CloudBackupModal: React.FC<CloudBackupModalProps> = ({
 }) => {
   const isVitalicioOrActivePro = Boolean(
     isAdmin ||
-      (proActive && licencia?.active) ||
-      (licencia?.active &&
-        (licencia.expiresAt === null ||
+      proActive ||
+      (licencia &&
+        licencia.active !== false &&
+        (licencia.plan === 'vitalicia' ||
+          licencia.plan === 'pro' ||
+          licencia.tipo === 'prueba_gratis' ||
+          licencia.cortesia === true ||
+          licencia.isVitalicia === true ||
+          licencia.isPro === true ||
+          licencia.expiresAt === null ||
           /^(V|VITALICIO|P)$/i.test(String(licencia.planCode || '').trim()) ||
-          /vitalici|permanent|ilimitad/i.test(String(licencia.planLabel || ''))))
+          /vitalici|permanent|ilimitad|cortes/i.test(String(licencia.planLabel || ''))))
   );
   const effectiveEligible = Boolean(isEligible || isVitalicioOrActivePro);
 

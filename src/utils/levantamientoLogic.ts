@@ -1732,7 +1732,9 @@ export const LEVANTAMIENTO_OUTPUT_REGISTER_SUBTITLE =
   'Registra tu taller gratis para descargar el PDF, enviarlo por WhatsApp o pasarlo a cotización';
 
 export interface LevantamientoAccountStatusInput {
+  hasFullAccess?: boolean;
   isPro?: boolean;
+  isVitalicia?: boolean;
   proActive?: boolean;
   plan?: string | null;
   tipo?: string | null;
@@ -1744,6 +1746,8 @@ export interface LevantamientoAccountStatusInput {
     planCode?: string | null;
     tipo?: string | null;
     cortesia?: boolean;
+    isVitalicia?: boolean;
+    isPro?: boolean;
     expiresAt?: number | null;
   } | null;
 }
@@ -1757,7 +1761,14 @@ export function hasActivePlanForLevantamientoOutput(
   state: LevantamientoAccountStatusInput,
   now: number = Date.now()
 ): boolean {
-  if (state.isPro === true || state.proActive === true) return true;
+  if (
+    state.hasFullAccess === true ||
+    state.isPro === true ||
+    state.isVitalicia === true ||
+    state.proActive === true
+  ) {
+    return true;
+  }
   if (state.cortesia === true) return true;
   if (state.plan === 'vitalicia' || state.plan === 'pro') return true;
   if (state.tipo === 'prueba_gratis') return true;
@@ -1765,9 +1776,10 @@ export function hasActivePlanForLevantamientoOutput(
   const lic = state.licencia;
   if (lic && lic.active !== false) {
     const notExpired = lic.expiresAt == null || lic.expiresAt > now;
+    if (lic.plan === 'vitalicia' || lic.isVitalicia === true) return true;
     if (notExpired) {
-      if (lic.cortesia === true) return true;
-      if (lic.plan === 'vitalicia' || lic.plan === 'pro') return true;
+      if (lic.cortesia === true || lic.isPro === true) return true;
+      if (lic.plan === 'pro') return true;
       if (lic.tipo === 'prueba_gratis') return true;
       if (lic.active === true) return true;
     }

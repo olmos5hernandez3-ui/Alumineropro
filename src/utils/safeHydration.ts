@@ -149,14 +149,27 @@ export function normalizeLicenciaState(raw: unknown): LicenciaState | null {
   const obj = raw as Record<string, unknown>;
   const planCodeRaw = safeString(obj.planCode, '').trim();
   const planLabelRaw = safeString(obj.planLabel, '').trim();
-  if (!planCodeRaw && !planLabelRaw && obj.active !== true) {
+  const rawPlanStr = safeString(obj.plan, '').trim().toLowerCase();
+  const rawTipoStr = safeString(obj.tipo, '').trim().toLowerCase();
+  const hasExplicitFullAccessFlag =
+    rawPlanStr === 'vitalicia' ||
+    rawPlanStr === 'pro' ||
+    rawTipoStr === 'prueba_gratis' ||
+    obj.cortesia === true ||
+    obj.isVitalicia === true ||
+    obj.isPro === true;
+
+  if (!planCodeRaw && !planLabelRaw && obj.active !== true && !hasExplicitFullAccessFlag) {
     return null;
   }
   const activatedKey = safeString(obj.activatedKey ?? obj.keyCode, '').trim();
   const active =
     obj.active === false
       ? false
-      : obj.active === true || Boolean(obj.adminAssigned) || Boolean(activatedKey);
+      : obj.active === true ||
+        hasExplicitFullAccessFlag ||
+        Boolean(obj.adminAssigned) ||
+        Boolean(activatedKey);
   const expiresAt =
     obj.expiresAt === null || obj.expiresAt === undefined
       ? null
@@ -164,25 +177,44 @@ export function normalizeLicenciaState(raw: unknown): LicenciaState | null {
   const activatedAt = toFiniteTimestamp(obj.activatedAt) ?? Date.now();
   const linkedEmail = safeString(obj.linkedEmail, '').trim().toLowerCase();
   const tipo =
-    obj.tipo === 'pagado' || obj.tipo === 'prueba_gratis' ? obj.tipo : undefined;
-  const plan =
-    obj.plan === 'gratis' || obj.plan === 'pro' || obj.plan === 'vitalicia'
-      ? obj.plan
-      : tipo === 'prueba_gratis' && expiresAt === null && active
-        ? 'vitalicia'
+    rawTipoStr === 'pagado'
+      ? ('pagado' as const)
+      : rawTipoStr === 'prueba_gratis' || obj.cortesia === true
+        ? ('prueba_gratis' as const)
         : undefined;
+  const isCortesia = obj.cortesia === true || tipo === 'prueba_gratis';
+  const isVitalicia =
+    obj.isVitalicia === true ||
+    rawPlanStr === 'vitalicia' ||
+    (isCortesia && expiresAt === null && active);
+  const isPro = obj.isPro === true || rawPlanStr === 'pro' || isVitalicia || isCortesia || undefined;
+  const plan =
+    rawPlanStr === 'gratis'
+      ? ('gratis' as const)
+      : rawPlanStr === 'vitalicia' || isVitalicia
+        ? ('vitalicia' as const)
+        : rawPlanStr === 'pro' || isPro
+          ? ('pro' as const)
+          : undefined;
 
   return {
     active,
     ...(plan ? { plan } : {}),
-    planCode: planCodeRaw || (expiresAt === null && active ? 'V' : 'PRO'),
-    planLabel: planLabelRaw || (expiresAt === null && active ? 'PRO Vitalicia' : 'PRO'),
+    planCode: planCodeRaw || (isCortesia ? 'P' : isVitalicia || (expiresAt === null && active) ? 'V' : 'PRO'),
+    planLabel:
+      planLabelRaw ||
+      (isCortesia ? 'PRO · Cortesía' : isVitalicia || (expiresAt === null && active) ? 'PRO · Vitalicia' : 'PRO'),
     expiresAt,
     activatedAt,
     ...(activatedKey ? { activatedKey } : {}),
-    ...(obj.adminAssigned !== undefined ? { adminAssigned: Boolean(obj.adminAssigned) } : {}),
+    ...(obj.adminAssigned !== undefined || hasExplicitFullAccessFlag
+      ? { adminAssigned: Boolean(obj.adminAssigned ?? hasExplicitFullAccessFlag) }
+      : {}),
     ...(linkedEmail ? { linkedEmail } : {}),
     ...(tipo ? { tipo } : {}),
+    ...(isCortesia ? { cortesia: true } : {}),
+    ...(isVitalicia ? { isVitalicia: true } : {}),
+    ...(isPro ? { isPro: true } : {}),
   };
 }
 
