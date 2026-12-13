@@ -980,7 +980,9 @@ service cloud.firestore {
           'incluirIva', 'ivaVal', 'total', 'anticipoPct', 'anticipoSugerido',
           'vigenciaDias', 'tiempoEntrega',
           'banco', 'titularCuenta', 'clabeTarjeta',
-          'ownerUid', 'deviceId', 'createdAt', 'updatedAt', 'aprobadoPorClienteAt'
+          'ownerUid', 'deviceId', 'createdAt', 'updatedAt', 'aprobadoPorClienteAt',
+          'vistas', 'primeraVista', 'ultimaVista',
+          'permitirCambioAcabados', 'acabadosConfig', 'acabadosSeleccionados'
         ])
         && isValidReqString(data, 'id', 3, 128)
         && data.id == quoteId
@@ -1015,7 +1017,13 @@ service cloud.firestore {
         && isValidOptString(data, 'deviceId', 64)
         && isValidTimestampMs(data.createdAt)
         && isValidTimestampMs(data.updatedAt)
-        && isValidOptionalTimestampMs(data, 'aprobadoPorClienteAt');
+        && isValidOptionalTimestampMs(data, 'aprobadoPorClienteAt')
+        && (!('vistas' in data) || (data.vistas is int && data.vistas >= 0 && data.vistas <= 1000000))
+        && isValidOptionalTimestampMs(data, 'primeraVista')
+        && isValidOptionalTimestampMs(data, 'ultimaVista')
+        && (!('permitirCambioAcabados' in data) || data.permitirCambioAcabados is bool)
+        && (!('acabadosConfig' in data) || data.acabadosConfig == null || data.acabadosConfig is map)
+        && (!('acabadosSeleccionados' in data) || data.acabadosSeleccionados == null || data.acabadosSeleccionados is map);
     }
 
     function isSafeDevicePresupuestoCreate(data, quoteId) {
@@ -1035,7 +1043,10 @@ service cloud.firestore {
           || isSafeDevicePresupuestoCreate(incoming(), quoteId)
         )
         && incoming().estatus == 'enviado'
-        && (!('aprobadoPorClienteAt' in incoming()) || incoming().aprobadoPorClienteAt == null);
+        && (!('aprobadoPorClienteAt' in incoming()) || incoming().aprobadoPorClienteAt == null)
+        && (!('vistas' in incoming()) || incoming().vistas == 0)
+        && (!('primeraVista' in incoming()) || incoming().primeraVista == null)
+        && (!('ultimaVista' in incoming()) || incoming().ultimaVista == null);
       allow update: if isValidId(quoteId)
         && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
         && incoming().id == existing().id
@@ -1052,7 +1063,22 @@ service cloud.firestore {
               'clienteNombre', 'clienteTel', 'clienteDir', 'partidas',
               'subtotal', 'descuentoPct', 'descuentoVal', 'incluirIva', 'ivaVal', 'total',
               'anticipoPct', 'anticipoSugerido', 'vigenciaDias', 'tiempoEntrega',
-              'banco', 'titularCuenta', 'clabeTarjeta', 'updatedAt'
+              'banco', 'titularCuenta', 'clabeTarjeta', 'permitirCambioAcabados', 'acabadosConfig',
+              'updatedAt'
+            ])
+          )
+          || (
+            incoming().estatus == existing().estatus
+            && incoming().vistas is int
+            && incoming().vistas == existing().get('vistas', 0) + 1
+            && isValidTimestampMs(incoming().ultimaVista)
+            && (
+              (!('primeraVista' in existing()) || existing().primeraVista == null)
+                ? isValidTimestampMs(incoming().primeraVista)
+                : incoming().primeraVista == existing().primeraVista
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'vistas', 'primeraVista', 'ultimaVista', 'updatedAt'
             ])
           )
           || (
@@ -1060,9 +1086,19 @@ service cloud.firestore {
             && incoming().estatus == 'aprobado_cliente'
             && incoming().aprobadoPorClienteAt is int
             && incoming().aprobadoPorClienteAt >= existing().createdAt
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'estatus', 'aprobadoPorClienteAt', 'updatedAt'
-            ])
+            && (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'estatus', 'aprobadoPorClienteAt', 'updatedAt'
+              ])
+              || (
+                existing().get('permitirCambioAcabados', false) == true
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'estatus', 'aprobadoPorClienteAt', 'updatedAt',
+                  'partidas', 'subtotal', 'descuentoVal', 'ivaVal', 'total',
+                  'anticipoSugerido', 'acabadosSeleccionados'
+                ])
+              )
+            )
           )
         );
       allow delete: if isValidId(quoteId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));

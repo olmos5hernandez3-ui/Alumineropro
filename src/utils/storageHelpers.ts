@@ -1187,6 +1187,14 @@ export interface CotizacionGuardada {
   aprobadaPorCliente?: boolean;
   aprobadaPorClienteAt?: number;
   presupuestoInteractivoId?: string;
+  vistas?: number;
+  primeraVista?: number;
+  ultimaVista?: number;
+  acabadosSeleccionados?: {
+    colorLabel: string;
+    vidrioLabel: string;
+    aperturaLabel: string;
+  };
   createdAt: number;
 }
 
@@ -1256,6 +1264,10 @@ export function recordCotizacionGuardada(
     aprobadaPorCliente: entry.aprobadaPorCliente ?? existing?.aprobadaPorCliente,
     aprobadaPorClienteAt: entry.aprobadaPorClienteAt ?? existing?.aprobadaPorClienteAt,
     presupuestoInteractivoId: entry.presupuestoInteractivoId ?? existing?.presupuestoInteractivoId,
+    vistas: entry.vistas ?? existing?.vistas,
+    primeraVista: entry.primeraVista ?? existing?.primeraVista,
+    ultimaVista: entry.ultimaVista ?? existing?.ultimaVista,
+    acabadosSeleccionados: entry.acabadosSeleccionados ?? existing?.acabadosSeleccionados,
     createdAt: Date.now(),
   };
   const next = [nextEntry, ...list.filter((c) => c.folio !== entry.folio)];
@@ -1280,6 +1292,11 @@ export function markCotizacionAprobadaPorCliente(
     total?: number;
     presupuestoInteractivoId?: string;
     aprobadaPorClienteAt?: number;
+    acabadosSeleccionados?: {
+      colorLabel: string;
+      vidrioLabel: string;
+      aperturaLabel: string;
+    } | null;
   },
   storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
 ): CotizacionGuardada[] {
@@ -1287,16 +1304,25 @@ export function markCotizacionAprobadaPorCliente(
   if (!folio) return loadCotizacionesGuardadas(storage);
   const now = params.aprobadaPorClienteAt ?? Date.now();
   const list = loadCotizacionesGuardadas(storage);
-  const existing = list.find((c) => c.folio === folio);
+  const existing = list.find(
+    (c) =>
+      c.folio === folio ||
+      (params.presupuestoInteractivoId && c.presupuestoInteractivoId === params.presupuestoInteractivoId)
+  );
   if (existing) {
     const next = list.map((c) =>
-      c.folio === folio
+      c.id === existing.id
         ? {
             ...c,
             estado: 'aprobada' as CotizacionEstado,
+            total:
+              typeof params.total === 'number' && Number.isFinite(params.total) && params.total > 0
+                ? params.total
+                : c.total,
             aprobadaPorCliente: true,
             aprobadaPorClienteAt: now,
             presupuestoInteractivoId: params.presupuestoInteractivoId || c.presupuestoInteractivoId,
+            ...(params.acabadosSeleccionados ? { acabadosSeleccionados: params.acabadosSeleccionados } : {}),
           }
         : c
     );
@@ -1313,9 +1339,69 @@ export function markCotizacionAprobadaPorCliente(
       aprobadaPorCliente: true,
       aprobadaPorClienteAt: now,
       presupuestoInteractivoId: params.presupuestoInteractivoId,
+      ...(params.acabadosSeleccionados ? { acabadosSeleccionados: params.acabadosSeleccionados } : {}),
     },
     storage
   );
+}
+
+export function syncCotizacionInteractiveMetadata(
+  updates: Array<{
+    presupuestoInteractivoId: string;
+    vistas?: number;
+    primeraVista?: number | null;
+    ultimaVista?: number | null;
+    estatus?: 'enviado' | 'aprobado_cliente';
+    aprobadaPorClienteAt?: number | null;
+    total?: number;
+    acabadosSeleccionados?: {
+      colorLabel: string;
+      vidrioLabel: string;
+      aperturaLabel: string;
+    } | null;
+  }>,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
+): CotizacionGuardada[] {
+  const list = loadCotizacionesGuardadas(storage);
+  if (!updates.length || !list.length) return list;
+  const byQuoteId = new Map(updates.map((u) => [u.presupuestoInteractivoId, u]));
+  let changed = false;
+  const next = list.map((c) => {
+    if (!c.presupuestoInteractivoId) return c;
+    const upd = byQuoteId.get(c.presupuestoInteractivoId);
+    if (!upd) return c;
+    changed = true;
+    const isClientApproved = upd.estatus === 'aprobado_cliente';
+    return {
+      ...c,
+      ...(typeof upd.vistas === 'number' && Number.isFinite(upd.vistas)
+        ? { vistas: Math.max(c.vistas || 0, Math.floor(upd.vistas)) }
+        : {}),
+      ...(typeof upd.primeraVista === 'number' && Number.isFinite(upd.primeraVista)
+        ? { primeraVista: upd.primeraVista }
+        : {}),
+      ...(typeof upd.ultimaVista === 'number' && Number.isFinite(upd.ultimaVista)
+        ? { ultimaVista: upd.ultimaVista }
+        : {}),
+      ...(isClientApproved
+        ? {
+            estado: 'aprobada' as CotizacionEstado,
+            aprobadaPorCliente: true,
+            ...(typeof upd.aprobadaPorClienteAt === 'number' && Number.isFinite(upd.aprobadaPorClienteAt)
+              ? { aprobadaPorClienteAt: upd.aprobadaPorClienteAt }
+              : {}),
+            ...(typeof upd.total === 'number' && Number.isFinite(upd.total) && upd.total > 0
+              ? { total: upd.total }
+              : {}),
+          }
+        : {}),
+      ...(upd.acabadosSeleccionados ? { acabadosSeleccionados: upd.acabadosSeleccionados } : {}),
+    };
+  });
+  if (changed) {
+    saveCotizacionesGuardadas(next, storage);
+  }
+  return next;
 }
 
 export function filterCotizacionesByEstado(

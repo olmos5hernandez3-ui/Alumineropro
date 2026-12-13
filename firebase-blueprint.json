@@ -778,7 +778,13 @@
         "deviceId": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" },
-        "aprobadoPorClienteAt": { "type": "number" }
+        "aprobadoPorClienteAt": { "type": "number" },
+        "vistas": { "type": "integer", "description": "Número de aperturas del enlace público por visitantes externos." },
+        "primeraVista": { "type": "number", "description": "Timestamp ms de la primera apertura externa." },
+        "ultimaVista": { "type": "number", "description": "Timestamp ms de la última apertura externa." },
+        "permitirCambioAcabados": { "type": "boolean", "description": "Interruptor que permite al cliente cambiar acabados en vivo en ?cot=..." },
+        "acabadosConfig": { "type": "object", "description": "Precios vigentes de Mi Taller usados para recálculo en vivo." },
+        "acabadosSeleccionados": { "type": "object", "description": "Elección final de color, vidrio y apertura del cliente." }
       },
       "required": [
         "id",

@@ -1,0 +1,207 @@
+import {
+  COLORES_CONFIG,
+  ColorId,
+  VIDRIOS_CONFIG,
+  VidrioId,
+} from './alumineroLogic';
+import { getAcabadoCurrentPrice } from './tallerTools';
+import type { TallerConfig } from './storageHelpers';
+
+export type ClienteAperturaId = 'corrediza' | 'proyeccion';
+
+export interface PresupuestoAcabadosConfig {
+  colorBase: ColorId;
+  vidrioBase: VidrioId;
+  aperturaBase: ClienteAperturaId;
+  coloresExtraM2: Record<ColorId, number>;
+  vidriosPrecioM2: Record<VidrioId, number>;
+  aperturaDeltaUnidad: Record<ClienteAperturaId, number>;
+}
+
+export interface PresupuestoAcabadosSeleccion {
+  color: ColorId;
+  vidrio: VidrioId;
+  apertura: ClienteAperturaId;
+  colorLabel: string;
+  vidrioLabel: string;
+  aperturaLabel: string;
+}
+
+export const CLIENTE_COLOR_OPTIONS: Array<{
+  id: ColorId;
+  label: string;
+  corto: string;
+  swatch: string;
+}> = [
+  { id: 'natural', label: COLORES_CONFIG.natural.nombre, corto: COLORES_CONFIG.natural.corto, swatch: COLORES_CONFIG.natural.swatch },
+  { id: 'blanco', label: COLORES_CONFIG.blanco.nombre, corto: COLORES_CONFIG.blanco.corto, swatch: COLORES_CONFIG.blanco.swatch },
+  { id: 'negro', label: COLORES_CONFIG.negro.nombre, corto: COLORES_CONFIG.negro.corto, swatch: COLORES_CONFIG.negro.swatch },
+  { id: 'madera', label: COLORES_CONFIG.madera.nombre, corto: COLORES_CONFIG.madera.corto, swatch: COLORES_CONFIG.madera.swatch },
+];
+
+export const CLIENTE_VIDRIO_OPTIONS: Array<{
+  id: VidrioId;
+  label: string;
+  corto: string;
+  swatch: string;
+}> = [
+  { id: 'claro4', label: VIDRIOS_CONFIG.claro4.nombre, corto: 'Claro 4 mm', swatch: VIDRIOS_CONFIG.claro4.swatch },
+  { id: 'claro6', label: VIDRIOS_CONFIG.claro6.nombre, corto: 'Claro 6 mm', swatch: VIDRIOS_CONFIG.claro6.swatch },
+  { id: 'filtrasol6', label: VIDRIOS_CONFIG.filtrasol6.nombre, corto: 'Filtrasol 6 mm', swatch: VIDRIOS_CONFIG.filtrasol6.swatch },
+  { id: 'tintex6', label: VIDRIOS_CONFIG.tintex6.nombre, corto: 'Tintex 6 mm', swatch: VIDRIOS_CONFIG.tintex6.swatch },
+];
+
+export const CLIENTE_APERTURA_OPTIONS: Array<{
+  id: ClienteAperturaId;
+  label: string;
+}> = [
+  { id: 'corrediza', label: 'Corrediza' },
+  { id: 'proyeccion', label: 'Proyección' },
+];
+
+function round2(n: number): number {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+}
+
+export function normalizeClienteColor(raw: unknown): ColorId {
+  return raw === 'blanco' || raw === 'negro' || raw === 'madera' ? raw : 'natural';
+}
+
+export function normalizeClienteVidrio(raw: unknown): VidrioId {
+  return raw === 'claro4' || raw === 'filtrasol6' || raw === 'tintex6' ? raw : 'claro6';
+}
+
+export function normalizeClienteApertura(raw: unknown): ClienteAperturaId {
+  return raw === 'proyeccion' ? 'proyeccion' : 'corrediza';
+}
+
+export function getClienteAperturaLabel(apertura: ClienteAperturaId): string {
+  return apertura === 'proyeccion' ? 'Proyección' : 'Corrediza';
+}
+
+/**
+ * Construye una fotografía ligera de los precios existentes en Mi Taller
+ * (acabados, vidrios y herrajes de corrediza/proyección) sin tocar el motor
+ * de cálculo principal del taller.
+ */
+export function buildAcabadosConfigFromTaller(params: {
+  taller: Pick<
+    TallerConfig,
+    'precioListaTramo' | 'preciosPorAcabado' | 'rellenoPreciosM2' | 'herrajesPrecios' | 'utilidadManoObraPct'
+  >;
+  colorBase?: unknown;
+  vidrioBase?: unknown;
+  aperturaBase?: unknown;
+}): PresupuestoAcabadosConfig {
+  const { taller } = params;
+  const utilidadPct =
+    typeof taller.utilidadManoObraPct === 'number' && Number.isFinite(taller.utilidadManoObraPct)
+      ? Math.max(0, Math.min(300, taller.utilidadManoObraPct))
+      : 35;
+  const factorUtilidad = 1 + utilidadPct / 100;
+
+  const customAcabados = taller.preciosPorAcabado || {};
+  const naturalTramoPrice = getAcabadoCurrentPrice('natural', taller.precioListaTramo, customAcabados);
+  const resolveColorExtraM2 = (colorId: ColorId): number => {
+    if (colorId === 'natural') return 0;
+    const customVal = customAcabados[colorId];
+    if (typeof customVal === 'number' && Number.isFinite(customVal) && customVal > 0) {
+      const colorTramoPrice = getAcabadoCurrentPrice(colorId, taller.precioListaTramo, customAcabados);
+      const diffTramo = colorTramoPrice - naturalTramoPrice;
+      return round2(Math.max(0, diffTramo * factorUtilidad));
+    }
+    return COLORES_CONFIG[colorId]?.extraM2 ?? 0;
+  };
+
+  const rellenoPrices = taller.rellenoPreciosM2 || {};
+  const resolveVidrioM2 = (vidrioId: VidrioId, rellenoKey: string, fallback: number): number => {
+    const val = rellenoPrices[rellenoKey];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? round2(val) : fallback;
+  };
+
+  const herrajes = taller.herrajesPrecios || {};
+  const precioHerraje = (id: string, fallback: number): number => {
+    const val = herrajes[id];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallback;
+  };
+  const costoHerrajeCorrediza =
+    precioHerraje('carretilla_ventana', 45) * 2 + precioHerraje('jaladera_ventana', 95) + 35;
+  const costoHerrajeProyeccion =
+    precioHerraje('brazo_proyeccion', 110) * 2 +
+    precioHerraje('manija_proyeccion', 95) +
+    4 * precioHerraje('escuadra_armado', 18);
+  const proyeccionDeltaUnidad = round2((costoHerrajeProyeccion - costoHerrajeCorrediza) * factorUtilidad);
+
+  return {
+    colorBase: normalizeClienteColor(params.colorBase),
+    vidrioBase: normalizeClienteVidrio(params.vidrioBase),
+    aperturaBase: normalizeClienteApertura(params.aperturaBase),
+    coloresExtraM2: {
+      natural: resolveColorExtraM2('natural'),
+      blanco: resolveColorExtraM2('blanco'),
+      negro: resolveColorExtraM2('negro'),
+      madera: resolveColorExtraM2('madera'),
+    },
+    vidriosPrecioM2: {
+      claro4: resolveVidrioM2('claro4', 'flot-claro__4', 290),
+      claro6: resolveVidrioM2('claro6', 'flot-claro__6', 440),
+      filtrasol6: resolveVidrioM2('filtrasol6', 'flot-filtrasol__6', 720),
+      tintex6: resolveVidrioM2('tintex6', 'flot-tintex__6', 760),
+    },
+    aperturaDeltaUnidad: {
+      corrediza: 0,
+      proyeccion: proyeccionDeltaUnidad,
+    },
+  };
+}
+
+export function buildAcabadosSeleccion(params: {
+  color: ColorId;
+  vidrio: VidrioId;
+  apertura: ClienteAperturaId;
+}): PresupuestoAcabadosSeleccion {
+  return {
+    color: params.color,
+    vidrio: params.vidrio,
+    apertura: params.apertura,
+    colorLabel: COLORES_CONFIG[params.color]?.corto || params.color,
+    vidrioLabel: VIDRIOS_CONFIG[params.vidrio]?.nombre || params.vidrio,
+    aperturaLabel: getClienteAperturaLabel(params.apertura),
+  };
+}
+
+/**
+ * Reglas puras para el rastreo de vistas en el enlace público ?cot=...
+ * Ignora al administrador logueado y evita dobles conteos dentro de la misma carga.
+ */
+export function shouldTrackInteractiveQuoteView(params: {
+  quoteId?: string | null;
+  isAdminLoggedIn: boolean;
+  alreadyTrackedIds?: ReadonlySet<string> | null;
+}): boolean {
+  const id = String(params.quoteId || '').trim();
+  if (!id) return false;
+  if (params.isAdminLoggedIn) return false;
+  if (params.alreadyTrackedIds && params.alreadyTrackedIds.has(id)) return false;
+  return true;
+}
+
+export function formatQuoteViewsLabel(vistas?: number | null): string {
+  const count = typeof vistas === 'number' && Number.isFinite(vistas) ? Math.floor(vistas) : 0;
+  if (count <= 0) return '';
+  return count === 1 ? 'Vista 1 vez' : `Vista ${count} veces`;
+}
+
+export function formatQuoteViewDate(ts?: number | null): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return '';
+  try {
+    return new Date(ts).toLocaleString('es-MX', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Building2,
@@ -9,11 +9,13 @@ import {
   ExternalLink,
   Link2,
   MessageCircle,
+  Palette,
   Phone,
   Share2,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import type { ColorId, VidrioId } from '../utils/alumineroLogic';
 import {
   buildApprovalWhatsappUrl,
   buildQuestionWhatsappUrl,
@@ -23,8 +25,18 @@ import {
   markLocalPresupuestoInteractivoApproved,
   normalizeClabeRawForCopy,
   PresupuestoInteractivoDoc,
+  recalculatePresupuestoWithAcabados,
   saveLocalPresupuestoInteractivo,
 } from '../utils/presupuestoInteractivo';
+import {
+  CLIENTE_APERTURA_OPTIONS,
+  CLIENTE_COLOR_OPTIONS,
+  CLIENTE_VIDRIO_OPTIONS,
+  ClienteAperturaId,
+  normalizeClienteApertura,
+  normalizeClienteColor,
+  normalizeClienteVidrio,
+} from '../utils/presupuestoAcabadosLogic';
 import {
   formatMXN,
   markCotizacionAprobadaPorCliente,
@@ -38,6 +50,7 @@ interface PresupuestoInteractivoViewProps {
   publishedInCloud?: boolean;
   onClose?: () => void;
   onApproved?: (updated: PresupuestoInteractivoDoc) => void;
+  onTogglePermitirAcabados?: (enabled: boolean) => void;
   onBackToApp?: () => void;
   onShowToast?: (msg: string, topSuccess?: boolean) => void;
 }
@@ -78,6 +91,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
   publishedInCloud = false,
   onClose,
   onApproved,
+  onTogglePermitirAcabados,
   onBackToApp,
   onShowToast,
 }) => {
@@ -87,7 +101,37 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
   const [linkCopied, setLinkCopied] = useState(false);
   const approvalAnchorRef = useRef<HTMLAnchorElement | null>(null);
 
+  useEffect(() => {
+    setQuoteDoc(initialDoc);
+  }, [initialDoc]);
+
   const isApproved = quoteDoc.estatus === 'aprobado_cliente';
+  const canCustomizeFinishes = Boolean(quoteDoc.permitirCambioAcabados && quoteDoc.acabadosConfig);
+  const activeColor: ColorId = normalizeClienteColor(
+    quoteDoc.acabadosSeleccionados?.color ?? quoteDoc.acabadosConfig?.colorBase ?? 'natural'
+  );
+  const activeVidrio: VidrioId = normalizeClienteVidrio(
+    quoteDoc.acabadosSeleccionados?.vidrio ?? quoteDoc.acabadosConfig?.vidrioBase ?? 'claro6'
+  );
+  const activeApertura: ClienteAperturaId = normalizeClienteApertura(
+    quoteDoc.acabadosSeleccionados?.apertura ?? quoteDoc.acabadosConfig?.aperturaBase ?? 'corrediza'
+  );
+
+  const handleSelectClientFinishes = (next: {
+    color?: ColorId;
+    vidrio?: VidrioId;
+    apertura?: ClienteAperturaId;
+  }) => {
+    if (isApproved || !canCustomizeFinishes) return;
+    setQuoteDoc((prev) =>
+      recalculatePresupuestoWithAcabados(prev, {
+        color: next.color ?? activeColor,
+        vidrio: next.vidrio ?? activeVidrio,
+        apertura: next.apertura ?? activeApertura,
+      })
+    );
+  };
+
   const cleanFolio = cleanFolioTag(quoteDoc.folio);
   const clabeRaw = normalizeClabeRawForCopy(quoteDoc.clabeTarjeta);
   const clabeFormatted = formatClabeDisplay(quoteDoc.clabeTarjeta);
@@ -103,8 +147,9 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         folio: quoteDoc.folio,
         total: quoteDoc.total,
         tallerTel: quoteDoc.tallerTel,
+        acabadosSeleccionados: quoteDoc.acabadosSeleccionados,
       }),
-    [quoteDoc.folio, quoteDoc.total, quoteDoc.tallerTel]
+    [quoteDoc.folio, quoteDoc.total, quoteDoc.tallerTel, quoteDoc.acabadosSeleccionados]
   );
 
   const questionWaUrl = useMemo(
@@ -182,6 +227,13 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       total: updated.total,
       presupuestoInteractivoId: updated.id,
       aprobadaPorClienteAt: updated.aprobadoPorClienteAt || now,
+      acabadosSeleccionados: updated.acabadosSeleccionados
+        ? {
+            colorLabel: updated.acabadosSeleccionados.colorLabel,
+            vidrioLabel: updated.acabadosSeleccionados.vidrioLabel,
+            aperturaLabel: updated.acabadosSeleccionados.aperturaLabel,
+          }
+        : null,
     });
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
@@ -190,7 +242,21 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
     onShowToast?.(`Presupuesto Folio #${cleanFolio} marcado como Aprobado por el cliente`, true);
 
     try {
-      await approvePresupuestoInteractivoCloud(updated.id, updated.aprobadoPorClienteAt || now);
+      await approvePresupuestoInteractivoCloud(
+        updated.id,
+        updated.aprobadoPorClienteAt || now,
+        updated.permitirCambioAcabados && updated.acabadosSeleccionados
+          ? {
+              partidas: updated.partidas,
+              subtotal: updated.subtotal,
+              descuentoVal: updated.descuentoVal,
+              ivaVal: updated.ivaVal,
+              total: updated.total,
+              anticipoSugerido: updated.anticipoSugerido,
+              acabadosSeleccionados: updated.acabadosSeleccionados,
+            }
+          : null
+      );
     } catch {
       // keep local approval even offline
     } finally {
@@ -295,6 +361,137 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             </div>
           )}
         </div>
+
+        {/* Selector interactivo de acabados para el cliente (solo si el taller activó el interruptor) */}
+        {canCustomizeFinishes && (
+          <section
+            id="presupuesto-cliente-acabados-card"
+            aria-label="Personalizar acabados"
+            className="rounded-2xl border-[1.5px] border-blue-200 bg-blue-50/70 p-3.5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[#0B2545]">
+                <Palette className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+                <span className="text-[12px] font-black uppercase tracking-wide">
+                  Personaliza tus acabados
+                </span>
+              </div>
+              <span className="text-[10.5px] font-bold text-blue-700">
+                {isApproved ? 'Elección confirmada' : 'Total en vivo'}
+              </span>
+            </div>
+
+            {isApproved && quoteDoc.acabadosSeleccionados ? (
+              <div
+                id="presupuesto-cliente-acabados-resumen"
+                className="rounded-xl bg-white border border-blue-200 px-3 py-2 text-[12px] font-bold text-slate-800"
+              >
+                Perfil: <strong className="text-slate-950">{quoteDoc.acabadosSeleccionados.colorLabel}</strong> · Vidrio:{' '}
+                <strong className="text-slate-950">{quoteDoc.acabadosSeleccionados.vidrioLabel}</strong> · Apertura:{' '}
+                <strong className="text-slate-950">{quoteDoc.acabadosSeleccionados.aperturaLabel}</strong>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {/* 1. Color de perfil */}
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
+                    Color de perfil
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {CLIENTE_COLOR_OPTIONS.map((opt) => {
+                      const selected = activeColor === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          id={`btn-cliente-color-${opt.id}`}
+                          aria-pressed={selected}
+                          disabled={isApproved}
+                          onClick={() => handleSelectClientFinishes({ color: opt.id })}
+                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                            selected
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-slate-400 shrink-0"
+                            style={{ backgroundColor: opt.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span>{opt.corto}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Tipo de vidrio */}
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
+                    Tipo de vidrio
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {CLIENTE_VIDRIO_OPTIONS.map((opt) => {
+                      const selected = activeVidrio === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          id={`btn-cliente-vidrio-${opt.id}`}
+                          aria-pressed={selected}
+                          disabled={isApproved}
+                          onClick={() => handleSelectClientFinishes({ vidrio: opt.id })}
+                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                            selected
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-slate-400 shrink-0"
+                            style={{ backgroundColor: opt.swatch }}
+                            aria-hidden="true"
+                          />
+                          <span>{opt.corto}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Apertura */}
+                <div>
+                  <span className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
+                    Apertura
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {CLIENTE_APERTURA_OPTIONS.map((opt) => {
+                      const selected = activeApertura === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          id={`btn-cliente-apertura-${opt.id}`}
+                          aria-pressed={selected}
+                          disabled={isApproved}
+                          onClick={() => handleSelectClientFinishes({ apertura: opt.id })}
+                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-60 ${
+                            selected
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Partidas */}
         <div>
@@ -598,6 +795,27 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
+
+          {onTogglePermitirAcabados && !isApproved && (
+            <label
+              htmlFor="switch-modal-permitir-acabados"
+              className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 cursor-pointer select-none"
+            >
+              <span className="text-[12px] font-bold text-slate-100 leading-tight">
+                Permitir al cliente cambiar acabados
+                <span className="block text-[10.5px] font-normal text-slate-400">
+                  Color de perfil, vidrio y apertura con precios de Mi Taller
+                </span>
+              </span>
+              <input
+                id="switch-modal-permitir-acabados"
+                type="checkbox"
+                checked={Boolean(quoteDoc.permitirCambioAcabados)}
+                onChange={(e) => onTogglePermitirAcabados(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500 cursor-pointer shrink-0"
+              />
+            </label>
+          )}
 
           {shareUrl && (
             <div className="flex flex-wrap items-center gap-2">

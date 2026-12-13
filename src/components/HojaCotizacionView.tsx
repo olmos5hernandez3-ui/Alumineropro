@@ -61,7 +61,10 @@ import {
   PresupuestoInteractivoDoc,
   saveLocalPresupuestoInteractivo,
 } from '../utils/presupuestoInteractivo';
-import { publishPresupuestoInteractivoCloud } from '../utils/cloudSync';
+import {
+  publishPresupuestoInteractivoCloud,
+  updatePresupuestoInteractivoPermitirAcabadosCloud,
+} from '../utils/cloudSync';
 import { PresupuestoInteractivoView } from './PresupuestoInteractivoView';
 import { enqueueOfflineCotizacion } from '../utils/offlineSyncQueue';
 import {
@@ -222,6 +225,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [interactiveQuoteDoc, setInteractiveQuoteDoc] = useState<PresupuestoInteractivoDoc | null>(null);
   const [interactiveShareUrl, setInteractiveShareUrl] = useState<string>('');
   const [interactivePublishedCloud, setInteractivePublishedCloud] = useState<boolean>(false);
+  const [permitirClienteAcabados, setPermitirClienteAcabados] = useState<boolean>(false);
   const [currentFolio, setCurrentFolio] = useState<string>(() => peekNextCotizacionFolio());
   const [clientesGuardados, setClientesGuardados] = useState<ClienteGuardado[]>(() => loadClientes());
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
@@ -298,6 +302,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
       contratoCliente,
       folio: issuedFolio,
       deviceId,
+      permitirCambioAcabados: permitirClienteAcabados,
     });
     saveLocalPresupuestoInteractivo(doc);
     if (onEmitirCotizacionConReserva) {
@@ -1401,6 +1406,24 @@ export const HojaCotizacionView: React.FC<Props> = ({
               >
                 📄 Descargar PDF (Para Cliente)
               </button>
+              <label
+                htmlFor="switch-hoja-permitir-acabados"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 flex items-center justify-between gap-2.5 cursor-pointer select-none"
+              >
+                <span className="text-[12px] font-bold leading-snug text-slate-800 dark:text-slate-100">
+                  Permitir al cliente cambiar acabados
+                  <span className="block text-[10.5px] font-medium text-slate-600 dark:text-slate-300">
+                    En el enlace interactivo (Color, Vidrio y Corrediza/Proyección)
+                  </span>
+                </span>
+                <input
+                  id="switch-hoja-permitir-acabados"
+                  type="checkbox"
+                  checked={permitirClienteAcabados}
+                  onChange={(e) => setPermitirClienteAcabados(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 cursor-pointer shrink-0"
+                />
+              </label>
               <button
                 type="button"
                 id="btn-hoja-cotizacion-interactiva"
@@ -2101,6 +2124,20 @@ export const HojaCotizacionView: React.FC<Props> = ({
           onClose={() => setInteractiveQuoteDoc(null)}
           onApproved={(updated) => {
             setInteractiveQuoteDoc(updated);
+          }}
+          onTogglePermitirAcabados={(enabled) => {
+            setPermitirClienteAcabados(enabled);
+            setInteractiveQuoteDoc((prev) => {
+              if (!prev) return prev;
+              const next: PresupuestoInteractivoDoc = {
+                ...prev,
+                permitirCambioAcabados: enabled,
+                updatedAt: Date.now(),
+              };
+              saveLocalPresupuestoInteractivo(next);
+              void updatePresupuestoInteractivoPermitirAcabadosCloud(next.id, enabled);
+              return next;
+            });
           }}
           onShowToast={onShowToast}
         />

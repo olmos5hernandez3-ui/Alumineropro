@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CloudUpload } from 'lucide-react';
+import { CloudUpload, Eye } from 'lucide-react';
 import {
   CotizacionEstado,
   CotizacionGuardada,
   filterCotizacionesByEstado,
   formatMXN,
   loadCotizacionesGuardadas,
+  syncCotizacionInteractiveMetadata,
   updateCotizacionEstado,
 } from '../utils/storageHelpers';
 import {
@@ -15,6 +16,12 @@ import {
   OFFLINE_SYNC_QUEUE_EVENT,
   type OfflineCotizacionQueueItem,
 } from '../utils/offlineSyncQueue';
+import { loadLocalPresupuestosInteractivos } from '../utils/presupuestoInteractivo';
+import {
+  formatQuoteViewDate,
+  formatQuoteViewsLabel,
+} from '../utils/presupuestoAcabadosLogic';
+import { fetchPresupuestosInteractivosBatchCloud } from '../utils/cloudSync';
 import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
@@ -60,20 +67,76 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   } | null>(null);
 
   useEffect(() => {
-    const sync = () => {
-      setItems(loadCotizacionesGuardadas());
+    const syncLocal = () => {
+      const localQuotes = loadLocalPresupuestosInteractivos();
+      const localUpdates = Object.values(localQuotes).map((q) => ({
+        presupuestoInteractivoId: q.id,
+        vistas: q.vistas,
+        primeraVista: q.primeraVista,
+        ultimaVista: q.ultimaVista,
+        estatus: q.estatus,
+        aprobadaPorClienteAt: q.aprobadoPorClienteAt,
+        total: q.total,
+        acabadosSeleccionados: q.acabadosSeleccionados
+          ? {
+              colorLabel: q.acabadosSeleccionados.colorLabel,
+              vidrioLabel: q.acabadosSeleccionados.vidrioLabel,
+              aperturaLabel: q.acabadosSeleccionados.aperturaLabel,
+            }
+          : null,
+      }));
+      const merged =
+        localUpdates.length > 0
+          ? syncCotizacionInteractiveMetadata(localUpdates)
+          : loadCotizacionesGuardadas();
+      setItems(merged);
       setPendingQueue(loadOfflineCotizacionesQueue());
+      return merged;
     };
-    sync();
-    window.addEventListener('focus', sync);
-    window.addEventListener('aluminero:cotizaciones-updated', sync);
-    window.addEventListener(OFFLINE_SYNC_QUEUE_EVENT, sync);
+
+    const currentItems = syncLocal();
+    let cancelled = false;
+
+    if (isOnline) {
+      const interactiveIds = currentItems
+        .map((c) => c.presupuestoInteractivoId)
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+      if (interactiveIds.length > 0) {
+        void fetchPresupuestosInteractivosBatchCloud(interactiveIds).then((cloudDocs) => {
+          if (cancelled || cloudDocs.length === 0) return;
+          const next = syncCotizacionInteractiveMetadata(
+            cloudDocs.map((q) => ({
+              presupuestoInteractivoId: q.id,
+              vistas: q.vistas,
+              primeraVista: q.primeraVista,
+              ultimaVista: q.ultimaVista,
+              estatus: q.estatus,
+              aprobadaPorClienteAt: q.aprobadoPorClienteAt,
+              total: q.total,
+              acabadosSeleccionados: q.acabadosSeleccionados
+                ? {
+                    colorLabel: q.acabadosSeleccionados.colorLabel,
+                    vidrioLabel: q.acabadosSeleccionados.vidrioLabel,
+                    aperturaLabel: q.acabadosSeleccionados.aperturaLabel,
+                  }
+                : null,
+            }))
+          );
+          setItems(next);
+        });
+      }
+    }
+
+    window.addEventListener('focus', syncLocal);
+    window.addEventListener('aluminero:cotizaciones-updated', syncLocal);
+    window.addEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     return () => {
-      window.removeEventListener('focus', sync);
-      window.removeEventListener('aluminero:cotizaciones-updated', sync);
-      window.removeEventListener(OFFLINE_SYNC_QUEUE_EVENT, sync);
+      cancelled = true;
+      window.removeEventListener('focus', syncLocal);
+      window.removeEventListener('aluminero:cotizaciones-updated', syncLocal);
+      window.removeEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     };
-  }, []);
+  }, [isOnline]);
 
   const filteredByStatus = useMemo(
     () => filterCotizacionesByEstado(items, filtroEstado),
@@ -385,6 +448,21 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                             <span>En cola offline</span>
                           </span>
                         )}
+                        {formatQuoteViewsLabel(c.vistas) && (
+                          <span
+                            data-testid="cotizacion-vistas-badge"
+                            title={[
+                              c.primeraVista ? `Primera vista: ${formatQuoteViewDate(c.primeraVista)}` : '',
+                              c.ultimaVista ? `Última vista: ${formatQuoteViewDate(c.ultimaVista)}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-300 bg-white text-slate-600 text-[10.5px] font-bold"
+                          >
+                            <Eye className="w-3 h-3 text-blue-600 shrink-0" aria-hidden="true" />
+                            <span>{formatQuoteViewsLabel(c.vistas)}</span>
+                          </span>
+                        )}
                         <span className="text-[11.5px] text-slate-500 font-semibold">{c.fecha}</span>
                       </div>
 
@@ -406,6 +484,22 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                           {formatMXN(c.total)}
                         </strong>
                       </div>
+
+                      {c.acabadosSeleccionados && (
+                        <div
+                          data-testid="cotizacion-acabados-cliente"
+                          className="mt-1 text-[11px] font-bold text-blue-800"
+                        >
+                          Acabados elegidos por cliente:{' '}
+                          {[
+                            c.acabadosSeleccionados.colorLabel,
+                            c.acabadosSeleccionados.vidrioLabel,
+                            c.acabadosSeleccionados.aperturaLabel,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
 
                       {/* Detalle de compromisos / sobrantes ligados a este folio */}
                       {hasCompromisos && (

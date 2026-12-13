@@ -1,8 +1,10 @@
 import {
   COLORES_CONFIG,
+  ColorId,
   getRellenoLabel,
   LINEAS_CONFIG,
   VIDRIOS_CONFIG,
+  VidrioId,
 } from './alumineroLogic';
 import {
   ContratoClienteInfo,
@@ -10,6 +12,17 @@ import {
   HojaState,
   TallerConfig,
 } from './storageHelpers';
+import {
+  buildAcabadosConfigFromTaller,
+  buildAcabadosSeleccion,
+  ClienteAperturaId,
+  getClienteAperturaLabel,
+  normalizeClienteApertura,
+  normalizeClienteColor,
+  normalizeClienteVidrio,
+  PresupuestoAcabadosConfig,
+  PresupuestoAcabadosSeleccion,
+} from './presupuestoAcabadosLogic';
 
 export type PresupuestoInteractivoStatus = 'enviado' | 'aprobado_cliente';
 
@@ -21,6 +34,12 @@ export interface PresupuestoInteractivoPartida {
   cantidad: number;
   precioUnitario: number;
   totalLinea: number;
+  areaM2?: number;
+  baseTotalLinea?: number;
+  colorInicial?: ColorId;
+  vidrioInicial?: VidrioId;
+  aperturaInicial?: ClienteAperturaId;
+  lineaNombre?: string;
 }
 
 export interface PresupuestoInteractivoDoc {
@@ -55,6 +74,12 @@ export interface PresupuestoInteractivoDoc {
   createdAt: number;
   updatedAt: number;
   aprobadoPorClienteAt?: number | null;
+  vistas?: number;
+  primeraVista?: number | null;
+  ultimaVista?: number | null;
+  permitirCambioAcabados?: boolean;
+  acabadosConfig?: PresupuestoAcabadosConfig | null;
+  acabadosSeleccionados?: PresupuestoAcabadosSeleccion | null;
 }
 
 export const PRESUPUESTO_INTERACTIVO_STORAGE_KEY = 'aluminero_presupuestos_interactivos_v1';
@@ -135,14 +160,19 @@ export function buildPresupuestoInteractivoFromHoja(params: {
   id?: string;
   ownerUid?: string;
   deviceId?: string;
+  permitirCambioAcabados?: boolean;
   now?: number;
 }): PresupuestoInteractivoDoc {
   const { hoja, taller, contratoCliente } = params;
   const now = params.now ?? Date.now();
   const partidasSafe = Array.isArray(hoja?.partidas) ? hoja.partidas : [];
+  const permitirCambioAcabados = Boolean(params.permitirCambioAcabados);
 
   const partidas: PresupuestoInteractivoPartida[] = partidasSafe.slice(0, 60).map((p, idx) => {
     const lineaNombre = LINEAS_CONFIG[p.linea]?.nombre || String(p.linea || 'Aluminio');
+    const colorInicial = normalizeClienteColor(p.color);
+    const vidrioInicial = normalizeClienteVidrio(p.vidrio);
+    const aperturaInicial = normalizeClienteApertura(p.apertura);
     const colorCfg = COLORES_CONFIG[p.color];
     const colorLabel = colorCfg?.corto || colorCfg?.nombre || String(p.color || '');
     const rellenoLabel = p.relleno
@@ -153,6 +183,8 @@ export function buildPresupuestoInteractivoFromHoja(params: {
     const precioUnitario = Math.round((totalLinea / qty) * 100) / 100;
     const ancho = Number(p.anchoCm) || 0;
     const alto = Number(p.altoCm) || 0;
+    const rawAreaM2 = ancho > 0 && alto > 0 ? (ancho * alto) / 10000 : 1;
+    const areaM2 = Math.round(Math.max(p.cobrarMinM2 ? 1 : 0.1, rawAreaM2) * 1000) / 1000;
 
     return {
       id: String(p.id || `item-${idx + 1}`).slice(0, 64),
@@ -166,7 +198,21 @@ export function buildPresupuestoInteractivoFromHoja(params: {
       cantidad: qty,
       precioUnitario,
       totalLinea,
+      areaM2,
+      baseTotalLinea: totalLinea,
+      colorInicial,
+      vidrioInicial,
+      aperturaInicial,
+      lineaNombre: lineaNombre.slice(0, 80),
     };
+  });
+
+  const firstPartida = partidas[0];
+  const acabadosConfig = buildAcabadosConfigFromTaller({
+    taller,
+    colorBase: firstPartida?.colorInicial ?? 'natural',
+    vidrioBase: firstPartida?.vidrioInicial ?? 'claro6',
+    aperturaBase: firstPartida?.aperturaInicial ?? 'corrediza',
   });
 
   const subtotal = Math.round(partidas.reduce((acc, item) => acc + item.totalLinea, 0) * 100) / 100;
@@ -223,6 +269,102 @@ export function buildPresupuestoInteractivoFromHoja(params: {
     createdAt: now,
     updatedAt: now,
     aprobadoPorClienteAt: null,
+    vistas: 0,
+    primeraVista: null,
+    ultimaVista: null,
+    permitirCambioAcabados,
+    acabadosConfig,
+    acabadosSeleccionados: null,
+  };
+}
+
+export function recalculatePresupuestoWithAcabados(
+  doc: PresupuestoInteractivoDoc,
+  selection: {
+    color: ColorId;
+    vidrio: VidrioId;
+    apertura: ClienteAperturaId;
+  }
+): PresupuestoInteractivoDoc {
+  const cfg = doc.acabadosConfig;
+  if (!cfg) return doc;
+
+  const selColor = normalizeClienteColor(selection.color);
+  const selVidrio = normalizeClienteVidrio(selection.vidrio);
+  const selApertura = normalizeClienteApertura(selection.apertura);
+
+  const colorLabel = COLORES_CONFIG[selColor]?.corto || selColor;
+  const vidrioLabel = VIDRIOS_CONFIG[selVidrio]?.nombre || selVidrio;
+  const aperturaLabel = getClienteAperturaLabel(selApertura);
+
+  const nextPartidas: PresupuestoInteractivoPartida[] = (doc.partidas || []).map((item) => {
+    const qty = Math.max(1, Math.round(Number(item.cantidad) || 1));
+    const baseTotal =
+      typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
+        ? item.baseTotalLinea
+        : Number(item.totalLinea) || 0;
+    const areaM2 =
+      typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2) && item.areaM2 > 0
+        ? item.areaM2
+        : 1;
+    const baseColor = normalizeClienteColor(item.colorInicial ?? cfg.colorBase);
+    const baseVidrio = normalizeClienteVidrio(item.vidrioInicial ?? cfg.vidrioBase);
+    const baseApertura = normalizeClienteApertura(item.aperturaInicial ?? cfg.aperturaBase);
+
+    const deltaColor =
+      ((cfg.coloresExtraM2[selColor] ?? 0) - (cfg.coloresExtraM2[baseColor] ?? 0)) * areaM2 * qty;
+    const deltaVidrio =
+      ((cfg.vidriosPrecioM2[selVidrio] ?? 0) - (cfg.vidriosPrecioM2[baseVidrio] ?? 0)) *
+      areaM2 *
+      qty;
+    const deltaApertura =
+      ((cfg.aperturaDeltaUnidad[selApertura] ?? 0) -
+        (cfg.aperturaDeltaUnidad[baseApertura] ?? 0)) *
+      qty;
+
+    const totalLinea = Math.max(
+      0,
+      Math.round((baseTotal + deltaColor + deltaVidrio + deltaApertura) * 100) / 100
+    );
+    const precioUnitario = Math.round((totalLinea / qty) * 100) / 100;
+    const lineaPrefix =
+      item.lineaNombre || (item.detalle ? item.detalle.split(' · ')[0] : 'Aluminio');
+
+    return {
+      ...item,
+      baseTotalLinea: baseTotal,
+      detalle: [lineaPrefix, colorLabel, vidrioLabel, aperturaLabel]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 180),
+      precioUnitario,
+      totalLinea,
+    };
+  });
+
+  const subtotal =
+    Math.round(nextPartidas.reduce((acc, item) => acc + item.totalLinea, 0) * 100) / 100;
+  const descuentoPct = Math.max(0, Math.min(80, Number(doc.descuentoPct) || 0));
+  const descuentoVal = Math.round(subtotal * (descuentoPct / 100) * 100) / 100;
+  const base = Math.max(0, subtotal - descuentoVal);
+  const incluirIva = Boolean(doc.incluirIva);
+  const ivaVal = incluirIva ? Math.round(base * 0.16 * 100) / 100 : 0;
+  const total = Math.round((base + ivaVal) * 100) / 100;
+  const { anticipoSugerido } = computeAnticipoSugerido(total, doc.anticipoPct);
+
+  return {
+    ...doc,
+    partidas: nextPartidas,
+    subtotal,
+    descuentoVal,
+    ivaVal,
+    total,
+    anticipoSugerido,
+    acabadosSeleccionados: buildAcabadosSeleccion({
+      color: selColor,
+      vidrio: selVidrio,
+      apertura: selApertura,
+    }),
   };
 }
 
@@ -237,18 +379,30 @@ export function hasTallerBankData(
   );
 }
 
-export function buildApprovalWhatsappMessage(folio: string, total: number): string {
+export function buildApprovalWhatsappMessage(
+  folio: string,
+  total: number,
+  acabados?: PresupuestoAcabadosSeleccion | null
+): string {
   const cleanFolio = cleanFolioTag(folio);
   const totalFormatted = formatMXN(Number.isFinite(total) ? total : 0);
-  return `¡Hola! Ya revisé y apruebo la cotización Folio #${cleanFolio} por ${totalFormatted}. Te envío mi comprobante de anticipo.`;
+  const acabadosSuffix = acabados
+    ? ` (Acabados elegidos: Perfil ${acabados.colorLabel}, ${acabados.vidrioLabel}, Apertura ${acabados.aperturaLabel})`
+    : '';
+  return `¡Hola! Ya revisé y apruebo la cotización Folio #${cleanFolio} por ${totalFormatted}${acabadosSuffix}. Te envío mi comprobante de anticipo.`;
 }
 
 export function buildApprovalWhatsappUrl(params: {
   folio: string;
   total: number;
   tallerTel?: string;
+  acabadosSeleccionados?: PresupuestoAcabadosSeleccion | null;
 }): string {
-  const message = buildApprovalWhatsappMessage(params.folio, params.total);
+  const message = buildApprovalWhatsappMessage(
+    params.folio,
+    params.total,
+    params.acabadosSeleccionados
+  );
   const digits = sanitizeWhatsappDigits(params.tallerTel);
   const encoded = encodeURIComponent(message);
   return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;

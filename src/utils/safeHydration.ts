@@ -554,6 +554,31 @@ export function normalizeCotizacionesGuardadasList(raw: unknown): CotizacionGuar
       ...(typeof obj.presupuestoInteractivoId === 'string' && obj.presupuestoInteractivoId.trim()
         ? { presupuestoInteractivoId: obj.presupuestoInteractivoId.trim() }
         : {}),
+      ...(Number.isFinite(Number(obj.vistas)) && Number(obj.vistas) >= 0
+        ? { vistas: Math.floor(Number(obj.vistas)) }
+        : {}),
+      ...(toFiniteTimestamp(obj.primeraVista) ? { primeraVista: toFiniteTimestamp(obj.primeraVista)! } : {}),
+      ...(toFiniteTimestamp(obj.ultimaVista) ? { ultimaVista: toFiniteTimestamp(obj.ultimaVista)! } : {}),
+      ...(obj.acabadosSeleccionados &&
+      typeof obj.acabadosSeleccionados === 'object' &&
+      !Array.isArray(obj.acabadosSeleccionados)
+        ? {
+            acabadosSeleccionados: {
+              colorLabel: safeString(
+                (obj.acabadosSeleccionados as Record<string, unknown>).colorLabel,
+                ''
+              ),
+              vidrioLabel: safeString(
+                (obj.acabadosSeleccionados as Record<string, unknown>).vidrioLabel,
+                ''
+              ),
+              aperturaLabel: safeString(
+                (obj.acabadosSeleccionados as Record<string, unknown>).aperturaLabel,
+                ''
+              ),
+            },
+          }
+        : {}),
       createdAt: toFiniteTimestamp(obj.createdAt) ?? Date.now(),
     });
   }

@@ -108,7 +108,7 @@ export const PRO_PAYMENT_CONFIG = {
   speiClabe: '722969010141447452',
   beneficiario: 'Tonatiuh O',
   institucion: 'Mercado Pago W',
-  whatsapp10Digits: '7351631532',
+  whatsapp10Digits: '5665310723',
 };
 
 interface ProModalProps {
@@ -214,7 +214,7 @@ export const ProModal: React.FC<ProModalProps> = ({
       ? `52${rawWaDigits}`
       : rawWaDigits.length > 10
         ? rawWaDigits
-        : '527351631532';
+        : '525665310723';
 
   const selectedPlanMeta =
     selectedPlanKey === '30d'
@@ -504,27 +504,57 @@ export const ProModal: React.FC<ProModalProps> = ({
               type="button"
               id="btn-select-plan-365d"
               onClick={() => setSelectedPlanKey('365d')}
-              className={`flex justify-between items-center gap-2 p-3 rounded-xl border-[1.5px] text-left cursor-pointer transition-all ${
+              className={`relative flex flex-col gap-1.5 p-3.5 rounded-xl border-2 text-left cursor-pointer transition-all shadow-md ${
                 selectedPlanKey === '365d'
-                  ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
-                  : 'border-slate-200 bg-white'
+                  ? 'border-amber-400 bg-gradient-to-br from-blue-950 via-blue-900 to-slate-900 text-white ring-2 ring-amber-400 shadow-amber-500/25'
+                  : 'border-amber-400 bg-gradient-to-br from-blue-50 via-amber-50/75 to-amber-100/70 ring-1 ring-blue-700/25 hover:border-amber-500 shadow-amber-500/15'
               }`}
             >
-              <div className="min-w-0 flex-1">
-                <strong className="block text-[13px] text-slate-900">
-                  {PRO_PAYMENT_CONFIG.plan365Label}
-                </strong>
-                <span className="block text-[11.5px] text-slate-500">
-                  Con respaldo en nube - Mejor ahorro anual
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[10px] font-black tracking-wide uppercase shadow-sm">
+                  ⭐ RECOMENDADO • AHORRA 59%
+                </span>
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                    selectedPlanKey === '365d' ? 'text-amber-300' : 'text-blue-800'
+                  }`}
+                >
+                  Mejor valor
                 </span>
               </div>
-              <div className="flex items-baseline justify-end gap-1.5 shrink-0 whitespace-nowrap">
-                <span className="mono text-[11.5px] text-slate-400 line-through font-semibold">
-                  {PRO_PAYMENT_CONFIG.plan365RegularPrice}
-                </span>
-                <strong className="mono text-[15px] text-blue-700 font-extrabold">
-                  {PRO_PAYMENT_CONFIG.plan365Price}
-                </strong>
+              <div className="flex justify-between items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <strong
+                    className={`block text-[13.5px] font-black ${
+                      selectedPlanKey === '365d' ? 'text-white' : 'text-blue-950'
+                    }`}
+                  >
+                    {PRO_PAYMENT_CONFIG.plan365Label}
+                  </strong>
+                  <span
+                    className={`block text-[11.5px] font-medium ${
+                      selectedPlanKey === '365d' ? 'text-blue-100' : 'text-slate-700'
+                    }`}
+                  >
+                    Con respaldo en nube - Mejor ahorro anual
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-end gap-1.5 shrink-0 whitespace-nowrap">
+                  <span
+                    className={`mono text-[11.5px] line-through font-semibold ${
+                      selectedPlanKey === '365d' ? 'text-blue-200/75' : 'text-slate-500'
+                    }`}
+                  >
+                    {PRO_PAYMENT_CONFIG.plan365RegularPrice}
+                  </span>
+                  <strong
+                    className={`mono text-[16px] font-black ${
+                      selectedPlanKey === '365d' ? 'text-amber-300' : 'text-blue-900'
+                    }`}
+                  >
+                    {PRO_PAYMENT_CONFIG.plan365Price}
+                  </strong>
+                </div>
               </div>
             </button>
           </div>

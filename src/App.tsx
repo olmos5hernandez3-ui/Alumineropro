@@ -77,6 +77,7 @@ import {
   flushPendingCloudUsuarioSync,
   loginCloudAccount,
   logoutCloudAccount,
+  recordPresupuestoInteractivoViewCloud,
   registerCloudAccount,
   saveHomeMenuLayoutToCloud,
   syncDeviceToCloud,
@@ -307,6 +308,7 @@ import {
 import {
   auth,
   consumeGoogleRedirectResult,
+  ensureFirestoreReadAuth,
   signOutFirebase,
   subscribeFirebaseAuth,
 } from './firebase';
@@ -1072,7 +1074,7 @@ function AppContent() {
   const handleClaimColleaguePromo = () => {
     const refName = savedColleagueReferral?.refName || referredByName || 'Colega';
     const promoNumber = savedColleagueReferral?.promoNumber || 1;
-    const url = buildColleaguePromoWhatsappUrl('527351631532', refName, deviceId, promoNumber, {
+    const url = buildColleaguePromoWhatsappUrl('525665310723', refName, deviceId, promoNumber, {
       tallerNombre: taller.nombre,
       tallerTel: taller.tel,
       referredById: referredById || savedColleagueReferral?.refName || null,
@@ -1886,12 +1888,27 @@ function AppContent() {
     }
     let cancelled = false;
     setStandaloneQuoteLoading(true);
-    void fetchPresupuestoInteractivoCloud(standaloneQuoteId)
-      .then((cloudDoc) => {
+    void ensureFirestoreReadAuth()
+      .then(() => fetchPresupuestoInteractivoCloud(standaloneQuoteId))
+      .then(async (cloudDoc) => {
         if (cancelled) return;
+        const targetDoc = cloudDoc || loadLocalPresupuestosInteractivos()[standaloneQuoteId] || null;
         if (cloudDoc) {
           saveLocalPresupuestoInteractivo(cloudDoc);
           setStandaloneQuoteDoc(cloudDoc);
+        }
+        if (targetDoc) {
+          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, targetDoc);
+          if (!cancelled && viewRes?.tracked) {
+            const withViews: PresupuestoInteractivoDoc = {
+              ...targetDoc,
+              vistas: viewRes.vistas,
+              primeraVista: viewRes.primeraVista,
+              ultimaVista: viewRes.ultimaVista,
+            };
+            saveLocalPresupuestoInteractivo(withViews);
+            setStandaloneQuoteDoc(withViews);
+          }
         }
       })
       .finally(() => {

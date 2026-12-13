@@ -188,7 +188,7 @@ export const PublicidadTallerCard: React.FC<PublicidadTallerCardProps> = ({
                   setTelEdited(true);
                   setTelefono(e.target.value);
                 }}
-                placeholder="Ej. 735 123 4567"
+                placeholder="Ej. 56 6531 0723"
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-[13px] font-semibold text-slate-800"
               />
             </div>

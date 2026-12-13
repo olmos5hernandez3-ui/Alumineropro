@@ -6,6 +6,7 @@ import {
   getDocFromServer,
   getDocs,
   getDocsFromServer,
+  increment,
   limit,
   query,
   runTransaction,
@@ -74,6 +75,7 @@ import {
 } from './storageHelpers';
 import { safeArray, toFiniteTimestamp } from './safeHydration';
 import type { PresupuestoInteractivoDoc } from './presupuestoInteractivo';
+import { shouldTrackInteractiveQuoteView } from './presupuestoAcabadosLogic';
 import { upsertLocalDeviceRegistryEntry } from './adminDevicesLogic';
 import {
   HISTORICAL_USER_COLLECTIONS,
@@ -5107,6 +5109,16 @@ export async function publishPresupuestoInteractivoCloud(
       cantidad: Math.max(1, Math.round(Number(item.cantidad) || 1)),
       precioUnitario: Number.isFinite(item.precioUnitario) ? Number(item.precioUnitario) : 0,
       totalLinea: Number.isFinite(item.totalLinea) ? Number(item.totalLinea) : 0,
+      ...(typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2)
+        ? { areaM2: item.areaM2 }
+        : {}),
+      ...(typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
+        ? { baseTotalLinea: item.baseTotalLinea }
+        : {}),
+      ...(item.colorInicial ? { colorInicial: item.colorInicial } : {}),
+      ...(item.vidrioInicial ? { vidrioInicial: item.vidrioInicial } : {}),
+      ...(item.aperturaInicial ? { aperturaInicial: item.aperturaInicial } : {}),
+      ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
     })),
     subtotal: Number.isFinite(quote.subtotal) ? Number(quote.subtotal) : 0,
     descuentoPct: Number.isFinite(quote.descuentoPct) ? Number(quote.descuentoPct) : 0,
@@ -5129,6 +5141,12 @@ export async function publishPresupuestoInteractivoCloud(
       typeof quote.aprobadoPorClienteAt === 'number' && Number.isFinite(quote.aprobadoPorClienteAt)
         ? Math.round(quote.aprobadoPorClienteAt)
         : null,
+    vistas: 0,
+    primeraVista: null,
+    ultimaVista: null,
+    permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
+    acabadosConfig: quote.acabadosConfig ?? null,
+    acabadosSeleccionados: quote.acabadosSeleccionados ?? null,
   };
   try {
     await setDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
@@ -5136,6 +5154,23 @@ export async function publishPresupuestoInteractivoCloud(
   } catch (err) {
     if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return false;
     console.warn('No se pudo publicar presupuesto interactivo en Firestore:', err);
+    return false;
+  }
+}
+
+export async function updatePresupuestoInteractivoPermitirAcabadosCloud(
+  quoteId: string,
+  permitirCambioAcabados: boolean
+): Promise<boolean> {
+  const safeId = toSafeDocId(quoteId);
+  if (!safeId) return false;
+  try {
+    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), {
+      permitirCambioAcabados: Boolean(permitirCambioAcabados),
+      updatedAt: Date.now(),
+    });
+    return true;
+  } catch {
     return false;
   }
 }
@@ -5154,19 +5189,144 @@ export async function fetchPresupuestoInteractivoCloud(
   }
 }
 
+export async function fetchPresupuestosInteractivosBatchCloud(
+  quoteIds: string[]
+): Promise<PresupuestoInteractivoDoc[]> {
+  const uniqueIds = Array.from(
+    new Set(quoteIds.map((id) => toSafeDocId(id)).filter((id): id is string => Boolean(id)))
+  ).slice(0, 25);
+  if (uniqueIds.length === 0) return [];
+  if (getFirestoreQuotaCircuitUntil() > Date.now()) return [];
+  const results = await Promise.all(
+    uniqueIds.map(async (safeId) => {
+      try {
+        const snap = await getDoc(doc(db, 'presupuestos_interactivos', safeId));
+        return snap.exists() ? (snap.data() as PresupuestoInteractivoDoc) : null;
+      } catch (err) {
+        if (isFirestoreQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded();
+        }
+        return null;
+      }
+    })
+  );
+  return results.filter((d): d is PresupuestoInteractivoDoc => Boolean(d));
+}
+
+const trackedInteractiveQuoteViews = new Set<string>();
+
+export async function recordPresupuestoInteractivoViewCloud(
+  quoteId: string,
+  existingDoc?: PresupuestoInteractivoDoc | null,
+  options?: { isAdminSession?: boolean }
+): Promise<{
+  tracked: boolean;
+  vistas: number;
+  primeraVista: number | null;
+  ultimaVista: number | null;
+} | null> {
+  const safeId = toSafeDocId(quoteId);
+  const isAdminLoggedIn =
+    Boolean(options?.isAdminSession) || isFirebaseAdminUser(auth.currentUser);
+  if (
+    !shouldTrackInteractiveQuoteView({
+      quoteId: safeId,
+      isAdminLoggedIn,
+      alreadyTrackedIds: trackedInteractiveQuoteViews,
+    }) ||
+    !safeId
+  ) {
+    return null;
+  }
+
+  trackedInteractiveQuoteViews.add(safeId);
+  const now = Date.now();
+  const prevVistas =
+    typeof existingDoc?.vistas === 'number' && Number.isFinite(existingDoc.vistas)
+      ? Math.max(0, Math.floor(existingDoc.vistas))
+      : 0;
+  const hasPrimeraVista =
+    typeof existingDoc?.primeraVista === 'number' &&
+    Number.isFinite(existingDoc.primeraVista) &&
+    existingDoc.primeraVista > 0;
+
+  const updatePayload: Record<string, unknown> = {
+    vistas: increment(1),
+    ultimaVista: now,
+    updatedAt: now,
+  };
+  if (!hasPrimeraVista) {
+    updatePayload.primeraVista = now;
+  }
+
+  try {
+    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), updatePayload);
+    return {
+      tracked: true,
+      vistas: prevVistas + 1,
+      primeraVista: hasPrimeraVista ? (existingDoc!.primeraVista as number) : now,
+      ultimaVista: now,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function approvePresupuestoInteractivoCloud(
   quoteId: string,
-  approvedAt = Date.now()
+  approvedAt = Date.now(),
+  finishUpdate?: Pick<
+    PresupuestoInteractivoDoc,
+    | 'partidas'
+    | 'subtotal'
+    | 'descuentoVal'
+    | 'ivaVal'
+    | 'total'
+    | 'anticipoSugerido'
+    | 'acabadosSeleccionados'
+  > | null
 ): Promise<boolean> {
   const safeId = toSafeDocId(quoteId);
   if (!safeId) return false;
   const ts = Math.round(approvedAt);
+  const updatePayload: Record<string, unknown> = {
+    estatus: 'aprobado_cliente',
+    aprobadoPorClienteAt: ts,
+    updatedAt: ts,
+  };
+  if (finishUpdate && finishUpdate.acabadosSeleccionados) {
+    updatePayload.partidas = (finishUpdate.partidas || []).slice(0, 60).map((item) => ({
+      id: String(item.id || '').slice(0, 64),
+      titulo: String(item.titulo || '').slice(0, 120),
+      detalle: String(item.detalle || '').slice(0, 180),
+      medidas: String(item.medidas || '').slice(0, 60),
+      cantidad: Math.max(1, Math.round(Number(item.cantidad) || 1)),
+      precioUnitario: Number.isFinite(item.precioUnitario) ? Number(item.precioUnitario) : 0,
+      totalLinea: Number.isFinite(item.totalLinea) ? Number(item.totalLinea) : 0,
+      ...(typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2)
+        ? { areaM2: item.areaM2 }
+        : {}),
+      ...(typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
+        ? { baseTotalLinea: item.baseTotalLinea }
+        : {}),
+      ...(item.colorInicial ? { colorInicial: item.colorInicial } : {}),
+      ...(item.vidrioInicial ? { vidrioInicial: item.vidrioInicial } : {}),
+      ...(item.aperturaInicial ? { aperturaInicial: item.aperturaInicial } : {}),
+      ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
+    }));
+    updatePayload.subtotal = Number.isFinite(finishUpdate.subtotal) ? Number(finishUpdate.subtotal) : 0;
+    updatePayload.descuentoVal = Number.isFinite(finishUpdate.descuentoVal)
+      ? Number(finishUpdate.descuentoVal)
+      : 0;
+    updatePayload.ivaVal = Number.isFinite(finishUpdate.ivaVal) ? Number(finishUpdate.ivaVal) : 0;
+    updatePayload.total = Number.isFinite(finishUpdate.total) ? Number(finishUpdate.total) : 0;
+    updatePayload.anticipoSugerido = Number.isFinite(finishUpdate.anticipoSugerido)
+      ? Number(finishUpdate.anticipoSugerido)
+      : 0;
+    updatePayload.acabadosSeleccionados = finishUpdate.acabadosSeleccionados;
+  }
   try {
-    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), {
-      estatus: 'aprobado_cliente',
-      aprobadoPorClienteAt: ts,
-      updatedAt: ts,
-    });
+    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), updatePayload);
     return true;
   } catch {
     return false;

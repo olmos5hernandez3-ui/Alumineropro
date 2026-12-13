@@ -1584,32 +1584,32 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 </a>
               </div>
 
-              {/* Plan 1 Año PRO (Mejor Ahorro) */}
+              {/* Plan 1 Año PRO (Recomendado · Ahorra 59%) */}
               <div
-                className={`rounded-lg border-2 p-2.5 flex flex-col gap-1.5 ${
+                className={`rounded-xl border-2 p-3 flex flex-col gap-2 shadow-lg ring-1 ${
                   isDark
-                    ? 'border-emerald-400 bg-[#0D2A20]'
-                    : 'border-emerald-600 bg-[#ECFDF5]'
+                    ? 'border-amber-400 bg-gradient-to-br from-[#0F2347] via-[#132B59] to-[#1C2A44] ring-amber-300/40 shadow-amber-500/15'
+                    : 'border-amber-500 bg-gradient-to-br from-[#EFF6FF] via-[#FFFBEB] to-[#FEF3C7] ring-blue-600/20 shadow-amber-500/20'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className={`text-[11.5px] font-black tracking-tight ${isDark ? 'text-white' : 'text-emerald-950'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className={`text-[12px] font-black tracking-tight ${isDark ? 'text-amber-300' : 'text-blue-950'}`}>
                     PLAN 1 AÑO PRO
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9.5px] font-black uppercase">
-                    ¡MEJOR AHORRO!
+                  <span className="px-2 py-0.5 rounded bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[9.5px] font-black uppercase tracking-tight shadow-sm whitespace-nowrap">
+                    ⭐ RECOMENDADO • AHORRA 59%
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex items-baseline gap-2">
-                    <span className={`text-[11.5px] line-through font-bold ${isDark ? 'text-emerald-200/70' : 'text-slate-500'}`}>
+                <div className="flex items-baseline justify-between gap-1.5">
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <span className={`text-[11px] line-through font-bold whitespace-nowrap ${isDark ? 'text-blue-200/75' : 'text-slate-500'}`}>
                       $3,499 MXN
                     </span>
-                    <span className={`text-[17px] font-black ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>
+                    <span className={`text-[16.5px] font-black whitespace-nowrap ${isDark ? 'text-white' : 'text-blue-900'}`}>
                       $1,799 MXN
                     </span>
                   </div>
-                  <span className={`text-[10px] font-extrabold ${isDark ? 'text-emerald-200' : 'text-emerald-800'}`}>
+                  <span className={`text-[10px] font-extrabold whitespace-nowrap shrink-0 ${isDark ? 'text-amber-200' : 'text-amber-800'}`}>
                     Precio Final
                   </span>
                 </div>
@@ -1618,7 +1618,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   target="_blank"
                   rel="noopener noreferrer"
                   id="link-promo-plan-anual"
-                  className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-extrabold no-underline inline-flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-blue-700 to-blue-600 hover:from-blue-800 hover:to-blue-700 border border-amber-300/80 text-white text-[11.5px] font-extrabold no-underline inline-flex items-center justify-center gap-1.5 shadow-md transition-colors"
                 >
                   <span>Pagar Plan 1 Año · $1,799</span>
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1627,7 +1627,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
 
               {/* Pie de contacto WhatsApp directo */}
               <a
-                href="https://wa.me/527351631532"
+                href="https://wa.me/525665310723"
                 target="_blank"
                 rel="noopener noreferrer"
                 id="link-promo-whatsapp"
@@ -1640,7 +1640,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                   </span>
                 </span>
                 <span className="text-[11.5px] font-black tracking-tight whitespace-nowrap bg-white/20 px-2 py-0.5 rounded">
-                  735 163 1532
+                  56 6531 0723
                 </span>
               </a>
             </div>
