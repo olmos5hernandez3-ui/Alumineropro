@@ -21,8 +21,9 @@ import {
 } from '../utils/alumineroLogic';
 import {
   aggregateModulacionJobs,
-  buildPartidaFromModulacion,
+  buildPartidasFromModulacionSelection,
   calcularModulacionCortes,
+  calculateTotalAluminioMetros,
   consolidateSectionCutRows,
   formatResumenPerfilesCortes,
   getModulacionSeccionesMeta,
@@ -90,7 +91,7 @@ import {
   MIS_MARCA_UPDATED_EVENT,
   savePreferredBrand,
 } from '../utils/brandLineCatalogLogic';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { evaluatePreventiveDimensionWarning } from '../utils/dimensionLimitsLogic';
 import { useDynamicCatalogBrands } from './BrandCatalogPreviewStrip';
 
@@ -312,6 +313,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [hojaShoppingIncludeHerrajes, setHojaShoppingIncludeHerrajes] = useState<boolean>(true);
   const [localPaso5Tab, setLocalPaso5Tab] = useState<'cortes' | 'tramos'>('cortes');
   const [cortadosMap, setCortadosMap] = useState<Record<string, number>>({});
+  const [collapsedCutSections, setCollapsedCutSections] = useState<Record<string, boolean>>({});
   const [discoKerfMm, setDiscoKerfMm] = useState<number>(() => round2(resolvedOptCfg.kerfCm * 10));
   const [umbralSobranteCm, setUmbralSobranteCm] = useState<number>(() => resolvedOptCfg.umbralSobranteUsableCm);
   const [zoomPerfil, setZoomPerfil] = useState<PerfilZoomData | null>(null);
@@ -957,6 +959,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     [multiJobResult, calculoCortes.perfiles]
   );
 
+  const effectiveTotalAluminioM = useMemo(
+    () => calculateTotalAluminioMetros(effectivePerfiles),
+    [effectivePerfiles]
+  );
+
   const effectiveVidrios = useMemo(() => {
     if (activoLev && activoLev.piezas.length > 0) {
       return [
@@ -1069,6 +1076,13 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     });
   };
 
+  const handleToggleCutSection = (secId: string) => {
+    setCollapsedCutSections((prev) => ({
+      ...prev,
+      [secId]: !prev[secId],
+    }));
+  };
+
   const handleToggleUnidad = (nextUnit: 'cm' | 'm') => {
     if (nextUnit === unidad) return;
     const curAncho = Number(anchoInput) || 120;
@@ -1135,31 +1149,44 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     const meta = transferredMetaRef.current;
     const resolvedVidrio =
       meta.vidrio || resolveVidrioFromLevantamiento(vidrioSeleccionado).vidrio;
-    if (
-      onSendToHoja(
-        buildPartidaFromModulacion(calculoCortes, tarifasBase, {
-          color: colorSeleccionado,
-          vidrio: resolvedVidrio,
-          relleno: meta.relleno,
-          area: meta.area,
-          notas: meta.notas,
-          modoPrecio: 'perfiles',
-          utilidadManoObraPct,
-          inventarioPreciosUnitarios,
-          herrajesPrecios,
-          descDistribuidorPct,
-          precioListaTramo,
-          sentidoPuerta: meta.sentidoPuerta,
-        }),
-        proActive
-      ) === false
-    ) {
-      return;
+    const partidasToSend = buildPartidasFromModulacionSelection({
+      calculoPrincipal: calculoCortes,
+      multiJobResult,
+      tarifasBase,
+      colorFallback: colorSeleccionado,
+      vidrioFallback: resolvedVidrio,
+      resolveJobVidrio: (job) =>
+        job.vidrioLabel
+          ? resolveVidrioFromLevantamiento(job.vidrioLabel).vidrio
+          : resolvedVidrio,
+      relleno: meta.relleno,
+      area: meta.area,
+      notas: meta.notas,
+      modoPrecio: 'perfiles',
+      utilidadManoObraPct,
+      inventarioPreciosUnitarios,
+      herrajesPrecios,
+      descDistribuidorPct,
+      precioListaTramo,
+      sentidoPuerta: meta.sentidoPuerta,
+    });
+
+    for (let idx = 0; idx < partidasToSend.length; idx++) {
+      const isLast = idx === partidasToSend.length - 1;
+      if (onSendToHoja(partidasToSend[idx], isLast && proActive) === false) {
+        return;
+      }
     }
+
+    const totalCount = partidasToSend.length;
     onShowToast(
       proActive
-        ? 'Tramos enviados a Hoja de Cotización'
-        : 'Tramos guardados en tu Hoja de Cotización',
+        ? totalCount > 1
+          ? `${totalCount} trabajos (${optimizacion1D.tramos610Totales} tramos de 6.10 m) enviados a Hoja de Cotización`
+          : 'Tramos enviados a Hoja de Cotización'
+        : totalCount > 1
+          ? `${totalCount} trabajos guardados en tu Hoja de Cotización`
+          : 'Tramos guardados en tu Hoja de Cotización',
       true
     );
   };
@@ -1832,7 +1859,14 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                     data-serie-active={selected ? 'true' : 'false'}
                     data-workline-match={isMine ? 'true' : 'false'}
                     aria-pressed={selected}
-                    onClick={() => setSerieId(s.id)}
+                    onClick={() => {
+                      setSerieId(s.id);
+                      if (s.id === 'serie-4600' && modeloId === 'win-corrediza') {
+                        setHojasCount(2);
+                        setConfiguracionHojas('dos-corredizas');
+                        setDistribucionHojas('X-X');
+                      }
+                    }}
                     className={`p-3 rounded-xl text-left cursor-pointer transition-all active:scale-95 ${
                       selected
                         ? 'border-2 border-blue-600 bg-blue-50 ring-1 ring-blue-500 shadow-md'
@@ -2451,30 +2485,60 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               {seccionesConFilas.map((sec) => {
                 const secReq = sec.rows.reduce((a, r) => a + r.cantidad, 0);
                 const secDone = sec.rows.reduce((a, r) => a + getCutCount(r.id, r.cantidad), 0);
+                const isSectionOpen = !collapsedCutSections[sec.id];
                 return (
                   <div
                     key={sec.id}
+                    data-cut-accordion={sec.id}
                     className="rounded-2xl border-[1.5px] border-slate-300 overflow-hidden"
                   >
-                    <div className="bg-[#0B2545] text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <strong className="block text-[13.5px] font-extrabold uppercase tracking-wide">
+                    <button
+                      type="button"
+                      id={`btn-mod-sec-toggle-${sec.id}`}
+                      aria-expanded={isSectionOpen}
+                      aria-controls={`mod-sec-body-${sec.id}`}
+                      data-section-accordion-header={sec.id}
+                      data-section-open={isSectionOpen ? 'true' : 'false'}
+                      onClick={() => handleToggleCutSection(sec.id)}
+                      className="w-full bg-[#0B2545] hover:bg-[#11335E] text-white px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-300"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <strong className="block text-[13.5px] font-extrabold uppercase tracking-wide text-white">
                           {sec.titulo}
                         </strong>
-                        <span className="block text-[11px] text-slate-300">{sec.subtitulo}</span>
+                        <span className="block text-[11px] text-slate-200 leading-snug">
+                          {sec.subtitulo}
+                        </span>
                       </div>
-                      <span
-                        className={`mono px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold ${
-                          secDone >= secReq
-                            ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-                            : 'bg-white/10 border border-white/20 text-white'
-                        }`}
-                      >
-                        {secDone}/{secReq} pzas
-                      </span>
-                    </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`mono px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold whitespace-nowrap ${
+                            secDone >= secReq
+                              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+                              : 'bg-white/10 border border-white/25 text-white'
+                          }`}
+                        >
+                          {secDone}/{secReq} pzas
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0"
+                        >
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-200 ${
+                              isSectionOpen ? 'rotate-180' : 'rotate-0'
+                            }`}
+                          />
+                        </span>
+                      </div>
+                    </button>
 
-                    <div className="p-2 bg-slate-50/70 flex flex-col gap-1.5">
+                    {isSectionOpen && (
+                      <div
+                        id={`mod-sec-body-${sec.id}`}
+                        data-section-accordion-body={sec.id}
+                        className="p-2 bg-slate-50/70 flex flex-col gap-1.5"
+                      >
                       {sec.rows.map((row) => {
                         const cutDone = getCutCount(row.id, row.cantidad);
                         const isComplete = cutDone >= row.cantidad;
@@ -2687,7 +2751,8 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                           </div>
                         );
                       })}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -2855,16 +2920,23 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             </div>
           )}
 
-          <div className="p-4 rounded-2xl border-[1.5px] border-emerald-300 bg-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            id="mod-resumen-aluminio-card"
+            className="p-4 rounded-2xl border-[1.5px] border-emerald-300 bg-emerald-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
             <div>
               <div className="text-[12px] font-extrabold uppercase tracking-wide text-emerald-800">
                 Resumen de aluminio calculado
               </div>
               <div className="text-[15px] font-extrabold text-emerald-950 mt-0.5">
                 Total lineal:{' '}
-                <span className="mono">{calculoCortes.totalAluminioM.toFixed(2)} m</span> · Tramos
-                optimizados:{' '}
-                <span className="mono">{optimizacion1D.tramos610Totales} de 6.10 m</span>
+                <span id="mod-resumen-total-lineal" className="mono">
+                  {effectiveTotalAluminioM.toFixed(2)} m
+                </span>{' '}
+                · Tramos optimizados:{' '}
+                <span id="mod-resumen-tramos-opt" className="mono">
+                  {optimizacion1D.tramos610Totales} de 6.10 m
+                </span>
                 {optimizacion1D.sobrantesInventarioUsados > 0
                   ? ` + ${optimizacion1D.sobrantesInventarioUsados} sobrante(s)`
                   : ''}

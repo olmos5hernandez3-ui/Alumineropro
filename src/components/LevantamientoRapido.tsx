@@ -40,6 +40,7 @@ import {
   resolveColorAluminioFromLevantamiento,
   resolveHojasFromLevantamiento,
   resolveLineaFromLevantamiento,
+  resolveMosquiteroFromLevantamiento,
   resolveVidrioFromLevantamiento,
   resumenLevantamiento,
   SIN_VIDRIO_LEV_LABEL,
@@ -60,11 +61,16 @@ import {
   MEXICO_ALUMINUM_SYSTEMS,
   MexicoAluminumCategoryId,
   PerfilCatalogoId,
+  round2,
   validateLevantamientoRequiredFields,
   validateLevantamientoStrictRange,
   validateRealisticOpeningDimensions,
 } from '../utils/alumineroLogic';
-import { buildDespieceTramos1D } from '../utils/modulacionLogic';
+import {
+  calcularModulacionCortes,
+  ModulacionPerfilCorteRow,
+  optimizarTramos1D,
+} from '../utils/modulacionLogic';
 import { Tramos610AcomodadosSection } from './Tramos610AcomodadosSection';
 import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { CollapsibleAccordion } from './CollapsibleAccordion';
@@ -3472,10 +3478,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 draft.piezas.every((pz) => selectedCutIds.includes(pz.id));
               const selectedPiezasForCut = filterSelectedPiezasForCut(draft.piezas, selectedCutIds);
 
-              // Optimización de tramos 6.10 m calculada ÚNICAMENTE con las piezas marcadas (✓)
+              // Optimización de tramos 6.10 m calculada ÚNICAMENTE con las piezas marcadas (✓),
+              // agrupando con precisión por clave de perfil, línea y color de aluminio.
               const acabadoByPerfil: Partial<Record<PerfilCatalogoId, string>> = {};
-              const allPerfiles: CortePerfil[] = [];
-              for (const pz of selectedPiezasForCut) {
+              const allCutRows: ModulacionPerfilCorteRow[] = [];
+              selectedPiezasForCut.forEach((pz, pzIdx) => {
                 const resolved = resolveLineaFromLevantamiento(pz);
                 const colorId = resolveColorAluminioFromLevantamiento(pz.colorAluminio);
                 const vidrioInfo = resolveVidrioFromLevantamiento(pz.colorVidrio);
@@ -3484,6 +3491,36 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   pz,
                   resolved.apertura || 'corrediza'
                 );
+                const qty = Math.max(1, Math.round(Number(pz.cant) || 1));
+
+                if (resolved.serieMod === 'serie-4600' && resolved.modelo === 'win-corrediza') {
+                  const calc4600 = calcularModulacionCortes({
+                    modeloId: 'win-corrediza',
+                    conMosquitero: resolveMosquiteroFromLevantamiento(pz.mosquitero),
+                    serieId: 'serie-4600',
+                    sublineaId: 'economica-hermetica',
+                    anchoCm: pz.anchoCm,
+                    altoCm: pz.altoCm,
+                  });
+                  calc4600.perfiles.forEach((row, rIdx) => {
+                    if (!acabadoByPerfil[row.perfilId]) {
+                      acabadoByPerfil[row.perfilId] = finish;
+                    }
+                    const scaledQty = row.cantidad * qty;
+                    allCutRows.push({
+                      ...row,
+                      id: `lev4600__${pz.id}__${pzIdx}__${rIdx}`,
+                      nombre: `${row.nombre} · #${pzIdx + 1}`,
+                      cantidad: scaledQty,
+                      cantidadLabel: `x${scaledQty}`,
+                      totalMetros: round2((row.medidaCm * scaledQty) / 100),
+                      linea: resolved.linea,
+                      color: colorId,
+                    });
+                  });
+                  return;
+                }
+
                 const desp = calcularDespiece({
                   linea: resolved.linea,
                   anchoCm: pz.anchoCm,
@@ -3497,19 +3534,49 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   puertaIntermedio: false,
                   puertaEconomica: false,
                   invertido: false,
-                  cantidad: pz.cant,
+                  cantidad: qty,
                   tolerancias: LINEAS_CONFIG[resolved.linea].toleranciasDefault,
                 });
-                for (const perf of desp.perfiles) {
+                desp.perfiles.forEach((perf: CortePerfil, pIdx: number) => {
                   if (!acabadoByPerfil[perf.perfilId]) {
                     acabadoByPerfil[perf.perfilId] = finish;
                   }
-                  allPerfiles.push(perf);
-                }
-              }
+                  const parenCode = String(perf.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/)?.[1];
+                  const resolvedCodigo =
+                    String(perf.codigo || '').trim() || parenCode || perf.perfilId.toUpperCase();
+                  const pzasTotal = Math.max(1, Math.round(Number(perf.pzas) || 1));
+                  const medidaCm = round2(Math.max(5, Number(perf.medidaCm) || 0));
+                  allCutRows.push({
+                    id: `lev__${pz.id}__${pzIdx}__${pIdx}`,
+                    seccion:
+                      perf.perfilId === 'jamba' ||
+                      perf.perfilId === 'riel' ||
+                      perf.perfilId === 'alumer_7828' ||
+                      perf.perfilId === 's4600_marco_4601'
+                        ? 'contramarco'
+                        : perf.perfilId === 'mosq_marco' || perf.perfilId === 'riel_mosq'
+                          ? 'mosquitero'
+                          : 'hoja-movil',
+                    codigo: resolvedCodigo,
+                    perfilId: perf.perfilId,
+                    nombre: `${perf.nombre} · #${pzIdx + 1}`,
+                    rol: perf.funcion || '',
+                    orientacion: 'horizontal',
+                    cantidad: pzasTotal,
+                    cantidadLabel: `x${pzasTotal}`,
+                    formulaTexto: perf.funcion || '',
+                    medidaCm,
+                    medidaM: round2(medidaCm / 100),
+                    totalMetros: round2((medidaCm * pzasTotal) / 100),
+                    angulo: perf.angulo || '90°',
+                    linea: resolved.linea,
+                    color: colorId,
+                  });
+                });
+              });
               const levOpt =
-                allPerfiles.length > 0
-                  ? buildDespieceTramos1D(allPerfiles, 'Levantamiento')
+                allCutRows.length > 0
+                  ? optimizarTramos1D({ perfiles: allCutRows })
                   : null;
               const totalBarras = levOpt ? levOpt.tramos610Totales : 0;
               const usoPct = levOpt ? Math.round(levOpt.aprovechamientoGlobalPct) : 0;

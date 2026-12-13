@@ -55,6 +55,7 @@ export type ModulacionSerieId =
   | 'linea-2'
   | 'linea-3'
   | 'serie-1400'
+  | 'serie-4600'
   | 'serie-70'
   | 'serie-80'
   | 'serie-100';
@@ -401,6 +402,24 @@ export const MODULACION_SERIES: ModulacionSerieConfig[] = [
     },
   },
   {
+    id: 'serie-4600',
+    nombre: 'Serie 4600 Monumental',
+    espesorLabel: 'Monumental · XX 45°',
+    descripcion: 'Ventana de 2 Hojas Corredizas (XX) · Marco 4601, Hoja 64622 y Tapa central 64620',
+    mappedLineaVentana: 'europea',
+    mappedLineaPuerta: 'puerta-europea',
+    descuentos: {
+      contramarco: 0,
+      jamba: 0,
+      riel: 0,
+      zocloTotalAncho: 0,
+      cercoAlto: 7.0,
+      traslapeAlto: 7.3,
+      hojaFijaAncho: 0,
+      hojaFijaAlto: 7.0,
+    },
+  },
+  {
     id: 'serie-70',
     nombre: 'Serie 70',
     espesorLabel: '70 mm · Hermética',
@@ -562,9 +581,26 @@ const PROFILE_CODES: Record<string, string> = {
   s1400_marco_1401: 'S1400-73971',
   s1400_hoja_1402: 'S1400-73981',
   s1400_junquillo_1405: 'S1400-74073',
+  s4600_marco_4601: '4601',
+  s4600_hoja_64622: '64622',
+  s4600_tapa_64620: '64620',
   mosq_marco: 'MOSQ-25',
   riel_mosq: 'RM-18',
 };
+
+/**
+ * Calcula el total lineal exacto en metros a partir de la suma en centímetros
+ * de todas las piezas (medidaCm × cantidad), evitando arrastre de redondeos por fila.
+ */
+export function calculateTotalAluminioMetros(
+  perfiles: Array<Pick<ModulacionPerfilCorteRow, 'medidaCm' | 'cantidad'>>
+): number {
+  const exactCm = (perfiles || []).reduce(
+    (acc, r) => acc + Math.max(0, Number(r.medidaCm) || 0) * Math.max(0, Number(r.cantidad) || 0),
+    0
+  );
+  return round2(exactCm / 100);
+}
 
 /**
  * Formatea el resumen claro de perfiles distintos y total de cortes para taller,
@@ -628,6 +664,112 @@ export function getPerfilesBaseModulacion(
   const isFija = modelo.esFija;
   const isGuillotina = modelo.id === 'win-guillotina';
   const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
+  const isSerie4600MonumentalXX = serieId === 'serie-4600' && modelo.id === 'win-corrediza';
+  if (isSerie4600MonumentalXX) {
+    const s4600Base: PerfilBaseModulacion[] = [
+      {
+        id: 's4600_marco_v',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.s4600_marco_4601,
+        perfilId: 's4600_marco_4601',
+        nombre: 'Marco vertical (4601)',
+        rol: 'Marco perimetral vertical Serie 4600 Monumental (corte 45°)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        calcRule: 'jamba',
+      },
+      {
+        id: 's4600_marco_h',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.s4600_marco_4601,
+        perfilId: 's4600_marco_4601',
+        nombre: 'Marco horizontal (4601)',
+        rol: 'Marco perimetral horizontal Serie 4600 Monumental (corte 45°)',
+        orientacion: 'horizontal',
+        cantidad: 2,
+        cantidadLabel: 'x2 horizontales',
+        calcRule: 'contramarco',
+      },
+      {
+        id: 's4600_hoja_v',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_hoja_64622,
+        perfilId: 's4600_hoja_64622',
+        nombre: 'Hoja vertical (64622)',
+        rol: 'Verticales de 2 hojas corredizas XX Serie 4600 Monumental (corte 45°)',
+        orientacion: 'vertical',
+        cantidad: 4,
+        cantidadLabel: 'x4 verticales',
+        calcRule: 'cerco',
+      },
+      {
+        id: 's4600_hoja_h',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_hoja_64622,
+        perfilId: 's4600_hoja_64622',
+        nombre: 'Hoja horizontal (64622)',
+        rol: 'Horizontales de 2 hojas corredizas XX Serie 4600 Monumental (corte 45°)',
+        orientacion: 'horizontal',
+        cantidad: 4,
+        cantidadLabel: 'x4 horizontales',
+        calcRule: 'zoclo',
+      },
+      {
+        id: 's4600_tapa_central',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_tapa_64620,
+        perfilId: 's4600_tapa_64620',
+        nombre: 'Tapa central (64620)',
+        rol: 'Tapa central de encuentro entre 2 hojas corredizas XX (corte 90°)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        calcRule: 'traslape',
+      },
+    ];
+    if (conMosquitero) {
+      s4600Base.push(
+        {
+          id: 'mosq_h',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Horizontales)',
+          rol: 'Travesaños superior e inferior del bastidor mosquitero',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'mosq_h',
+        },
+        {
+          id: 'mosq_v',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Verticales)',
+          rol: 'Laterales del bastidor mosquitero',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'mosq_v',
+        },
+        {
+          id: 'riel_mosq',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.riel_mosq,
+          perfilId: 'riel_mosq',
+          nombre: 'Riel de Mosquitero',
+          rol: 'Guía corrediza del bastidor de mosquitero',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'riel_mosq',
+        }
+      );
+    }
+    return s4600Base;
+  }
   const isVentanaCorredizaL3 = modelo.id === 'win-corrediza' && serieId === 'linea-3';
   const isVentanaCorredizaL2 = modelo.id === 'win-corrediza' && serieId === 'linea-2';
   const hojas = Math.max(2, Math.min(4, Number.isFinite(options.hojas) && (options.hojas || 0) >= 2 ? Math.floor(options.hojas!) : 2));
@@ -1457,6 +1599,7 @@ export function calcularModulacionCortes(input: {
 
   const isSerieEuropea =
     serie.id === 'serie-1400' ||
+    serie.id === 'serie-4600' ||
     serie.id === 'serie-70' ||
     serie.id === 'serie-80' ||
     serie.id === 'serie-100';
@@ -1466,30 +1609,190 @@ export function calcularModulacionCortes(input: {
     serie.id === 'serie-1400' &&
     (modelo.id === 'win-proyeccion' || modelo.id === 'win-abatible');
 
-  const resolvedHojas = isSerie1400ProyAbat
-    ? Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 1))
-    : modelo.esCorrediza
-      ? Math.max(2, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 2))
-      : Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 1 ? Math.floor(input.hojas!) : 1));
+  const isSerie4600MonumentalXX =
+    serie.id === 'serie-4600' && modelo.id === 'win-corrediza';
 
-  const effectiveConfigHojas = resolveModulacionConfigHojas(
-    input.configuracionHojas,
-    input.distribucionHojas,
-    resolvedHojas
-  );
-  const resolvedDistribucionHojas =
-    input.distribucionHojas ||
-    (modelo.esCorrediza && modelo.id !== 'win-guillotina'
-      ? resolvedHojas === 3
-        ? 'O-X-O'
-        : effectiveConfigHojas === 'dos-corredizas'
-          ? 'X-X'
-          : 'O-X'
-      : undefined);
+  const resolvedHojas = isSerie4600MonumentalXX
+    ? 2
+    : isSerie1400ProyAbat
+      ? Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 1))
+      : modelo.esCorrediza
+        ? Math.max(2, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 2 ? Math.floor(input.hojas!) : 2))
+        : Math.max(1, Math.min(4, Number.isFinite(input.hojas) && (input.hojas || 0) >= 1 ? Math.floor(input.hojas!) : 1));
+
+  const effectiveConfigHojas = isSerie4600MonumentalXX
+    ? 'dos-corredizas'
+    : resolveModulacionConfigHojas(
+        input.configuracionHojas,
+        input.distribucionHojas,
+        resolvedHojas
+      );
+  const resolvedDistribucionHojas = isSerie4600MonumentalXX
+    ? 'X-X'
+    : input.distribucionHojas ||
+      (modelo.esCorrediza && modelo.id !== 'win-guillotina'
+        ? resolvedHojas === 3
+          ? 'O-X-O'
+          : effectiveConfigHojas === 'dos-corredizas'
+            ? 'X-X'
+            : 'O-X'
+        : undefined);
 
   let perfiles: ModulacionPerfilCorteRow[];
 
-  if (isSerie1400ProyAbat) {
+  if (isSerie4600MonumentalXX) {
+    // Serie 4600 Monumental — Ventana de 2 Hojas Corredizas (XX)
+    // Reglas exactas en cm (A = Altura total, B = Ancho total de marco terminado):
+    // - Marco vertical (4601): 2 pzas, 45°, A
+    // - Marco horizontal (4601): 2 pzas, 45°, B
+    // - Hoja vertical (64622): 4 pzas, 45°, A - 7
+    // - Hoja horizontal (64622): 4 pzas, 45°, B / 2
+    // - Tapa central (64620): 2 pzas, 90°, A - 7.3
+    const marcoV = round2(Math.max(10, alto));
+    const marcoH = round2(Math.max(10, ancho));
+    const hojaV = round2(Math.max(10, alto - 7));
+    const hojaH = round2(Math.max(10, ancho / 2));
+    const tapaCentralV = round2(Math.max(10, alto - 7.3));
+
+    perfiles = [
+      {
+        id: 's4600_marco_v',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.s4600_marco_4601,
+        perfilId: 's4600_marco_4601',
+        nombre: 'Marco vertical (4601)',
+        rol: 'Marco perimetral vertical Serie 4600 Monumental (corte 45°)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        formulaTexto: 'A (Alto total · 45°)',
+        medidaCm: marcoV,
+        medidaM: round2(marcoV / 100),
+        totalMetros: round2((marcoV * 2) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's4600_marco_h',
+        seccion: 'contramarco',
+        codigo: PROFILE_CODES.s4600_marco_4601,
+        perfilId: 's4600_marco_4601',
+        nombre: 'Marco horizontal (4601)',
+        rol: 'Marco perimetral horizontal Serie 4600 Monumental (corte 45°)',
+        orientacion: 'horizontal',
+        cantidad: 2,
+        cantidadLabel: 'x2 horizontales',
+        formulaTexto: 'B (Ancho total · 45°)',
+        medidaCm: marcoH,
+        medidaM: round2(marcoH / 100),
+        totalMetros: round2((marcoH * 2) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's4600_hoja_v',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_hoja_64622,
+        perfilId: 's4600_hoja_64622',
+        nombre: 'Hoja vertical (64622)',
+        rol: 'Verticales de 2 hojas corredizas XX Serie 4600 Monumental (corte 45°)',
+        orientacion: 'vertical',
+        cantidad: 4,
+        cantidadLabel: 'x4 verticales',
+        formulaTexto: 'A - 7 cm (45°)',
+        medidaCm: hojaV,
+        medidaM: round2(hojaV / 100),
+        totalMetros: round2((hojaV * 4) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's4600_hoja_h',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_hoja_64622,
+        perfilId: 's4600_hoja_64622',
+        nombre: 'Hoja horizontal (64622)',
+        rol: 'Horizontales de 2 hojas corredizas XX Serie 4600 Monumental (corte 45°)',
+        orientacion: 'horizontal',
+        cantidad: 4,
+        cantidadLabel: 'x4 horizontales',
+        formulaTexto: 'B ÷ 2 (45°)',
+        medidaCm: hojaH,
+        medidaM: round2(hojaH / 100),
+        totalMetros: round2((hojaH * 4) / 100),
+        angulo: '45°',
+      },
+      {
+        id: 's4600_tapa_central',
+        seccion: 'hoja-movil',
+        codigo: PROFILE_CODES.s4600_tapa_64620,
+        perfilId: 's4600_tapa_64620',
+        nombre: 'Tapa central (64620)',
+        rol: 'Tapa central de encuentro entre 2 hojas corredizas XX (corte 90°)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        formulaTexto: 'A - 7.3 cm (90°)',
+        medidaCm: tapaCentralV,
+        medidaM: round2(tapaCentralV / 100),
+        totalMetros: round2((tapaCentralV * 2) / 100),
+        angulo: '90°',
+      },
+    ];
+
+    if (input.conMosquitero) {
+      const mh = round1(Math.max(10, ancho / 2 - 1.8));
+      const mv = round1(Math.max(10, alto - 7.6));
+      const mr = round1(Math.max(10, ancho));
+      perfiles.push(
+        {
+          id: 'mosq_h',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Horizontales)',
+          rol: 'Travesaños superior e inferior del bastidor mosquitero',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          formulaTexto: '(Ancho ÷ 2) - 1.8 cm',
+          medidaCm: mh,
+          medidaM: round2(mh / 100),
+          totalMetros: round2((mh * 2) / 100),
+          angulo: '45°',
+        },
+        {
+          id: 'mosq_v',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Verticales)',
+          rol: 'Laterales del bastidor mosquitero',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: 'Alto - 7.6 cm',
+          medidaCm: mv,
+          medidaM: round2(mv / 100),
+          totalMetros: round2((mv * 2) / 100),
+          angulo: '45°',
+        },
+        {
+          id: 'riel_mosq',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.riel_mosq,
+          perfilId: 'riel_mosq',
+          nombre: 'Riel de Mosquitero',
+          rol: 'Guía corrediza del bastidor de mosquitero',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          formulaTexto: 'Ancho exacto (0.0 cm)',
+          medidaCm: mr,
+          medidaM: round2(mr / 100),
+          totalMetros: round2(mr / 100),
+          angulo: '90°',
+        }
+      );
+    }
+  } else if (isSerie1400ProyAbat) {
     // Despiece real de Ventana de Proyección / Abatible Serie 1400 (sin plantilla de puerta 9207/5844/9204/9187):
     // 1. Cerco liso (Marco perimetral): 2 horizontales + 2 verticales
     // 2. Hoja lisa (Hoja de proyección a 45°): 2 horizontales + 2 verticales (× hojas)
@@ -1775,7 +2078,22 @@ export function calcularModulacionCortes(input: {
   }
 
   const vidrios: CorteVidrio[] = [];
-  if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
+  if (isSerie4600MonumentalXX) {
+    // Cristal Serie 4600 Monumental (2 piezas, corte recto):
+    // Alto = A - 17.6 cm, Ancho = (B / 2) - 10.6 cm
+    const vh = round1(Math.max(10, alto - 17.6));
+    const vw = round1(Math.max(10, ancho / 2 - 10.6));
+    vidrios.push({
+      tipo: 'vidrio',
+      nombre: `Cristal ${modelo.nombre} (${serie.nombre} · XX · Corte recto)`,
+      pzas: 2,
+      anchoCm: vw,
+      altoCm: vh,
+      areaM2: round2(((vw * vh) / 10000) * 2),
+      espesorLabel: 'Claro 6 mm · Corte recto',
+      permitirRotacion: true,
+    });
+  } else if (modelo.esCorrediza && modelo.id !== 'win-guillotina') {
     const hojasGlassCount = resolvedHojas === 3 ? 3 : 2;
     const vw = round1(Math.max(15, (ancho - (d.zocloTotalAncho + adj)) / hojasGlassCount - 1.2));
     const vh = round1(Math.max(15, alto - (d.cercoAlto + adj) - 9.5));
@@ -1848,7 +2166,7 @@ export function calcularModulacionCortes(input: {
     }))
   );
 
-  const totalAluminioM = round2(perfilesRecalculados.reduce((acc, r) => acc + r.totalMetros, 0));
+  const totalAluminioM = calculateTotalAluminioMetros(perfilesRecalculados);
   const tramos610 = Math.max(1, Math.ceil((totalAluminioM * 100) / TRAMO_STD_CM));
 
   return {
@@ -1871,7 +2189,7 @@ export function calcularModulacionCortes(input: {
 /**
  * Defensive single-job deduplication: guarantees that within a single window/door cut list,
  * no section (`contramarco`, `hoja-fija`, `hoja-movil`, `mosquitero`) ever repeats the same
- * profile + orientation + measure twice (e.g. duplicated Zoclo/Cerco/Traslape in `hoja-fija`).
+ * profile + clave + orientation + measure twice (e.g. duplicated Zoclo/Cerco/Traslape in `hoja-fija`).
  */
 function deduplicateSingleJobSectionRows(
   rows: ModulacionPerfilCorteRow[]
@@ -1881,7 +2199,8 @@ function deduplicateSingleJobSectionRows(
   const out: ModulacionPerfilCorteRow[] = [];
   for (const row of rows) {
     if (seenIds.has(row.id)) continue;
-    const key = `${row.seccion}::${row.perfilId}::${row.orientacion}::${round1(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
+    const codeKey = String(row.codigo || '').trim().toUpperCase();
+    const key = `${row.seccion}::${row.perfilId}::${codeKey}::${row.orientacion}::${round2(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
     if (seenKeys.has(key)) continue;
     seenIds.add(row.id);
     seenKeys.add(key);
@@ -1892,7 +2211,7 @@ function deduplicateSingleJobSectionRows(
 
 /**
  * Consolidates cut rows inside each section (`contramarco`, `hoja-fija`, `hoja-movil`, `mosquitero`)
- * so identical cuts (same section, profile, orientation, measure, angle, and color) are NEVER
+ * so identical cuts (same section, line, profile, clave, orientation, measure, angle, and color) are NEVER
  * shown as duplicate rows (e.g. Zoclo/Cerco/Traslape repeated twice inside `Hoja Fija`).
  * Exact duplicate row IDs are ignored without double-counting; distinct jobs with identical cut
  * dimensions merge cleanly by summing `cantidad` and `totalMetros`.
@@ -1908,7 +2227,8 @@ export function consolidateSectionCutRows(
     if (seenExactIds.has(row.id)) continue;
     seenExactIds.add(row.id);
 
-    const key = `${row.seccion}::${row.perfilId}::${row.orientacion}::${round1(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
+    const codeKey = String(row.codigo || '').trim().toUpperCase();
+    const key = `${row.seccion}::${row.linea || ''}::${row.perfilId}::${codeKey}::${row.orientacion}::${round2(row.medidaCm)}::${row.angulo}::${row.color || ''}`;
     const existing = mergedByKey.get(key);
     if (!existing) {
       order.push(key);
@@ -2050,13 +2370,17 @@ export function optimizarTramos1D(input: {
   for (const row of input.perfiles) {
     const rowColor = normalizeColorCompat(row.color) ?? defaultColor;
     const rowLinea = row.linea ? normalizeLineaId(row.linea) : defaultLinea;
-    const groupKey = [rowLinea || '', row.perfilId, rowColor || ''].filter(Boolean).join('__');
+    const cleanRowCode = String(row.codigo || '').trim();
+    const normCodeKey = cleanRowCode.toUpperCase();
+    const groupKey = [rowLinea || '', row.perfilId, normCodeKey, rowColor || '']
+      .filter(Boolean)
+      .join('__');
     if (!byPerfil.has(groupKey)) {
       byPerfil.set(groupKey, {
         perfilId: row.perfilId,
         linea: rowLinea,
         color: rowColor,
-        codigo: row.codigo,
+        codigo: cleanRowCode || PROFILE_CODES[row.perfilId] || row.perfilId.toUpperCase(),
         piezas: [],
       });
     }
@@ -2243,7 +2567,10 @@ export function optimizarTramos1D(input: {
     const tramos610Requeridos = barrasPlan.filter((b) => b.origen === 'tramo-610').length;
     const sobrantesUsados = barrasPlan.filter((b) => b.origen === 'sobrante-inventario').length;
     const totalCapacidadCm = barrasPlan.reduce((a, b) => a + b.largoUtilCm, 0);
-    const totalUsadoCm = barrasPlan.reduce((a, b) => a + b.usadoCm, 0);
+    const totalUsadoExactoCm = barrasAbiertas.reduce(
+      (a, b) => a + b.cortes.reduce((ca, c) => ca + c.medidaCm, 0),
+      0
+    );
     const sobranteTotalCm = round1(barrasPlan.reduce((a, b) => a + b.sobranteCm, 0));
     const mermaTotalCm = round1(
       barrasPlan.reduce((a, b) => a + (b.esMerma ? b.sobranteCm : 0), 0)
@@ -2260,18 +2587,27 @@ export function optimizarTramos1D(input: {
       barras: barrasPlan,
       tramos610Requeridos,
       sobrantesUsados,
-      metrosCortes: round2(totalUsadoCm / 100),
+      metrosCortes: round2(totalUsadoExactoCm / 100),
       sobranteTotalCm,
       mermaTotalCm,
       mermaRealPct,
       aprovechamientoPct:
-        totalCapacidadCm > 0 ? round1((totalUsadoCm / totalCapacidadCm) * 100) : 0,
+        totalCapacidadCm > 0 ? round1((totalUsadoExactoCm / totalCapacidadCm) * 100) : 0,
     });
   }
 
   const tramos610Totales = grupos.reduce((a, g) => a + g.tramos610Requeridos, 0);
   const sobrantesInventarioUsados = grupos.reduce((a, g) => a + g.sobrantesUsados, 0);
-  const metrosCortesTotales = round2(grupos.reduce((a, g) => a + g.metrosCortes, 0));
+  const totalUsadoGlobalExactoCm = grupos.reduce(
+    (a, g) =>
+      a +
+      g.barras.reduce(
+        (ba, b) => ba + b.cortes.reduce((ca, c) => ca + c.medidaCm, 0),
+        0
+      ),
+    0
+  );
+  const metrosCortesTotales = round2(totalUsadoGlobalExactoCm / 100);
   const sobranteTotalCm = round1(grupos.reduce((a, g) => a + g.sobranteTotalCm, 0));
   const mermaTotalCm = round1(grupos.reduce((a, g) => a + g.mermaTotalCm, 0));
   const capacidadGlobalCm = grupos.reduce(
@@ -2280,7 +2616,7 @@ export function optimizarTramos1D(input: {
   );
   const aprovechamientoGlobalPct =
     capacidadGlobalCm > 0
-      ? round1(((metrosCortesTotales * 100) / capacidadGlobalCm) * 100)
+      ? round1((totalUsadoGlobalExactoCm / capacidadGlobalCm) * 100)
       : 0;
 
   return {
@@ -2317,18 +2653,25 @@ export function optimizarPartidasTramos1D(
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
       const medidaCm = round2(Math.max(5, Number(c.medidaCm) || 0));
       const isCabezalHoja = c.perfilId === 'cabezal' && /hoja|7836/i.test(c.nombre || '');
+      const parenCodeMatch = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/);
+      const resolvedCodigo =
+        String(c.codigo || '').trim() ||
+        parenCodeMatch?.[1] ||
+        PROFILE_CODES[c.perfilId] ||
+        c.perfilId.toUpperCase();
       filas.push({
         id: `${p.id}__${c.perfilId}__${idx}`,
         seccion:
           (c.perfilId === 'cabezal' && !isCabezalHoja) ||
           c.perfilId === 'jamba' ||
           c.perfilId === 'riel' ||
-          c.perfilId === 'alumer_7828'
+          c.perfilId === 'alumer_7828' ||
+          c.perfilId === 's4600_marco_4601'
             ? 'contramarco'
             : c.perfilId === 'mosq_marco' || c.perfilId === 'riel_mosq'
               ? 'mosquitero'
               : 'hoja-movil',
-        codigo: PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase(),
+        codigo: resolvedCodigo,
         perfilId: c.perfilId,
         nombre: `${c.nombre} · ${partidaTitle}`,
         rol: c.funcion || '',
@@ -2360,6 +2703,8 @@ export function buildPartidaFromModulacion(
   calc: ModulacionCalculoResult,
   tarifasBase: Partial<Record<LineaId, number>> = {},
   options?: {
+    id?: string;
+    cantidad?: number;
     color?: ColorId;
     vidrio?: VidrioId;
     relleno?: PanelRellenoSelection;
@@ -2374,6 +2719,7 @@ export function buildPartidaFromModulacion(
     sentidoPuerta?: 'izq' | 'der';
   }
 ): PartidaObra {
+  const qty = Math.max(1, Math.round(Number(options?.cantidad) || 1));
   const lineaId =
     calc.modelo.categoria === 'puertas'
       ? calc.serie.mappedLineaPuerta
@@ -2393,25 +2739,46 @@ export function buildPartidaFromModulacion(
     'door-batiente': 'abatible',
   };
 
-  const perfilesDespiece: CortePerfil[] = calc.perfiles.map((p) => ({
-    perfilId: p.perfilId,
-    nombre: p.nombre,
-    funcion: `${p.cantidadLabel} (${p.formulaTexto})`,
-    pzas: p.cantidad,
-    angulo: p.angulo,
-    medidaCm: p.medidaCm,
-  }));
+  const perfilesDespiece: CortePerfil[] = calc.perfiles.map((p) => {
+    const scaledPzas = p.cantidad * qty;
+    return {
+      perfilId: p.perfilId,
+      codigo: p.codigo,
+      nombre: p.nombre,
+      funcion:
+        qty > 1
+          ? `x${scaledPzas} (${p.cantidad} × ${qty} pzas · ${p.formulaTexto})`
+          : `${p.cantidadLabel} (${p.formulaTexto})`,
+      pzas: scaledPzas,
+      angulo: p.angulo,
+      medidaCm: p.medidaCm,
+    };
+  });
+
+  const vidriosDespiece: CorteVidrio[] = calc.vidrios.map((v) => {
+    const pzas = Math.max(1, v.pzas * qty);
+    return {
+      ...v,
+      pzas,
+      areaM2: round2(((v.anchoCm * v.altoCm) / 10000) * pzas),
+    };
+  });
+
+  const totalAluminioM = calculateTotalAluminioMetros(
+    perfilesDespiece.map((p) => ({ medidaCm: p.medidaCm, cantidad: p.pzas }))
+  );
+  const tramos610 = Math.max(1, Math.ceil((totalAluminioM * 100) / TRAMO_STD_CM));
 
   const despieceObj = {
     perfiles: perfilesDespiece,
-    vidrios: calc.vidrios,
+    vidrios: vidriosDespiece,
     herrajes: [],
-    totalAluminioM: calc.totalAluminioM,
-    tramos610: calc.tramos610,
-    escuadrasCount: calc.serie.id.startsWith('serie-') ? 4 : 0,
-    telaMosquiteraM2: calc.conMosquitero ? round2(areaM2 * 0.55) : 0,
-    colaDeRataM: calc.conMosquitero ? round2(((calc.anchoCm + calc.altoCm) * 2) / 100) : 0,
-    carretillasMosq: calc.conMosquitero && calc.modelo.esCorrediza ? 2 : 0,
+    totalAluminioM,
+    tramos610,
+    escuadrasCount: (calc.serie.id.startsWith('serie-') ? 4 : 0) * qty,
+    telaMosquiteraM2: calc.conMosquitero ? round2(areaM2 * 0.55 * qty) : 0,
+    colaDeRataM: calc.conMosquitero ? round2((((calc.anchoCm + calc.altoCm) * 2) / 100) * qty) : 0,
+    carretillasMosq: calc.conMosquitero && calc.modelo.esCorrediza ? 2 * qty : 0,
   };
 
   const useRealProfilesMode = options?.modoPrecio === 'perfiles';
@@ -2425,7 +2792,7 @@ export function buildPartidaFromModulacion(
         relleno: options?.relleno,
         modoPrecio: 'perfiles',
         precioInput: rate,
-        cantidad: 1,
+        cantidad: qty,
         cobrarMinM2: false,
         incluirIva: false,
         extraPct: 0,
@@ -2439,11 +2806,11 @@ export function buildPartidaFromModulacion(
       })
     : null;
 
-  const totalLinea = cotReal ? cotReal.totalFinal : round2(areaM2 * rate);
+  const totalLinea = cotReal ? cotReal.totalFinal : round2(areaM2 * rate * qty);
   const hojasFinal = calc.hojas ?? (calc.modelo.esCorrediza ? 2 : 1);
 
   return {
-    id: `p-mod-${Date.now()}`,
+    id: options?.id || `p-mod-${Date.now()}`,
     categoria: calc.modelo.categoria,
     linea: lineaId,
     area: options?.area?.trim() || 'Modulación y Cortes',
@@ -2465,15 +2832,84 @@ export function buildPartidaFromModulacion(
     puertaIntermedio: calc.modelo.categoria === 'puertas',
     puertaEconomica: calc.sublinea.id === 'economica-hermetica',
     invertido: false,
-    cantidad: 1,
+    cantidad: qty,
     modoPrecio: useRealProfilesMode ? 'perfiles' : 'm2',
-    precioInput: useRealProfilesMode ? totalLinea : rate,
+    precioInput: useRealProfilesMode ? round2(totalLinea / qty) : rate,
     cobrarMinM2: false,
     extraPct: 0,
     totalLinea,
     ...(options?.notas ? { notas: options.notas } : {}),
     despiece: despieceObj,
   };
+}
+
+/**
+ * Genera el arreglo completo de partidas para la Hoja de Cotización a partir de la selección
+ * actual en Modulación: si hay múltiples trabajos seleccionados del levantamiento, genera
+ * una partida completa por cada trabajo respetando su serie, clave de perfil, color y cantidad;
+ * si es un cálculo individual, devuelve la partida única.
+ */
+export function buildPartidasFromModulacionSelection(params: {
+  calculoPrincipal: ModulacionCalculoResult;
+  multiJobResult?: ModulacionMultiJobAggregateResult | null;
+  tarifasBase?: Partial<Record<LineaId, number>>;
+  colorFallback?: ColorId;
+  vidrioFallback?: VidrioId;
+  resolveJobVidrio?: (job: ModulacionMultiJobInput) => VidrioId;
+  relleno?: PanelRellenoSelection;
+  area?: string;
+  notas?: string;
+  modoPrecio?: 'm2' | 'perfiles';
+  utilidadManoObraPct?: number;
+  inventarioPreciosUnitarios?: Record<string, number>;
+  herrajesPrecios?: Record<string, number>;
+  descDistribuidorPct?: number;
+  precioListaTramo?: number;
+  sentidoPuerta?: 'izq' | 'der';
+  timestampBase?: number;
+}): PartidaObra[] {
+  const ts = params.timestampBase ?? Date.now();
+  const tarifas = params.tarifasBase || {};
+  const baseOpts = {
+    modoPrecio: params.modoPrecio ?? ('perfiles' as const),
+    utilidadManoObraPct: params.utilidadManoObraPct,
+    inventarioPreciosUnitarios: params.inventarioPreciosUnitarios,
+    herrajesPrecios: params.herrajesPrecios,
+    descDistribuidorPct: params.descDistribuidorPct,
+    precioListaTramo: params.precioListaTramo,
+    sentidoPuerta: params.sentidoPuerta,
+  };
+
+  if (params.multiJobResult && params.multiJobResult.items.length > 0) {
+    return params.multiJobResult.items.map((item, idx) => {
+      const jobVidrio = params.resolveJobVidrio
+        ? params.resolveJobVidrio(item.job)
+        : params.vidrioFallback || 'claro6';
+      return buildPartidaFromModulacion(item.calculo, tarifas, {
+        ...baseOpts,
+        id: `p-mod-${ts}-${idx + 1}`,
+        cantidad: item.job.cantidad,
+        color: item.job.color || params.colorFallback || 'natural',
+        vidrio: jobVidrio,
+        relleno: idx === 0 ? params.relleno : undefined,
+        area: item.job.etiqueta || params.area || `Trabajo #${idx + 1}`,
+        notas: params.notas,
+      });
+    });
+  }
+
+  return [
+    buildPartidaFromModulacion(params.calculoPrincipal, tarifas, {
+      ...baseOpts,
+      id: `p-mod-${ts}`,
+      cantidad: 1,
+      color: params.colorFallback || 'natural',
+      vidrio: params.vidrioFallback || 'claro6',
+      relleno: params.relleno,
+      area: params.area,
+      notas: params.notas,
+    }),
+  ];
 }
 
 export interface ModulacionMultiJobInput {
@@ -2548,6 +2984,11 @@ export function aggregateModulacionJobs(
       ...(job.configuracionHojas ? { configuracionHojas: job.configuracionHojas } : {}),
     });
 
+    const jobLinea: LineaId =
+      calculo.modelo.categoria === 'puertas'
+        ? calculo.serie.mappedLineaPuerta
+        : calculo.serie.mappedLineaVentana;
+
     const perfilesEscalados = calculo.perfiles.map((row) => {
       const scaledQty = row.cantidad * qty;
       return {
@@ -2557,7 +2998,8 @@ export function aggregateModulacionJobs(
         cantidad: scaledQty,
         cantidadLabel:
           qty > 1 ? `x${scaledQty} (${row.cantidad} × ${qty} pzas)` : row.cantidadLabel,
-        totalMetros: round2(row.totalMetros * qty),
+        totalMetros: round2((row.medidaCm * scaledQty) / 100),
+        linea: jobLinea,
         color: job.color,
       };
     });
@@ -2575,9 +3017,8 @@ export function aggregateModulacionJobs(
           };
         });
 
-    const jobAluminioM = round2(calculo.totalAluminioM * qty);
+    const jobAluminioM = calculateTotalAluminioMetros(perfilesEscalados);
     totalPiezas += qty;
-    totalAluminioM = round2(totalAluminioM + jobAluminioM);
 
     items.push({
       job,
@@ -2589,6 +3030,8 @@ export function aggregateModulacionJobs(
     perfilesConsolidados.push(...perfilesEscalados);
     vidriosConsolidados.push(...vidriosEscalados);
   }
+
+  totalAluminioM = calculateTotalAluminioMetros(perfilesConsolidados);
 
   return {
     items,
@@ -2697,10 +3140,13 @@ export function analyzeHojaProfileWasteVsInventory(
     cuts.forEach((c, idx) => {
       const pzasTotal = Math.max(1, Math.round(Number(c.pzas) || 1));
       const medidaCm = round1(Math.max(5, Number(c.medidaCm) || 0));
-      const key = `${normLinea}__${c.perfilId}__${normColor}`;
       const parenCodeMatch = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/);
       const extractedCodigo =
-        parenCodeMatch?.[1] || PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase();
+        String(c.codigo || '').trim() ||
+        parenCodeMatch?.[1] ||
+        PROFILE_CODES[c.perfilId] ||
+        c.perfilId.toUpperCase();
+      const key = `${normLinea}__${c.perfilId}__${extractedCodigo.toUpperCase()}__${normColor}`;
       const rawPerfilNombre =
         CATALOGO_PERFILES.find((item) => item.id === c.perfilId)?.nombre || c.nombre;
       const perfilNombre =
@@ -3139,14 +3585,19 @@ export function buildDespieceTramos1D(
       const medidaCm = round1(Math.max(5, Number(c.medidaCm) || 0));
       const isCabezalHoja = c.perfilId === 'cabezal' && /hoja|7836/i.test(c.nombre || '');
       const parenCodeMatch = String(c.nombre || '').match(/\(([A-Za-z0-9-]{3,12})\)/);
-      const extractedCodigo = parenCodeMatch?.[1] || PROFILE_CODES[c.perfilId] || c.perfilId.toUpperCase();
+      const extractedCodigo =
+        String(c.codigo || '').trim() ||
+        parenCodeMatch?.[1] ||
+        PROFILE_CODES[c.perfilId] ||
+        c.perfilId.toUpperCase();
       return {
         id: `desp__${c.perfilId}__${idx}`,
         seccion:
           (c.perfilId === 'cabezal' && !isCabezalHoja) ||
           c.perfilId === 'jamba' ||
           c.perfilId === 'riel' ||
-          c.perfilId === 'alumer_7828'
+          c.perfilId === 'alumer_7828' ||
+          c.perfilId === 's4600_marco_4601'
             ? 'contramarco'
             : c.perfilId === 'mosq_marco' || c.perfilId === 'riel_mosq'
               ? 'mosquitero'

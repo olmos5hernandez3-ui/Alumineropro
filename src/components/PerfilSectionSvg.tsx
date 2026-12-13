@@ -561,6 +561,68 @@ export const PerfilSectionSvg: React.FC<Props> = ({
           <rect x="58.5" y="40" width="3" height="28" rx="1" strokeWidth={0.95} />
         </g>
       )}
+
+      {/* 11A. MARCO SERIE 4600 MONUMENTAL (4601) */}
+      {perfilId === 's4600_marco_4601' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="s4600-marco-4601"
+        >
+          {/* Marco perimetral doble riel monumental a 45° */}
+          <path
+            d="M12,92 V24 H22 V62 H34 V32 C34,28.5 40,28.5 40,32 V62 H56 V48 H64 V62 H80 V32 C80,28.5 86,28.5 86,32 V62 H98 V24 H108 V92 Z"
+            strokeWidth={outerW}
+          />
+          {/* Cámaras estructurales inferiores para escuadras de armado a 45° */}
+          <rect x="20" y="70" width="24" height="14" rx="1.4" strokeWidth={innerW} />
+          <rect x="48" y="70" width="24" height="14" rx="1.4" strokeWidth={innerW} />
+          <rect x="76" y="70" width="24" height="14" rx="1.4" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 11B. HOJA CORREDIZA SERIE 4600 MONUMENTAL (64622) */}
+      {perfilId === 's4600_hoja_64622' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="s4600-hoja-64622"
+        >
+          {/* Bastidor tubular perimetral de hoja a 45° con canal acristalado y ranuras de felpa */}
+          <path
+            d="M28,16 H44 V38 H76 V16 H92 V102 H78 V94 H42 V102 H28 Z"
+            strokeWidth={outerW}
+          />
+          {/* Doble cámara interna de rigidez y alojamiento de escuadra */}
+          <rect x="36" y="45" width="48" height="20" rx="1.5" strokeWidth={innerW} />
+          <rect x="36" y="70" width="48" height="18" rx="1.5" strokeWidth={innerW} />
+          {/* Dientes de retención de empaque en canal de cristal */}
+          <path d="M44,23 H49 M76,23 H71 M44,31 H49 M76,31 H71" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 11C. TAPA CENTRAL SERIE 4600 MONUMENTAL (64620) */}
+      {perfilId === 's4600_tapa_64620' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="s4600-tapa-64620"
+        >
+          {/* Perfil de encuentro / traslape central con gancho de sellado y canal de felpa */}
+          <path
+            d="M34,20 H86 V34 H68 V74 H88 V98 H56 V84 H44 V34 H34 Z"
+            strokeWidth={outerW}
+          />
+          <rect x="48" y="38" width="14" height="40" rx="1.2" strokeWidth={innerW} />
+          <path d="M74,80 H82 M74,88 H82" strokeWidth={innerW} />
+        </g>
+      )}
     </svg>
   );
 };

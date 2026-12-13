@@ -152,6 +152,12 @@ export const DIMENSION_LIMITS_BY_MODULACION_SERIE: Record<string, DimensionLimit
     serieNombre: 'Serie 80',
     sugerenciaSerie: 'Serie 100 o refuerzo estructural',
   },
+  'serie-4600': {
+    maxAnchoCm: 320,
+    maxAltoCm: 260,
+    serieNombre: 'Serie 4600 Monumental',
+    sugerenciaSerie: 'Serie 100 o división modular con poste reforzado',
+  },
   'serie-100': {
     maxAnchoCm: 320,
     maxAltoCm: 270,

@@ -693,7 +693,7 @@ test('10. Línea Panorámica y perfiles asociados eliminados por completo y resp
 test('11. Modulación y Cortes: modelos, series, secciones agrupadas, mosquitero y envío a Hoja de Cotización', () => {
   assert.equal(MODULACION_MODELOS.filter((m) => m.categoria === 'ventanas').length, 6);
   assert.equal(MODULACION_MODELOS.filter((m) => m.categoria === 'puertas').length, 2);
-  assert.equal(MODULACION_SERIES.length, 8);
+  assert.equal(MODULACION_SERIES.length, 9);
   assert.equal(MODULACION_SUBLINEAS.length, 3);
 
   const sinMosq = calcularModulacionCortes({
@@ -6773,6 +6773,14 @@ test('127. Robot Clásico SVG restaurado, rig multicapa natural con clip-path y 
         altoCm: 120,
         conMosquitero: false,
       });
+      if (serie.id === 'serie-4600') {
+        const marcoH = modRes.perfiles.find((p) => p.id === 's4600_marco_h');
+        const marcoV = modRes.perfiles.find((p) => p.id === 's4600_marco_v');
+        assert.ok(marcoH && marcoV, 'Serie 4600 Monumental debe incluir marco horizontal y vertical 4601');
+        assert.equal(marcoH!.medidaCm, 100);
+        assert.equal(marcoV!.medidaCm, 120);
+        continue;
+      }
       const cab = modRes.perfiles.find((p) => p.perfilId === 'cabezal');
       const riel = modRes.perfiles.find((p) => p.perfilId === 'riel');
       assert.ok(cab && riel, `Modulación ${serie.id}/${sub.id} debe incluir cabezal y riel`);

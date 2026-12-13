@@ -123,6 +123,10 @@ export type PerfilCatalogoId =
   | 'esp_marco_s35'
   | 'esp_hoja_s70'
   | 'esp_riel_s80'
+  // Serie 4600 Monumental (Ventana 2 Hojas Corredizas XX)
+  | 's4600_marco_4601'
+  | 's4600_hoja_64622'
+  | 's4600_tapa_64620'
   // Herralum (Cristal Templado / Cancel / Herrajes)
   | 'herralum_riel_1500'
   | 'herralum_u_templado'
@@ -1524,6 +1528,43 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     marcaCatalogo: 'Perfiletto / Extrusiones Metálicas',
     sistemaCatalogo: 'Línea Española / Europea',
   },
+  // ================= SERIE 4600 MONUMENTAL (2 HOJAS CORREDIZAS XX) =================
+  {
+    id: 's4600_marco_4601',
+    familia: 'espanola',
+    nombre: 'Marco Perimetral Serie 4600 Monumental (4601)',
+    codigoRef: 'Serie 4600 Monumental · Clave 4601 (Marco vertical y horizontal corte 45°)',
+    uso: 'Marco perimetral vertical y horizontal a 45° para Ventana Corrediza 2 Hojas (XX) Serie 4600 Monumental',
+    dimensiones: 'Marco Monumental 4600 · Tramo 6.10 m',
+    pesoAprox: '1.68 kg/m',
+    notasTaller: 'Armado perimetral a 45°: 2 piezas verticales (A) y 2 piezas horizontales (B) con escuadras de alineación.',
+    marcaCatalogo: 'Extrusiones Metálicas / Línea Española',
+    sistemaCatalogo: 'Serie 4600 Monumental',
+  },
+  {
+    id: 's4600_hoja_64622',
+    familia: 'espanola',
+    nombre: 'Hoja Corrediza Serie 4600 Monumental (64622)',
+    codigoRef: 'Serie 4600 Monumental · Clave 64622 (Hoja vertical y horizontal corte 45°)',
+    uso: 'Bastidor perimetral a 45° de las 2 hojas corredizas (XX) Serie 4600 Monumental',
+    dimensiones: 'Hoja Monumental 4600 · Tramo 6.10 m',
+    pesoAprox: '1.42 kg/m',
+    notasTaller: 'Corte a 45°: 4 piezas verticales (A - 7 cm) y 4 piezas horizontales (B / 2) para sistema XX.',
+    marcaCatalogo: 'Extrusiones Metálicas / Línea Española',
+    sistemaCatalogo: 'Serie 4600 Monumental',
+  },
+  {
+    id: 's4600_tapa_64620',
+    familia: 'espanola',
+    nombre: 'Tapa Central Serie 4600 Monumental (64620)',
+    codigoRef: 'Serie 4600 Monumental · Clave 64620 (Tapa central / traslape corte 90°)',
+    uso: 'Tapa central de encuentro y sellado entre las 2 hojas corredizas (XX) Serie 4600 Monumental',
+    dimensiones: 'Tapa Central 4600 · Tramo 6.10 m',
+    pesoAprox: '0.64 kg/m',
+    notasTaller: 'Corte recto a 90°: 2 piezas verticales con fórmula A - 7.3 cm.',
+    marcaCatalogo: 'Extrusiones Metálicas / Línea Española',
+    sistemaCatalogo: 'Serie 4600 Monumental',
+  },
 
   // ================= HERRALUM (CATÁLOGO OFICIAL 2026) =================
   {
@@ -1850,6 +1891,7 @@ export function calcularTotalHerrajesAdicionales(
 
 export interface CortePerfil {
   perfilId: PerfilCatalogoId;
+  codigo?: string;
   nombre: string;
   funcion: string;
   pzas: number;

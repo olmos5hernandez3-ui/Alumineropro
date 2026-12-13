@@ -97,7 +97,7 @@ export const Tramos610AcomodadosSection: React.FC<Tramos610AcomodadosSectionProp
 
           return (
             <article
-              key={`${card.linea || 'std'}-${card.perfilId}-${card.color || card.acabado}`}
+              key={`${card.linea || 'std'}-${card.perfilId}-${card.codigo || ''}-${card.color || card.acabado}`}
               data-tramo-card-code={card.codigo}
               data-tramo-card-linea={card.linea || ''}
               data-tramo-card-color={card.color || card.acabado}

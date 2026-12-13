@@ -312,6 +312,9 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   ) {
     linea = isPuerta ? 'puerta-europea' : 'euroalum-3800';
     serieMod = 'serie-80';
+  } else if (lpLower.includes('4600')) {
+    linea = isPuerta ? 'puerta-europea' : 'europea';
+    serieMod = 'serie-4600';
   } else if (
     lp === 'Línea Europea' ||
     lpLower.includes('europea') ||
@@ -321,7 +324,6 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
     lpLower.includes('española') ||
     lpLower.includes('3500') ||
     lpLower.includes('4000') ||
-    lpLower.includes('4600') ||
     lpLower.includes('8500') ||
     lpLower.includes('10000')
   ) {

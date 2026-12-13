@@ -260,13 +260,13 @@ test('v1.0.75 Req 5: Smart catalog sorting prioritizes most-used workshop items 
   assert.deepEqual(tornilleriaFiltered.map((x) => x.id), ['s1']);
 });
 
-test('v1.0.75 Req 6 & Safety: Cache version is 1.0.75 and Admin access stays intact', () => {
-  assert.equal(APP_VERSION, '1.0.75');
+test('v1.0.76 Safety: Cache version is 1.0.76 and Admin access stays intact', () => {
+  assert.equal(APP_VERSION, '1.0.76');
   const swSrc = readFileSync('public/sw.js', 'utf8');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.75';/);
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.76';/);
   const htmlSrc = readFileSync('index.html', 'utf8');
-  assert.match(htmlSrc, /content="v1\.0\.75"/);
-  assert.match(htmlSrc, /\/sw\.js\?v=1\.0\.75/);
+  assert.match(htmlSrc, /content="v1\.0\.76"/);
+  assert.match(htmlSrc, /\/sw\.js\?v=1\.0\.76/);
 
   // Security sanity check: AdminGateModal and real admin auth functions in alumineroLogic remain intact
   const adminGateSrc = readFileSync('src/components/AdminGateModal.tsx', 'utf8');
