@@ -68,6 +68,7 @@ export interface ExtractedCatalogItem {
   box_2d?: [number, number, number, number];
   imagenDataUrl?: string;
   sourcePage: number;
+  sourcePages?: number[];
   autoClassified?: boolean;
 }
 
@@ -2146,6 +2147,195 @@ export function deduplicateCatalogItemsByPageAndKey(
   }
 
   return { items: result, removedDuplicatesCount };
+}
+
+export interface ConsolidatedCatalogSessionResult {
+  items: ExtractedCatalogItem[];
+  removedDuplicatesCount: number;
+  mergedPages: number[];
+  mergedPagesCount: number;
+  totalInputCount: number;
+  perfilesCount: number;
+  herrajesCount: number;
+  withCroquisCount: number;
+}
+
+function collectSortedUniquePages(
+  ...sources: Array<number | number[] | undefined>
+): number[] {
+  const pageSet = new Set<number>();
+  for (const src of sources) {
+    if (Array.isArray(src)) {
+      for (const p of src) {
+        const n = Math.floor(Number(p));
+        if (Number.isFinite(n) && n >= 1) pageSet.add(n);
+      }
+    } else if (typeof src === 'number') {
+      const n = Math.floor(src);
+      if (Number.isFinite(n) && n >= 1) pageSet.add(n);
+    }
+  }
+  if (pageSet.size === 0) pageSet.add(1);
+  return Array.from(pageSet).sort((a, b) => a - b);
+}
+
+/**
+ * Consolida todas las páginas/imágenes escaneadas en una misma sesión del Escáner IA
+ * dentro de UN solo bloque unificado:
+ * - Fusiona perfiles, claves y croquis detectados a lo largo de múltiples páginas.
+ * - Elimina duplicados entre páginas usando clave canónica (`mode::marca_clave`, o nombre si no hay clave).
+ * - Conserva el mejor croquis (`imagenDataUrl`), medidas más completas y acumula `sourcePages`.
+ */
+export function consolidateCatalogSessionItems(
+  items: ExtractedCatalogItem[]
+): ConsolidatedCatalogSessionResult {
+  const result: ExtractedCatalogItem[] = [];
+  const indexByUnifiedKey = new Map<string, number>();
+  const globalPageSet = new Set<number>();
+  let removedDuplicatesCount = 0;
+  let totalInputCount = 0;
+
+  for (const item of items || []) {
+    if (!item) continue;
+    totalInputCount += 1;
+
+    const itemPages = collectSortedUniquePages(item.sourcePage, item.sourcePages);
+    itemPages.forEach((p) => globalPageSet.add(p));
+    const firstPage = itemPages[0];
+    const cleanClave = String(item.clave || '').trim();
+    const docId = buildCatalogDocId(item.marca, cleanClave || item.nombre);
+    const modeKey = item.mode === 'herrajes' ? 'herrajes' : 'perfiles';
+    const unifiedKey = cleanClave
+      ? `${modeKey}::${docId}`
+      : `${modeKey}::${buildCatalogDocId(item.marca, item.nombre || item.tempId)}`;
+
+    const normalizedIncoming: ExtractedCatalogItem = {
+      ...item,
+      docId,
+      sourcePage: firstPage,
+      sourcePages: itemPages,
+    };
+
+    const existingIdx = indexByUnifiedKey.get(unifiedKey);
+    if (existingIdx !== undefined) {
+      const existing = result[existingIdx];
+      const merged = mergeDuplicateCatalogReviewItems(existing, normalizedIncoming);
+      const mergedPages = collectSortedUniquePages(
+        existing.sourcePage,
+        existing.sourcePages,
+        itemPages
+      );
+      result[existingIdx] = {
+        ...merged,
+        sourcePage: mergedPages[0],
+        sourcePages: mergedPages,
+      };
+      removedDuplicatesCount += 1;
+    } else {
+      indexByUnifiedKey.set(unifiedKey, result.length);
+      result.push(normalizedIncoming);
+    }
+  }
+
+  const mergedPages = Array.from(globalPageSet).sort((a, b) => a - b);
+  let perfilesCount = 0;
+  let herrajesCount = 0;
+  let withCroquisCount = 0;
+  for (const it of result) {
+    if (it.mode === 'herrajes') herrajesCount += 1;
+    else perfilesCount += 1;
+    if (it.imagenDataUrl && it.imagenDataUrl.trim().length > 24) {
+      withCroquisCount += 1;
+    }
+  }
+
+  return {
+    items: result,
+    removedDuplicatesCount,
+    mergedPages,
+    mergedPagesCount: mergedPages.length,
+    totalInputCount,
+    perfilesCount,
+    herrajesCount,
+    withCroquisCount,
+  };
+}
+
+/**
+ * Deduplica reglas de descuento técnico extraídas a lo largo de múltiples páginas en una sesión.
+ */
+export function deduplicateDiscountRulesAcrossPages<
+  T extends {
+    serie?: string;
+    sistema?: string;
+    linea?: string;
+    clave?: string;
+    clavePerfil?: string;
+    perfil?: string;
+    nombrePerfil?: string;
+    nombre?: string;
+    formula?: string;
+    descuentoMm?: number | null;
+  },
+>(rules: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const r of rules || []) {
+    if (!r) continue;
+    const key = [
+      String(r.serie || r.sistema || r.linea || '').trim().toLowerCase(),
+      String(r.clave || r.clavePerfil || '').trim().toUpperCase(),
+      String(r.perfil || r.nombrePerfil || r.nombre || '').trim().toLowerCase(),
+      String(r.formula || '').trim().toLowerCase(),
+      r.descuentoMm !== undefined && r.descuentoMm !== null ? String(r.descuentoMm) : '',
+    ].join('::');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+}
+
+export interface ConsolidatedCatalogExportPayload {
+  app: 'Aluminero Pro';
+  format: 'catalogo-consolidado-v1';
+  exportedAt: string;
+  marca: string;
+  fileName?: string;
+  pagesMerged: number[];
+  pagesMergedCount: number;
+  totalUnicos: number;
+  duplicadosFusionados: number;
+  perfilesCount: number;
+  herrajesCount: number;
+  withCroquisCount: number;
+  items: ExtractedCatalogItem[];
+}
+
+/**
+ * Genera el payload de un único archivo consolidado (.json) con todos los perfiles, claves y croquis
+ * fusionados de todas las páginas escaneadas en la sesión actual.
+ */
+export function buildConsolidatedCatalogExportPayload(
+  items: ExtractedCatalogItem[],
+  meta?: { marca?: string; fileName?: string }
+): ConsolidatedCatalogExportPayload {
+  const consolidated = consolidateCatalogSessionItems(items);
+  return {
+    app: 'Aluminero Pro',
+    format: 'catalogo-consolidado-v1',
+    exportedAt: new Date().toISOString(),
+    marca: (meta?.marca || consolidated.items[0]?.marca || 'Catálogo').trim(),
+    ...(meta?.fileName ? { fileName: meta.fileName } : {}),
+    pagesMerged: consolidated.mergedPages,
+    pagesMergedCount: consolidated.mergedPagesCount,
+    totalUnicos: consolidated.items.length,
+    duplicadosFusionados: consolidated.removedDuplicatesCount,
+    perfilesCount: consolidated.perfilesCount,
+    herrajesCount: consolidated.herrajesCount,
+    withCroquisCount: consolidated.withCroquisCount,
+    items: consolidated.items,
+  };
 }
 
 /**

@@ -290,23 +290,23 @@ test('v1.0.76 Req 1: Cut-list sections are independent accordions with title, su
   assert.ok(modSrc.includes('buildPartidasFromModulacionSelection'));
 });
 
-test('v1.0.76 Cache Version & Safety: v1.0.76 synchronized, PRO plans, prices, Admin credentials, and Firebase rules untouched', () => {
-  assert.equal(APP_VERSION, '1.0.76');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.76');
+test('v1.0.77 Cache Version & Safety: v1.0.77 synchronized, PRO plans, prices, Admin credentials, and Firebase rules untouched', () => {
+  assert.equal(APP_VERSION, '1.0.77');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.77');
 
   const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.ok(sw.includes("const APP_VERSION = '1.0.76';"));
+  assert.ok(sw.includes("const APP_VERSION = '1.0.77';"));
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.0.76');
+  assert.equal(pkg.version, '1.0.77');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '1.0.76');
+  assert.equal(manifest.version, '1.0.77');
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.ok(html.includes('content="v1.0.76"'));
-  assert.ok(html.includes('/sw.js?v=1.0.76'));
-  assert.ok(html.includes('aluminero-pro-v1.0.76'));
+  assert.ok(html.includes('content="v1.0.77"'));
+  assert.ok(html.includes('/sw.js?v=1.0.77'));
+  assert.ok(html.includes('aluminero-pro-v1.0.77'));
 
   // Verificar integridad de licencias PRO y tarifas existentes
   assert.equal(PLANS.length, 4);

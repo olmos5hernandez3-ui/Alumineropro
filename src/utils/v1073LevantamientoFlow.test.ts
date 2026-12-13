@@ -22,23 +22,23 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 }
 
-test('v1.0.76 version, public/sw.js, Admin Panel credentials and cutting formulas remain intact', () => {
-  assert.equal(APP_VERSION, '1.0.76');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.76');
+test('v1.0.77 version, public/sw.js, Admin Panel credentials and cutting formulas remain intact', () => {
+  assert.equal(APP_VERSION, '1.0.77');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.77');
 
   const sw = readRepoFile('public/sw.js');
-  assert.match(sw, /^const APP_VERSION = '1\.0\.76';/m);
+  assert.match(sw, /^const APP_VERSION = '1\.0\.77';/m);
 
   const pkg = JSON.parse(readRepoFile('package.json'));
-  assert.equal(pkg.version, '1.0.76');
+  assert.equal(pkg.version, '1.0.77');
 
   const manifest = JSON.parse(readRepoFile('public/manifest.json'));
-  assert.equal(manifest.version, '1.0.76');
+  assert.equal(manifest.version, '1.0.77');
 
   const html = readRepoFile('index.html');
-  assert.ok(html.includes('content="v1.0.76"'));
-  assert.ok(html.includes('/sw.js?v=1.0.76'));
-  assert.ok(html.includes('aluminero-pro-v1.0.76'));
+  assert.ok(html.includes('content="v1.0.77"'));
+  assert.ok(html.includes('/sw.js?v=1.0.77'));
+  assert.ok(html.includes('aluminero-pro-v1.0.77'));
 
   // Mandatory Surgical Rule #1: Admin panel credentials & URL shortcut untouched
   assert.equal(verifyAdminPassword('1983'), true);

@@ -11,8 +11,8 @@ import {
 import {
   convertCmToSketchUnit,
   convertSketchUnitToCm,
+  convertUnitDisplayValue,
   SKETCH_EDIT_UNITS,
-  SKETCH_MAX_CM,
   SketchEditUnit,
   validateSketchCardDimensions,
 } from '../utils/sketchDimensionEditorLogic';
@@ -29,6 +29,9 @@ interface MultiSketchReviewCardProps {
   onDismiss: () => void;
 }
 
+type CardFieldKey = 'ancho' | 'alto' | 'fijoSup' | 'fijoInf';
+type CardDrafts = Partial<Record<CardFieldKey, string>>;
+
 export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
   items,
   onChangeDisposition,
@@ -40,6 +43,7 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
   onDismiss,
 }) => {
   const [unitById, setUnitById] = useState<Record<string, SketchEditUnit>>({});
+  const [draftsById, setDraftsById] = useState<Record<string, CardDrafts>>({});
 
   if (items.length === 0) return null;
 
@@ -55,20 +59,99 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
 
   const getCardUnit = (tempId: string): SketchEditUnit => unitById[tempId] || 'cm';
 
-  const setCardUnit = (tempId: string, nextUnit: SketchEditUnit) => {
-    setUnitById((prev) => ({ ...prev, [tempId]: nextUnit }));
+  const getFieldDisplay = (
+    item: EditableMultiSketchItem,
+    field: CardFieldKey,
+    unit: SketchEditUnit
+  ): string => {
+    const draft = draftsById[item.tempId]?.[field];
+    if (draft !== undefined) return draft;
+    if (field === 'ancho') return convertCmToSketchUnit(item.anchoCm, unit);
+    if (field === 'alto') return convertCmToSketchUnit(item.altoCm, unit);
+    if (field === 'fijoSup') {
+      return item.fijoSuperior?.activo ? convertCmToSketchUnit(item.fijoSuperior.alto, unit) : '';
+    }
+    return item.fijoInferior?.activo ? convertCmToSketchUnit(item.fijoInferior.alto, unit) : '';
   };
 
-  const getStepForUnit = (unit: SketchEditUnit): string => {
-    if (unit === 'm') return '0.01';
-    if (unit === 'mm') return '1';
-    return '0.5';
+  const setCardUnit = (item: EditableMultiSketchItem, nextUnit: SketchEditUnit) => {
+    const prevUnit = getCardUnit(item.tempId);
+    if (prevUnit === nextUnit) return;
+    const prevAncho = getFieldDisplay(item, 'ancho', prevUnit);
+    const prevAlto = getFieldDisplay(item, 'alto', prevUnit);
+    const prevFijoSup = getFieldDisplay(item, 'fijoSup', prevUnit);
+    const prevFijoInf = getFieldDisplay(item, 'fijoInf', prevUnit);
+
+    const nextAncho = convertUnitDisplayValue(prevAncho, prevUnit, nextUnit, {
+      allowMeterAutokeep: true,
+    });
+    const nextAlto = convertUnitDisplayValue(prevAlto, prevUnit, nextUnit, {
+      allowMeterAutokeep: true,
+    });
+    const nextFijoSup = convertUnitDisplayValue(prevFijoSup, prevUnit, nextUnit);
+    const nextFijoInf = convertUnitDisplayValue(prevFijoInf, prevUnit, nextUnit);
+
+    setUnitById((prev) => ({ ...prev, [item.tempId]: nextUnit }));
+    setDraftsById((prev) => ({
+      ...prev,
+      [item.tempId]: {
+        ancho: nextAncho,
+        alto: nextAlto,
+        fijoSup: nextFijoSup,
+        fijoInf: nextFijoInf,
+      },
+    }));
+
+    if (onChangeDimensions) {
+      const aCm = convertSketchUnitToCm(nextAncho, nextUnit);
+      if (aCm !== null && aCm !== item.anchoCm) onChangeDimensions(item.tempId, 'anchoCm', aCm);
+      const hCm = convertSketchUnitToCm(nextAlto, nextUnit);
+      if (hCm !== null && hCm !== item.altoCm) onChangeDimensions(item.tempId, 'altoCm', hCm);
+    }
+    if (onChangeFijo) {
+      const supCm = convertSketchUnitToCm(nextFijoSup, nextUnit);
+      if (nextFijoSup === '' && item.fijoSuperior?.activo) {
+        onChangeFijo(item.tempId, 'fijoSuperior', null);
+      } else if (supCm !== null && supCm !== (item.fijoSuperior?.activo ? item.fijoSuperior.alto : null)) {
+        onChangeFijo(item.tempId, 'fijoSuperior', supCm);
+      }
+      const infCm = convertSketchUnitToCm(nextFijoInf, nextUnit);
+      if (nextFijoInf === '' && item.fijoInferior?.activo) {
+        onChangeFijo(item.tempId, 'fijoInferior', null);
+      } else if (infCm !== null && infCm !== (item.fijoInferior?.activo ? item.fijoInferior.alto : null)) {
+        onChangeFijo(item.tempId, 'fijoInferior', infCm);
+      }
+    }
   };
 
-  const getMaxForUnit = (unit: SketchEditUnit): number => {
-    if (unit === 'm') return SKETCH_MAX_CM / 100;
-    if (unit === 'mm') return SKETCH_MAX_CM * 10;
-    return SKETCH_MAX_CM;
+  const handleFieldChange = (
+    item: EditableMultiSketchItem,
+    field: CardFieldKey,
+    raw: string,
+    unit: SketchEditUnit
+  ) => {
+    setDraftsById((prev) => ({
+      ...prev,
+      [item.tempId]: {
+        ...(prev[item.tempId] || {}),
+        [field]: raw,
+      },
+    }));
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      if (field === 'ancho' && onChangeDimensions) onChangeDimensions(item.tempId, 'anchoCm', null);
+      if (field === 'alto' && onChangeDimensions) onChangeDimensions(item.tempId, 'altoCm', null);
+      if (field === 'fijoSup' && onChangeFijo) onChangeFijo(item.tempId, 'fijoSuperior', null);
+      if (field === 'fijoInf' && onChangeFijo) onChangeFijo(item.tempId, 'fijoInferior', null);
+      return;
+    }
+    const cmVal = convertSketchUnitToCm(raw, unit);
+    if (cmVal !== null) {
+      if (field === 'ancho' && onChangeDimensions) onChangeDimensions(item.tempId, 'anchoCm', cmVal);
+      if (field === 'alto' && onChangeDimensions) onChangeDimensions(item.tempId, 'altoCm', cmVal);
+      if (field === 'fijoSup' && onChangeFijo) onChangeFijo(item.tempId, 'fijoSuperior', cmVal);
+      if (field === 'fijoInf' && onChangeFijo) onChangeFijo(item.tempId, 'fijoInferior', cmVal);
+    }
   };
 
   return (
@@ -174,7 +257,7 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                   <DigitalWindowDrawingSvg
                     anchoCm={item.anchoCm || 100}
                     altoCm={item.altoCm || 100}
-                    unit={cardUnit === 'm' ? 'm' : 'cm'}
+                    unit={cardUnit}
                     hojas={item.hojasDistribucion}
                     tipo={item.tipo}
                     fijoSuperior={item.fijoSuperior}
@@ -210,7 +293,7 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                                 type="button"
                                 data-testid={`btn-multi-unit-${idx}-${id}`}
                                 aria-pressed={active}
-                                onClick={() => setCardUnit(item.tempId, id)}
+                                onClick={() => setCardUnit(item, id)}
                                 className={`w-auto! min-h-[24px]! px-2! py-0.5! rounded-md! border-0! text-[11px]! font-extrabold! cursor-pointer transition-colors ${
                                   active
                                     ? 'bg-sky-600! text-white! shadow-xs!'
@@ -235,17 +318,11 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                           <input
                             id={`multi-sketch-w-${item.tempId}`}
                             data-testid={`input-multi-ancho-${idx}`}
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={getStepForUnit(cardUnit)}
-                            min="0"
-                            max={getMaxForUnit(cardUnit)}
-                            value={convertCmToSketchUnit(item.anchoCm, cardUnit)}
-                            onChange={(e) => {
-                              const cmVal = convertSketchUnitToCm(e.target.value, cardUnit);
-                              onChangeDimensions(item.tempId, 'anchoCm', cmVal);
-                            }}
-                            placeholder={cardUnit === 'm' ? 'Ej. 1.50' : cardUnit === 'mm' ? 'Ej. 1500' : 'Ej. 150'}
+                            value={getFieldDisplay(item, 'ancho', cardUnit)}
+                            onChange={(e) => handleFieldChange(item, 'ancho', e.target.value, cardUnit)}
+                            placeholder={cardUnit === 'm' ? 'Ej. 5.58' : cardUnit === 'mm' ? 'Ej. 1500' : 'Ej. 150'}
                             className="min-h-[36px]! py-1! px-2.5! text-[13px]! font-mono! font-bold! rounded-lg! bg-white! border! border-slate-300! text-slate-900! dark:bg-slate-900! dark:border-slate-600! dark:text-white!"
                           />
                         </div>
@@ -259,17 +336,11 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                           <input
                             id={`multi-sketch-h-${item.tempId}`}
                             data-testid={`input-multi-alto-${idx}`}
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={getStepForUnit(cardUnit)}
-                            min="0"
-                            max={getMaxForUnit(cardUnit)}
-                            value={convertCmToSketchUnit(item.altoCm, cardUnit)}
-                            onChange={(e) => {
-                              const cmVal = convertSketchUnitToCm(e.target.value, cardUnit);
-                              onChangeDimensions(item.tempId, 'altoCm', cmVal);
-                            }}
-                            placeholder={cardUnit === 'm' ? 'Ej. 1.20' : cardUnit === 'mm' ? 'Ej. 1200' : 'Ej. 120'}
+                            value={getFieldDisplay(item, 'alto', cardUnit)}
+                            onChange={(e) => handleFieldChange(item, 'alto', e.target.value, cardUnit)}
+                            placeholder={cardUnit === 'm' ? 'Ej. 2.82' : cardUnit === 'mm' ? 'Ej. 1200' : 'Ej. 120'}
                             className="min-h-[36px]! py-1! px-2.5! text-[13px]! font-mono! font-bold! rounded-lg! bg-white! border! border-slate-300! text-slate-900! dark:bg-slate-900! dark:border-slate-600! dark:text-white!"
                           />
                         </div>
@@ -286,20 +357,10 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                               <input
                                 id={`multi-sketch-fsup-${item.tempId}`}
                                 data-testid={`input-multi-fijo-sup-${idx}`}
-                                type="number"
+                                type="text"
                                 inputMode="decimal"
-                                step={getStepForUnit(cardUnit)}
-                                min="0"
-                                max={getMaxForUnit(cardUnit)}
-                                value={
-                                  item.fijoSuperior?.activo
-                                    ? convertCmToSketchUnit(item.fijoSuperior.alto, cardUnit)
-                                    : ''
-                                }
-                                onChange={(e) => {
-                                  const cmVal = convertSketchUnitToCm(e.target.value, cardUnit);
-                                  onChangeFijo(item.tempId, 'fijoSuperior', cmVal);
-                                }}
+                                value={getFieldDisplay(item, 'fijoSup', cardUnit)}
+                                onChange={(e) => handleFieldChange(item, 'fijoSup', e.target.value, cardUnit)}
                                 placeholder="0 (opcional)"
                                 className="min-h-[34px]! py-1! px-2.5! text-[12.5px]! font-mono! rounded-lg! bg-white! border! border-slate-300! text-slate-900! dark:bg-slate-900! dark:border-slate-600! dark:text-white!"
                               />
@@ -314,20 +375,10 @@ export const MultiSketchReviewCard: React.FC<MultiSketchReviewCardProps> = ({
                               <input
                                 id={`multi-sketch-finf-${item.tempId}`}
                                 data-testid={`input-multi-fijo-inf-${idx}`}
-                                type="number"
+                                type="text"
                                 inputMode="decimal"
-                                step={getStepForUnit(cardUnit)}
-                                min="0"
-                                max={getMaxForUnit(cardUnit)}
-                                value={
-                                  item.fijoInferior?.activo
-                                    ? convertCmToSketchUnit(item.fijoInferior.alto, cardUnit)
-                                    : ''
-                                }
-                                onChange={(e) => {
-                                  const cmVal = convertSketchUnitToCm(e.target.value, cardUnit);
-                                  onChangeFijo(item.tempId, 'fijoInferior', cmVal);
-                                }}
+                                value={getFieldDisplay(item, 'fijoInf', cardUnit)}
+                                onChange={(e) => handleFieldChange(item, 'fijoInf', e.target.value, cardUnit)}
                                 placeholder="0 (opcional)"
                                 className="min-h-[34px]! py-1! px-2.5! text-[12.5px]! font-mono! rounded-lg! bg-white! border! border-slate-300! text-slate-900! dark:bg-slate-900! dark:border-slate-600! dark:text-white!"
                               />

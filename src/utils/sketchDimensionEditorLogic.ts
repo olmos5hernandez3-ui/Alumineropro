@@ -25,11 +25,11 @@ export function convertCmToSketchUnit(cm: number | null | undefined, unit: Sketc
     return String(Math.round(cm * 10));
   }
   if (unit === 'm') {
-    const meters = Math.round((cm / 100) * 1000) / 1000;
-    return String(Number(meters.toFixed(3)));
+    const meters = Math.round((cm / 100) * 10000) / 10000;
+    return String(Number(meters.toFixed(4)));
   }
-  const rounded = Math.round(cm * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  const rounded = Math.round(cm * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 }
 
 /**
@@ -48,8 +48,33 @@ export function convertSketchUnitToCm(raw: string | number | null | undefined, u
   } else if (unit === 'm') {
     cm = num * 100;
   }
-  const rounded = Math.round(cm * 10) / 10;
+  const rounded = Math.round(cm * 100) / 100;
   return rounded > 0 ? rounded : null;
+}
+
+/**
+ * Convierte el texto mostrado en un input al cambiar de unidad (cm ↔ mm ↔ m).
+ * Si `allowMeterAutokeep` está activo y el usuario escribió un valor en escala de metros (<= 12)
+ * mientras estaba en `cm` antes de pulsar `m` (ej. escribió "5.58" y luego tocó "m"),
+ * conserva "5.58" para interpretarlo como 5.58 m (558 cm) en lugar de 0.0558 m.
+ */
+export function convertUnitDisplayValue(
+  raw: string,
+  fromUnit: SketchEditUnit,
+  toUnit: SketchEditUnit,
+  options?: { allowMeterAutokeep?: boolean }
+): string {
+  if (fromUnit === toUnit) return raw;
+  const cleaned = String(raw || '').trim().replace(',', '.');
+  if (!cleaned) return '';
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  if (options?.allowMeterAutokeep && fromUnit === 'cm' && toUnit === 'm' && num > 0 && num <= 12) {
+    return String(Number(num.toFixed(4)));
+  }
+  const cm = convertSketchUnitToCm(cleaned, fromUnit);
+  if (cm === null) return '';
+  return convertCmToSketchUnit(cm, toUnit);
 }
 
 export interface SketchDimensionPatch {

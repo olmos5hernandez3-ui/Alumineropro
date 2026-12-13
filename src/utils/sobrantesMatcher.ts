@@ -60,6 +60,8 @@ export interface SobrantesQuoteAnalysis {
   totalMetrosAhorrados: number;
   fuenteAnalizada: 'cotizacion_y_modulacion' | 'cotizacion' | 'modulacion' | 'vacia';
   partidasAnalizadas: number;
+  modulacionPartidasAnalizadas?: number;
+  cotizacionPartidasAnalizadas?: number;
   sugerencias: SobranteReuseSuggestion[];
 }
 
@@ -70,6 +72,7 @@ export interface AnalyzeSobrantesInput {
   activeLinea: LineaId;
   activeColor: ColorId;
   activeLabel?: string;
+  activePartidasCount?: number;
   kerfCm?: number;
 }
 
@@ -166,6 +169,15 @@ export function analyzeSobrantesForCurrentQuote(
       ? 'modulacion'
       : 'vacia';
 
+  const cotizacionPartidasAnalizadas = hasQuotePieces ? partidas.length : 0;
+  const modulacionPartidasAnalizadas = hasModPieces
+    ? Math.max(1, Math.round(Number(input.activePartidasCount) || 1))
+    : 0;
+  const partidasAnalizadas =
+    modulacionPartidasAnalizadas > 0
+      ? Math.max(modulacionPartidasAnalizadas, cotizacionPartidasAnalizadas)
+      : cotizacionPartidasAnalizadas;
+
   if (sobrantesValidos.length === 0 || candidates.length === 0) {
     return {
       totalSobrantesInventario: sobrantesValidos.length,
@@ -174,7 +186,9 @@ export function analyzeSobrantesForCurrentQuote(
       totalPiezasSugeridas: 0,
       totalMetrosAhorrados: 0,
       fuenteAnalizada,
-      partidasAnalizadas: partidas.length,
+      partidasAnalizadas,
+      modulacionPartidasAnalizadas,
+      cotizacionPartidasAnalizadas,
       sugerencias: [],
     };
   }
@@ -310,7 +324,9 @@ export function analyzeSobrantesForCurrentQuote(
     totalPiezasSugeridas,
     totalMetrosAhorrados,
     fuenteAnalizada,
-    partidasAnalizadas: partidas.length,
+    partidasAnalizadas,
+    modulacionPartidasAnalizadas,
+    cotizacionPartidasAnalizadas,
     sugerencias,
   };
 }

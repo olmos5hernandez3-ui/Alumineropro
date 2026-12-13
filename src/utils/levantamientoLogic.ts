@@ -99,7 +99,7 @@ export type LevantamientoLineaPerfil = (typeof LEV_LINEA_PERFIL_OPTS)[number]['l
 export type LevantamientoColorAluminio = (typeof LEV_COLOR_ALUMINIO_OPTS)[number]['label'];
 export type LevantamientoColorVidrio = (typeof LEV_COLOR_VIDRIO_OPTS)[number]['label'];
 export type LevantamientoMosquitero = (typeof LEV_MOSQUITERO_OPTS)[number]['label'];
-export type LevantamientoUnidad = 'cm' | 'm';
+export type LevantamientoUnidad = 'cm' | 'mm' | 'm';
 export type LevantamientoDestino = 'modulacion' | 'cortes' | 'cotizacion';
 
 export interface LevantamientoMapaItem {
@@ -228,6 +228,73 @@ export function getDefaultLineaPerfilForTipo(tipo: string): LevantamientoLineaPe
   return 'Línea 3"';
 }
 
+function lookupLevantamientoMapa(tipoRaw?: string): {
+  mapa: LevantamientoMapaItem;
+  isPuerta: boolean;
+} {
+  const exact = String(tipoRaw || '').trim();
+  if (LEV_MAPA[exact]) {
+    return {
+      mapa: LEV_MAPA[exact],
+      isPuerta: exact === 'Puerta',
+    };
+  }
+  const low = exact
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (low === 'cancel / otro' || low === 'cancel/otro' || low === 'otro') {
+    return { mapa: LEV_MAPA['Cancel / Otro'], isPuerta: false };
+  }
+  if (low.includes('puerta') && low.includes('corrediz')) {
+    return {
+      mapa: {
+        linea: 'puerta-abatible',
+        apertura: 'corrediza',
+        modelo: 'door-corrediza',
+        cat: 'puertas',
+      },
+      isPuerta: true,
+    };
+  }
+  if (low.includes('puerta')) {
+    return {
+      mapa: {
+        linea: 'puerta-abatible',
+        apertura: 'abatible',
+        modelo: 'door-batiente',
+        cat: 'puertas',
+      },
+      isPuerta: true,
+    };
+  }
+  if (low.includes('mosquitero')) {
+    return { mapa: LEV_MAPA['Mosquitero abatible'], isPuerta: false };
+  }
+  if (low.includes('cancel') && low.includes('bano')) {
+    return {
+      mapa: {
+        linea: 'cancel-bano',
+        apertura: 'corrediza',
+        modelo: 'win-corrediza',
+        cat: 'ventanas',
+      },
+      isPuerta: false,
+    };
+  }
+  if (low.includes('fija') || low === 'fijo') {
+    return { mapa: LEV_MAPA['Ventana Fija'], isPuerta: false };
+  }
+  if (low.includes('proyecc') || low.includes('abatible')) {
+    return { mapa: LEV_MAPA['Ventana Abatible / Proyección'], isPuerta: false };
+  }
+  if (low.includes('ventana') || low.includes('corrediz')) {
+    return { mapa: LEV_MAPA['Ventana Corrediza'], isPuerta: false };
+  }
+  return { mapa: LEV_MAPA['Cancel / Otro'], isPuerta: false };
+}
+
 export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   linea: LineaId;
   apertura?: AperturaVentanaId;
@@ -235,9 +302,8 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   cat?: ModulacionCategoria;
   serieMod: ModulacionSerieId;
 } {
-  const mapa = LEV_MAPA[pieza.tipo] || LEV_MAPA['Cancel / Otro'];
+  const { mapa, isPuerta } = lookupLevantamientoMapa(pieza.tipo);
   const lp = String(pieza.lineaPerfil || '').trim();
-  const isPuerta = pieza.tipo === 'Puerta';
 
   let linea: LineaId = mapa.linea;
   let apertura: AperturaVentanaId | undefined = mapa.apertura;
@@ -257,7 +323,10 @@ export function resolveLineaFromLevantamiento(pieza: LevantamientoPieza): {
   const hasAbatibleToken = leafTokens.some((tok) => tok === 'AI' || tok === 'AD');
   const hasProyeccionToken = leafTokens.includes('P');
 
-  if (pieza.tipo === 'Ventana Abatible / Proyección' || hasAbatibleToken || hasProyeccionToken) {
+  if (
+    !isPuerta &&
+    (pieza.tipo === 'Ventana Abatible / Proyección' || hasAbatibleToken || hasProyeccionToken)
+  ) {
     const wantsAbatible =
       hasAbatibleToken ||
       (!hasProyeccionToken &&
@@ -583,9 +652,10 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
   const direccion = rawDir || legacyRef;
   const telefono = typeof obj.telefono === 'string' ? obj.telefono.trim() : '';
   const piezasRaw = Array.isArray(obj.piezas) ? obj.piezas : [];
+  const seenPieceIds = new Set<string>();
   const piezas: LevantamientoPieza[] = piezasRaw
     .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
-    .map((p) => {
+    .map((p, idx) => {
       const marcaPerfil = typeof p.marcaPerfil === 'string' ? p.marcaPerfil.trim() : '';
       const lineaPerfil = typeof p.lineaPerfil === 'string' ? p.lineaPerfil.trim() : '';
       const colorAluminio = typeof p.colorAluminio === 'string' ? p.colorAluminio.trim() : '';
@@ -593,6 +663,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
       const mosquitero = typeof p.mosquitero === 'string' ? p.mosquitero.trim() : '';
       const hojas = typeof p.hojas === 'string' ? p.hojas.trim().toUpperCase() : '';
       const fijoSuperior = normalizeSketchFijoSuperior(p.fijoSuperior, 'cm', true);
+      const fijoInferior = normalizeSketchFijoSuperior(p.fijoInferior, 'cm', true);
       const hojasDetalle = normalizeSketchHojasDetalle(p.hojasDetalle, 'cm', true);
       const piezasCatalogoSeleccionadas = Array.isArray(p.piezasCatalogoSeleccionadas)
         ? p.piezasCatalogoSeleccionadas
@@ -605,8 +676,15 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
             )
             .slice(0, 20)
         : [];
+      const baseId = typeof p.id === 'string' && p.id ? p.id : `p-${Date.now()}-${idx}-${Math.floor(Math.random() * 9999)}`;
+      let uniqueId = baseId;
+      let suffix = 2;
+      while (seenPieceIds.has(uniqueId)) {
+        uniqueId = `${baseId}-${suffix++}`;
+      }
+      seenPieceIds.add(uniqueId);
       return {
-        id: typeof p.id === 'string' && p.id ? p.id : `p-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
+        id: uniqueId,
         tipo: typeof p.tipo === 'string' && p.tipo ? p.tipo : 'Ventana Corrediza',
         area: typeof p.area === 'string' ? p.area : '',
         anchoCm: Number(p.anchoCm) > 0 ? Number(p.anchoCm) : 0,
@@ -619,6 +697,7 @@ export function normalizeLevantamientoDraft(raw: unknown): LevantamientoDraft {
         ...(mosquitero ? { mosquitero } : {}),
         ...(hojas ? { hojas } : {}),
         ...(fijoSuperior.activo ? { fijoSuperior } : {}),
+        ...(fijoInferior.activo ? { fijoInferior } : {}),
         ...(hojasDetalle.length > 0 ? { hojasDetalle } : {}),
         ...(piezasCatalogoSeleccionadas.length > 0 ? { piezasCatalogoSeleccionadas } : {}),
         notas: typeof p.notas === 'string' ? p.notas : '',
@@ -690,7 +769,10 @@ export function parsePositiveNumber(v: string | number): number {
 
 export function cmFromUnit(v: string | number, unit: LevantamientoUnidad): number {
   const n = parsePositiveNumber(v);
-  return unit === 'm' ? Math.round(n * 10000) / 100 : n;
+  if (n <= 0) return 0;
+  if (unit === 'm') return Math.round(n * 10000) / 100;
+  if (unit === 'mm') return Math.round((n / 10) * 100) / 100;
+  return Math.round(n * 100) / 100;
 }
 
 export function formatMedida(n: number): string {

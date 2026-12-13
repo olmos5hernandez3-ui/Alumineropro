@@ -321,13 +321,17 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [activoLev, setActivoLev] = useState<LevantamientoDraft | null>(() => {
     try {
       if (typeof window === 'undefined') return null;
-      for (const key of [LEV_KEYS.activo, LEV_KEYS.draft]) {
+      const candidates: LevantamientoDraft[] = [];
+      for (const key of [LEV_KEYS.draft, LEV_KEYS.activo]) {
         const raw = window.localStorage.getItem(key);
         if (!raw) continue;
         const norm = normalizeLevantamientoDraft(JSON.parse(raw));
-        if (norm.piezas.length > 0) return norm;
+        if (norm.piezas.length > 0) candidates.push(norm);
       }
-      return null;
+      if (candidates.length === 0) return null;
+      return candidates.length === 2 && candidates[1].piezas.length > candidates[0].piezas.length
+        ? candidates[1]
+        : candidates[0];
     } catch {
       return null;
     }
@@ -443,7 +447,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
-  }, [step, paso5Tab]);
+  }, [step]);
 
   const transferredMetaRef = useRef<{
     area?: string;
@@ -917,17 +921,19 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     const jobInputs: ModulacionMultiJobInput[] = [];
     selectedPiezas.forEach((p, idx) => {
       const resolved = resolveLineaFromLevantamiento(p);
-      if (!resolved.modelo || !resolved.cat) return;
+      // Cualquier partida marcada con palomita (✓) en Modulación y Cortes debe sumarse;
+      // si es "Cancel / Otro" sin modelo explícito, se procesa con corrediza en su serie para no omitirla.
+      const effectiveModelo: ModulacionModeloId = resolved.modelo || 'win-corrediza';
       const vRaw = String(p.colorVidrio || 'Vidrio claro').trim();
       const vLow = vRaw.toLowerCase();
       const sinVidrio = vLow === 'sin vidrio' || p.tipo.toLowerCase().includes('mosquitero');
       const vidrioLabel =
         vLow === 'claro' || vLow === 'vidrio claro' ? 'Vidrio claro 6 mm' : `${vRaw} 6 mm`;
-      const hojasInfo = resolveHojasFromLevantamiento(p, resolved.apertura);
+      const hojasInfo = resolveHojasFromLevantamiento(p, resolved.apertura || 'corrediza');
       jobInputs.push({
-        id: p.id,
+        id: `${p.id}__${idx}`,
         etiqueta: `#${idx + 1} ${p.area ? `${p.area} · ` : ''}${p.tipo} (${p.anchoCm}×${p.altoCm})`,
-        modeloId: resolved.modelo,
+        modeloId: effectiveModelo,
         conMosquitero:
           resolveMosquiteroFromLevantamiento(p.mosquitero) || p.tipo === 'Mosquitero abatible',
         serieId: resolved.serieMod,
@@ -966,12 +972,10 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
 
   const effectiveVidrios = useMemo(() => {
     if (activoLev && activoLev.piezas.length > 0) {
-      return [
-        ...(multiJobResult && multiJobResult.totalTrabajos > 0
-          ? multiJobResult.vidriosConsolidados
-          : []),
-        ...directGlassFromSelected,
-      ];
+      if (multiJobResult && multiJobResult.totalTrabajos > 0) {
+        return multiJobResult.vidriosConsolidados;
+      }
+      return directGlassFromSelected;
     }
     return calculoCortes.vidrios;
   }, [activoLev, multiJobResult, directGlassFromSelected, calculoCortes.vidrios]);
@@ -1007,7 +1011,12 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         activePerfiles: effectivePerfiles,
         activeLinea: lineaCompatible,
         activeColor: colorSeleccionado,
-        activeLabel: `${calculoCortes.modelo.nombre} ${calculoCortes.serie.nombre} (${calculoCortes.anchoCm}×${calculoCortes.altoCm} cm)`,
+        activePartidasCount:
+          multiJobResult && multiJobResult.totalTrabajos > 0 ? multiJobResult.totalTrabajos : 1,
+        activeLabel:
+          multiJobResult && multiJobResult.totalTrabajos > 1
+            ? `${multiJobResult.totalTrabajos} partidas seleccionadas en modulación`
+            : `${calculoCortes.modelo.nombre} ${calculoCortes.serie.nombre} (${calculoCortes.anchoCm}×${calculoCortes.altoCm} cm)`,
         kerfCm: Math.max(0, round2(discoKerfMm / 10)),
       }),
     [
@@ -1016,6 +1025,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       effectivePerfiles,
       lineaCompatible,
       colorSeleccionado,
+      multiJobResult,
       calculoCortes.modelo.nombre,
       calculoCortes.serie.nombre,
       calculoCortes.anchoCm,
@@ -2431,6 +2441,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                       <div className="min-w-0">
                         <span className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
                           Avance de corte en taller
+                          {multiJobResult && multiJobResult.totalTrabajos > 1
+                            ? ` · ${multiJobResult.totalTrabajos} partidas seleccionadas`
+                            : ''}
                         </span>
                         <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
                           <strong className="mono text-[20px] font-black text-blue-700 leading-none">
@@ -2927,6 +2940,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             <div>
               <div className="text-[12px] font-extrabold uppercase tracking-wide text-emerald-800">
                 Resumen de aluminio calculado
+                {multiJobResult && multiJobResult.totalTrabajos > 1
+                  ? ` (${multiJobResult.totalTrabajos} partidas seleccionadas)`
+                  : ''}
               </div>
               <div className="text-[15px] font-extrabold text-emerald-950 mt-0.5">
                 Total lineal:{' '}

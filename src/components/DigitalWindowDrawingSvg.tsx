@@ -25,6 +25,9 @@ interface DigitalWindowDrawingSvgProps {
 
 function formatCompactPartialMeasure(cm: number, unit: LevantamientoUnidad): string {
   const safe = Number.isFinite(cm) && cm > 0 ? cm : 0;
+  if (unit === 'mm') {
+    return String(Math.round(safe * 10));
+  }
   if (unit === 'm') {
     const m = Math.round((safe / 100) * 100) / 100;
     return `${Number(m.toFixed(2))}`;

@@ -40,6 +40,7 @@ import {
   CATALOG_PDF_RENDER_SCALE,
   classifyCatalogExtractedItemMode,
   clearCatalogImportSession,
+  buildConsolidatedCatalogExportPayload,
   computeCompressedCropDimensions,
   computeFileFingerprint,
   computeImportMergeSummary,
@@ -47,7 +48,8 @@ import {
   computeRangeProgressPct,
   computeRetryDelayMs,
   computeSafePdfRenderScale,
-  deduplicateCatalogItemsByPageAndKey,
+  consolidateCatalogSessionItems,
+  deduplicateDiscountRulesAcrossPages,
   detectBlankPageFromRgba,
   detectPerfilRolSistema,
   evaluateConsecutiveFailureState,
@@ -768,7 +770,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
             .filter((x): x is ExtractedCatalogItem => Boolean(x));
 
           const orderedRaw = sortCatalogItemsReadingOrder(mappedRaw);
-          const mapped = deduplicateCatalogItemsByPageAndKey(orderedRaw).items;
+          const mapped = consolidateCatalogSessionItems(orderedRaw).items;
 
           return { skipPage: mapped.length === 0, items: mapped, rules: [] };
         } catch (err) {
@@ -1178,15 +1180,21 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
               skippedRef.current = Array.from(new Set([...skippedRef.current, pageNum]));
               setSkippedPages([...skippedRef.current]);
             } else if (activeMode === 'descuentos' && result.rules.length > 0) {
-              discountRulesRef.current = [...discountRulesRef.current, ...result.rules];
-              unsavedRulesBufferRef.current = [...unsavedRulesBufferRef.current, ...result.rules];
+              discountRulesRef.current = deduplicateDiscountRulesAcrossPages([
+                ...discountRulesRef.current,
+                ...result.rules,
+              ]);
+              unsavedRulesBufferRef.current = deduplicateDiscountRulesAcrossPages([
+                ...unsavedRulesBufferRef.current,
+                ...result.rules,
+              ]);
               setDiscountRules([...discountRulesRef.current]);
             } else if (result.items.length > 0) {
-              itemsRef.current = deduplicateCatalogItemsByPageAndKey([
+              itemsRef.current = consolidateCatalogSessionItems([
                 ...itemsRef.current,
                 ...result.items,
               ]).items;
-              unsavedItemsBufferRef.current = deduplicateCatalogItemsByPageAndKey([
+              unsavedItemsBufferRef.current = consolidateCatalogSessionItems([
                 ...unsavedItemsBufferRef.current,
                 ...result.items,
               ]).items;
@@ -1615,12 +1623,8 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
     newlyProcessedPagesRef.current = [];
     pagesProcessedSinceAutosaveRef.current = 0;
     setQuotaLimitAlert(null);
-    if (mode === 'descuentos') {
-      discountRulesRef.current = [];
-      setDiscountRules([]);
-    } else {
-      setItems([]);
-    }
+    // Conserva los resultados acumulados de la sesión en un único bloque consolidado (sin duplicar).
+    const existingSessionItems = mode === 'descuentos' ? [] : itemsRef.current;
     setSkippedPages([]);
     setFailedPages([]);
     setCurrentPage(0);
@@ -1633,7 +1637,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
       fingerprint: fileFingerprint,
       activeMode: mode,
       activeMarca: marca.trim(),
-      initialItems: [],
+      initialItems: existingSessionItems,
       initialSkipped: [],
       initialFailed: [],
     });
@@ -1743,7 +1747,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         });
       })
       .filter((x): x is ExtractedCatalogItem => Boolean(x));
-    const restoredItems = deduplicateCatalogItemsByPageAndKey(restoredRaw).items;
+    const restoredItems = consolidateCatalogSessionItems(restoredRaw).items;
     setItems(restoredItems);
     setIsPaused(savedSession.currentPage < restoredRangeEnd);
     setStatusMessage(
@@ -1882,7 +1886,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         );
         return;
       }
-      setItems(deduplicateCatalogItemsByPageAndKey(cloudItems).items);
+      const mergedCloud = consolidateCatalogSessionItems([...itemsRef.current, ...cloudItems]).items;
+      setItems(mergedCloud);
+      itemsRef.current = mergedCloud;
       if (!marca.trim() && cloudItems[0]?.marca) {
         setMarca(cloudItems[0].marca);
       }
@@ -3628,7 +3634,6 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                       pageRangeEndInput
                     );
                     setDuplicateAlert(null);
-                    setItems([]);
                     setSkippedPages([]);
                     setFailedPages([]);
                     setCurrentPage(0);
@@ -3641,7 +3646,7 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                       fingerprint: dup.fingerprint,
                       activeMode: mode,
                       activeMarca: marca.trim() || dup.record.marca,
-                      initialItems: [],
+                      initialItems: itemsRef.current,
                       initialSkipped: [],
                       initialFailed: [],
                       skipPreviouslyProcessedOverride: false,
@@ -3884,13 +3889,25 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h3 className="m-0 text-[16px] font-black text-white">
-              Revisión Previa Editable (Fusión Inteligente sin Duplicar)
+              Revisión Previa Editable (Bloque Único Consolidado sin Duplicados)
             </h3>
             <p className="m-0 text-[12px] text-slate-400 mt-0.5">
-              ID único <code className="text-sky-300">marca_clave</code> · Deduplicación automática por página · Nunca borra la colección y conserva precios o márgenes personalizados previos.
+              ID único <code className="text-sky-300">marca_clave</code> · Todas las páginas e imágenes escaneadas en esta sesión se fusionan en un solo bloque evitando duplicados y conservando el mejor croquis.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {items.length > 0 && (() => {
+              const consolidatedMeta = consolidateCatalogSessionItems(items);
+              return (
+                <span
+                  id="badge-importer-consolidated-block"
+                  data-merged-pages={consolidatedMeta.mergedPagesCount}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[12px] font-extrabold"
+                >
+                  Bloque único: {consolidatedMeta.mergedPagesCount} pág(s) · {consolidatedMeta.items.length} únicos
+                </span>
+              );
+            })()}
             <span
               id="badge-importer-nuevos"
               className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[12px] font-extrabold"
@@ -3919,6 +3936,39 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                 Herrajes: {mergeSummary.herrajesCount}
               </span>
             )}
+            <button
+              type="button"
+              id="btn-importer-export-consolidated"
+              disabled={isProcessing || items.length === 0}
+              onClick={() => {
+                const payload = buildConsolidatedCatalogExportPayload(items, {
+                  marca: marca.trim() || items[0]?.marca || 'Catalogo',
+                  fileName: selectedFiles[0]?.name,
+                });
+                const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                  type: 'application/json;charset=utf-8',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                const safeBrand = (payload.marca || 'catalogo')
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-+|-+$/g, '');
+                a.href = url;
+                a.download = `catalogo-consolidado-${safeBrand || 'sesion'}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                onShowToast(
+                  `✅ Bloque consolidado exportado (${payload.totalUnicos} piezas de ${payload.pagesMergedCount} página(s))`,
+                  true
+                );
+              }}
+              className="min-h-[36px] px-3 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/40 disabled:opacity-45 text-cyan-100 border border-cyan-400/50 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>⬇️ Exportar bloque (.json)</span>
+            </button>
             <button
               type="button"
               id="btn-importer-load-cloud"
@@ -4093,7 +4143,9 @@ export const AdminCatalogImporterTab: React.FC<Props> = ({ onShowToast }) => {
                             {isUpdate ? 'Actualizar' : 'Nuevo'}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 mono text-[10.5px] font-bold">
-                            Pág. {item.sourcePage}
+                            {item.sourcePages && item.sourcePages.length > 1
+                              ? `Págs. ${item.sourcePages.join(', ')}`
+                              : `Pág. ${item.sourcePage}`}
                           </span>
                           <select
                             aria-label={`Destino de clasificación para ${item.clave || item.nombre}`}

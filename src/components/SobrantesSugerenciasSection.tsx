@@ -12,11 +12,18 @@ export const SobrantesSugerenciasSection: React.FC<SobrantesSugerenciasSectionPr
   const [expanded, setExpanded] = useState(true);
   const hasMatches = analysis.sugerencias.length > 0;
 
+  const modCount = analysis.modulacionPartidasAnalizadas ?? 0;
+  const cotCount = analysis.cotizacionPartidasAnalizadas ?? analysis.partidasAnalizadas;
+
   const fuenteTexto =
     analysis.fuenteAnalizada === 'cotizacion_y_modulacion'
-      ? `Analizando ${analysis.partidasAnalizadas} partida(s) de tu cotización actual y esta modulación`
+      ? modCount > 0
+        ? `Analizando ${modCount} partida(s) seleccionada(s) en modulación y ${cotCount} en cotización`
+        : `Analizando ${analysis.partidasAnalizadas} partida(s) de tu cotización actual y esta modulación`
       : analysis.fuenteAnalizada === 'cotizacion'
       ? `Analizando ${analysis.partidasAnalizadas} partida(s) de tu cotización actual`
+      : modCount > 0
+      ? `Analizando ${modCount} partida(s) seleccionada(s) en modulación`
       : 'Analizando las piezas de la modulación actual';
 
   return (

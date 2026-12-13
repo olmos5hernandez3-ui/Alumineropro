@@ -110,8 +110,8 @@ import {
   applySketchDimensionEdit,
   convertCmToSketchUnit,
   convertSketchUnitToCm,
+  convertUnitDisplayValue,
   SKETCH_EDIT_UNITS,
-  SKETCH_MAX_CM,
   SketchEditUnit,
   validateSketchCardDimensions,
 } from '../utils/sketchDimensionEditorLogic';
@@ -134,6 +134,8 @@ interface LevantamientoFormState {
   area: string;
   ancho: string;
   alto: string;
+  fijoSupInput: string;
+  fijoInfInput: string;
   u: LevantamientoUnidad;
   cant: number;
   hojas: string;
@@ -167,6 +169,8 @@ function createEmptyForm(
     area: '',
     ancho: '',
     alto: '',
+    fijoSupInput: '',
+    fijoInfInput: '',
     u,
     cant: 1,
     hojas: '',
@@ -261,8 +265,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
     id: string;
     tipo: string;
     area: string;
+    u: LevantamientoUnidad;
     ancho: string;
     alto: string;
+    fijoSup: string;
+    fijoInf: string;
     cant: number;
     marcaPerfil: string;
     lineaPerfil: string;
@@ -289,6 +296,12 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const [subAccColorPerfilOpen, setSubAccColorPerfilOpen] = useState<boolean>(false);
   const [subAccColorVidrioOpen, setSubAccColorVidrioOpen] = useState<boolean>(false);
   const [singleSketchUnit, setSingleSketchUnit] = useState<SketchEditUnit>('cm');
+  const [singleSketchDraft, setSingleSketchDraft] = useState<{
+    ancho: string;
+    alto: string;
+    fijoSup: string;
+    fijoInf: string;
+  }>({ ancho: '', alto: '', fijoSup: '', fijoInf: '' });
   const [accPiezasOpen, setAccPiezasOpen] = useState<boolean>(() => draft.piezas.length > 0);
   const [accTramosOpen, setAccTramosOpen] = useState<boolean>(false);
   const [isLightMode, setIsLightMode] = useState<boolean>(() => {
@@ -619,8 +632,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
       id: p.id,
       tipo: p.tipo,
       area: p.area || '',
-      ancho: String(p.anchoCm),
-      alto: String(p.altoCm),
+      u: 'cm',
+      ancho: formatMedida(p.anchoCm),
+      alto: formatMedida(p.altoCm),
+      fijoSup: p.fijoSuperior?.activo ? formatMedida(p.fijoSuperior.alto) : '',
+      fijoInf: p.fijoInferior?.activo ? formatMedida(p.fijoInferior.alto) : '',
       cant: Math.max(1, Number(p.cant) || 1),
       marcaPerfil: resolveCanonicalBrandId(p.marcaPerfil),
       lineaPerfil: p.lineaPerfil || getDefaultLineaPerfilForTipo(p.tipo),
@@ -631,6 +647,62 @@ export const LevantamientoRapido: React.FC<Props> = ({
       mosquitero: p.mosquitero || (p.tipo === 'Mosquitero abatible' ? 'Mosquitero abatible' : 'Sin mosquitero'),
       hojas: p.hojas || '',
       notas: p.notas || '',
+    });
+  };
+
+  const handleEditModalUnitChange = (nextUnit: LevantamientoUnidad) => {
+    setEditModalError(null);
+    setEditModalPiece((prev) => {
+      if (!prev || prev.u === nextUnit) return prev;
+      return {
+        ...prev,
+        u: nextUnit,
+        ancho: convertUnitDisplayValue(prev.ancho, prev.u, nextUnit, { allowMeterAutokeep: true }),
+        alto: convertUnitDisplayValue(prev.alto, prev.u, nextUnit, { allowMeterAutokeep: true }),
+        fijoSup: convertUnitDisplayValue(prev.fijoSup, prev.u, nextUnit),
+        fijoInf: convertUnitDisplayValue(prev.fijoInf, prev.u, nextUnit),
+      };
+    });
+  };
+
+  const handleFormUnitChange = (nextUnit: LevantamientoUnidad) => {
+    setLocalError(null);
+    setForm((prev) => {
+      if (prev.u === nextUnit) return prev;
+      const nextAncho = convertUnitDisplayValue(prev.ancho, prev.u, nextUnit, {
+        allowMeterAutokeep: true,
+      });
+      const nextAlto = convertUnitDisplayValue(prev.alto, prev.u, nextUnit, {
+        allowMeterAutokeep: true,
+      });
+      const nextFijoSupInput = convertUnitDisplayValue(prev.fijoSupInput, prev.u, nextUnit);
+      const nextFijoInfInput = convertUnitDisplayValue(prev.fijoInfInput, prev.u, nextUnit);
+      const nextFijoSupCm = cmFromUnit(nextFijoSupInput, nextUnit);
+      const nextFijoInfCm = cmFromUnit(nextFijoInfInput, nextUnit);
+      return {
+        ...prev,
+        u: nextUnit,
+        ancho: nextAncho,
+        alto: nextAlto,
+        fijoSupInput: nextFijoSupInput,
+        fijoInfInput: nextFijoInfInput,
+        fijoSuperior:
+          nextFijoSupCm > 0
+            ? {
+                activo: true,
+                alto: nextFijoSupCm,
+                divisiones: prev.fijoSuperior?.divisiones || 1,
+              }
+            : undefined,
+        fijoInferior:
+          nextFijoInfCm > 0
+            ? {
+                activo: true,
+                alto: nextFijoInfCm,
+                divisiones: prev.fijoInferior?.divisiones || 1,
+              }
+            : undefined,
+      };
     });
   };
 
@@ -669,15 +741,23 @@ export const LevantamientoRapido: React.FC<Props> = ({
       setEditModalError(reqCheck.message);
       return;
     }
-    const anchoCm = cmFromUnit(editModalPiece.ancho, 'cm');
-    const altoCm = cmFromUnit(editModalPiece.alto, 'cm');
+    const anchoCm = cmFromUnit(editModalPiece.ancho, editModalPiece.u);
+    const altoCm = cmFromUnit(editModalPiece.alto, editModalPiece.u);
     if (!anchoCm || !altoCm) {
-      setEditModalError('Falta completar: Ancho y Alto válidos en cm.');
+      setEditModalError(`Falta completar: Ancho y Alto válidos en ${editModalPiece.u}.`);
       return;
     }
     const dimCheck = validateRealisticOpeningDimensions(anchoCm, altoCm, editModalPiece.tipo);
     if (!dimCheck.valid) {
       setEditModalError(dimCheck.error || 'Medidas inválidas para el tipo de pieza seleccionado.');
+      return;
+    }
+    const fijoSupCm = cmFromUnit(editModalPiece.fijoSup, editModalPiece.u);
+    const fijoInfCm = cmFromUnit(editModalPiece.fijoInf, editModalPiece.u);
+    if (fijoSupCm + fijoInfCm >= altoCm) {
+      setEditModalError(
+        `Los fijos (${formatMedida(fijoSupCm + fijoInfCm)} cm) deben ser menores al alto total (${formatMedida(altoCm)} cm).`
+      );
       return;
     }
     const nextPiezas = draft.piezas.map((x) =>
@@ -698,6 +778,14 @@ export const LevantamientoRapido: React.FC<Props> = ({
             colorVidrio: normalizeLevColorVidrioLabel(editModalPiece.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
             mosquitero: editModalPiece.mosquitero || 'Sin mosquitero',
             hojas: editModalPiece.hojas.trim().toUpperCase() || undefined,
+            fijoSuperior:
+              fijoSupCm > 0
+                ? { activo: true, alto: fijoSupCm, divisiones: x.fijoSuperior?.divisiones || 1 }
+                : undefined,
+            fijoInferior:
+              fijoInfCm > 0
+                ? { activo: true, alto: fijoInfCm, divisiones: x.fijoInferior?.divisiones || 1 }
+                : undefined,
             notas: editModalPiece.notas.trim(),
           }
         : x
@@ -746,6 +834,30 @@ export const LevantamientoRapido: React.FC<Props> = ({
       notify(msg);
       return;
     }
+    const fijoSupCm = form.fijoSupInput.trim()
+      ? cmFromUnit(form.fijoSupInput, form.u)
+      : form.fijoSuperior?.activo
+        ? form.fijoSuperior.alto
+        : 0;
+    const fijoInfCm = form.fijoInfInput.trim()
+      ? cmFromUnit(form.fijoInfInput, form.u)
+      : form.fijoInferior?.activo
+        ? form.fijoInferior.alto
+        : 0;
+    if (fijoSupCm + fijoInfCm >= altoCm) {
+      const msg = `Los fijos (${formatMedida(fijoSupCm + fijoInfCm)} cm) deben ser menores al alto total (${formatMedida(altoCm)} cm).`;
+      setLocalError(msg);
+      notify(msg);
+      return;
+    }
+    const nextFijoSup: SketchFijoSuperior | undefined =
+      fijoSupCm > 0
+        ? { activo: true, alto: fijoSupCm, divisiones: form.fijoSuperior?.divisiones || 1 }
+        : undefined;
+    const nextFijoInf: SketchFijoSuperior | undefined =
+      fijoInfCm > 0
+        ? { activo: true, alto: fijoInfCm, divisiones: form.fijoInferior?.divisiones || 1 }
+        : undefined;
     const lineaFinal =
       form.lineaPerfil === 'Otra' && customLineaText.trim()
         ? customLineaText.trim()
@@ -759,7 +871,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
           altoCm,
           hojas: form.hojas.trim() || undefined,
           tipo: form.tipo,
-          fijoSuperior: form.fijoSuperior?.activo ? form.fijoSuperior : undefined,
+          fijoSuperior: nextFijoSup,
           hojasDetalle: form.hojasDetalle && form.hojasDetalle.length > 0 ? form.hojasDetalle : undefined,
           unit: 'cm',
         })
@@ -769,7 +881,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
             altoCm,
             hojas: form.hojas.trim() || undefined,
             tipo: form.tipo,
-            fijoSuperior: form.fijoSuperior?.activo ? form.fijoSuperior : undefined,
+            fijoSuperior: nextFijoSup,
             hojasDetalle: form.hojasDetalle && form.hojasDetalle.length > 0 ? form.hojasDetalle : undefined,
             unit: 'cm',
           })
@@ -789,7 +901,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
       colorVidrio: normalizeLevColorVidrioLabel(form.colorVidrio || DEFAULT_LEV_COLOR_VIDRIO),
       mosquitero: form.mosquitero,
       hojas: form.hojas.trim() || undefined,
-      ...(form.fijoSuperior?.activo ? { fijoSuperior: form.fijoSuperior } : {}),
+      ...(nextFijoSup ? { fijoSuperior: nextFijoSup } : {}),
+      ...(nextFijoInf ? { fijoInferior: nextFijoInf } : {}),
       ...(form.hojasDetalle && form.hojasDetalle.length > 0 ? { hojasDetalle: form.hojasDetalle } : {}),
       ...(form.piezasCatalogoSeleccionadas.length > 0
         ? { piezasCatalogoSeleccionadas: form.piezasCatalogoSeleccionadas }
@@ -993,14 +1106,26 @@ export const LevantamientoRapido: React.FC<Props> = ({
       // Flujo actual intacto cuando se detecta 1 sola ventana/puerta
       const normalized = normalizedPieces[0];
       setSketchResult(normalized);
+      setSingleSketchUnit('cm');
+      setSingleSketchDraft({
+        ancho: convertCmToSketchUnit(normalized.anchoCm, 'cm'),
+        alto: convertCmToSketchUnit(normalized.altoCm, 'cm'),
+        fijoSup: normalized.fijoSuperior?.activo
+          ? convertCmToSketchUnit(normalized.fijoSuperior.alto, 'cm')
+          : '',
+        fijoInf: normalized.fijoInferior?.activo
+          ? convertCmToSketchUnit(normalized.fijoInferior.alto, 'cm')
+          : '',
+      });
       setAccManualOpen(true);
 
       setForm((prev) => {
         const isMosqAbatible = normalized.tipo === 'Mosquitero abatible';
-        const nextAncho = normalized.anchoCm || Number(prev.ancho) || 120;
-        const nextAlto = normalized.altoCm || Number(prev.alto) || 100;
+        const nextAncho = normalized.anchoCm || cmFromUnit(prev.ancho, prev.u) || 120;
+        const nextAlto = normalized.altoCm || cmFromUnit(prev.alto, prev.u) || 100;
         const nextHojas = normalized.hojasDistribucion || prev.hojas;
         const nextFijoSup = normalized.fijoSuperior.activo ? normalized.fijoSuperior : undefined;
+        const nextFijoInf = normalized.fijoInferior?.activo ? normalized.fijoInferior : undefined;
         const nextHojasDet = normalized.hojasDetalle.length > 0 ? normalized.hojasDetalle : undefined;
         const cleanSketchDataUrl = buildCleanTechnicalSketchSvgDataUrl({
           anchoCm: nextAncho,
@@ -1015,10 +1140,13 @@ export const LevantamientoRapido: React.FC<Props> = ({
           ...prev,
           tipo: normalized.tipo,
           u: 'cm',
-          ancho: normalized.anchoCm ? String(normalized.anchoCm) : prev.ancho,
-          alto: normalized.altoCm ? String(normalized.altoCm) : prev.alto,
+          ancho: normalized.anchoCm ? formatMedida(normalized.anchoCm) : prev.ancho,
+          alto: normalized.altoCm ? formatMedida(normalized.altoCm) : prev.alto,
+          fijoSupInput: nextFijoSup ? formatMedida(nextFijoSup.alto) : '',
+          fijoInfInput: nextFijoInf ? formatMedida(nextFijoInf.alto) : '',
           hojas: nextHojas,
           fijoSuperior: nextFijoSup,
+          fijoInferior: nextFijoInf,
           hojasDetalle: nextHojasDet,
           area: normalized.area || prev.area,
           lineaPerfil: prev.editId
@@ -1077,27 +1205,87 @@ export const LevantamientoRapido: React.FC<Props> = ({
     );
   };
 
-  const handleSingleSketchPatch = (patch: {
-    anchoCm?: number | null;
-    altoCm?: number | null;
-    fijoSuperiorAltoCm?: number | null;
-    fijoInferiorAltoCm?: number | null;
-  }) => {
+  const handleSingleSketchPatch = (
+    patch: {
+      anchoCm?: number | null;
+      altoCm?: number | null;
+      fijoSuperiorAltoCm?: number | null;
+      fijoInferiorAltoCm?: number | null;
+    },
+    unitOverride?: SketchEditUnit
+  ) => {
     setSketchError(null);
+    const activeUnit = unitOverride || singleSketchUnit;
     setSketchResult((prev) => {
       if (!prev) return prev;
       const updated = applySketchDimensionEdit(prev, patch);
       setForm((prevForm) => ({
         ...prevForm,
-        ancho: updated.anchoCm ? formatMedida(updated.anchoCm) : '',
-        alto: updated.altoCm ? formatMedida(updated.altoCm) : '',
-        u: 'cm',
+        ancho: updated.anchoCm ? convertCmToSketchUnit(updated.anchoCm, activeUnit) : '',
+        alto: updated.altoCm ? convertCmToSketchUnit(updated.altoCm, activeUnit) : '',
+        fijoSupInput: updated.fijoSuperior?.activo
+          ? convertCmToSketchUnit(updated.fijoSuperior.alto, activeUnit)
+          : '',
+        fijoInfInput: updated.fijoInferior?.activo
+          ? convertCmToSketchUnit(updated.fijoInferior.alto, activeUnit)
+          : '',
+        u: activeUnit,
         fijoSuperior: updated.fijoSuperior?.activo ? updated.fijoSuperior : undefined,
         fijoInferior: updated.fijoInferior?.activo ? updated.fijoInferior : undefined,
         notas: updated.notasFormateadas,
       }));
       return updated;
     });
+  };
+
+  const handleSingleSketchUnitChange = (nextUnit: SketchEditUnit) => {
+    if (nextUnit === singleSketchUnit) return;
+    const nextAncho = convertUnitDisplayValue(singleSketchDraft.ancho, singleSketchUnit, nextUnit, {
+      allowMeterAutokeep: true,
+    });
+    const nextAlto = convertUnitDisplayValue(singleSketchDraft.alto, singleSketchUnit, nextUnit, {
+      allowMeterAutokeep: true,
+    });
+    const nextFijoSup = convertUnitDisplayValue(singleSketchDraft.fijoSup, singleSketchUnit, nextUnit);
+    const nextFijoInf = convertUnitDisplayValue(singleSketchDraft.fijoInf, singleSketchUnit, nextUnit);
+    setSingleSketchUnit(nextUnit);
+    setSingleSketchDraft({
+      ancho: nextAncho,
+      alto: nextAlto,
+      fijoSup: nextFijoSup,
+      fijoInf: nextFijoInf,
+    });
+    handleSingleSketchPatch(
+      {
+        anchoCm: convertSketchUnitToCm(nextAncho, nextUnit),
+        altoCm: convertSketchUnitToCm(nextAlto, nextUnit),
+        fijoSuperiorAltoCm: convertSketchUnitToCm(nextFijoSup, nextUnit),
+        fijoInferiorAltoCm: convertSketchUnitToCm(nextFijoInf, nextUnit),
+      },
+      nextUnit
+    );
+  };
+
+  const handleSingleSketchDraftChange = (
+    field: 'ancho' | 'alto' | 'fijoSup' | 'fijoInf',
+    raw: string
+  ) => {
+    setSingleSketchDraft((prev) => ({ ...prev, [field]: raw }));
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      if (field === 'ancho') handleSingleSketchPatch({ anchoCm: null });
+      if (field === 'alto') handleSingleSketchPatch({ altoCm: null });
+      if (field === 'fijoSup') handleSingleSketchPatch({ fijoSuperiorAltoCm: null });
+      if (field === 'fijoInf') handleSingleSketchPatch({ fijoInferiorAltoCm: null });
+      return;
+    }
+    const cmVal = convertSketchUnitToCm(raw, singleSketchUnit);
+    if (cmVal !== null) {
+      if (field === 'ancho') handleSingleSketchPatch({ anchoCm: cmVal });
+      if (field === 'alto') handleSingleSketchPatch({ altoCm: cmVal });
+      if (field === 'fijoSup') handleSingleSketchPatch({ fijoSuperiorAltoCm: cmVal });
+      if (field === 'fijoInf') handleSingleSketchPatch({ fijoInferiorAltoCm: cmVal });
+    }
   };
 
   const handleMultiSketchDimensionsChange = (
@@ -1908,13 +2096,6 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 )}
 
                 {sketchResult && !sketchScanning && (() => {
-                  const singleStep = singleSketchUnit === 'm' ? '0.01' : singleSketchUnit === 'mm' ? '1' : '0.5';
-                  const singleMax =
-                    singleSketchUnit === 'm'
-                      ? SKETCH_MAX_CM / 100
-                      : singleSketchUnit === 'mm'
-                        ? SKETCH_MAX_CM * 10
-                        : SKETCH_MAX_CM;
                   const singleValidation = validateSketchCardDimensions(
                     sketchResult.anchoCm,
                     sketchResult.altoCm,
@@ -2143,7 +2324,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                 type="button"
                                 data-testid={`btn-single-sketch-unit-${id}`}
                                 aria-pressed={active}
-                                onClick={() => setSingleSketchUnit(id)}
+                                onClick={() => handleSingleSketchUnitChange(id)}
                                 style={{
                                   width: 'auto',
                                   minHeight: '24px',
@@ -2180,17 +2361,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           </label>
                           <input
                             id="sketch-edit-ancho"
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={singleStep}
-                            min="0"
-                            max={singleMax}
-                            value={convertCmToSketchUnit(sketchResult.anchoCm, singleSketchUnit)}
-                            onChange={(e) =>
-                              handleSingleSketchPatch({
-                                anchoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
-                              })
-                            }
+                            value={singleSketchDraft.ancho}
+                            onChange={(e) => handleSingleSketchDraftChange('ancho', e.target.value)}
+                            placeholder={singleSketchUnit === 'm' ? 'Ej. 5.58' : singleSketchUnit === 'mm' ? 'Ej. 1500' : 'Ej. 150'}
                             style={{ minHeight: '36px', padding: '5px 8px', fontSize: '13px', fontWeight: 700 }}
                           />
                         </div>
@@ -2209,17 +2384,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           </label>
                           <input
                             id="sketch-edit-alto"
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={singleStep}
-                            min="0"
-                            max={singleMax}
-                            value={convertCmToSketchUnit(sketchResult.altoCm, singleSketchUnit)}
-                            onChange={(e) =>
-                              handleSingleSketchPatch({
-                                altoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
-                              })
-                            }
+                            value={singleSketchDraft.alto}
+                            onChange={(e) => handleSingleSketchDraftChange('alto', e.target.value)}
+                            placeholder={singleSketchUnit === 'm' ? 'Ej. 2.82' : singleSketchUnit === 'mm' ? 'Ej. 1200' : 'Ej. 120'}
                             style={{ minHeight: '36px', padding: '5px 8px', fontSize: '13px', fontWeight: 700 }}
                           />
                         </div>
@@ -2238,22 +2407,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           </label>
                           <input
                             id="sketch-edit-fijo-sup"
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={singleStep}
-                            min="0"
-                            max={singleMax}
                             placeholder="0 (opcional)"
-                            value={
-                              sketchResult.fijoSuperior?.activo
-                                ? convertCmToSketchUnit(sketchResult.fijoSuperior.alto, singleSketchUnit)
-                                : ''
-                            }
-                            onChange={(e) =>
-                              handleSingleSketchPatch({
-                                fijoSuperiorAltoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
-                              })
-                            }
+                            value={singleSketchDraft.fijoSup}
+                            onChange={(e) => handleSingleSketchDraftChange('fijoSup', e.target.value)}
                             style={{ minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
                           />
                         </div>
@@ -2272,22 +2430,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           </label>
                           <input
                             id="sketch-edit-fijo-inf"
-                            type="number"
+                            type="text"
                             inputMode="decimal"
-                            step={singleStep}
-                            min="0"
-                            max={singleMax}
                             placeholder="0 (opcional)"
-                            value={
-                              sketchResult.fijoInferior?.activo
-                                ? convertCmToSketchUnit(sketchResult.fijoInferior.alto, singleSketchUnit)
-                                : ''
-                            }
-                            onChange={(e) =>
-                              handleSingleSketchPatch({
-                                fijoInferiorAltoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
-                              })
-                            }
+                            value={singleSketchDraft.fijoInf}
+                            onChange={(e) => handleSingleSketchDraftChange('fijoInf', e.target.value)}
                             style={{ minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
                           />
                         </div>
@@ -2317,7 +2464,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         <DigitalWindowDrawingSvg
                           anchoCm={sketchResult.anchoCm}
                           altoCm={sketchResult.altoCm}
-                          unit={singleSketchUnit === 'm' ? 'm' : 'cm'}
+                          unit={singleSketchUnit}
                           hojas={sketchResult.hojasDistribucion}
                           tipo={sketchResult.tipo}
                           fijoSuperior={sketchResult.fijoSuperior}
@@ -2477,7 +2624,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           setForm((prev) => ({ ...prev, ancho: e.target.value }));
                           if (localError) setLocalError(null);
                         }}
-                        placeholder={form.u === 'm' ? 'Ancho (m)' : 'Ancho (cm)'}
+                        placeholder={
+                          form.u === 'm' ? 'Ancho (m)' : form.u === 'mm' ? 'Ancho (mm)' : 'Ancho (cm)'
+                        }
                       />
                       <input
                         ref={altoInputRef}
@@ -2492,23 +2641,111 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           setForm((prev) => ({ ...prev, alto: e.target.value }));
                           if (localError) setLocalError(null);
                         }}
-                        placeholder={form.u === 'm' ? 'Alto (m)' : 'Alto (cm)'}
+                        placeholder={
+                          form.u === 'm' ? 'Alto (m)' : form.u === 'mm' ? 'Alto (mm)' : 'Alto (cm)'
+                        }
                       />
-                      <div className="seg">
-                        <button
-                          type="button"
-                          className={form.u === 'cm' ? 'on' : ''}
-                          onClick={() => setForm((prev) => ({ ...prev, u: 'cm' }))}
+                      <div className="seg" role="group" aria-label="Unidad de medida en captura manual">
+                        {SKETCH_EDIT_UNITS.map(({ id, label }) => (
+                          <button
+                            key={id}
+                            id={`lv-unit-${id}`}
+                            data-testid={`btn-lv-unit-${id}`}
+                            type="button"
+                            aria-pressed={form.u === id}
+                            className={form.u === id ? 'on' : ''}
+                            onClick={() => handleFormUnitChange(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {form.u !== 'cm' && (aCmNow > 0 || hCmNow > 0) && (
+                      <div
+                        id="lv-unit-cm-preview"
+                        style={{
+                          marginTop: '4px',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          color: isLightMode ? '#0369a1' : '#7dd3fc',
+                        }}
+                      >
+                        Equivalencia interna: {aCmNow > 0 ? `${formatMedida(aCmNow)} cm` : '—'} ×{' '}
+                        {hCmNow > 0 ? `${formatMedida(hCmNow)} cm` : '—'}
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                        gap: '8px',
+                        marginTop: '8px',
+                      }}
+                    >
+                      <div>
+                        <label
+                          htmlFor="lv-fijo-sup"
+                          style={{ marginTop: 0, fontSize: '11.5px', fontWeight: 700 }}
                         >
-                          cm
-                        </button>
-                        <button
-                          type="button"
-                          className={form.u === 'm' ? 'on' : ''}
-                          onClick={() => setForm((prev) => ({ ...prev, u: 'm' }))}
+                          Fijo Superior ({form.u}) — opcional
+                        </label>
+                        <input
+                          id="lv-fijo-sup"
+                          type="text"
+                          inputMode="decimal"
+                          value={form.fijoSupInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const cmVal = cmFromUnit(raw, form.u);
+                            setForm((prev) => ({
+                              ...prev,
+                              fijoSupInput: raw,
+                              fijoSuperior:
+                                cmVal > 0
+                                  ? {
+                                      activo: true,
+                                      alto: cmVal,
+                                      divisiones: prev.fijoSuperior?.divisiones || 1,
+                                    }
+                                  : undefined,
+                            }));
+                            if (localError) setLocalError(null);
+                          }}
+                          placeholder={form.u === 'm' ? 'Ej. 0.45' : form.u === 'mm' ? 'Ej. 450' : 'Ej. 45'}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="lv-fijo-inf"
+                          style={{ marginTop: 0, fontSize: '11.5px', fontWeight: 700 }}
                         >
-                          m
-                        </button>
+                          Fijo Inferior ({form.u}) — opcional
+                        </label>
+                        <input
+                          id="lv-fijo-inf"
+                          type="text"
+                          inputMode="decimal"
+                          value={form.fijoInfInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const cmVal = cmFromUnit(raw, form.u);
+                            setForm((prev) => ({
+                              ...prev,
+                              fijoInfInput: raw,
+                              fijoInferior:
+                                cmVal > 0
+                                  ? {
+                                      activo: true,
+                                      alto: cmVal,
+                                      divisiones: prev.fijoInferior?.divisiones || 1,
+                                    }
+                                  : undefined,
+                            }));
+                            if (localError) setLocalError(null);
+                          }}
+                          placeholder={form.u === 'm' ? 'Ej. 0.40' : form.u === 'mm' ? 'Ej. 400' : 'Ej. 40'}
+                        />
                       </div>
                     </div>
                     {showOrangeLineWarning && (
@@ -4319,15 +4556,17 @@ export const LevantamientoRapido: React.FC<Props> = ({
               style={{
                 width: '100%',
                 maxWidth: '460px',
-                background: '#0f172a',
-                border: '1px solid #334155',
+                background: isLightMode ? '#ffffff' : '#0f172a',
+                border: isLightMode ? '1px solid #cbd5e1' : '1px solid #334155',
                 borderRadius: '16px',
                 padding: '16px',
-                boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+                boxShadow: isLightMode
+                  ? '0 24px 60px rgba(15,23,42,0.22)'
+                  : '0 24px 60px rgba(0,0,0,0.65)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                <b style={{ fontSize: '16px', color: '#f8fafc' }}>✏️ Editar pieza</b>
+                <b style={{ fontSize: '16px', color: isLightMode ? '#0f172a' : '#f8fafc' }}>✏️ Editar pieza</b>
                 <button
                   type="button"
                   className="gh"
@@ -4345,9 +4584,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     marginBottom: '10px',
                     padding: '9px 11px',
                     borderRadius: '10px',
-                    background: 'rgba(185, 28, 28, 0.25)',
-                    border: '1px solid rgba(248, 113, 113, 0.65)',
-                    color: '#fecaca',
+                    background: isLightMode ? '#fef2f2' : 'rgba(185, 28, 28, 0.25)',
+                    border: isLightMode ? '1px solid #dc2626' : '1px solid rgba(248, 113, 113, 0.65)',
+                    color: isLightMode ? '#991b1b' : '#fecaca',
                     fontSize: '12.5px',
                     fontWeight: 700,
                   }}
@@ -4392,27 +4631,55 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 placeholder="Ej. Sala, Recámara"
               />
 
-              <label>Medidas (cm) y cantidad</label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  marginTop: '10px',
+                  marginBottom: '4px',
+                }}
+              >
+                <label style={{ margin: 0 }}>Medidas ({editModalPiece.u}) y cantidad</label>
+                <div className="seg" role="group" aria-label="Unidad de edición de pieza">
+                  {SKETCH_EDIT_UNITS.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      id={`lv-edit-unit-${id}`}
+                      data-testid={`btn-lv-edit-unit-${id}`}
+                      type="button"
+                      aria-pressed={editModalPiece.u === id}
+                      className={editModalPiece.u === id ? 'on' : ''}
+                      onClick={() => handleEditModalUnitChange(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="row">
                 <input
                   id="lv-edit-ancho"
                   type="text"
                   inputMode="decimal"
                   value={editModalPiece.ancho}
-                  onChange={(e) =>
-                    setEditModalPiece((prev) => (prev ? { ...prev, ancho: e.target.value } : prev))
-                  }
-                  placeholder="Ancho (cm)"
+                  onChange={(e) => {
+                    setEditModalPiece((prev) => (prev ? { ...prev, ancho: e.target.value } : prev));
+                    if (editModalError) setEditModalError(null);
+                  }}
+                  placeholder={`Ancho (${editModalPiece.u})`}
                 />
                 <input
                   id="lv-edit-alto"
                   type="text"
                   inputMode="decimal"
                   value={editModalPiece.alto}
-                  onChange={(e) =>
-                    setEditModalPiece((prev) => (prev ? { ...prev, alto: e.target.value } : prev))
-                  }
-                  placeholder="Alto (cm)"
+                  onChange={(e) => {
+                    setEditModalPiece((prev) => (prev ? { ...prev, alto: e.target.value } : prev));
+                    if (editModalError) setEditModalError(null);
+                  }}
+                  placeholder={`Alto (${editModalPiece.u})`}
                 />
                 <input
                   id="lv-edit-cant"
@@ -4427,6 +4694,66 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     )
                   }
                 />
+              </div>
+              {editModalPiece.u !== 'cm' && (
+                <div
+                  style={{
+                    marginTop: '4px',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: isLightMode ? '#0369a1' : '#7dd3fc',
+                  }}
+                >
+                  Equivalencia interna:{' '}
+                  {cmFromUnit(editModalPiece.ancho, editModalPiece.u) > 0
+                    ? `${formatMedida(cmFromUnit(editModalPiece.ancho, editModalPiece.u))} cm`
+                    : '—'}{' '}
+                  ×{' '}
+                  {cmFromUnit(editModalPiece.alto, editModalPiece.u) > 0
+                    ? `${formatMedida(cmFromUnit(editModalPiece.alto, editModalPiece.u))} cm`
+                    : '—'}
+                </div>
+              )}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: '8px',
+                  marginTop: '8px',
+                }}
+              >
+                <div>
+                  <label htmlFor="lv-edit-fijo-sup" style={{ marginTop: 0, fontSize: '11.5px' }}>
+                    Fijo Superior ({editModalPiece.u})
+                  </label>
+                  <input
+                    id="lv-edit-fijo-sup"
+                    type="text"
+                    inputMode="decimal"
+                    value={editModalPiece.fijoSup}
+                    onChange={(e) => {
+                      setEditModalPiece((prev) => (prev ? { ...prev, fijoSup: e.target.value } : prev));
+                      if (editModalError) setEditModalError(null);
+                    }}
+                    placeholder="0 (opcional)"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="lv-edit-fijo-inf" style={{ marginTop: 0, fontSize: '11.5px' }}>
+                    Fijo Inferior ({editModalPiece.u})
+                  </label>
+                  <input
+                    id="lv-edit-fijo-inf"
+                    type="text"
+                    inputMode="decimal"
+                    value={editModalPiece.fijoInf}
+                    onChange={(e) => {
+                      setEditModalPiece((prev) => (prev ? { ...prev, fijoInf: e.target.value } : prev));
+                      if (editModalError) setEditModalError(null);
+                    }}
+                    placeholder="0 (opcional)"
+                  />
+                </div>
               </div>
 
               <label htmlFor="lv-edit-marca">Marca / Extrusor</label>
