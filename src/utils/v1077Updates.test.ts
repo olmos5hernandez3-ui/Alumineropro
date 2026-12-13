@@ -38,7 +38,7 @@ import {
 
 const ROOT = process.cwd();
 
-test('v1.0.77 Fix 1: Meters (m) convert to cm internally (x100) and unit toggling stays editable', () => {
+test('v1.0.78 Fix 1: Meters (m) convert to cm internally (x100) and unit toggling stays editable', () => {
   // 5.58 m x 2.82 m => 558 cm x 282 cm
   assert.equal(cmFromUnit('5.58', 'm'), 558);
   assert.equal(cmFromUnit('2.82', 'm'), 282);
@@ -111,7 +111,7 @@ test('v1.0.77 Fix 1: Meters (m) convert to cm internally (x100) and unit togglin
   assert.equal(draft.piezas[0].fijoInferior?.alto, 30);
 });
 
-test('v1.0.77 Fix 2: Switching Checklist de Cortes and Optimización de Tramos does not scrollTo(0, 0)', () => {
+test('v1.0.78 Fix 2: Switching Checklist de Cortes and Optimización de Tramos does not scrollTo(0, 0)', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/components/ModulacionCortesView.tsx'), 'utf8');
   assert.doesNotMatch(
     src,
@@ -125,7 +125,7 @@ test('v1.0.77 Fix 2: Switching Checklist de Cortes and Optimización de Tramos d
   );
 });
 
-test('v1.0.77 Fix 3: All checked jobs are summed across Checklist, Total Lineal, Tramos 6.10 m, and Sobrantes', () => {
+test('v1.0.78 Fix 3: All checked jobs are summed across Checklist, Total Lineal, Tramos 6.10 m, and Sobrantes', () => {
   // Verify Levantamiento type mappings resolve Puerta Abatible / Corrediza / Cancel de Baño cleanly
   assert.equal(
     resolveLineaFromLevantamiento({
@@ -240,7 +240,7 @@ test('v1.0.77 Fix 3: All checked jobs are summed across Checklist, Total Lineal,
   assert.equal(sobrantesAnalysis.fuenteAnalizada, 'modulacion');
 });
 
-test('v1.0.77 Fix 4: AI Catalog Scanner consolidates multi-page scans into one deduplicated block', () => {
+test('v1.0.78 Fix 4: AI Catalog Scanner consolidates multi-page scans into one deduplicated block', () => {
   const sampleItems: ExtractedCatalogItem[] = [
     {
       tempId: 'p1-1',
@@ -310,19 +310,19 @@ test('v1.0.77 Fix 4: AI Catalog Scanner consolidates multi-page scans into one d
   assert.deepEqual(exportPayload.pagesMerged, [1, 2, 3]);
 });
 
-test('v1.0.77 Invariants: Cache version 1.0.77, Serie 4600, PRO plans, Admin PIN, and firestore.rules intact', () => {
-  assert.equal(APP_VERSION, '1.0.77');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.77');
+test('v1.0.78 Invariants: Cache version 1.0.78, Serie 4600, PRO plans, Admin PIN, and firestore.rules intact', () => {
+  assert.equal(APP_VERSION, '1.0.78');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.78');
 
   const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(sw, /^const APP_VERSION = '1\.0\.77';/m);
+  assert.match(sw, /^const APP_VERSION = '1\.0\.78';/m);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string };
-  assert.equal(pkg.version, '1.0.77');
+  assert.equal(pkg.version, '1.0.78');
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as { version?: string };
-  assert.equal(manifest.version, '1.0.77');
+  assert.equal(manifest.version, '1.0.78');
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.match(html, /content="v1\.0\.77"/);
-  assert.match(html, /\/sw\.js\?v=1\.0\.77/);
+  assert.match(html, /content="v1\.0\.78"/);
+  assert.match(html, /\/sw\.js\?v=1\.0\.78/);
 
   // Serie 4600 Monumental exact cuts 100x100 unchanged
   const s4600 = calcularModulacionCortes({

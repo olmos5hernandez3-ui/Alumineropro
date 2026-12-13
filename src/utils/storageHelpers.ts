@@ -246,6 +246,7 @@ export interface TallerConfig {
   banco?: string;
   titularCuenta?: string;
   clabeTarjeta?: string;
+  anticipoDefaultPct?: number;
 }
 
 export interface RegisteredUserLocalProfile {
@@ -262,7 +263,10 @@ export interface PartidaObraExtended extends PartidaObra {
   fotoDataUrl?: string;
   origenEscanerIa?: boolean;
   distribucionHojas?: string;
-  fijoSuperior?: { activo: boolean; alto: number; divisiones: number };
+  fijoSuperior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoInferior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
+  fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
   hojasDetalle?: Array<{ tipo: 'O' | 'X' | 'P' | 'AI' | 'AD'; ancho: number }>;
 }
 
@@ -673,7 +677,14 @@ export const DEFAULT_TALLER: TallerConfig = {
   banco: '',
   titularCuenta: '',
   clabeTarjeta: '',
+  anticipoDefaultPct: 50,
 };
+
+export function sanitizeAnticipoPct(value: unknown, fallback = 50): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return Math.max(0, Math.min(100, Math.round(fallback)));
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
 
 export function loadTaller(): TallerConfig {
   try {
@@ -721,6 +732,10 @@ export function loadTaller(): TallerConfig {
       banco: safeString(saved.banco, '').trim().slice(0, 80),
       titularCuenta: safeString(saved.titularCuenta, '').trim().slice(0, 140),
       clabeTarjeta: safeString(saved.clabeTarjeta, '').trim().slice(0, 32),
+      anticipoDefaultPct: sanitizeAnticipoPct(
+        saved.anticipoDefaultPct,
+        DEFAULT_TALLER.anticipoDefaultPct ?? 50
+      ),
       stockMinimoPerfiles: resolvedStockMin,
       inventarioAlertas: resolvedAlertas,
       ivaPorDefecto: Boolean(saved.ivaPorDefecto),
@@ -760,6 +775,10 @@ export function saveTaller(t: TallerConfig): void {
   const cleanBanco = String(t.banco || '').trim().slice(0, 80);
   const cleanTitularCuenta = String(t.titularCuenta || '').trim().slice(0, 140);
   const cleanClabeTarjeta = String(t.clabeTarjeta || '').trim().slice(0, 32);
+  const cleanAnticipoDefaultPct = sanitizeAnticipoPct(
+    t.anticipoDefaultPct,
+    DEFAULT_TALLER.anticipoDefaultPct ?? 50
+  );
   saveInventoryMinThreshold(cleanStockMin);
   localStorage.setItem(
     KEYS.TALLER,
@@ -771,6 +790,7 @@ export function saveTaller(t: TallerConfig): void {
       banco: cleanBanco,
       titularCuenta: cleanTitularCuenta,
       clabeTarjeta: cleanClabeTarjeta,
+      anticipoDefaultPct: cleanAnticipoDefaultPct,
       stockMinimoPerfiles: cleanStockMin,
       inventarioAlertas: cleanAlertas,
     })
@@ -783,12 +803,19 @@ export const DEFAULT_HOJA_CONDITIONS = {
   tiempoEntrega: '5 a 7 días hábiles',
 };
 
-export function loadHoja(): HojaState {
+export function loadHoja(defaultAnticipoPct?: number): HojaState {
+  const effectiveConditions = {
+    ...DEFAULT_HOJA_CONDITIONS,
+    anticipoPct: sanitizeAnticipoPct(
+      defaultAnticipoPct,
+      DEFAULT_HOJA_CONDITIONS.anticipoPct
+    ),
+  };
   try {
     const saved = safeJsonParse<unknown>(safeStorageGet(KEYS.HOJA), {});
-    return normalizeHojaState(saved, DEFAULT_HOJA_CONDITIONS);
+    return normalizeHojaState(saved, effectiveConditions);
   } catch {
-    return normalizeHojaState({}, DEFAULT_HOJA_CONDITIONS);
+    return normalizeHojaState({}, effectiveConditions);
   }
 }
 

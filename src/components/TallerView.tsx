@@ -907,6 +907,111 @@ export const TallerView: React.FC<Props> = ({
         </div>
       </CollapsibleAccordion>
 
+      {/* 2.3 Porcentaje de Anticipo Predeterminado */}
+      <div
+        id="card-taller-anticipo-default"
+        className={`mb-4 rounded-2xl border p-4 shadow-xl ${
+          isDark
+            ? 'bg-[#121a28] border-emerald-500/35 text-slate-100'
+            : 'bg-white border-emerald-200 text-slate-900'
+        }`}
+      >
+        {(() => {
+          const currentAnticipoDefault =
+            typeof taller.anticipoDefaultPct === 'number' &&
+            taller.anticipoDefaultPct >= 0 &&
+            taller.anticipoDefaultPct <= 100
+              ? Math.round(taller.anticipoDefaultPct)
+              : 50;
+          const PRESETS = [30, 50, 60, 100] as const;
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="m-0 text-[15.5px] font-extrabold">
+                    💵 Porcentaje de Anticipo Predeterminado
+                  </h2>
+                  <p className={`m-0 mt-0.5 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                    Define el anticipo por defecto (ej. 50% o 60%) para nuevas cotizaciones y presupuestos en PDF.
+                  </p>
+                </div>
+                <span
+                  className={`mono px-2.5 py-1 rounded-lg text-[12px] font-extrabold border ${
+                    isDark
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  }`}
+                >
+                  Actual: {currentAnticipoDefault}%
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {PRESETS.map((pct) => {
+                  const active = currentAnticipoDefault === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      id={`btn-taller-anticipo-preset-${pct}`}
+                      aria-pressed={active}
+                      onClick={() => onUpdateTaller({ anticipoDefaultPct: pct })}
+                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-[12.5px] font-extrabold mono cursor-pointer border transition-colors ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                          : isDark
+                            ? 'bg-slate-800/80 text-slate-200 border-slate-600 hover:bg-slate-700'
+                            : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  );
+                })}
+                <div className="flex items-center gap-1.5 ml-auto">
+                  <label
+                    htmlFor="inp-taller-anticipo-default"
+                    className={`text-[11.5px] font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}
+                  >
+                    Otro (%):
+                  </label>
+                  <input
+                    id="inp-taller-anticipo-default"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={currentAnticipoDefault}
+                    onChange={(e) => {
+                      const clamped = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+                      onUpdateTaller({ anticipoDefaultPct: clamped });
+                    }}
+                    className={`w-20 min-h-[38px] px-2.5 text-center mono text-[13.5px] font-extrabold ${inputCls}`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className={`text-[11.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Saldo contra entrega automático: <strong className="mono">{100 - currentAnticipoDefault}%</strong>
+                </span>
+                <button
+                  type="button"
+                  id="btn-taller-guardar-anticipo"
+                  onClick={() => {
+                    onUpdateTaller({ anticipoDefaultPct: currentAnticipoDefault });
+                    onShowToast(`✅ Anticipo predeterminado guardado (${currentAnticipoDefault}%)`, true);
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12px] cursor-pointer shadow-xs"
+                >
+                  💾 Guardar anticipo predeterminado
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
       {/* 2.5 Ajuste Masivo de Precios (%) */}
       <CollapsibleAccordion
         id="acc-taller-ajuste-masivo"

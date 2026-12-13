@@ -167,6 +167,8 @@ export interface LevantamientoPieza {
   hojas?: string;
   fijoSuperior?: SketchFijoSuperior;
   fijoInferior?: SketchFijoSuperior;
+  fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
+  fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
   hojasDetalle?: SketchHojaDetalle[];
   piezasCatalogoSeleccionadas?: LevantamientoCatalogoSeleccion[];
   notas: string;
@@ -213,6 +215,10 @@ export interface AlumBridgePayload {
   cliente?: string;
   area?: string;
   etiqueta?: string;
+  fijoSuperior?: SketchFijoSuperior;
+  fijoInferior?: SketchFijoSuperior;
+  fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
+  fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
 }
 
 export interface StorageLike {
@@ -900,6 +906,10 @@ export function buildBridgePayloadFromPieza(
       cliente: String(cliente || '').trim(),
       area: String(pieza.area || '').trim(),
       etiqueta: '',
+      ...(pieza.fijoSuperior?.activo ? { fijoSuperior: pieza.fijoSuperior } : {}),
+      ...(pieza.fijoInferior?.activo ? { fijoInferior: pieza.fijoInferior } : {}),
+      ...(pieza.fijoIzquierdo?.activo ? { fijoIzquierdo: pieza.fijoIzquierdo } : {}),
+      ...(pieza.fijoDerecho?.activo ? { fijoDerecho: pieza.fijoDerecho } : {}),
     },
   };
 }

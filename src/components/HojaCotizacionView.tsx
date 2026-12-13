@@ -226,6 +226,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [clientesGuardados, setClientesGuardados] = useState<ClienteGuardado[]>(() => loadClientes());
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
   const [seguimientoOpen, setSeguimientoOpen] = useState(false);
+  const [customAnticipoOpen, setCustomAnticipoOpen] = useState(false);
   const pendingRemindersCount = useMemo(
     () => reminders.filter((r) => r.status === 'pendiente').length,
     [reminders]
@@ -537,10 +538,16 @@ export const HojaCotizacionView: React.FC<Props> = ({
     const base = sub - desc;
     const iva = hoja.incluirIva ? base * 0.16 : 0;
     const total = base + iva;
+    const fallbackAnticipo =
+      typeof taller.anticipoDefaultPct === 'number' &&
+      taller.anticipoDefaultPct >= 0 &&
+      taller.anticipoDefaultPct <= 100
+        ? Math.round(taller.anticipoDefaultPct)
+        : DEFAULT_HOJA_CONDITIONS.anticipoPct;
     const antPct =
       typeof hoja.anticipoPct === 'number' && hoja.anticipoPct >= 0 && hoja.anticipoPct <= 100
         ? Math.round(hoja.anticipoPct)
-        : 60;
+        : fallbackAnticipo;
     const antMonto = round2(total * (antPct / 100));
     const salMonto = Math.max(0, round2(total - antMonto));
     return {
@@ -552,7 +559,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
       anticipoMonto: antMonto,
       saldoMonto: salMonto,
     };
-  }, [hoja.partidas, hoja.descuentoPct, hoja.incluirIva, hoja.anticipoPct]);
+  }, [hoja.partidas, hoja.descuentoPct, hoja.incluirIva, hoja.anticipoPct, taller.anticipoDefaultPct]);
 
   const groupedByArea = useMemo(
     () =>
@@ -979,19 +986,111 @@ export const HojaCotizacionView: React.FC<Props> = ({
               <span>Gran Total Final</span>
               <span className="mono text-[25px] text-blue-600">{formatMXN(grandTotal)}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2 mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[12px]">
-              <div>
-                <span className="block text-[10.5px] font-bold text-emerald-800 uppercase">
-                  Anticipo ({anticipoPctVal}%)
-                </span>
-                <strong className="mono text-[14px] text-emerald-900">{formatMXN(anticipoMonto)}</strong>
+            <div
+              id="hoja-anticipo-summary-card"
+              className="mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[12px]"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="block text-[10.5px] font-bold text-emerald-800 uppercase">
+                    Anticipo ({anticipoPctVal}%)
+                  </span>
+                  <strong className="mono text-[14px] text-emerald-900">{formatMXN(anticipoMonto)}</strong>
+                </div>
+                <div className="text-right">
+                  <span className="block text-[10.5px] font-bold text-slate-600 uppercase">
+                    Saldo contra entrega ({100 - anticipoPctVal}%)
+                  </span>
+                  <strong className="mono text-[14px] text-slate-900">{formatMXN(saldoMonto)}</strong>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="block text-[10.5px] font-bold text-slate-600 uppercase">
-                  Saldo contra entrega ({100 - anticipoPctVal}%)
-                </span>
-                <strong className="mono text-[14px] text-slate-900">{formatMXN(saldoMonto)}</strong>
-              </div>
+
+              {/* Selector rápido de Anticipo en 1 toque */}
+              {(() => {
+                const ANTICIPO_PRESETS = [30, 50, 60, 100] as const;
+                const isPreset = ANTICIPO_PRESETS.includes(anticipoPctVal as (typeof ANTICIPO_PRESETS)[number]);
+                const showCustomInput = customAnticipoOpen || !isPreset;
+                return (
+                  <div
+                    id="hoja-anticipo-quick-selector"
+                    className="mt-2.5 pt-2.5 border-t border-emerald-200/80"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[10.5px] font-extrabold text-emerald-900 uppercase tracking-wide">
+                        Cambiar Anticipo rápido
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-emerald-700">
+                        Sincronizado con PDF
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ANTICIPO_PRESETS.map((pct) => {
+                        const active = !customAnticipoOpen && anticipoPctVal === pct;
+                        return (
+                          <button
+                            key={pct}
+                            type="button"
+                            id={`btn-anticipo-preset-${pct}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setCustomAnticipoOpen(false);
+                              onUpdateHoja({ anticipoPct: pct });
+                            }}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold mono cursor-pointer transition-colors border ${
+                              active
+                                ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
+                                : 'bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        id="btn-anticipo-preset-custom"
+                        aria-pressed={showCustomInput}
+                        onClick={() => setCustomAnticipoOpen((prev) => !prev)}
+                        className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold cursor-pointer transition-colors border ${
+                          showCustomInput
+                            ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-emerald-300 hover:bg-emerald-100'
+                        }`}
+                      >
+                        Personalizado
+                      </button>
+                    </div>
+                    {showCustomInput && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <label
+                          htmlFor="inp-hoja-anticipo-quick"
+                          className="text-[11px] font-bold text-emerald-900 whitespace-nowrap"
+                        >
+                          % personalizado:
+                        </label>
+                        <input
+                          id="inp-hoja-anticipo-quick"
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={anticipoPctVal}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const nextVal =
+                              raw === '' ? 0 : Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
+                            onUpdateHoja({ anticipoPct: nextVal });
+                          }}
+                          className="w-24 min-h-[34px] rounded-lg border border-emerald-400 bg-white px-2.5 mono text-[13px] font-extrabold text-slate-900"
+                        />
+                        <span className="text-[11px] font-bold text-emerald-800 mono">
+                          ({100 - anticipoPctVal}% saldo)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {(String(taller.banco || '').trim() ||
@@ -1065,7 +1164,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
                       type="number"
                       min={0}
                       max={100}
-                      value={hoja.anticipoPct ?? DEFAULT_HOJA_CONDITIONS.anticipoPct}
+                      value={anticipoPctVal}
                       onChange={(e) =>
                         onUpdateHoja({
                           anticipoPct: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))),

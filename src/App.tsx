@@ -135,6 +135,7 @@ import {
   ContratoClienteInfo,
   CotizacionGuardada,
   DEFAULT_CONTRATO_CLIENTE,
+  DEFAULT_HOJA_CONDITIONS,
   FormulaPersonalizada,
   getOrCreateDeviceId,
   getPerfilFotoUrl,
@@ -177,6 +178,7 @@ import {
   PerfilFotosMap,
   ReferralHistoryRecord,
   RegisteredUserLocalProfile,
+  sanitizeAnticipoPct,
   sanitizeWhatsappNumber,
   saveAdminKeys,
   saveAccessBlocked,
@@ -817,7 +819,7 @@ function AppContent() {
   const [params, setParams] = useState<TrabajoParams>(() =>
     createInitialParams('3', loadTaller().toleranciasPorLinea)
   );
-  const [hoja, setHoja] = useState<HojaState>(() => loadHoja());
+  const [hoja, setHoja] = useState<HojaState>(() => loadHoja(taller.anticipoDefaultPct));
   const [contratoCliente, setContratoCliente] = useState<ContratoClienteInfo>(() =>
     loadContratoCliente()
   );
@@ -3741,6 +3743,10 @@ function AppContent() {
       cobrarMinM2,
       extraPct,
       herrajesAdicionales: params.herrajesAdicionales?.length ? params.herrajesAdicionales : undefined,
+      ...(params.fijoSuperior?.activo ? { fijoSuperior: params.fijoSuperior } : {}),
+      ...(params.fijoInferior?.activo ? { fijoInferior: params.fijoInferior } : {}),
+      ...(params.fijoIzquierdo?.activo ? { fijoIzquierdo: params.fijoIzquierdo } : {}),
+      ...(params.fijoDerecho?.activo ? { fijoDerecho: params.fijoDerecho } : {}),
       totalLinea: cot.totalFinal,
       despiece,
     };
@@ -3787,6 +3793,10 @@ function AppContent() {
       invertido: p.invertido,
       cantidad: p.cantidad,
       herrajesAdicionales: Array.isArray(p.herrajesAdicionales) ? p.herrajesAdicionales : [],
+      fijoSuperior: p.fijoSuperior?.activo ? p.fijoSuperior : undefined,
+      fijoInferior: p.fijoInferior?.activo ? p.fijoInferior : undefined,
+      fijoIzquierdo: p.fijoIzquierdo?.activo ? p.fijoIzquierdo : undefined,
+      fijoDerecho: p.fijoDerecho?.activo ? p.fijoDerecho : undefined,
       tolerancias: getToleranciasDefaultParaLinea(safeLinea, taller.toleranciasPorLinea),
     });
     setModoPrecio(p.modoPrecio);
@@ -4606,6 +4616,10 @@ function AppContent() {
           cancelEstilo: 'semilujo',
           invertido: false,
           cantidad: qty,
+          ...(p.fijoSuperior?.activo ? { fijoSuperior: p.fijoSuperior } : {}),
+          ...(p.fijoInferior?.activo ? { fijoInferior: p.fijoInferior } : {}),
+          ...(p.fijoIzquierdo?.activo ? { fijoIzquierdo: p.fijoIzquierdo } : {}),
+          ...(p.fijoDerecho?.activo ? { fijoDerecho: p.fijoDerecho } : {}),
           tolerancias: getToleranciasDefaultParaLinea(resolved.linea, taller.toleranciasPorLinea),
         };
         const pieceDespiece = calcularDespiece({
@@ -4669,6 +4683,9 @@ function AppContent() {
           ...(p.origenEscanerIa ? { origenEscanerIa: true } : {}),
           ...(hojasInfo.distribucionHojas ? { distribucionHojas: hojasInfo.distribucionHojas } : {}),
           ...(p.fijoSuperior?.activo ? { fijoSuperior: p.fijoSuperior } : {}),
+          ...(p.fijoInferior?.activo ? { fijoInferior: p.fijoInferior } : {}),
+          ...(p.fijoIzquierdo?.activo ? { fijoIzquierdo: p.fijoIzquierdo } : {}),
+          ...(p.fijoDerecho?.activo ? { fijoDerecho: p.fijoDerecho } : {}),
           ...(p.hojasDetalle && p.hojasDetalle.length > 0 ? { hojasDetalle: p.hojasDetalle } : {}),
         });
       }
@@ -4762,6 +4779,10 @@ function AppContent() {
         ...(p.color ? { color: p.color } : {}),
         ...(p.vidrio ? { vidrio: p.vidrio } : {}),
         ...(p.relleno ? { relleno: p.relleno } : {}),
+        fijoSuperior: p.fijoSuperior?.activo ? p.fijoSuperior : undefined,
+        fijoInferior: p.fijoInferior?.activo ? p.fijoInferior : undefined,
+        fijoIzquierdo: p.fijoIzquierdo?.activo ? p.fijoIzquierdo : undefined,
+        fijoDerecho: p.fijoDerecho?.activo ? p.fijoDerecho : undefined,
       }));
       if (p.destino === 'cotizacion') {
         setModoPrecio('perfiles');
@@ -5717,6 +5738,10 @@ function AppContent() {
                 ...prev,
                 partidas: [],
                 incluirIva: Boolean(taller.ivaPorDefecto),
+                anticipoPct: sanitizeAnticipoPct(
+                  taller.anticipoDefaultPct,
+                  DEFAULT_HOJA_CONDITIONS.anticipoPct
+                ),
               }))
             }
             onAgregarPieza={() => handleEntrarTrabajo('ventanas')}
@@ -5822,8 +5847,20 @@ function AppContent() {
             backupData={currentBackupPayload}
             onImportBackup={handleImportBackup}
             onUpdateTaller={(patch) => {
+              const prevDefaultAnticipo = sanitizeAnticipoPct(
+                taller.anticipoDefaultPct,
+                DEFAULT_HOJA_CONDITIONS.anticipoPct
+              );
+              const nextDefaultAnticipo =
+                patch.anticipoDefaultPct !== undefined
+                  ? sanitizeAnticipoPct(patch.anticipoDefaultPct, DEFAULT_HOJA_CONDITIONS.anticipoPct)
+                  : undefined;
+              const normalizedPatch =
+                nextDefaultAnticipo !== undefined
+                  ? { ...patch, anticipoDefaultPct: nextDefaultAnticipo }
+                  : patch;
               setTaller((prev) => {
-                const next = { ...prev, ...patch };
+                const next = { ...prev, ...normalizedPatch };
                 if (patch.toleranciasPorLinea && selectedFormulaId === 'std' && !editingPartidaId) {
                   setParams((curr) => ({
                     ...curr,
@@ -5835,6 +5872,18 @@ function AppContent() {
                 }
                 return next;
               });
+              if (nextDefaultAnticipo !== undefined) {
+                setHoja((prevHoja) => {
+                  if (
+                    prevHoja.partidas.length === 0 ||
+                    prevHoja.anticipoPct === undefined ||
+                    prevHoja.anticipoPct === prevDefaultAnticipo
+                  ) {
+                    return { ...prevHoja, anticipoPct: nextDefaultAnticipo };
+                  }
+                  return prevHoja;
+                });
+              }
             }}
             onRestablecerTarifas={() => {
               setTaller((prev) => ({ ...prev, tarifasBase: {} }));

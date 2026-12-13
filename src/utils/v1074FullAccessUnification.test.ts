@@ -31,27 +31,27 @@ import {
 
 const ROOT = process.cwd();
 
-test('v1.0.77 version, public/sw.js, Admin Panel credentials, cutting formulas, and preserved keys remain intact', () => {
-  assert.equal(APP_VERSION, '1.0.77');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.77');
+test('v1.0.78 version, public/sw.js, Admin Panel credentials, cutting formulas, and preserved keys remain intact', () => {
+  assert.equal(APP_VERSION, '1.0.78');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.78');
 
   const sw = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
-  assert.match(sw, /const APP_VERSION = '1\.0\.77';/);
+  assert.match(sw, /const APP_VERSION = '1\.0\.78';/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
     version?: string;
   };
-  assert.equal(pkg.version, '1.0.77');
+  assert.equal(pkg.version, '1.0.78');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.json'), 'utf8')) as {
     version?: string;
   };
-  assert.equal(manifest.version, '1.0.77');
+  assert.equal(manifest.version, '1.0.78');
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  assert.ok(html.includes('content="v1.0.77"'));
-  assert.ok(html.includes('/sw.js?v=1.0.77'));
-  assert.ok(html.includes('aluminero-pro-v1.0.77'));
+  assert.ok(html.includes('content="v1.0.78"'));
+  assert.ok(html.includes('/sw.js?v=1.0.78'));
+  assert.ok(html.includes('aluminero-pro-v1.0.78'));
 
   // Regla quirúrgica 1: Credenciales y rutas del Panel de Administrador intactas
   assert.equal(verifyAdminPassword('1983'), true);

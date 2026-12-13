@@ -933,10 +933,16 @@ export async function generarPdfClienteBlob(
     typeof hoja.vigenciaDias === 'number' && hoja.vigenciaDias > 0
       ? Math.round(hoja.vigenciaDias)
       : 7;
+  const fallbackAnticipo =
+    typeof taller.anticipoDefaultPct === 'number' &&
+    taller.anticipoDefaultPct >= 0 &&
+    taller.anticipoDefaultPct <= 100
+      ? Math.round(taller.anticipoDefaultPct)
+      : DEFAULT_HOJA_CONDITIONS.anticipoPct;
   const anticipoPct =
     typeof hoja.anticipoPct === 'number' && hoja.anticipoPct >= 0 && hoja.anticipoPct <= 100
       ? Math.round(hoja.anticipoPct)
-      : 60;
+      : fallbackAnticipo;
   const saldoPct = Math.max(0, 100 - anticipoPct);
   const anticipoMonto = round2(total * (anticipoPct / 100));
   const saldoMonto = Math.max(0, round2(total - anticipoMonto));
@@ -1714,8 +1720,8 @@ export async function generarPdfOrdenProduccionTaller(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.4);
   hoja.partidas.forEach((p, idx) => {
-    const l = LINEAS_CONFIG[p.linea];
-    const c = COLORES_CONFIG[p.color];
+    const l = LINEAS_CONFIG[p.linea] || LINEAS_CONFIG['3'];
+    const c = COLORES_CONFIG[p.color] || COLORES_CONFIG.natural;
     const rel = l.esMosquitero ? 'Tela Mosquitera' : getRellenoLabel(p.relleno, p.vidrio);
     const cfg2HLabel = getConfiguracionHojasLabel(p);
     const apOrdenTag = cfg2HLabel

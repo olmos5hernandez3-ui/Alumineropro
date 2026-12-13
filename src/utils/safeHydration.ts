@@ -356,15 +356,31 @@ export function normalizePartidaObra(raw: unknown, idx = 0): PartidaObraExtended
         .map((h) => ({ tipo: h.tipo, ancho: Number(h.ancho) }))
     : undefined;
 
-  const rawFijoSup = safeRecord(obj.fijoSuperior);
-  const fijoSuperior =
-    typeof rawFijoSup.activo === 'boolean'
+  const normalizeFijoVert = (rawFijo: unknown) => {
+    const rec = safeRecord(rawFijo);
+    return typeof rec.activo === 'boolean'
       ? {
-          activo: rawFijoSup.activo,
-          alto: Math.max(0, safeNumber(rawFijoSup.alto, 0)),
-          divisiones: Math.max(1, Math.round(safeNumber(rawFijoSup.divisiones, 1))),
+          activo: rec.activo,
+          alto: Math.max(0, safeNumber(rec.alto, 0)),
+          divisiones: Math.max(1, Math.round(safeNumber(rec.divisiones, 1))),
         }
       : undefined;
+  };
+  const normalizeFijoLat = (rawFijo: unknown) => {
+    const rec = safeRecord(rawFijo);
+    return typeof rec.activo === 'boolean'
+      ? {
+          activo: rec.activo,
+          ancho: Math.max(0, safeNumber(rec.ancho, 0)),
+          divisiones: Math.max(1, Math.round(safeNumber(rec.divisiones, 1))),
+        }
+      : undefined;
+  };
+
+  const fijoSuperior = normalizeFijoVert(obj.fijoSuperior ?? mergedRawParams.fijoSuperior);
+  const fijoInferior = normalizeFijoVert(obj.fijoInferior ?? mergedRawParams.fijoInferior);
+  const fijoIzquierdo = normalizeFijoLat(obj.fijoIzquierdo ?? mergedRawParams.fijoIzquierdo);
+  const fijoDerecho = normalizeFijoLat(obj.fijoDerecho ?? mergedRawParams.fijoDerecho);
 
   const categoria =
     obj.categoria === 'ventanas' || obj.categoria === 'puertas'
@@ -412,6 +428,9 @@ export function normalizePartidaObra(raw: unknown, idx = 0): PartidaObraExtended
     ...(obj.origenEscanerIa !== undefined ? { origenEscanerIa: Boolean(obj.origenEscanerIa) } : {}),
     ...(typeof obj.distribucionHojas === 'string' ? { distribucionHojas: obj.distribucionHojas } : {}),
     ...(fijoSuperior ? { fijoSuperior } : {}),
+    ...(fijoInferior ? { fijoInferior } : {}),
+    ...(fijoIzquierdo ? { fijoIzquierdo } : {}),
+    ...(fijoDerecho ? { fijoDerecho } : {}),
     ...(hojasDetalle && hojasDetalle.length > 0 ? { hojasDetalle } : {}),
   };
 }

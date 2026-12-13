@@ -3886,3 +3886,103 @@ export function buildMarcoPerimetralL3Optimization(input: {
   };
 }
 
+export type HerramientasTallerSourceKind = 'seleccionadas' | 'cotizacion' | 'modulacion';
+
+export interface HerramientasTallerResolved {
+  source: HerramientasTallerSourceKind;
+  partidas: PartidaObra[];
+  useModulacionOpt1D: boolean;
+  label: string;
+}
+
+/**
+ * Resuelve las partidas efectivas que deben procesar los 3 botones de
+ * "Herramientas de Taller (Cotización Actual)" en Modulación y Cortes:
+ * - Si hay partidas seleccionadas con palomita en Modulación (multiJobResult) y la fuente preferida
+ *   no fuerza 'cotizacion', procesa TODAS las partidas seleccionadas.
+ * - Si hay partidas en la Hoja de Cotización actual, procesa TODAS las partidas de la cotización.
+ * - Si aún no se han agregado a la Hoja, usa la pieza activa en Modulación para que los 3 botones
+ *   siempre respondan y nunca queden bloqueados innecesariamente.
+ */
+export function resolveHerramientasTallerPartidas(params: {
+  hojaPartidas: PartidaObra[];
+  multiJobResult?: ModulacionMultiJobAggregateResult | null;
+  calculoPrincipal: ModulacionCalculoResult;
+  preferredSource?: 'auto' | 'seleccionadas' | 'cotizacion';
+  tarifasBase?: Partial<Record<LineaId, number>>;
+  colorFallback?: ColorId;
+  vidrioFallback?: VidrioId;
+  resolveJobVidrio?: (job: ModulacionMultiJobInput) => VidrioId;
+  relleno?: PanelRellenoSelection;
+  area?: string;
+  notas?: string;
+  utilidadManoObraPct?: number;
+  inventarioPreciosUnitarios?: Record<string, number>;
+  herrajesPrecios?: Record<string, number>;
+  descDistribuidorPct?: number;
+  precioListaTramo?: number;
+  sentidoPuerta?: 'izq' | 'der';
+}): HerramientasTallerResolved {
+  const safeHoja = Array.isArray(params.hojaPartidas) ? params.hojaPartidas : [];
+  const hasSelected = Boolean(params.multiJobResult && params.multiJobResult.totalTrabajos > 0);
+  const pref = params.preferredSource || 'auto';
+
+  const buildFromMod = (multi: ModulacionMultiJobAggregateResult | null | undefined) =>
+    buildPartidasFromModulacionSelection({
+      calculoPrincipal: params.calculoPrincipal,
+      multiJobResult: multi,
+      tarifasBase: params.tarifasBase,
+      colorFallback: params.colorFallback,
+      vidrioFallback: params.vidrioFallback,
+      resolveJobVidrio: params.resolveJobVidrio,
+      relleno: params.relleno,
+      area: params.area,
+      notas: params.notas,
+      modoPrecio: 'perfiles',
+      utilidadManoObraPct: params.utilidadManoObraPct,
+      inventarioPreciosUnitarios: params.inventarioPreciosUnitarios,
+      herrajesPrecios: params.herrajesPrecios,
+      descDistribuidorPct: params.descDistribuidorPct,
+      precioListaTramo: params.precioListaTramo,
+      sentidoPuerta: params.sentidoPuerta,
+      timestampBase: 1,
+    });
+
+  if (pref === 'cotizacion' && safeHoja.length > 0) {
+    return {
+      source: 'cotizacion',
+      partidas: safeHoja,
+      useModulacionOpt1D: false,
+      label: `${safeHoja.length} partida(s) en tu cotización`,
+    };
+  }
+
+  if (hasSelected && (pref === 'seleccionadas' || pref === 'auto')) {
+    const selectedPartidas = buildFromMod(params.multiJobResult);
+    return {
+      source: 'seleccionadas',
+      partidas: selectedPartidas,
+      useModulacionOpt1D: true,
+      label: `${selectedPartidas.length} partida(s) seleccionadas`,
+    };
+  }
+
+  if (safeHoja.length > 0) {
+    return {
+      source: 'cotizacion',
+      partidas: safeHoja,
+      useModulacionOpt1D: false,
+      label: `${safeHoja.length} partida(s) en tu cotización`,
+    };
+  }
+
+  const singlePartidas = buildFromMod(null);
+  return {
+    source: 'modulacion',
+    partidas: singlePartidas,
+    useModulacionOpt1D: true,
+    label: '1 pieza activa en modulación',
+  };
+}
+
+

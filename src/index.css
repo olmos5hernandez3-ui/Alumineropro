@@ -971,6 +971,54 @@ html[data-theme="light"] .inv-segmented-tabs button.bg-white {
   border: 1px solid #94a3b8;
 }
 
+/* Contraste explícito en pestañas DESCUENTOS / COTIZACIÓN (Modo Oscuro y Modo Claro) */
+#work-mode-tabs,
+html[data-theme="dark"] #work-mode-tabs {
+  background-color: #0f1d38;
+  border-color: #334155;
+}
+
+#work-mode-tabs button[data-active="true"],
+html[data-theme="dark"] #work-mode-tabs button[data-active="true"],
+html[data-theme="light"] #work-mode-tabs button[data-active="true"] {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  font-weight: 800;
+  border: 1px solid #1d4ed8;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+#work-mode-tabs button[data-active="false"],
+html[data-theme="dark"] #work-mode-tabs button[data-active="false"] {
+  background-color: transparent !important;
+  color: #94a3b8 !important;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+#work-mode-tabs button[data-active="false"]:hover,
+html[data-theme="dark"] #work-mode-tabs button[data-active="false"]:hover {
+  background-color: rgba(148, 163, 184, 0.14) !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] #work-mode-tabs {
+  background-color: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+html[data-theme="light"] #work-mode-tabs button[data-active="false"] {
+  background-color: transparent !important;
+  color: #475569 !important;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+html[data-theme="light"] #work-mode-tabs button[data-active="false"]:hover {
+  background-color: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+}
+
 html[data-theme="light"] #offline-banner {
   color: #78350f;
   background-color: #fef3c7;

@@ -38,6 +38,7 @@ import {
   ModulacionSublineaId,
   optimizarPartidasTramos1D,
   optimizarTramos1D,
+  resolveHerramientasTallerPartidas,
   resolveModulacionConfigHojas,
 } from '../utils/modulacionLogic';
 import {
@@ -45,6 +46,7 @@ import {
   removeHistoryOverlay,
 } from '../utils/historyOverlayStack';
 import {
+  DEFAULT_TALLER,
   HojaState,
   loadGlobalCatalogCache,
   loadGlobalCatalogCacheAsync,
@@ -311,6 +313,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [hojaShoppingOnlyMissing, setHojaShoppingOnlyMissing] = useState<boolean>(true);
   const [hojaShoppingIncludeVidrios, setHojaShoppingIncludeVidrios] = useState<boolean>(true);
   const [hojaShoppingIncludeHerrajes, setHojaShoppingIncludeHerrajes] = useState<boolean>(true);
+  const [toolsSourcePref, setToolsSourcePref] = useState<'auto' | 'seleccionadas' | 'cotizacion'>('auto');
+  const [pdfOrdenLoading, setPdfOrdenLoading] = useState<boolean>(false);
+  const despieceTotalPanelRef = useRef<HTMLDivElement | null>(null);
   const [localPaso5Tab, setLocalPaso5Tab] = useState<'cortes' | 'tramos'>('cortes');
   const [cortadosMap, setCortadosMap] = useState<Record<string, number>>({});
   const [collapsedCutSections, setCollapsedCutSections] = useState<Record<string, boolean>>({});
@@ -1206,10 +1211,66 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     [hoja?.partidas, partidas]
   );
 
-  const hojaOpt1D = useMemo(
-    () => optimizarPartidasTramos1D(hojaPartidas, sobrantes, taller?.optimizador || optimizadorConfig),
-    [hojaPartidas, sobrantes, taller?.optimizador, optimizadorConfig]
-  );
+  const herramientasResolved = useMemo(() => {
+    const meta = transferredMetaRef.current;
+    const resolvedVidrio =
+      meta.vidrio || resolveVidrioFromLevantamiento(vidrioSeleccionado).vidrio;
+    return resolveHerramientasTallerPartidas({
+      hojaPartidas,
+      multiJobResult,
+      calculoPrincipal: calculoCortes,
+      preferredSource: toolsSourcePref,
+      tarifasBase,
+      colorFallback: colorSeleccionado,
+      vidrioFallback: resolvedVidrio,
+      resolveJobVidrio: (job) =>
+        job.vidrioLabel
+          ? resolveVidrioFromLevantamiento(job.vidrioLabel).vidrio
+          : resolvedVidrio,
+      relleno: meta.relleno,
+      area: meta.area,
+      notas: meta.notas,
+      utilidadManoObraPct,
+      inventarioPreciosUnitarios,
+      herrajesPrecios,
+      descDistribuidorPct,
+      precioListaTramo,
+      sentidoPuerta: meta.sentidoPuerta,
+    });
+  }, [
+    hojaPartidas,
+    multiJobResult,
+    calculoCortes,
+    toolsSourcePref,
+    tarifasBase,
+    colorSeleccionado,
+    vidrioSeleccionado,
+    utilidadManoObraPct,
+    inventarioPreciosUnitarios,
+    herrajesPrecios,
+    descDistribuidorPct,
+    precioListaTramo,
+  ]);
+
+  const effectiveToolsPartidas = herramientasResolved.partidas;
+
+  const hojaOpt1D = useMemo(() => {
+    if (herramientasResolved.useModulacionOpt1D) {
+      return optimizacion1D;
+    }
+    return optimizarPartidasTramos1D(
+      effectiveToolsPartidas,
+      sobrantes,
+      taller?.optimizador || optimizadorConfig
+    );
+  }, [
+    herramientasResolved.useModulacionOpt1D,
+    optimizacion1D,
+    effectiveToolsPartidas,
+    sobrantes,
+    taller?.optimizador,
+    optimizadorConfig,
+  ]);
 
   const hojaComprometidosMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1222,21 +1283,27 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   }, [obrasAprobadas]);
 
   const hojaConsolidado = useMemo(
-    () => consolidarMaterialesObra(hojaPartidas, inventario, hojaComprometidosMap),
-    [hojaPartidas, inventario, hojaComprometidosMap]
+    () => consolidarMaterialesObra(effectiveToolsPartidas, inventario, hojaComprometidosMap),
+    [effectiveToolsPartidas, inventario, hojaComprometidosMap]
   );
+
+  const effectiveToolsProyecto =
+    (herramientasResolved.source === 'seleccionadas' && activoLev?.cliente?.trim()) ||
+    hoja?.proyecto?.trim() ||
+    activoLev?.cliente?.trim() ||
+    'Obra actual';
 
   const hojaShoppingList = useMemo(
     () =>
       buildHojaShoppingList(
         {
-          proyecto: hoja?.proyecto || 'Obra actual',
+          proyecto: effectiveToolsProyecto,
           folio: peekNextCotizacionFolio(),
-          partidas: hojaPartidas,
+          partidas: effectiveToolsPartidas,
         },
         hojaConsolidado
       ),
-    [hoja?.proyecto, hojaPartidas, hojaConsolidado]
+    [effectiveToolsProyecto, effectiveToolsPartidas, hojaConsolidado]
   );
 
   const hojaShoppingWaText = useMemo(
@@ -1261,24 +1328,100 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     [hojaShoppingWaText]
   );
 
-  const handleDescargarOrdenProduccionHoja = useCallback(async () => {
-    if (!hoja || hoja.partidas.length === 0 || !taller) {
-      onShowToast('Agrega al menos una pieza en tu cotización primero');
+  const handleToggleDespieceTotal = useCallback(() => {
+    if (effectiveToolsPartidas.length === 0) {
+      onShowToast('Agrega o selecciona al menos una partida para ver el despiece total');
       return;
     }
-    const { generarPdfOrdenProduccionTaller } = await import('../utils/pdfExport');
-    const ok = await generarPdfOrdenProduccionTaller(hoja, taller, hojaOpt1D);
-    if (ok) {
-      onShowToast('PDF Orden de Producción (Para Taller) descargado sin precios', true);
+    setShowHojaDespiece((prev) => {
+      const next = !prev;
+      if (next) {
+        window.setTimeout(() => {
+          despieceTotalPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 60);
+      }
+      return next;
+    });
+  }, [effectiveToolsPartidas.length, onShowToast]);
+
+  const handleDescargarOrdenProduccionHoja = useCallback(async () => {
+    if (effectiveToolsPartidas.length === 0) {
+      onShowToast('Agrega o selecciona al menos una pieza para generar la Orden de Producción');
+      return;
     }
-  }, [hoja, taller, hojaOpt1D, onShowToast]);
+    if (pdfOrdenLoading) return;
+    setPdfOrdenLoading(true);
+    try {
+      const effectiveHojaForPdf: HojaState = {
+        proyecto: effectiveToolsProyecto,
+        clienteTel: hoja?.clienteTel || activoLev?.telefono || '',
+        clienteDir: hoja?.clienteDir || activoLev?.direccion || '',
+        partidas: effectiveToolsPartidas,
+        descuentoPct: hoja?.descuentoPct ?? 0,
+        incluirIva: Boolean(hoja?.incluirIva),
+        vigenciaDias: hoja?.vigenciaDias,
+        anticipoPct: hoja?.anticipoPct,
+        tiempoEntrega: hoja?.tiempoEntrega,
+        incluirFotosPdf: hoja?.incluirFotosPdf,
+      };
+      const effectiveTaller: TallerConfig = taller || DEFAULT_TALLER;
+      const { generarPdfOrdenProduccionTaller } = await import('../utils/pdfExport');
+      const ok = await generarPdfOrdenProduccionTaller(effectiveHojaForPdf, effectiveTaller, hojaOpt1D);
+      if (ok) {
+        onShowToast(
+          `PDF Orden de Producción descargado (${effectiveToolsPartidas.length} partida${effectiveToolsPartidas.length === 1 ? '' : 's'}, sin precios)`,
+          true
+        );
+      } else {
+        onShowToast('No se pudo generar el PDF de Orden de Producción');
+      }
+    } catch (err) {
+      console.error('Error generando PDF Orden de Producción:', err);
+      onShowToast('Ocurrió un error al generar el PDF de Orden de Producción');
+    } finally {
+      setPdfOrdenLoading(false);
+    }
+  }, [
+    effectiveToolsPartidas,
+    effectiveToolsProyecto,
+    pdfOrdenLoading,
+    hoja,
+    activoLev,
+    taller,
+    hojaOpt1D,
+    onShowToast,
+  ]);
+
+  const handleOpenListaComprasWa = useCallback(() => {
+    if (effectiveToolsPartidas.length === 0) {
+      onShowToast('Agrega o selecciona al menos una pieza para ver la Lista de Compras');
+      return;
+    }
+    setHojaShoppingModalOpen(true);
+  }, [effectiveToolsPartidas.length, onShowToast]);
 
   const handleCopyHojaShoppingList = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(hojaShoppingWaText);
-      onShowToast('Lista de compras copiada al portapapeles', true);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(hojaShoppingWaText);
+        onShowToast('Lista de compras copiada al portapapeles', true);
+        return;
+      }
+      throw new Error('Clipboard API unavailable');
     } catch {
-      onShowToast('No se pudo copiar automáticamente; usa el botón de WhatsApp');
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = hojaShoppingWaText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        onShowToast('Lista de compras copiada al portapapeles', true);
+      } catch {
+        onShowToast('No se pudo copiar automáticamente; usa el botón de WhatsApp');
+      }
     }
   }, [hojaShoppingWaText, onShowToast]);
 
@@ -1309,19 +1452,45 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               🛠️ Herramientas de Taller (Cotización Actual)
             </h2>
             <p className="m-0 text-[11.5px] text-slate-300 mt-0.5">
-              {hojaPartidas.length > 0
-                ? `${hojaPartidas.length} partida(s) en tu cotización · ${hojaOpt1D.tramos610Totales} tramo(s) 6.10 m estimados`
-                : 'Agrega piezas en tu Cotización para despiece total, PDF de taller y lista de compras'}
+              {`${herramientasResolved.label} · ${hojaOpt1D.tramos610Totales} tramo(s) 6.10 m estimados`}
             </p>
           </div>
+          {hojaPartidas.length > 0 && multiJobResult && multiJobResult.totalTrabajos > 0 && (
+            <div className="flex items-center gap-1 rounded-xl bg-slate-900/90 p-1 border border-slate-700">
+              <button
+                type="button"
+                id="btn-tools-source-selected"
+                onClick={() => setToolsSourcePref('seleccionadas')}
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-extrabold cursor-pointer transition-colors ${
+                  herramientasResolved.source === 'seleccionadas'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Seleccionadas ({multiJobResult.totalTrabajos})
+              </button>
+              <button
+                type="button"
+                id="btn-tools-source-hoja"
+                onClick={() => setToolsSourcePref('cotizacion')}
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-extrabold cursor-pointer transition-colors ${
+                  herramientasResolved.source === 'cotizacion'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Cotización ({hojaPartidas.length})
+              </button>
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
             id="btn-mod-despiece-total-obra"
-            disabled={hojaPartidas.length === 0}
-            onClick={() => setShowHojaDespiece((prev) => !prev)}
-            className="min-h-[42px] px-3 py-2 rounded-xl border border-blue-400/50 bg-blue-950/75 hover:bg-blue-900/80 disabled:opacity-75 disabled:cursor-not-allowed text-blue-100 font-extrabold text-[12px] cursor-pointer text-center"
+            aria-expanded={showHojaDespiece}
+            onClick={handleToggleDespieceTotal}
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-blue-400/60 bg-blue-950/85 hover:bg-blue-900 text-blue-100 font-extrabold text-[12px] cursor-pointer text-center transition-colors"
           >
             {showHojaDespiece
               ? '📐 Ocultar Despiece Total (6.10 m)'
@@ -1330,25 +1499,28 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
           <button
             type="button"
             id="btn-mod-pdf-orden-taller"
-            disabled={hojaPartidas.length === 0}
+            disabled={pdfOrdenLoading}
             onClick={() => void handleDescargarOrdenProduccionHoja()}
-            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-75 disabled:cursor-not-allowed border border-slate-500 text-slate-100 font-extrabold text-[12px] cursor-pointer text-center"
+            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-70 border border-slate-500 text-slate-100 font-extrabold text-[12px] cursor-pointer text-center transition-colors"
           >
-            🏭 PDF Orden de Producción
+            {pdfOrdenLoading ? '⏳ Generando PDF...' : '🏭 PDF Orden de Producción'}
           </button>
           <button
             type="button"
             id="btn-mod-lista-compras-wa"
-            disabled={hojaPartidas.length === 0}
-            onClick={() => setHojaShoppingModalOpen(true)}
-            className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/50 bg-emerald-950/75 hover:bg-emerald-900/80 disabled:opacity-75 disabled:cursor-not-allowed text-emerald-100 font-extrabold text-[12px] cursor-pointer text-center"
+            onClick={handleOpenListaComprasWa}
+            className="min-h-[42px] px-3 py-2 rounded-xl border border-emerald-400/60 bg-emerald-950/85 hover:bg-emerald-900 text-emerald-100 font-extrabold text-[12px] cursor-pointer text-center transition-colors"
           >
             🛒 Lista de Compras WhatsApp
           </button>
         </div>
 
-        {showHojaDespiece && hojaPartidas.length > 0 && (
-          <div id="mod-despiece-total-panel" className="mt-3 pt-3 border-t border-slate-700/80">
+        {showHojaDespiece && effectiveToolsPartidas.length > 0 && (
+          <div
+            ref={despieceTotalPanelRef}
+            id="mod-despiece-total-panel"
+            className="mt-3 pt-3 border-t border-slate-700/80"
+          >
             <Tramos610AcomodadosSection
               id="mod-tramos-610-hoja-actual"
               optimizacion={hojaOpt1D}

@@ -15,7 +15,7 @@ import {
 interface PartidaMiniSvgProps {
   partida: PartidaObra & {
     distribucionHojas?: string;
-    fijoSuperior?: { activo: boolean; alto: number; divisiones: number };
+    fijoSuperior?: { activo: boolean; alto: number; divisiones?: number };
     hojasDetalle?: Array<{ tipo: 'O' | 'X' | 'P' | 'AI' | 'AD'; ancho: number }>;
   };
   width?: number;

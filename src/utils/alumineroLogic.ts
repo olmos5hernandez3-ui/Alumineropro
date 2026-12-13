@@ -1992,6 +1992,10 @@ export interface TrabajoParams {
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
   reglasDescuento?: DiscountRuleRecord[];
+  fijoSuperior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoInferior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
+  fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
   tolerancias: ToleranciasCorte;
 }
 
@@ -4791,6 +4795,10 @@ export interface PartidaObra {
   cobrarMinM2: boolean;
   extraPct: number;
   herrajesAdicionales?: HerrajeAdicionalSeleccionado[];
+  fijoSuperior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoInferior?: { activo: boolean; alto: number; divisiones?: number };
+  fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
+  fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
   notas?: string;
   totalLinea: number;
   despiece: DespieceCalculado;

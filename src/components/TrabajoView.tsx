@@ -920,24 +920,39 @@ export const TrabajoView: React.FC<Props> = ({
           )}
       </div>
 
-      {/* Dos pestañas superiores limpias */}
-      <div className="inv-segmented-tabs grid grid-cols-2 gap-1.5 p-1.5 rounded-[14px] bg-[#13315C] border border-slate-400/30 mb-4">
+      {/* Dos pestañas superiores limpias con contraste claro en Modo Oscuro y Claro */}
+      <div
+        id="work-mode-tabs"
+        role="tablist"
+        aria-label="Modo de trabajo"
+        className="grid grid-cols-2 gap-1.5 p-1.5 rounded-[14px] bg-slate-200/90 dark:bg-[#0f1d38] border border-slate-300 dark:border-slate-700/80 mb-4"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={workTab === 'descuentos'}
+          data-active={workTab === 'descuentos' ? 'true' : 'false'}
           id="wtab-btn-descuentos"
           onClick={() => setWorkTab('descuentos')}
-          className={`min-h-[46px] rounded-[10px] text-[13.5px] font-extrabold tracking-wide cursor-pointer transition-colors ${
-            workTab === 'descuentos' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
+          className={`min-h-[46px] rounded-[10px] text-[13.5px] tracking-wide cursor-pointer transition-all ${
+            workTab === 'descuentos'
+              ? 'bg-[#2563eb] text-white font-extrabold shadow-md shadow-blue-600/30 ring-1 ring-blue-400/50'
+              : 'bg-transparent text-slate-600 dark:text-slate-400 font-semibold hover:bg-slate-300/60 dark:hover:bg-slate-800/70'
           }`}
         >
           DESCUENTOS
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={workTab === 'cotizacion'}
+          data-active={workTab === 'cotizacion' ? 'true' : 'false'}
           id="wtab-btn-cotizacion"
           onClick={() => setWorkTab('cotizacion')}
-          className={`min-h-[46px] rounded-[10px] text-[13.5px] font-extrabold tracking-wide cursor-pointer transition-colors ${
-            workTab === 'cotizacion' ? 'bg-white text-[#1E293B] shadow' : 'bg-transparent text-slate-800 dark:text-slate-300'
+          className={`min-h-[46px] rounded-[10px] text-[13.5px] tracking-wide cursor-pointer transition-all ${
+            workTab === 'cotizacion'
+              ? 'bg-[#2563eb] text-white font-extrabold shadow-md shadow-blue-600/30 ring-1 ring-blue-400/50'
+              : 'bg-transparent text-slate-600 dark:text-slate-400 font-semibold hover:bg-slate-300/60 dark:hover:bg-slate-800/70'
           }`}
         >
           COTIZACIÓN
@@ -1354,6 +1369,128 @@ export const TrabajoView: React.FC<Props> = ({
               <div className="border border-slate-300 rounded-xl bg-[#FAFBFD] overflow-hidden">
                 <BlueprintSvg params={params} despiece={despiece} simProgress={simProgress} />
               </div>
+
+              {!esMosq && (
+                <div
+                  id="blueprint-fijos-controls"
+                  className="mt-3 p-3 rounded-xl border border-slate-200 bg-slate-50/90"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                    <span className="text-[11.5px] font-extrabold text-slate-700 uppercase tracking-wide">
+                      Fijos en Plano Técnico (cm)
+                    </span>
+                    <span className="text-[10.5px] font-semibold text-slate-500">
+                      Proporciones y cotas en vivo
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        {
+                          key: 'fijoIzquierdo' as const,
+                          label: 'Fijo Izq.',
+                          field: 'ancho' as const,
+                          defaultVal: Math.max(25, Math.min(60, Math.round(params.anchoCm * 0.25))),
+                          maxVal: Math.max(20, Math.round(params.anchoCm * 0.45)),
+                        },
+                        {
+                          key: 'fijoDerecho' as const,
+                          label: 'Fijo Der.',
+                          field: 'ancho' as const,
+                          defaultVal: Math.max(25, Math.min(60, Math.round(params.anchoCm * 0.25))),
+                          maxVal: Math.max(20, Math.round(params.anchoCm * 0.45)),
+                        },
+                        {
+                          key: 'fijoSuperior' as const,
+                          label: 'Fijo Sup.',
+                          field: 'alto' as const,
+                          defaultVal: Math.max(25, Math.min(50, Math.round(params.altoCm * 0.25))),
+                          maxVal: Math.max(20, Math.round(params.altoCm * 0.45)),
+                        },
+                        {
+                          key: 'fijoInferior' as const,
+                          label: 'Fijo Inf.',
+                          field: 'alto' as const,
+                          defaultVal: Math.max(25, Math.min(50, Math.round(params.altoCm * 0.25))),
+                          maxVal: Math.max(20, Math.round(params.altoCm * 0.45)),
+                        },
+                      ]
+                    ).map((cfg) => {
+                      const current = params[cfg.key];
+                      const active = Boolean(current?.activo);
+                      const val =
+                        cfg.field === 'ancho'
+                          ? (current as { activo: boolean; ancho: number; divisiones?: number } | undefined)?.ancho ?? cfg.defaultVal
+                          : (current as { activo: boolean; alto: number; divisiones?: number } | undefined)?.alto ?? cfg.defaultVal;
+                      const updateFijo = (nextActive: boolean, nextCm: number) => {
+                        const safeCm = Math.max(10, Math.min(cfg.maxVal, Math.round(nextCm * 10) / 10));
+                        if (cfg.field === 'ancho') {
+                          onChangeParams({
+                            [cfg.key]: nextActive
+                              ? { activo: true, ancho: safeCm, divisiones: current?.divisiones || 1 }
+                              : { activo: false, ancho: safeCm, divisiones: current?.divisiones || 1 },
+                          });
+                        } else {
+                          onChangeParams({
+                            [cfg.key]: nextActive
+                              ? { activo: true, alto: safeCm, divisiones: current?.divisiones || 1 }
+                              : { activo: false, alto: safeCm, divisiones: current?.divisiones || 1 },
+                          });
+                        }
+                      };
+                      return (
+                        <div
+                          key={cfg.key}
+                          className={`p-2 rounded-lg border transition-colors ${
+                            active
+                              ? 'border-blue-500 bg-blue-50/80'
+                              : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            id={`btn-toggle-${cfg.key}`}
+                            onClick={() => updateFijo(!active, val)}
+                            className={`w-full flex items-center justify-between gap-1 text-[11px] font-extrabold cursor-pointer ${
+                              active ? 'text-blue-700' : 'text-slate-600'
+                            }`}
+                          >
+                            <span>{cfg.label}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                active ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {active ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                          {active && (
+                            <div className="mt-1.5 flex items-center gap-1">
+                              <input
+                                id={`inp-${cfg.key}`}
+                                type="number"
+                                min={10}
+                                max={cfg.maxVal}
+                                step={1}
+                                value={val}
+                                onChange={(e) => {
+                                  const n = Number(e.target.value);
+                                  if (Number.isFinite(n) && n > 0) {
+                                    updateFijo(true, n);
+                                  }
+                                }}
+                                aria-label={`${cfg.label} en centímetros`}
+                                className="w-full min-h-[30px] px-2 rounded-md border border-blue-300 bg-white text-slate-900 mono text-[11.5px] font-extrabold"
+                              />
+                              <span className="text-[10px] font-bold text-slate-500">cm</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Medidas, Acabado y Vidrio */}
