@@ -1391,7 +1391,7 @@ export const TrabajoView: React.FC<Props> = ({
                             id="inp-ancho"
                             type="number"
                             min={1}
-                            max={599.5}
+                            max={1200}
                             step={0.5}
                             value={params.anchoCm}
                             onChange={(e) =>
@@ -1445,7 +1445,7 @@ export const TrabajoView: React.FC<Props> = ({
                             id="inp-alto"
                             type="number"
                             min={1}
-                            max={599.5}
+                            max={1200}
                             step={0.5}
                             value={params.altoCm}
                             onChange={(e) =>

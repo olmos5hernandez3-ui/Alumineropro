@@ -100,6 +100,15 @@ import {
   upsertCliente,
 } from '../utils/storageHelpers';
 import { isRunningInIframe } from '../utils/iframeEnv';
+import {
+  applySketchDimensionEdit,
+  convertCmToSketchUnit,
+  convertSketchUnitToCm,
+  SKETCH_EDIT_UNITS,
+  SKETCH_MAX_CM,
+  SketchEditUnit,
+  validateSketchCardDimensions,
+} from '../utils/sketchDimensionEditorLogic';
 
 declare global {
   interface Window {
@@ -123,6 +132,7 @@ interface LevantamientoFormState {
   cant: number;
   hojas: string;
   fijoSuperior?: SketchFijoSuperior;
+  fijoInferior?: SketchFijoSuperior;
   hojasDetalle?: SketchHojaDetalle[];
   marcaPerfil: string;
   lineaPerfil: string;
@@ -270,8 +280,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const [accScannerOpen, setAccScannerOpen] = useState<boolean>(false);
   const [accManualOpen, setAccManualOpen] = useState<boolean>(true);
   const [accEspecificacionesOpen, setAccEspecificacionesOpen] = useState<boolean>(false);
+  const [subAccColorPerfilOpen, setSubAccColorPerfilOpen] = useState<boolean>(false);
+  const [subAccColorVidrioOpen, setSubAccColorVidrioOpen] = useState<boolean>(false);
+  const [singleSketchUnit, setSingleSketchUnit] = useState<SketchEditUnit>('cm');
   const [accPiezasOpen, setAccPiezasOpen] = useState<boolean>(() => draft.piezas.length > 0);
   const [accTramosOpen, setAccTramosOpen] = useState<boolean>(false);
+  const [isLightMode, setIsLightMode] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.getAttribute('data-theme') === 'light';
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncTheme = () => {
+      setIsLightMode(document.documentElement.getAttribute('data-theme') === 'light');
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-color-mode'],
+    });
+    return () => observer.disconnect();
+  }, []);
   const [selectedCutIds, setSelectedCutIds] = useState<string[]>(() =>
     draft.piezas.map((p) => p.id)
   );
@@ -1040,6 +1071,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
     );
   };
 
+  const handleSingleSketchPatch = (patch: {
+    anchoCm?: number | null;
+    altoCm?: number | null;
+    fijoSuperiorAltoCm?: number | null;
+    fijoInferiorAltoCm?: number | null;
+  }) => {
+    setSketchError(null);
+    setSketchResult((prev) => {
+      if (!prev) return prev;
+      const updated = applySketchDimensionEdit(prev, patch);
+      setForm((prevForm) => ({
+        ...prevForm,
+        ancho: updated.anchoCm ? formatMedida(updated.anchoCm) : '',
+        alto: updated.altoCm ? formatMedida(updated.altoCm) : '',
+        u: 'cm',
+        fijoSuperior: updated.fijoSuperior?.activo ? updated.fijoSuperior : undefined,
+        fijoInferior: updated.fijoInferior?.activo ? updated.fijoInferior : undefined,
+        notas: updated.notasFormateadas,
+      }));
+      return updated;
+    });
+  };
+
   const handleMultiSketchDimensionsChange = (
     tempId: string,
     field: 'anchoCm' | 'altoCm',
@@ -1047,18 +1101,31 @@ export const LevantamientoRapido: React.FC<Props> = ({
   ) => {
     setSketchError(null);
     setMultiSketchItems((prev) =>
-      prev.map((item) => {
-        if (item.tempId !== tempId) return item;
-        const nextAncho = field === 'anchoCm' ? value : item.anchoCm;
-        const nextAlto = field === 'altoCm' ? value : item.altoCm;
-        return {
-          ...item,
-          anchoCm: nextAncho,
-          altoCm: nextAlto,
-          anchoMm: nextAncho !== null ? Math.round(nextAncho * 10) : null,
-          altoMm: nextAlto !== null ? Math.round(nextAlto * 10) : null,
-        };
-      })
+      prev.map((item) =>
+        item.tempId === tempId
+          ? applySketchDimensionEdit(item, field === 'anchoCm' ? { anchoCm: value } : { altoCm: value })
+          : item
+      )
+    );
+  };
+
+  const handleMultiSketchFijoChange = (
+    tempId: string,
+    which: 'fijoSuperior' | 'fijoInferior',
+    altoCm: number | null
+  ) => {
+    setSketchError(null);
+    setMultiSketchItems((prev) =>
+      prev.map((item) =>
+        item.tempId === tempId
+          ? applySketchDimensionEdit(
+              item,
+              which === 'fijoSuperior'
+                ? { fijoSuperiorAltoCm: altoCm }
+                : { fijoInferiorAltoCm: altoCm }
+            )
+          : item
+      )
     );
   };
 
@@ -1074,6 +1141,18 @@ export const LevantamientoRapido: React.FC<Props> = ({
       const item = multiSketchItems[i];
       if (!item.anchoCm || !item.altoCm || item.anchoCm <= 0 || item.altoCm <= 0) {
         const msg = `Completa el ancho y alto válidos en cm del croquis #${i + 1} antes de agregarlo.`;
+        setSketchError(msg);
+        notify(msg);
+        return;
+      }
+      const fijoCheck = validateSketchCardDimensions(
+        item.anchoCm,
+        item.altoCm,
+        item.fijoSuperior?.activo ? item.fijoSuperior.alto : null,
+        item.fijoInferior?.activo ? item.fijoInferior.alto : null
+      );
+      if (!fijoCheck.valid) {
+        const msg = `Croquis #${i + 1}: ${fijoCheck.error || 'Medidas fuera de rango permitido.'}`;
         setSketchError(msg);
         notify(msg);
         return;
@@ -1413,7 +1492,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
               }
               open={accClienteOpen}
               onToggle={() => setAccClienteOpen((v) => !v)}
-              tone="dark"
+              tone={isLightMode ? 'light' : 'dark'}
               className="card !p-0 mb-3"
             >
               <div style={{ position: 'relative' }}>
@@ -1444,8 +1523,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       style={{
                         marginTop: '4px',
                         borderRadius: '10px',
-                        border: '1px solid rgba(96,165,250,0.45)',
-                        background: '#0f172a',
+                        border: isLightMode ? '1px solid #cbd5e1' : '1px solid rgba(96,165,250,0.45)',
+                        background: isLightMode ? '#ffffff' : '#0f172a',
                         overflow: 'hidden',
                       }}
                     >
@@ -1470,15 +1549,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
                             padding: '8px 10px',
                             background: 'transparent',
                             border: 'none',
-                            borderBottom: '1px solid rgba(148,163,184,0.18)',
-                            color: '#e2e8f0',
+                            borderBottom: isLightMode
+                              ? '1px solid #e2e8f0'
+                              : '1px solid rgba(148,163,184,0.18)',
+                            color: isLightMode ? '#0f172a' : '#e2e8f0',
                             cursor: 'pointer',
                             fontSize: '12.5px',
                           }}
                         >
-                          <strong style={{ display: 'block', color: '#fff' }}>{c.nombre}</strong>
+                          <strong style={{ display: 'block', color: isLightMode ? '#0f172a' : '#fff' }}>
+                            {c.nombre}
+                          </strong>
                           {(c.telefono || c.direccion) && (
-                            <small style={{ color: '#94a3b8' }}>
+                            <small style={{ color: isLightMode ? '#475569' : '#94a3b8' }}>
                               {[c.telefono, c.direccion].filter(Boolean).join(' · ')}
                             </small>
                           )}
@@ -1533,7 +1616,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
               }
               open={accScannerOpen}
               onToggle={() => setAccScannerOpen((prev) => !prev)}
-              tone="dark"
+              tone={isLightMode ? 'light' : 'dark'}
               className="card !p-0"
               rightAction={
                 <span
@@ -1542,11 +1625,27 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     fontWeight: 800,
                     padding: '2px 7px',
                     borderRadius: '999px',
-                    background: isOnline ? 'rgba(14, 165, 233, 0.2)' : 'rgba(244, 63, 94, 0.22)',
-                    border: isOnline
-                      ? '1px solid rgba(56, 189, 248, 0.55)'
-                      : '1px solid rgba(251, 113, 133, 0.65)',
-                    color: isOnline ? '#7dd3fc' : '#fecdd3',
+                    background: isLightMode
+                      ? isOnline
+                        ? '#e0f2fe'
+                        : '#ffe4e6'
+                      : isOnline
+                        ? 'rgba(14, 165, 233, 0.2)'
+                        : 'rgba(244, 63, 94, 0.22)',
+                    border: isLightMode
+                      ? isOnline
+                        ? '1px solid #0284c7'
+                        : '1px solid #e11d48'
+                      : isOnline
+                        ? '1px solid rgba(56, 189, 248, 0.55)'
+                        : '1px solid rgba(251, 113, 133, 0.65)',
+                    color: isLightMode
+                      ? isOnline
+                        ? '#0369a1'
+                        : '#9f1239'
+                      : isOnline
+                        ? '#7dd3fc'
+                        : '#fecdd3',
                     whiteSpace: 'nowrap',
                   }}
                 >
@@ -1647,9 +1746,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       marginTop: '8px',
                       padding: '10px 12px',
                       borderRadius: '11px',
-                      background: 'rgba(180, 83, 9, 0.25)',
-                      border: '1px solid rgba(251, 191, 36, 0.7)',
-                      color: '#fef3c7',
+                      background: isLightMode ? '#fef3c7' : 'rgba(180, 83, 9, 0.25)',
+                      border: isLightMode ? '1px solid #d97706' : '1px solid rgba(251, 191, 36, 0.7)',
+                      color: isLightMode ? '#78350f' : '#fef3c7',
                       fontSize: '12.5px',
                       fontWeight: 700,
                       lineHeight: 1.4,
@@ -1667,7 +1766,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       style={{
                         background: 'transparent',
                         border: 'none',
-                        color: '#fde68a',
+                        color: isLightMode ? '#92400e' : '#fde68a',
                         fontWeight: 800,
                         padding: '0 4px',
                         minHeight: 'auto',
@@ -1686,16 +1785,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       marginTop: '8px',
                       padding: '12px',
                       borderRadius: '12px',
-                      background: 'rgba(15, 23, 42, 0.85)',
-                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      background: isLightMode ? '#f8fafc' : 'rgba(15, 23, 42, 0.85)',
+                      border: isLightMode ? '1px solid #94a3b8' : '1px solid rgba(56, 189, 248, 0.45)',
                     }}
                   >
-                    <div style={{ fontSize: '12px', color: '#e2e8f0', lineHeight: 1.45, marginBottom: '10px' }}>
-                      <strong style={{ color: '#7dd3fc', display: 'block', marginBottom: '3px' }}>
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        color: isLightMode ? '#334155' : '#e2e8f0',
+                        lineHeight: 1.45,
+                        marginBottom: '10px',
+                      }}
+                    >
+                      <strong
+                        style={{
+                          color: isLightMode ? '#0369a1' : '#7dd3fc',
+                          display: 'block',
+                          marginBottom: '3px',
+                        }}
+                      >
                         ¿Cómo tomar la foto del croquis?
                       </strong>
-                      Dibuja 1 o varias ventanas/puertas en la misma hoja con sus medidas (cm, mm o m). Si anotas el área (ej. Sala, Baño) se prellena sola; sin letra adentro se asigna{' '}
-                      <strong style={{ color: '#fff' }}>Ventana Fija (O)</strong> editable.
+                      Dibuja 1 o varias ventanas/puertas en la misma hoja con sus medidas (cm, mm o m, hasta 1,200 cm). Si anotas el área (ej. Sala, Baño) se prellena sola; sin letra adentro se asigna{' '}
+                      <strong style={{ color: isLightMode ? '#0f172a' : '#fff' }}>Ventana Fija (O)</strong> editable.
                     </div>
                     <div className="row">
                       <button
@@ -1733,8 +1845,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       marginTop: '8px',
                       padding: '12px',
                       borderRadius: '12px',
-                      background: 'rgba(2, 132, 199, 0.18)',
-                      border: '1px solid rgba(56, 189, 248, 0.55)',
+                      background: isLightMode ? '#e0f2fe' : 'rgba(2, 132, 199, 0.18)',
+                      border: isLightMode ? '1px solid #0284c7' : '1px solid rgba(56, 189, 248, 0.55)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '10px',
@@ -1749,13 +1861,19 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           height: '54px',
                           objectFit: 'cover',
                           borderRadius: '8px',
-                          border: '1px solid rgba(148,163,184,0.45)',
+                          border: isLightMode ? '1px solid #94a3b8' : '1px solid rgba(148,163,184,0.45)',
                           flexShrink: 0,
                         }}
                       />
                     )}
-                    <div style={{ fontSize: '12.5px', color: '#e0f2fe', lineHeight: 1.4 }}>
-                      <strong style={{ display: 'block', color: '#ffffff' }}>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        color: isLightMode ? '#1e293b' : '#e0f2fe',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      <strong style={{ display: 'block', color: isLightMode ? '#0f172a' : '#ffffff' }}>
                         Leyendo croquis y medidas a mano...
                       </strong>
                       Identificando tipo de pieza, ancho, alto y hojas X / O.
@@ -1771,9 +1889,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       marginTop: '8px',
                       padding: '10px 12px',
                       borderRadius: '11px',
-                      background: 'rgba(153, 27, 27, 0.28)',
-                      border: '1px solid rgba(248, 113, 113, 0.7)',
-                      color: '#fecaca',
+                      background: isLightMode ? '#fef2f2' : 'rgba(153, 27, 27, 0.28)',
+                      border: isLightMode ? '1px solid #dc2626' : '1px solid rgba(248, 113, 113, 0.7)',
+                      color: isLightMode ? '#991b1b' : '#fecaca',
                       fontSize: '12.5px',
                       fontWeight: 700,
                       lineHeight: 1.4,
@@ -1783,15 +1901,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   </div>
                 )}
 
-                {sketchResult && !sketchScanning && (
+                {sketchResult && !sketchScanning && (() => {
+                  const singleStep = singleSketchUnit === 'm' ? '0.01' : singleSketchUnit === 'mm' ? '1' : '0.5';
+                  const singleMax =
+                    singleSketchUnit === 'm'
+                      ? SKETCH_MAX_CM / 100
+                      : singleSketchUnit === 'mm'
+                        ? SKETCH_MAX_CM * 10
+                        : SKETCH_MAX_CM;
+                  const singleValidation = validateSketchCardDimensions(
+                    sketchResult.anchoCm,
+                    sketchResult.altoCm,
+                    sketchResult.fijoSuperior?.activo ? sketchResult.fijoSuperior.alto : null,
+                    sketchResult.fijoInferior?.activo ? sketchResult.fijoInferior.alto : null
+                  );
+                  return (
                   <div
                     id="sketch-scan-result-card"
                     style={{
                       marginTop: '8px',
                       padding: '12px',
                       borderRadius: '12px',
-                      background: 'rgba(6, 78, 59, 0.28)',
-                      border: '1.5px solid rgba(52, 211, 153, 0.65)',
+                      background: isLightMode ? '#ecfdf5' : 'rgba(6, 78, 59, 0.28)',
+                      border: isLightMode ? '1.5px solid #10b981' : '1.5px solid rgba(52, 211, 153, 0.65)',
                     }}
                   >
                     <div
@@ -1803,10 +1935,23 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       }}
                     >
                       <div>
-                        <strong style={{ display: 'block', fontSize: '13px', color: '#6ee7b7' }}>
+                        <strong
+                          style={{
+                            display: 'block',
+                            fontSize: '13px',
+                            color: isLightMode ? '#065f46' : '#6ee7b7',
+                          }}
+                        >
                           ✓ Croquis leído y prellenado
                         </strong>
-                        <div style={{ fontSize: '12.5px', color: '#f8fafc', fontWeight: 700, marginTop: '2px' }}>
+                        <div
+                          style={{
+                            fontSize: '12.5px',
+                            color: isLightMode ? '#0f172a' : '#f8fafc',
+                            fontWeight: 700,
+                            marginTop: '2px',
+                          }}
+                        >
                           {sketchResult.resumenCorto}
                         </div>
                       </div>
@@ -1818,10 +1963,16 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           fontWeight: 800,
                           background:
                             sketchResult.confianza === 'alta'
-                              ? 'rgba(16, 185, 129, 0.35)'
+                              ? isLightMode
+                                ? '#059669'
+                                : 'rgba(16, 185, 129, 0.35)'
                               : sketchResult.confianza === 'media'
-                                ? 'rgba(245, 158, 11, 0.35)'
-                                : 'rgba(244, 63, 94, 0.35)',
+                                ? isLightMode
+                                  ? '#d97706'
+                                  : 'rgba(245, 158, 11, 0.35)'
+                                : isLightMode
+                                  ? '#e11d48'
+                                  : 'rgba(244, 63, 94, 0.35)',
                           color: '#ffffff',
                           whiteSpace: 'nowrap',
                         }}
@@ -1830,7 +1981,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       </span>
                     </div>
 
-                    {(sketchResult.disposicionHojas || sketchResult.fijoSuperior?.activo) && (() => {
+                    {(sketchResult.disposicionHojas ||
+                      sketchResult.fijoSuperior?.activo ||
+                      sketchResult.fijoInferior?.activo) && (() => {
                       const leafItems =
                         sketchResult.hojasDetalle && sketchResult.hojasDetalle.length > 0
                           ? sketchResult.hojasDetalle
@@ -1858,14 +2011,36 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                 borderRadius: '8px',
                                 fontSize: '11.5px',
                                 fontWeight: 800,
-                                background: 'rgba(16, 185, 129, 0.25)',
-                                border: '1px solid rgba(52, 211, 153, 0.65)',
-                                color: '#ffffff',
+                                background: isLightMode ? '#d1fae5' : 'rgba(16, 185, 129, 0.25)',
+                                border: isLightMode ? '1px solid #059669' : '1px solid rgba(52, 211, 153, 0.65)',
+                                color: isLightMode ? '#064e3b' : '#ffffff',
                               }}
                             >
                               <span>O</span>
-                              <span style={{ fontWeight: 600, fontSize: '10.5px', opacity: 0.95 }}>
+                              <span style={{ fontWeight: 600, fontSize: '10.5px' }}>
                                 Fijo sup. · {formatMedida(sketchResult.fijoSuperior.alto)} cm
+                              </span>
+                            </span>
+                          )}
+                          {sketchResult.fijoInferior?.activo && (
+                            <span
+                              data-testid="sketch-chip-fijo-inferior"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '4px 8px',
+                                borderRadius: '8px',
+                                fontSize: '11.5px',
+                                fontWeight: 800,
+                                background: isLightMode ? '#ccfbf1' : 'rgba(20, 184, 166, 0.25)',
+                                border: isLightMode ? '1px solid #0d9488' : '1px solid rgba(45, 212, 191, 0.65)',
+                                color: isLightMode ? '#134e4a' : '#ffffff',
+                              }}
+                            >
+                              <span>O</span>
+                              <span style={{ fontWeight: 600, fontSize: '10.5px' }}>
+                                Fijo inf. · {formatMedida(sketchResult.fijoInferior.alto)} cm
                               </span>
                             </span>
                           )}
@@ -1883,13 +2058,21 @@ export const LevantamientoRapido: React.FC<Props> = ({
                                   borderRadius: '8px',
                                   fontSize: '11.5px',
                                   fontWeight: 800,
-                                  background: isMoving
-                                    ? 'rgba(14, 165, 233, 0.28)'
-                                    : 'rgba(148, 163, 184, 0.22)',
-                                  border: isMoving
-                                    ? '1px solid rgba(56, 189, 248, 0.7)'
-                                    : '1px solid rgba(148, 163, 184, 0.5)',
-                                  color: '#ffffff',
+                                  background: isLightMode
+                                    ? isMoving
+                                      ? '#e0f2fe'
+                                      : '#e2e8f0'
+                                    : isMoving
+                                      ? 'rgba(14, 165, 233, 0.28)'
+                                      : 'rgba(148, 163, 184, 0.22)',
+                                  border: isLightMode
+                                    ? isMoving
+                                      ? '1px solid #0284c7'
+                                      : '1px solid #94a3b8'
+                                    : isMoving
+                                      ? '1px solid rgba(56, 189, 248, 0.7)'
+                                      : '1px solid rgba(148, 163, 184, 0.5)',
+                                  color: isLightMode ? '#0f172a' : '#ffffff',
                                 }}
                               >
                                 <span>{tok}</span>
@@ -1904,27 +2087,258 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       );
                     })()}
 
+                    {/* Edición directa de medidas en el croquis IA (Ancho, Alto, Fijo Superior, Fijo Inferior + cm/mm/m) */}
+                    <div
+                      id="sketch-direct-edit-box"
+                      style={{
+                        marginTop: '10px',
+                        padding: '10px',
+                        borderRadius: '10px',
+                        background: isLightMode ? '#ffffff' : 'rgba(15, 23, 42, 0.75)',
+                        border: isLightMode ? '1px solid #cbd5e1' : '1px solid rgba(56, 189, 248, 0.35)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          flexWrap: 'wrap',
+                          marginBottom: '8px',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            color: isLightMode ? '#0f172a' : '#f8fafc',
+                          }}
+                        >
+                          📐 Editar medidas detectadas (hasta 1,200 cm)
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Unidad de edición de croquis IA"
+                          style={{
+                            display: 'inline-flex',
+                            gap: '2px',
+                            padding: '2px',
+                            borderRadius: '8px',
+                            border: isLightMode ? '1px solid #cbd5e1' : '1px solid #475569',
+                            background: isLightMode ? '#f1f5f9' : '#1e293b',
+                          }}
+                        >
+                          {SKETCH_EDIT_UNITS.map(({ id, label }) => {
+                            const active = singleSketchUnit === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                data-testid={`btn-single-sketch-unit-${id}`}
+                                aria-pressed={active}
+                                onClick={() => setSingleSketchUnit(id)}
+                                style={{
+                                  width: 'auto',
+                                  minHeight: '24px',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  border: 0,
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  background: active ? '#0284c7' : 'transparent',
+                                  color: active ? '#ffffff' : isLightMode ? '#334155' : '#e2e8f0',
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                        <div>
+                          <label
+                            htmlFor="sketch-edit-ancho"
+                            style={{
+                              marginTop: 0,
+                              marginBottom: '3px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              color: isLightMode ? '#0f172a' : '#e2e8f0',
+                            }}
+                          >
+                            Ancho ({singleSketchUnit})
+                          </label>
+                          <input
+                            id="sketch-edit-ancho"
+                            type="number"
+                            inputMode="decimal"
+                            step={singleStep}
+                            min="0"
+                            max={singleMax}
+                            value={convertCmToSketchUnit(sketchResult.anchoCm, singleSketchUnit)}
+                            onChange={(e) =>
+                              handleSingleSketchPatch({
+                                anchoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
+                              })
+                            }
+                            style={{ minHeight: '36px', padding: '5px 8px', fontSize: '13px', fontWeight: 700 }}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="sketch-edit-alto"
+                            style={{
+                              marginTop: 0,
+                              marginBottom: '3px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              color: isLightMode ? '#0f172a' : '#e2e8f0',
+                            }}
+                          >
+                            Alto ({singleSketchUnit})
+                          </label>
+                          <input
+                            id="sketch-edit-alto"
+                            type="number"
+                            inputMode="decimal"
+                            step={singleStep}
+                            min="0"
+                            max={singleMax}
+                            value={convertCmToSketchUnit(sketchResult.altoCm, singleSketchUnit)}
+                            onChange={(e) =>
+                              handleSingleSketchPatch({
+                                altoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
+                              })
+                            }
+                            style={{ minHeight: '36px', padding: '5px 8px', fontSize: '13px', fontWeight: 700 }}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="sketch-edit-fijo-sup"
+                            style={{
+                              marginTop: 0,
+                              marginBottom: '3px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: isLightMode ? '#334155' : '#cbd5e1',
+                            }}
+                          >
+                            Fijo Superior ({singleSketchUnit})
+                          </label>
+                          <input
+                            id="sketch-edit-fijo-sup"
+                            type="number"
+                            inputMode="decimal"
+                            step={singleStep}
+                            min="0"
+                            max={singleMax}
+                            placeholder="0 (opcional)"
+                            value={
+                              sketchResult.fijoSuperior?.activo
+                                ? convertCmToSketchUnit(sketchResult.fijoSuperior.alto, singleSketchUnit)
+                                : ''
+                            }
+                            onChange={(e) =>
+                              handleSingleSketchPatch({
+                                fijoSuperiorAltoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
+                              })
+                            }
+                            style={{ minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="sketch-edit-fijo-inf"
+                            style={{
+                              marginTop: 0,
+                              marginBottom: '3px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: isLightMode ? '#334155' : '#cbd5e1',
+                            }}
+                          >
+                            Fijo Inferior ({singleSketchUnit})
+                          </label>
+                          <input
+                            id="sketch-edit-fijo-inf"
+                            type="number"
+                            inputMode="decimal"
+                            step={singleStep}
+                            min="0"
+                            max={singleMax}
+                            placeholder="0 (opcional)"
+                            value={
+                              sketchResult.fijoInferior?.activo
+                                ? convertCmToSketchUnit(sketchResult.fijoInferior.alto, singleSketchUnit)
+                                : ''
+                            }
+                            onChange={(e) =>
+                              handleSingleSketchPatch({
+                                fijoInferiorAltoCm: convertSketchUnitToCm(e.target.value, singleSketchUnit),
+                              })
+                            }
+                            style={{ minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
+                          />
+                        </div>
+                      </div>
+
+                      {!singleValidation.valid && singleValidation.error && (
+                        <div
+                          role="alert"
+                          style={{
+                            marginTop: '6px',
+                            padding: '6px 8px',
+                            borderRadius: '8px',
+                            background: isLightMode ? '#fef2f2' : 'rgba(153, 27, 27, 0.35)',
+                            border: isLightMode ? '1px solid #dc2626' : '1px solid rgba(248, 113, 113, 0.65)',
+                            color: isLightMode ? '#991b1b' : '#fecaca',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          ⚠️ {singleValidation.error}
+                        </div>
+                      )}
+                    </div>
+
                     {sketchResult.anchoCm && sketchResult.altoCm && (
                       <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'center' }}>
                         <DigitalWindowDrawingSvg
                           anchoCm={sketchResult.anchoCm}
                           altoCm={sketchResult.altoCm}
-                          unit="cm"
+                          unit={singleSketchUnit === 'm' ? 'm' : 'cm'}
                           hojas={sketchResult.hojasDistribucion}
                           tipo={sketchResult.tipo}
                           fijoSuperior={sketchResult.fijoSuperior}
+                          fijoInferior={sketchResult.fijoInferior}
                           hojasDetalle={sketchResult.hojasDetalle}
                           selected
                         />
                       </div>
                     )}
 
-                    <div style={{ marginTop: '8px', fontSize: '11.5px', color: '#d1fae5', lineHeight: 1.4 }}>
-                      Verifica o ajusta los datos prellenados abajo y pulsa{' '}
-                      <strong style={{ color: '#fff' }}>＋ Agregar más medidas</strong> para enviar a cortes o cotización.
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        fontSize: '11.5px',
+                        color: isLightMode ? '#065f46' : '#d1fae5',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      Verifica o ajusta las medidas arriba y pulsa{' '}
+                      <strong style={{ color: isLightMode ? '#0f172a' : '#fff' }}>
+                        ＋ Agregar más medidas
+                      </strong>{' '}
+                      para enviar a cortes o cotización.
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {multiSketchItems.length > 0 && !sketchScanning && (
                   <MultiSketchReviewCard
@@ -1932,6 +2346,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     onChangeDisposition={handleMultiSketchDispositionChange}
                     onChangeLocation={handleMultiSketchLocationChange}
                     onChangeDimensions={handleMultiSketchDimensionsChange}
+                    onChangeFijo={handleMultiSketchFijoChange}
                     onRemoveItem={handleMultiSketchRemove}
                     onAddAll={handleMultiSketchAddAll}
                     onDismiss={() => {
@@ -1950,7 +2365,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
               summary={!accManualOpen ? 'Captura tipo, ancho, alto y acabado' : undefined}
               open={accManualOpen}
               onToggle={() => setAccManualOpen((prev) => !prev)}
-              tone="dark"
+              tone={isLightMode ? 'light' : 'dark'}
               className="card !p-0"
             >
               <label htmlFor="lv-tipo">Tipo</label>
@@ -2100,9 +2515,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                           marginTop: '6px',
                           padding: '8px 11px',
                           borderRadius: '10px',
-                          background: 'rgba(234, 88, 12, 0.14)',
-                          border: '1px solid rgba(251, 146, 60, 0.58)',
-                          color: '#fdba74',
+                          background: isLightMode ? '#fff7ed' : 'rgba(234, 88, 12, 0.14)',
+                          border: isLightMode ? '1px solid #ea580c' : '1px solid rgba(251, 146, 60, 0.58)',
+                          color: isLightMode ? '#9a3412' : '#fdba74',
                           fontSize: '11.5px',
                           fontWeight: 700,
                           lineHeight: 1.38,
@@ -2177,19 +2592,31 @@ export const LevantamientoRapido: React.FC<Props> = ({
                             borderRadius: '8px',
                             border: active
                               ? '1px solid #2563EB'
-                              : isPrimaryForCurrentTipo
-                                ? '1px solid #475569'
-                                : '1px solid #2B3544',
+                              : isLightMode
+                                ? isPrimaryForCurrentTipo
+                                  ? '1px solid #94A3B8'
+                                  : '1px solid #CBD5E1'
+                                : isPrimaryForCurrentTipo
+                                  ? '1px solid #475569'
+                                  : '1px solid #2B3544',
                             background: active
                               ? '#1D4ED8'
-                              : isPrimaryForCurrentTipo
-                                ? '#222936'
-                                : '#171D27',
+                              : isLightMode
+                                ? isPrimaryForCurrentTipo
+                                  ? '#F1F5F9'
+                                  : '#F8FAFC'
+                                : isPrimaryForCurrentTipo
+                                  ? '#222936'
+                                  : '#171D27',
                             color: active
                               ? '#FFFFFF'
-                              : isPrimaryForCurrentTipo
-                                ? '#E2E8F0'
-                                : '#94A3B8',
+                              : isLightMode
+                                ? isPrimaryForCurrentTipo
+                                  ? '#0F172A'
+                                  : '#334155'
+                                : isPrimaryForCurrentTipo
+                                  ? '#E2E8F0'
+                                  : '#94A3B8',
                             cursor: 'pointer',
                             flex: '0 0 auto',
                           }}
@@ -2216,15 +2643,15 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         marginTop: '8px',
                         padding: '10px 12px',
                         borderRadius: '12px',
-                        background: 'rgba(153, 27, 27, 0.25)',
-                        border: '1.5px solid rgba(248, 113, 113, 0.75)',
-                        color: '#fecaca',
+                        background: isLightMode ? '#fef2f2' : 'rgba(153, 27, 27, 0.25)',
+                        border: isLightMode ? '1.5px solid #dc2626' : '1.5px solid rgba(248, 113, 113, 0.75)',
+                        color: isLightMode ? '#991b1b' : '#fecaca',
                         fontSize: '12.5px',
                         fontWeight: 800,
                         lineHeight: 1.35,
                       }}
                     >
-                      ⚠️ Error de rango: las medidas deben estar entre {LEV_MIN_CM} cm y {LEV_MAX_CM} cm (cálculo bloqueado hasta corregir ancho/alto).
+                      ⚠️ Error de rango: las medidas deben estar entre {LEV_MIN_CM} cm y {LEV_MAX_CM.toLocaleString('es-MX')} cm (12 m) — cálculo bloqueado hasta corregir ancho/alto.
                     </div>
                   );
                 }
@@ -2254,15 +2681,15 @@ export const LevantamientoRapido: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Acordeón colapsable de Especificaciones (cerrado por defecto para ver medidas y piezas directo) */}
+              {/* Acordeón colapsable de Especificaciones (colapsa/expande TODO el bloque completo) */}
               <div
                 id="acc-lev-especificaciones"
                 data-open={accEspecificacionesOpen ? 'true' : 'false'}
                 style={{
                   marginTop: '10px',
                   borderRadius: '14px',
-                  border: '1px solid #2A364B',
-                  background: '#111827',
+                  border: isLightMode ? '1px solid #cbd5e1' : '1px solid #2A364B',
+                  background: isLightMode ? '#f8fafc' : '#111827',
                   overflow: 'hidden',
                 }}
               >
@@ -2270,6 +2697,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   type="button"
                   id="btn-acc-lev-especificaciones"
                   aria-expanded={accEspecificacionesOpen}
+                  aria-controls="acc-lev-especificaciones-body"
                   onClick={() => setAccEspecificacionesOpen((prev) => !prev)}
                   style={{
                     width: '100%',
@@ -2282,7 +2710,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     border: 0,
                     textAlign: 'left',
                     cursor: 'pointer',
-                    color: '#F8FAFC',
+                    color: isLightMode ? '#0f172a' : '#F8FAFC',
                   }}
                 >
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -2290,7 +2718,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       style={{
                         fontSize: '13px',
                         fontWeight: 800,
-                        color: '#E2E8F0',
+                        color: isLightMode ? '#0f172a' : '#E2E8F0',
                         lineHeight: 1.25,
                       }}
                     >
@@ -2302,7 +2730,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         marginTop: '3px',
                         fontSize: '11.5px',
                         fontWeight: 700,
-                        color: '#7DD3FC',
+                        color: isLightMode ? '#0369a1' : '#7DD3FC',
                         lineHeight: 1.3,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -2327,7 +2755,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     style={{
                       fontSize: '12px',
                       fontWeight: 800,
-                      color: '#94A3B8',
+                      color: isLightMode ? '#334155' : '#94A3B8',
                       flexShrink: 0,
                       transform: accEspecificacionesOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                       transition: 'transform 160ms ease',
@@ -2337,368 +2765,574 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   </span>
                 </button>
 
-                {/* Selector rápido de Marca / Extrusor + Línea y Vista Previa Visual de Perfiles y Herrajes */}
-                <div
-                  id="lev-marca-linea-quick-panel"
-                  style={{
-                    padding: '10px 12px 12px',
-                    borderTop: '1px solid #1E293B',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <label htmlFor="lv-marca-select" style={{ margin: 0 }}>
-                        Marca / Extrusor
-                      </label>
-                      <select
-                        id="lv-marca-select"
-                        value={form.marcaPerfil}
-                        onChange={(e) => handleSelectMarcaLevantamiento(e.target.value)}
-                        aria-label="Seleccionar Marca o Extrusor"
-                        style={{
-                          minHeight: '34px',
-                          padding: '4px 10px',
-                          borderRadius: '10px',
-                          border: '1px solid #38BDF8',
-                          background: '#0F172A',
-                          color: '#F8FAFC',
-                          fontSize: '12px',
-                          fontWeight: 800,
-                        }}
-                      >
-                        {brandOptions.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="lev-chip-group" role="group" aria-label="Marca o Extrusor">
-                      {brandOptions.map((brand) => {
-                        const active = form.marcaPerfil === brand.id;
-                        return (
-                          <button
-                            key={brand.id}
-                            type="button"
-                            id={`lv-brand-chip-${brand.id}`}
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => handleSelectMarcaLevantamiento(brand.id)}
-                          >
-                            {brand.shortLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label style={{ marginTop: 0 }}>
-                      Línea y Serie ({getBrandDisplayLabel(form.marcaPerfil, brandOptions)})
-                    </label>
-                    <div className="lev-chip-group" role="group" aria-label="Línea de perfil por marca">
-                      {brandLineaOpts.map((opt) => {
-                        const active = form.lineaPerfil === opt.label;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => {
-                              setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
-                              if (opt.id === 'otra') {
-                                setAccEspecificacionesOpen(true);
-                                setShowMexicoLines(true);
-                              }
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <BrandCatalogPreviewStrip
-                    brandId={form.marcaPerfil}
-                    lineaOrLabel={form.lineaPerfil}
-                    tipoPieza={form.tipo}
-                    selectedKeys={form.piezasCatalogoSeleccionadas.map((x) => x.clave)}
-                    onToggleSelectItem={handleTogglePreviewCatalogItem}
-                    tone="dark"
-                    idPrefix="lev-brand-preview"
-                    selectActionLabel="Seleccionar para esta pieza"
-                  />
-
-                  {form.piezasCatalogoSeleccionadas.length > 0 && (
-                    <div
-                      id="lev-selected-catalog-chips"
-                      style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}
-                    >
-                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#6EE7B7' }}>
-                        Seleccionados ({form.piezasCatalogoSeleccionadas.length}):
-                      </span>
-                      {form.piezasCatalogoSeleccionadas.map((sel) => (
-                        <button
-                          key={`${sel.kind}-${sel.clave}`}
-                          type="button"
-                          data-brand-preview-btn="true"
-                          onClick={() =>
-                            handleTogglePreviewCatalogItem({
-                              id: sel.clave,
-                              clave: sel.clave,
-                              nombre: sel.nombre,
-                              marca: sel.marca,
-                              kind: sel.kind,
-                              roleLabel: sel.roleLabel || '',
-                            })
-                          }
-                          title="Toca para quitar de esta pieza"
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '3px 8px',
-                            borderRadius: '8px',
-                            border: '1px solid rgba(52,211,153,0.55)',
-                            background: 'rgba(16,185,129,0.16)',
-                            color: '#D1FAE5',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          ✓ {sel.clave} · {sel.nombre} ×
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Selectores rápidos siempre visibles: Color de Perfil / Aluminio y Color / Tipo de Vidrio */}
-                  <div id="lv-quick-color-vidrio-box" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '4px' }}>
-                    <div>
-                      <label style={{ marginTop: 0 }}>Color de Perfil / Aluminio</label>
-                      <div className="lev-chip-group" role="group" aria-label="Color de Perfil / Aluminio">
-                        {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
-                          const currentNorm = normalizeLevColorAluminioLabel(form.colorAluminio);
-                          const isKnown = LEV_COLOR_ALUMINIO_OPTS.some((o) => o.label === currentNorm);
-                          const active =
-                            opt.id === 'otro'
-                              ? currentNorm === 'Otro' || !isKnown
-                              : currentNorm === opt.label;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              id={`lv-color-perfil-${opt.id}`}
-                              className={`lev-chip${active ? ' on' : ''}`}
-                              aria-pressed={active}
-                              onClick={() => setForm((prev) => ({ ...prev, colorAluminio: opt.label }))}
-                            >
-                              {opt.hex && (
-                                <span
-                                  className="lev-swatch"
-                                  style={{ backgroundColor: opt.hex }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span>{opt.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {(form.colorAluminio === 'Otro' ||
-                        !LEV_COLOR_ALUMINIO_OPTS.some(
-                          (o) => o.label === normalizeLevColorAluminioLabel(form.colorAluminio)
-                        )) && (
-                        <input
-                          id="lv-custom-color-aluminio"
-                          type="text"
-                          value={form.colorAluminio === 'Otro' ? '' : form.colorAluminio}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              colorAluminio: e.target.value.trim() ? e.target.value : 'Otro',
-                            }))
-                          }
-                          placeholder="Especifica otro acabado/color (ej. Gris Europa, Duránodik)..."
-                          style={{ marginTop: '6px' }}
-                        />
-                      )}
-                    </div>
-
-                    <div>
-                      <label style={{ marginTop: 0 }}>Color / Tipo de Vidrio</label>
-                      <div className="lev-chip-group" role="group" aria-label="Color / Tipo de Vidrio">
-                        {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
-                          const active = normalizeLevColorVidrioLabel(form.colorVidrio) === opt.label;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              id={`lv-color-vidrio-${opt.id}`}
-                              className={`lev-chip${active ? ' on' : ''}`}
-                              aria-pressed={active}
-                              onClick={() => setForm((prev) => ({ ...prev, colorVidrio: opt.label }))}
-                            >
-                              {opt.hex && (
-                                <span
-                                  className="lev-swatch"
-                                  style={{ backgroundColor: opt.hex }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span>{opt.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
                 {accEspecificacionesOpen && (
                   <div
                     id="acc-lev-especificaciones-body"
                     style={{
-                      padding: '4px 12px 12px',
-                      borderTop: '1px solid #1E293B',
+                      borderTop: isLightMode ? '1px solid #cbd5e1' : '1px solid #1E293B',
                     }}
                   >
-                    <label>Más opciones de línea (México: Nacional, Española, Europea, Estructural)</label>
-                    <div className="lev-chip-group" role="group" aria-label="Línea de perfil">
-                      {LEV_LINEA_PERFIL_OPTS.map((opt) => {
-                        const active = form.lineaPerfil === opt.label;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => {
-                              setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
-                              if (opt.id === 'otra') setShowMexicoLines(true);
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        id="lv-btn-mexico-lines"
-                        className={`lev-chip${showMexicoLines ? ' on' : ''}`}
-                        aria-expanded={showMexicoLines}
-                        onClick={() => setShowMexicoLines((prev) => !prev)}
-                      >
-                        {showMexicoLines ? '▲ Ocultar líneas MX' : '🇲🇽 Más líneas MX'}
-                      </button>
-                    </div>
-
-                    {form.lineaPerfil &&
-                      !LEV_LINEA_PERFIL_OPTS.some((o) => o.label === form.lineaPerfil) && (
+                    {/* Selector rápido de Marca / Extrusor + Línea + Catálogo + Sub-acordeones compactos de Colores */}
+                    <div
+                      id="lev-marca-linea-quick-panel"
+                      style={{
+                        padding: '10px 12px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                         <div
                           style={{
-                            marginTop: '6px',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            color: '#38bdf8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            flexWrap: 'wrap',
                           }}
                         >
-                          Línea seleccionada: {form.lineaPerfil}
+                          <label htmlFor="lv-marca-select" style={{ margin: 0 }}>
+                            Marca / Extrusor
+                          </label>
+                          <select
+                            id="lv-marca-select"
+                            value={form.marcaPerfil}
+                            onChange={(e) => handleSelectMarcaLevantamiento(e.target.value)}
+                            aria-label="Seleccionar Marca o Extrusor"
+                            style={{
+                              minHeight: '34px',
+                              padding: '4px 10px',
+                              borderRadius: '10px',
+                              border: isLightMode ? '1px solid #0284c7' : '1px solid #38BDF8',
+                              background: isLightMode ? '#ffffff' : '#0F172A',
+                              color: isLightMode ? '#0f172a' : '#F8FAFC',
+                              fontSize: '12px',
+                              fontWeight: 800,
+                            }}
+                          >
+                            {brandOptions.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.label}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                      )}
 
-                    {showMexicoLines && (
-                      <div
-                        id="lv-mexico-lines-panel"
-                        style={{
-                          marginTop: '8px',
-                          padding: '10px',
-                          borderRadius: '12px',
-                          background: '#161B22',
-                          border: '1px solid #2A3241',
-                        }}
-                      >
-                        <div className="lev-chip-group" style={{ marginBottom: '8px' }}>
-                          {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
-                            <button
-                              key={cat.id}
-                              type="button"
-                              className={`lev-chip${mexicoLineCat === cat.id ? ' on' : ''}`}
-                              onClick={() => setMexicoLineCat(cat.id)}
-                            >
-                              {cat.id === 'nacional'
-                                ? 'Nacional (90°)'
-                                : cat.id === 'espanola'
-                                  ? 'Española (45°)'
-                                  : cat.id === 'europea'
-                                    ? 'Europea (45°)'
-                                    : 'Estructural / Ind.'}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="lev-chip-group">
-                          {MEXICO_ALUMINUM_SYSTEMS.filter((s) => s.categoria === mexicoLineCat).map((sys) => {
-                            const active = form.lineaPerfil === sys.quickLabel;
+                        <div className="lev-chip-group" role="group" aria-label="Marca o Extrusor">
+                          {brandOptions.map((brand) => {
+                            const active = form.marcaPerfil === brand.id;
                             return (
                               <button
-                                key={sys.id}
+                                key={brand.id}
                                 type="button"
+                                id={`lv-brand-chip-${brand.id}`}
                                 className={`lev-chip${active ? ' on' : ''}`}
-                                title={`${sys.nombre} · ${sys.tipoCorte} · ${sys.cristalRecomendado}`}
-                                onClick={() => {
-                                  setForm((prev) => ({ ...prev, lineaPerfil: sys.quickLabel }));
-                                  setCustomLineaText('');
-                                }}
+                                aria-pressed={active}
+                                onClick={() => handleSelectMarcaLevantamiento(brand.id)}
                               >
-                                {sys.quickLabel}
+                                {brand.shortLabel}
                               </button>
                             );
                           })}
                         </div>
-                        <input
-                          id="lv-custom-linea"
-                          type="text"
-                          value={customLineaText}
-                          onChange={(e) => {
-                            setCustomLineaText(e.target.value);
-                            if (e.target.value.trim()) {
-                              setForm((prev) => ({ ...prev, lineaPerfil: e.target.value.trim() }));
-                            }
-                          }}
-                          placeholder="O escribe otra línea/serie (ej. Española 4600, Eurovent 100 mm, PTR 2x1)..."
-                          style={{ marginTop: '8px' }}
-                        />
                       </div>
-                    )}
 
-                    <label>Mosquitero</label>
-                    <div className="lev-chip-group" role="group" aria-label="Mosquitero">
-                      {LEV_MOSQUITERO_OPTS.map((opt) => {
-                        const active = form.mosquitero === opt.label;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`lev-chip${active ? ' on' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => setForm((prev) => ({ ...prev, mosquitero: opt.label }))}
+                      <div>
+                        <label style={{ marginTop: 0 }}>
+                          Línea y Serie ({getBrandDisplayLabel(form.marcaPerfil, brandOptions)})
+                        </label>
+                        <div className="lev-chip-group" role="group" aria-label="Línea de perfil por marca">
+                          {brandLineaOpts.map((opt) => {
+                            const active = form.lineaPerfil === opt.label;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={`lev-chip${active ? ' on' : ''}`}
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
+                                  if (opt.id === 'otra') {
+                                    setAccEspecificacionesOpen(true);
+                                    setShowMexicoLines(true);
+                                  }
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <BrandCatalogPreviewStrip
+                        brandId={form.marcaPerfil}
+                        lineaOrLabel={form.lineaPerfil}
+                        tipoPieza={form.tipo}
+                        selectedKeys={form.piezasCatalogoSeleccionadas.map((x) => x.clave)}
+                        onToggleSelectItem={handleTogglePreviewCatalogItem}
+                        tone={isLightMode ? 'light' : 'dark'}
+                        idPrefix="lev-brand-preview"
+                        selectActionLabel="Seleccionar para esta pieza"
+                      />
+
+                      {form.piezasCatalogoSeleccionadas.length > 0 && (
+                        <div
+                          id="lev-selected-catalog-chips"
+                          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}
+                        >
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              color: isLightMode ? '#047857' : '#6EE7B7',
+                            }}
                           >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
+                            Seleccionados ({form.piezasCatalogoSeleccionadas.length}):
+                          </span>
+                          {form.piezasCatalogoSeleccionadas.map((sel) => (
+                            <button
+                              key={`${sel.kind}-${sel.clave}`}
+                              type="button"
+                              data-brand-preview-btn="true"
+                              onClick={() =>
+                                handleTogglePreviewCatalogItem({
+                                  id: sel.clave,
+                                  clave: sel.clave,
+                                  nombre: sel.nombre,
+                                  marca: sel.marca,
+                                  kind: sel.kind,
+                                  roleLabel: sel.roleLabel || '',
+                                })
+                              }
+                              title="Toca para quitar de esta pieza"
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '3px 8px',
+                                borderRadius: '8px',
+                                border: isLightMode
+                                  ? '1px solid #059669'
+                                  : '1px solid rgba(52,211,153,0.55)',
+                                background: isLightMode ? '#d1fae5' : 'rgba(16,185,129,0.16)',
+                                color: isLightMode ? '#064e3b' : '#D1FAE5',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ✓ {sel.clave} · {sel.nombre} ×
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Sub-acordeones plegables compactos (cerrados por defecto): Color de Perfil y Color de Vidrio */}
+                      <div
+                        id="lv-quick-color-vidrio-box"
+                        style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}
+                      >
+                        {(() => {
+                          const currentPerfilNorm = normalizeLevColorAluminioLabel(form.colorAluminio);
+                          const activePerfilOpt = LEV_COLOR_ALUMINIO_OPTS.find(
+                            (o) => o.label === currentPerfilNorm
+                          );
+                          const currentPerfilDisplay = form.colorAluminio || DEFAULT_LEV_COLOR_ALUMINIO;
+                          return (
+                            <div
+                              id="subacc-color-perfil"
+                              data-open={subAccColorPerfilOpen ? 'true' : 'false'}
+                              style={{
+                                borderRadius: '11px',
+                                border: isLightMode ? '1px solid #cbd5e1' : '1px solid #26354d',
+                                background: isLightMode ? '#ffffff' : '#0f172a',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                id="btn-subacc-color-perfil"
+                                aria-expanded={subAccColorPerfilOpen}
+                                onClick={() => setSubAccColorPerfilOpen((prev) => !prev)}
+                                style={{
+                                  width: '100%',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '8px',
+                                  padding: '9px 11px',
+                                  background: 'transparent',
+                                  border: 0,
+                                  textAlign: 'left',
+                                  cursor: 'pointer',
+                                  color: isLightMode ? '#0f172a' : '#f8fafc',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '7px',
+                                    minWidth: 0,
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {activePerfilOpt?.hex && (
+                                    <span
+                                      className="lev-swatch"
+                                      style={{ backgroundColor: activePerfilOpt.hex, flexShrink: 0 }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span style={{ color: isLightMode ? '#475569' : '#94a3b8' }}>
+                                    Color de Perfil:
+                                  </span>
+                                  <strong
+                                    style={{
+                                      color: isLightMode ? '#0f172a' : '#f8fafc',
+                                      fontWeight: 800,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {currentPerfilDisplay}
+                                  </strong>
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    color: isLightMode ? '#334155' : '#94a3b8',
+                                    flexShrink: 0,
+                                    transform: subAccColorPerfilOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                    transition: 'transform 150ms ease',
+                                  }}
+                                >
+                                  ▼
+                                </span>
+                              </button>
+
+                              {subAccColorPerfilOpen && (
+                                <div
+                                  id="subacc-color-perfil-body"
+                                  style={{
+                                    padding: '8px 10px 10px',
+                                    borderTop: isLightMode ? '1px solid #e2e8f0' : '1px solid #1e293b',
+                                  }}
+                                >
+                                  <div className="lev-chip-group" role="group" aria-label="Color de Perfil / Aluminio">
+                                    {LEV_COLOR_ALUMINIO_OPTS.map((opt) => {
+                                      const isKnown = LEV_COLOR_ALUMINIO_OPTS.some(
+                                        (o) => o.label === currentPerfilNorm
+                                      );
+                                      const active =
+                                        opt.id === 'otro'
+                                          ? currentPerfilNorm === 'Otro' || !isKnown
+                                          : currentPerfilNorm === opt.label;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          id={`lv-color-perfil-${opt.id}`}
+                                          className={`lev-chip${active ? ' on' : ''}`}
+                                          aria-pressed={active}
+                                          onClick={() =>
+                                            setForm((prev) => ({ ...prev, colorAluminio: opt.label }))
+                                          }
+                                        >
+                                          {opt.hex && (
+                                            <span
+                                              className="lev-swatch"
+                                              style={{ backgroundColor: opt.hex }}
+                                              aria-hidden="true"
+                                            />
+                                          )}
+                                          <span>{opt.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {(form.colorAluminio === 'Otro' ||
+                                    !LEV_COLOR_ALUMINIO_OPTS.some(
+                                      (o) => o.label === normalizeLevColorAluminioLabel(form.colorAluminio)
+                                    )) && (
+                                    <input
+                                      id="lv-custom-color-aluminio"
+                                      type="text"
+                                      value={form.colorAluminio === 'Otro' ? '' : form.colorAluminio}
+                                      onChange={(e) =>
+                                        setForm((prev) => ({
+                                          ...prev,
+                                          colorAluminio: e.target.value.trim() ? e.target.value : 'Otro',
+                                        }))
+                                      }
+                                      placeholder="Especifica otro acabado/color (ej. Gris Europa, Duránodik)..."
+                                      style={{ marginTop: '6px' }}
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {(() => {
+                          const currentVidrioNorm = normalizeLevColorVidrioLabel(form.colorVidrio);
+                          const activeVidrioOpt = LEV_COLOR_VIDRIO_OPTS.find(
+                            (o) => o.label === currentVidrioNorm
+                          );
+                          return (
+                            <div
+                              id="subacc-color-vidrio"
+                              data-open={subAccColorVidrioOpen ? 'true' : 'false'}
+                              style={{
+                                borderRadius: '11px',
+                                border: isLightMode ? '1px solid #cbd5e1' : '1px solid #26354d',
+                                background: isLightMode ? '#ffffff' : '#0f172a',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                id="btn-subacc-color-vidrio"
+                                aria-expanded={subAccColorVidrioOpen}
+                                onClick={() => setSubAccColorVidrioOpen((prev) => !prev)}
+                                style={{
+                                  width: '100%',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '8px',
+                                  padding: '9px 11px',
+                                  background: 'transparent',
+                                  border: 0,
+                                  textAlign: 'left',
+                                  cursor: 'pointer',
+                                  color: isLightMode ? '#0f172a' : '#f8fafc',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '7px',
+                                    minWidth: 0,
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {activeVidrioOpt?.hex && (
+                                    <span
+                                      className="lev-swatch"
+                                      style={{ backgroundColor: activeVidrioOpt.hex, flexShrink: 0 }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span style={{ color: isLightMode ? '#475569' : '#94a3b8' }}>
+                                    Color de Vidrio:
+                                  </span>
+                                  <strong
+                                    style={{
+                                      color: isLightMode ? '#0f172a' : '#f8fafc',
+                                      fontWeight: 800,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {currentVidrioNorm}
+                                  </strong>
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    color: isLightMode ? '#334155' : '#94a3b8',
+                                    flexShrink: 0,
+                                    transform: subAccColorVidrioOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                                    transition: 'transform 150ms ease',
+                                  }}
+                                >
+                                  ▼
+                                </span>
+                              </button>
+
+                              {subAccColorVidrioOpen && (
+                                <div
+                                  id="subacc-color-vidrio-body"
+                                  style={{
+                                    padding: '8px 10px 10px',
+                                    borderTop: isLightMode ? '1px solid #e2e8f0' : '1px solid #1e293b',
+                                  }}
+                                >
+                                  <div className="lev-chip-group" role="group" aria-label="Color / Tipo de Vidrio">
+                                    {LEV_COLOR_VIDRIO_OPTS.map((opt) => {
+                                      const active = currentVidrioNorm === opt.label;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          id={`lv-color-vidrio-${opt.id}`}
+                                          className={`lev-chip${active ? ' on' : ''}`}
+                                          aria-pressed={active}
+                                          onClick={() =>
+                                            setForm((prev) => ({ ...prev, colorVidrio: opt.label }))
+                                          }
+                                        >
+                                          {opt.hex && (
+                                            <span
+                                              className="lev-swatch"
+                                              style={{ backgroundColor: opt.hex }}
+                                              aria-hidden="true"
+                                            />
+                                          )}
+                                          <span>{opt.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        padding: '4px 12px 12px',
+                        borderTop: isLightMode ? '1px solid #e2e8f0' : '1px solid #1E293B',
+                      }}
+                    >
+                      <label>Más opciones de línea (México: Nacional, Española, Europea, Estructural)</label>
+                      <div className="lev-chip-group" role="group" aria-label="Línea de perfil">
+                        {LEV_LINEA_PERFIL_OPTS.map((opt) => {
+                          const active = form.lineaPerfil === opt.label;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`lev-chip${active ? ' on' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => {
+                                setForm((prev) => ({ ...prev, lineaPerfil: opt.label }));
+                                if (opt.id === 'otra') setShowMexicoLines(true);
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          id="lv-btn-mexico-lines"
+                          className={`lev-chip${showMexicoLines ? ' on' : ''}`}
+                          aria-expanded={showMexicoLines}
+                          onClick={() => setShowMexicoLines((prev) => !prev)}
+                        >
+                          {showMexicoLines ? '▲ Ocultar líneas MX' : '🇲🇽 Más líneas MX'}
+                        </button>
+                      </div>
+
+                      {form.lineaPerfil &&
+                        !LEV_LINEA_PERFIL_OPTS.some((o) => o.label === form.lineaPerfil) && (
+                          <div
+                            style={{
+                              marginTop: '6px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: isLightMode ? '#0369a1' : '#38bdf8',
+                            }}
+                          >
+                            Línea seleccionada: {form.lineaPerfil}
+                          </div>
+                        )}
+
+                      {showMexicoLines && (
+                        <div
+                          id="lv-mexico-lines-panel"
+                          style={{
+                            marginTop: '8px',
+                            padding: '10px',
+                            borderRadius: '12px',
+                            background: isLightMode ? '#ffffff' : '#161B22',
+                            border: isLightMode ? '1px solid #cbd5e1' : '1px solid #2A3241',
+                          }}
+                        >
+                          <div className="lev-chip-group" style={{ marginBottom: '8px' }}>
+                            {MEXICO_ALUMINUM_CATEGORIES.map((cat) => (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                className={`lev-chip${mexicoLineCat === cat.id ? ' on' : ''}`}
+                                onClick={() => setMexicoLineCat(cat.id)}
+                              >
+                                {cat.id === 'nacional'
+                                  ? 'Nacional (90°)'
+                                  : cat.id === 'espanola'
+                                    ? 'Española (45°)'
+                                    : cat.id === 'europea'
+                                      ? 'Europea (45°)'
+                                      : 'Estructural / Ind.'}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="lev-chip-group">
+                            {MEXICO_ALUMINUM_SYSTEMS.filter((s) => s.categoria === mexicoLineCat).map((sys) => {
+                              const active = form.lineaPerfil === sys.quickLabel;
+                              return (
+                                <button
+                                  key={sys.id}
+                                  type="button"
+                                  className={`lev-chip${active ? ' on' : ''}`}
+                                  title={`${sys.nombre} · ${sys.tipoCorte} · ${sys.cristalRecomendado}`}
+                                  onClick={() => {
+                                    setForm((prev) => ({ ...prev, lineaPerfil: sys.quickLabel }));
+                                    setCustomLineaText('');
+                                  }}
+                                >
+                                  {sys.quickLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <input
+                            id="lv-custom-linea"
+                            type="text"
+                            value={customLineaText}
+                            onChange={(e) => {
+                              setCustomLineaText(e.target.value);
+                              if (e.target.value.trim()) {
+                                setForm((prev) => ({ ...prev, lineaPerfil: e.target.value.trim() }));
+                              }
+                            }}
+                            placeholder="O escribe otra línea/serie (ej. Española 4600, Eurovent 100 mm, PTR 2x1)..."
+                            style={{ marginTop: '8px' }}
+                          />
+                        </div>
+                      )}
+
+                      <label>Mosquitero</label>
+                      <div className="lev-chip-group" role="group" aria-label="Mosquitero">
+                        {LEV_MOSQUITERO_OPTS.map((opt) => {
+                          const active = form.mosquitero === opt.label;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`lev-chip${active ? ' on' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => setForm((prev) => ({ ...prev, mosquitero: opt.label }))}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2765,9 +3399,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     marginTop: '10px',
                     padding: '10px 12px',
                     borderRadius: '10px',
-                    background: 'rgba(185, 28, 28, 0.22)',
-                    border: '1px solid rgba(248, 113, 113, 0.65)',
-                    color: '#fecaca',
+                    background: isLightMode ? '#fef2f2' : 'rgba(185, 28, 28, 0.22)',
+                    border: isLightMode ? '1px solid #dc2626' : '1px solid rgba(248, 113, 113, 0.65)',
+                    color: isLightMode ? '#991b1b' : '#fecaca',
                     fontSize: '13px',
                     fontWeight: 700,
                     lineHeight: 1.4,
@@ -2791,7 +3425,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       gap: '4px',
                     }}
                   >
-                    <small style={{ color: '#7dd3fc', fontSize: '11px', fontWeight: 700 }}>
+                    <small style={{ color: isLightMode ? '#0369a1' : '#7dd3fc', fontSize: '11px', fontWeight: 700 }}>
                       Vista previa del plano digitalizado
                     </small>
                     <DigitalWindowDrawingSvg
@@ -2801,6 +3435,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       hojas={form.hojas}
                       tipo={form.tipo}
                       fijoSuperior={form.fijoSuperior}
+                      fijoInferior={form.fijoInferior}
                       hojasDetalle={
                         form.hojasDetalle &&
                         form.hojasDetalle.length > 0 &&
@@ -2891,7 +3526,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     }
                     open={accPiezasOpen}
                     onToggle={() => setAccPiezasOpen((prev) => !prev)}
-                    tone="dark"
+                    tone={isLightMode ? 'light' : 'dark'}
                     className="card !p-0"
                     rightAction={
                       draft.piezas.length > 0 ? (
@@ -2907,12 +3542,26 @@ export const LevantamientoRapido: React.FC<Props> = ({
                             minHeight: '30px',
                             borderRadius: '999px',
                             border: allCutSelected
-                              ? '1px solid rgba(148, 163, 184, 0.55)'
-                              : '1px solid rgba(52, 211, 153, 0.75)',
+                              ? isLightMode
+                                ? '1px solid #94a3b8'
+                                : '1px solid rgba(148, 163, 184, 0.55)'
+                              : isLightMode
+                                ? '1px solid #059669'
+                                : '1px solid rgba(52, 211, 153, 0.75)',
                             background: allCutSelected
-                              ? 'rgba(30, 41, 59, 0.9)'
-                              : 'rgba(16, 185, 129, 0.22)',
-                            color: allCutSelected ? '#e2e8f0' : '#6ee7b7',
+                              ? isLightMode
+                                ? '#e2e8f0'
+                                : 'rgba(30, 41, 59, 0.9)'
+                              : isLightMode
+                                ? '#d1fae5'
+                                : 'rgba(16, 185, 129, 0.22)',
+                            color: allCutSelected
+                              ? isLightMode
+                                ? '#0f172a'
+                                : '#e2e8f0'
+                              : isLightMode
+                                ? '#065f46'
+                                : '#6ee7b7',
                             fontSize: '11px',
                             fontWeight: 800,
                             cursor: 'pointer',
@@ -2925,7 +3574,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     }
                   >
                     {draft.piezas.length === 0 ? (
-                      <div className="pv" style={{ color: '#94a3b8', padding: '8px 0' }}>
+                      <div className="pv" style={{ color: isLightMode ? '#475569' : '#94a3b8', padding: '8px 0' }}>
                         Aún no has agregado medidas. Captura arriba o usa el Escáner IA.
                       </div>
                     ) : (
@@ -2940,7 +3589,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                             marginBottom: '6px',
                           }}
                         >
-                          <small style={{ color: '#93c5fd', fontSize: '11.5px', fontWeight: 600 }}>
+                          <small style={{ color: isLightMode ? '#0369a1' : '#93c5fd', fontSize: '11.5px', fontWeight: 600 }}>
                             Marca el círculo ○/✓ de las medidas que deseas incluir en cortes de 6.10 m · Doble toque para editar
                           </small>
                         </div>
@@ -3328,7 +3977,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     }
                     open={accTramosOpen}
                     onToggle={() => setAccTramosOpen((prev) => !prev)}
-                    tone="dark"
+                    tone={isLightMode ? 'light' : 'dark'}
                     className="card !p-0"
                   >
                     {selectedPiezasForCut.length === 0 || !levOpt || levOpt.grupos.length === 0 ? (
@@ -3336,9 +3985,9 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         style={{
                           padding: '12px',
                           borderRadius: '11px',
-                          background: 'rgba(15, 23, 42, 0.7)',
-                          border: '1px dashed rgba(148, 163, 184, 0.45)',
-                          color: '#cbd5e1',
+                          background: isLightMode ? '#f8fafc' : 'rgba(15, 23, 42, 0.7)',
+                          border: isLightMode ? '1px dashed #94a3b8' : '1px dashed rgba(148, 163, 184, 0.45)',
+                          color: isLightMode ? '#334155' : '#cbd5e1',
                           fontSize: '12.5px',
                           fontWeight: 600,
                           lineHeight: 1.45,

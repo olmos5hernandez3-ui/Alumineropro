@@ -1517,10 +1517,12 @@ test('34. sanitizeWhatsappNumber y validateWhatsappNumber exigen exactamente 10 
   }
 });
 
-test('35. validatePiezaDimensiones exige ancho y alto mayores a 0 cm y menores a 600 cm', () => {
-  // Valores válidos físicamente posibles (> 0 y < 600)
+test('35. validatePiezaDimensiones exige ancho y alto mayores a 0 cm y hasta 1,200 cm', () => {
+  // Valores válidos físicamente posibles (> 0 y <= 1200)
   assert.equal(validatePiezaDimensiones(120, 100).valid, true);
   assert.equal(validatePiezaDimensiones(0.5, 599.5).valid, true);
+  assert.equal(validatePiezaDimensiones(850, 240).valid, true);
+  assert.equal(validatePiezaDimensiones(1200, 1200).valid, true);
   assert.equal(validatePiezaDimensiones(20, 210).valid, true);
 
   // Valores <= 0 son sospechosos
@@ -1536,16 +1538,16 @@ test('35. validatePiezaDimensiones exige ancho y alto mayores a 0 cm y menores a
     assert.match(res.error || '', /mayores a 0 cm/);
   }
 
-  // Valores >= 600 son sospechosos
+  // Valores > 1200 son sospechosos
   for (const [w, h] of [
-    [600, 100],
-    [120, 600],
-    [750, 100],
-    [120, 900],
+    [1200.5, 100],
+    [120, 1201],
+    [1500, 100],
+    [120, 1800],
   ]) {
     const res = validatePiezaDimensiones(w, h);
     assert.equal(res.valid, false);
-    assert.match(res.error || '', /menores a 600 cm/);
+    assert.match(res.error || '', /1,200 cm/);
   }
 
   // Valores no finitos
@@ -2471,13 +2473,14 @@ test('67. Panel Admin: filtro baseline de reinicio de contadores a 0 conserva so
   assert.equal(filterAdminRecordsByResetBaseline(rows, 0).length, 3);
 });
 
-test('68. Levantamiento Rápido: validación estricta de rango [15 cm, 500 cm]', () => {
+test('68. Levantamiento Rápido: validación estricta de rango [15 cm, 1,200 cm]', () => {
   assert.equal(LEV_MIN_CM, 15);
-  assert.equal(LEV_MAX_CM, 500);
+  assert.equal(LEV_MAX_CM, 1200);
 
   assert.equal(validateLevantamientoStrictRange(15, 15).valid, true);
   assert.equal(validateLevantamientoStrictRange(120, 210).valid, true);
-  assert.equal(validateLevantamientoStrictRange(500, 500).valid, true);
+  assert.equal(validateLevantamientoStrictRange(850, 240).valid, true);
+  assert.equal(validateLevantamientoStrictRange(1200, 1200).valid, true);
 
   const tooSmallW = validateLevantamientoStrictRange(14.9, 120);
   assert.equal(tooSmallW.valid, false);
@@ -2487,17 +2490,17 @@ test('68. Levantamiento Rápido: validación estricta de rango [15 cm, 500 cm]',
   assert.equal(tooSmallH.valid, false);
   assert.match(tooSmallH.error || '', /15 cm/);
 
-  const tooLargeW = validateLevantamientoStrictRange(501, 120);
+  const tooLargeW = validateLevantamientoStrictRange(1201, 120);
   assert.equal(tooLargeW.valid, false);
-  assert.match(tooLargeW.error || '', /500 cm/);
+  assert.match(tooLargeW.error || '', /1,?200 cm/);
 
-  const tooLargeH = validateLevantamientoStrictRange(120, 550);
+  const tooLargeH = validateLevantamientoStrictRange(120, 1250);
   assert.equal(tooLargeH.valid, false);
-  assert.match(tooLargeH.error || '', /500 cm/);
+  assert.match(tooLargeH.error || '', /1,?200 cm/);
 
   // También integrada dentro de validateRealisticOpeningDimensions
   assert.equal(validateRealisticOpeningDimensions(10, 100, 'Ventana Corrediza').valid, false);
-  assert.equal(validateRealisticOpeningDimensions(100, 520, 'Puerta Abatible').valid, false);
+  assert.equal(validateRealisticOpeningDimensions(100, 1250, 'Puerta Abatible').valid, false);
 });
 
 test('69. Onboarding obligatorio de Mi Taller y parseo dinámico de referidos (?ref & ?refName)', () => {

@@ -72,11 +72,13 @@ import {
   buildUnifiedCatalogItems,
   CATALOG_MAIN_CATEGORIES,
   CatalogMainCategoryId,
+  CatalogSortMode,
   CloudCatalogHerrajeDoc,
   CloudCatalogPerfilDoc,
   filterGuidedCatalog,
   formatCatalogDimensions,
   normalizeCatalogBrand,
+  sortCatalogItems,
   UnifiedCatalogItem,
 } from '../utils/catalogFilterHelpers';
 import { MisLineasQuickBar } from './MisLineasSelector';
@@ -1403,23 +1405,25 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     return availableSubfamilias.some((s) => s.id === activeSubfamilia) ? activeSubfamilia : 'all';
   }, [activeSubfamilia, availableSubfamilias]);
 
-  // Final filtered list
-  const filteredItems = useMemo(
-    () =>
-      filterGuidedCatalog({
-        items: unifiedItems,
-        mainCategory: activeCategory,
-        brandId: resolvedBrandId,
-        subfamilia: resolvedSubfamilia,
-        globalQuery: debouncedGlobalQuery,
-      }),
-    [unifiedItems, activeCategory, resolvedBrandId, resolvedSubfamilia, debouncedGlobalQuery]
-  );
+  const [sortMode, setSortMode] = useState<CatalogSortMode>('mas_usados');
 
-  // Reset visible pagination when selection or query changes
+  // Final filtered and smartly sorted list (⭐ Más usados primero + A-Z, o 🔤 A - Z)
+  const filteredItems = useMemo(() => {
+    const rawFiltered = filterGuidedCatalog({
+      items: unifiedItems,
+      mainCategory: activeCategory,
+      brandId: resolvedBrandId,
+      subfamilia: resolvedSubfamilia,
+      globalQuery: debouncedGlobalQuery,
+    });
+    const isGlobal = debouncedGlobalQuery.trim().length > 0;
+    return sortCatalogItems(rawFiltered, sortMode, isGlobal ? undefined : activeCategory);
+  }, [unifiedItems, activeCategory, resolvedBrandId, resolvedSubfamilia, debouncedGlobalQuery, sortMode]);
+
+  // Reset visible pagination when selection, query or sort changes
   useEffect(() => {
     setVisibleLimit(INITIAL_PAGE_SIZE);
-  }, [activeCategory, resolvedBrandId, resolvedSubfamilia, debouncedGlobalQuery]);
+  }, [activeCategory, resolvedBrandId, resolvedSubfamilia, debouncedGlobalQuery, sortMode]);
 
   const visibleItems = useMemo(
     () => filteredItems.slice(0, visibleLimit),
@@ -1613,14 +1617,49 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
 
       {/* CONTENEDOR PRINCIPAL UNIFICADO */}
       <div className="bg-white text-slate-900 border border-slate-300 rounded-[20px] p-4 sm:p-5 shadow-xl flex flex-col gap-5">
-        {/* BUSCADOR GLOBAL INTELIGENTE (ARRIBA) */}
+        {/* BUSCADOR GLOBAL INTELIGENTE + ORDEN RÁPIDO (ARRIBA) */}
         <div className="flex flex-col gap-2">
-          <label
-            htmlFor="input-global-catalog-search"
-            className="text-[12px] font-extrabold uppercase tracking-wider text-slate-500"
-          >
-            Buscador global inteligente
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="input-global-catalog-search"
+              className="text-[12px] font-extrabold uppercase tracking-wider text-slate-600"
+            >
+              Buscador global inteligente
+            </label>
+            <div
+              id="catalog-sort-toggle"
+              role="group"
+              aria-label="Ordenar catálogo visual"
+              className="inline-flex items-center rounded-xl border border-slate-300 bg-slate-100 p-0.5 shadow-2xs"
+            >
+              <button
+                type="button"
+                id="btn-catalog-sort-mas-usados"
+                aria-pressed={sortMode === 'mas_usados'}
+                onClick={() => setSortMode('mas_usados')}
+                className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                  sortMode === 'mas_usados'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'bg-transparent text-slate-700 hover:bg-slate-200/80'
+                }`}
+              >
+                ⭐ Más usados
+              </button>
+              <button
+                type="button"
+                id="btn-catalog-sort-az"
+                aria-pressed={sortMode === 'az'}
+                onClick={() => setSortMode('az')}
+                className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                  sortMode === 'az'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-transparent text-slate-700 hover:bg-slate-200/80'
+                }`}
+              >
+                🔤 A - Z
+              </button>
+            </div>
+          </div>
           <div className="relative flex items-center">
             <Search
               className="w-4.5 h-4.5 text-slate-400 absolute left-3.5 pointer-events-none"

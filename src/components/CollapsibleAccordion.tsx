@@ -44,8 +44,8 @@ export const CollapsibleAccordion: React.FC<CollapsibleAccordionProps> = ({
             ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
             : 'bg-slate-800/90 text-slate-300 border border-slate-700'
           : open
-            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-            : 'bg-slate-100 text-slate-600 border border-slate-200'
+            ? 'bg-blue-50 text-blue-800 border border-blue-300'
+            : 'bg-slate-100 text-slate-800 border border-slate-300'
       }`}
     >
       {open ? '▾' : '▸'}
@@ -110,7 +110,7 @@ export const CollapsibleAccordion: React.FC<CollapsibleAccordionProps> = ({
               {summary && (
                 <span
                   className={`text-[12px] font-semibold leading-snug break-words min-w-0 ${
-                    isDark ? 'text-slate-300' : 'text-slate-600'
+                    isDark ? 'text-slate-300' : 'text-slate-700'
                   }`}
                 >
                   {summary}
@@ -164,7 +164,7 @@ export const CollapsibleAccordion: React.FC<CollapsibleAccordionProps> = ({
               {summary && (
                 <span
                   className={`block text-[11.5px] font-semibold leading-snug mt-0.5 break-words ${
-                    isDark ? 'text-slate-200' : 'text-slate-600'
+                    isDark ? 'text-slate-200' : 'text-slate-700'
                   }`}
                 >
                   {summary}

@@ -17,6 +17,7 @@ interface DigitalWindowDrawingSvgProps {
   hojas?: string;
   tipo?: string;
   fijoSuperior?: SketchFijoSuperior | null;
+  fijoInferior?: SketchFijoSuperior | null;
   hojasDetalle?: SketchHojaDetalle[] | null;
   selected?: boolean;
   compact?: boolean;
@@ -47,6 +48,7 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
   hojas,
   tipo,
   fijoSuperior,
+  fijoInferior,
   hojasDetalle,
   selected = false,
   compact = false,
@@ -64,9 +66,19 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
       Number(fijoSuperior.alto) < safeH
   );
   const transomAltoCm = hasTransom ? Math.round(Number(fijoSuperior!.alto) * 10) / 10 : 0;
-  const lowerAltoCm = hasTransom ? Math.round((safeH - transomAltoCm) * 10) / 10 : safeH;
+  const hasBottomTransom = Boolean(
+    fijoInferior &&
+      fijoInferior.activo &&
+      Number(fijoInferior.alto) > 0 &&
+      transomAltoCm + Number(fijoInferior.alto) < safeH
+  );
+  const bottomTransomAltoCm = hasBottomTransom ? Math.round(Number(fijoInferior!.alto) * 10) / 10 : 0;
+  const lowerAltoCm = Math.round((safeH - transomAltoCm - bottomTransomAltoCm) * 10) / 10;
   const transomDivisions = hasTransom
     ? Math.max(1, Math.min(6, Math.round(Number(fijoSuperior!.divisiones) || 1)))
+    : 0;
+  const bottomDivisions = hasBottomTransom
+    ? Math.max(1, Math.min(6, Math.round(Number(fijoInferior!.divisiones) || 1)))
     : 0;
 
   const hasPartialWidths =
@@ -105,13 +117,18 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
   const iw = Math.max(24, fw - innerInset * 2);
   const ih = Math.max(24, fh - innerInset * 2);
 
-  // Altura del nivel superior (fijoSuperior) y nivel inferior (hojas)
+  // Altura del nivel superior (fijoSuperior), centro (hojas) e inferior (fijoInferior)
   const transomRatio = hasTransom
-    ? Math.max(0.18, Math.min(0.46, transomAltoCm / safeH))
+    ? Math.max(0.16, Math.min(0.4, transomAltoCm / safeH))
+    : 0;
+  const bottomRatio = hasBottomTransom
+    ? Math.max(0.16, Math.min(0.4, bottomTransomAltoCm / safeH))
     : 0;
   const transomH = hasTransom ? Math.round(ih * transomRatio) : 0;
+  const bottomTransomH = hasBottomTransom ? Math.round(ih * bottomRatio) : 0;
   const lowerY = iy + transomH;
-  const lowerH = Math.max(18, ih - transomH);
+  const lowerH = Math.max(18, ih - transomH - bottomTransomH);
+  const bottomTransomY = lowerY + lowerH;
 
   // Anchos proporcionales de cada hoja inferior
   const leafWidths = computeProportionalLeafWidths(leaves, iw);
@@ -349,6 +366,50 @@ export const DigitalWindowDrawingSvg: React.FC<DigitalWindowDrawingSvgProps> = (
             </g>
           );
         })}
+
+        {/* NIVEL INFERIOR ADICIONAL: FIJO INFERIOR / ANTEPECHO */}
+        {hasBottomTransom && bottomTransomH > 0 && (
+          <g data-testid="svg-fijo-inferior">
+            <line
+              x1={fx + 1}
+              y1={bottomTransomY}
+              x2={fx + fw - 1}
+              y2={bottomTransomY}
+              stroke={strokeFrame}
+              strokeWidth="2.4"
+            />
+            {Array.from({ length: bottomDivisions }).map((_, bIdx) => {
+              const bw = iw / bottomDivisions;
+              const bx = ix + bIdx * bw;
+              const bcx = bx + bw / 2;
+              const bcy = bottomTransomY + bottomTransomH / 2;
+              return (
+                <g key={`bottom-transom-${bIdx}`}>
+                  <rect
+                    x={bx + 1}
+                    y={bottomTransomY + 1}
+                    width={Math.max(4, bw - 2)}
+                    height={Math.max(4, bottomTransomH - 2)}
+                    fill="#f0f9ff"
+                    stroke={strokeFrame}
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x={bcx}
+                    y={bcy + 3.5}
+                    textAnchor="middle"
+                    fontSize={bottomTransomH < 22 ? '8.5' : '10'}
+                    fontWeight="800"
+                    fill="#0f172a"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  >
+                    O
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
 
         {/* COTA SUPERIOR: ANCHO TOTAL (cuando abajo se muestran anchos parciales por hoja) */}
         {hasPartialWidths && (

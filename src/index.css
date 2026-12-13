@@ -2458,6 +2458,66 @@ html[data-theme="light"] #lev-root input, html[data-theme="light"] #lev-root sel
   border-color: #CBD5E1 !important;
 }
 
+html[data-theme="light"] #lev-root label {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] #lev-root .pv {
+  color: #0369a1 !important;
+}
+
+html[data-theme="light"] #lev-root .qty b {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] #lev-root .qty button,
+html[data-theme="light"] #lev-root .gh {
+  color: #0f172a !important;
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] #lev-root .seg {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] #lev-root .seg button:not(.on) {
+  color: #334155 !important;
+  background: transparent !important;
+}
+
+html[data-theme="light"] #lev-root .lev-chip:not(.on) {
+  color: #0f172a !important;
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] #lev-root .it {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] #lev-root .it .tx b {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] #lev-root .it small {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] #lev-root .lev-piece-badge {
+  background: #e2e8f0 !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] #lev-root .tot {
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
 html[data-skin="basica"][data-theme="dark"], html[data-theme="dark"]:not([data-skin]) {
   --sk-bg: #0f1218;
   --sk-header: #13161f;

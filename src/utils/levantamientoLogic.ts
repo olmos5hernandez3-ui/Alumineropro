@@ -166,6 +166,7 @@ export interface LevantamientoPieza {
   mosquitero?: string;
   hojas?: string;
   fijoSuperior?: SketchFijoSuperior;
+  fijoInferior?: SketchFijoSuperior;
   hojasDetalle?: SketchHojaDetalle[];
   piezasCatalogoSeleccionadas?: LevantamientoCatalogoSeleccion[];
   notas: string;
@@ -842,6 +843,7 @@ export interface RawSketchScanPayload {
   hojas?: unknown;
   hojasDetalle?: unknown;
   fijoSuperior?: unknown;
+  fijoInferior?: unknown;
   configuracionHojas?: unknown;
   cantidadHojas?: unknown;
   disposicionHojas?: unknown;
@@ -867,6 +869,7 @@ export interface NormalizedSketchScanResult {
   hojasCorredizas: number;
   hojasFijas: number;
   fijoSuperior: SketchFijoSuperior;
+  fijoInferior?: SketchFijoSuperior;
   hojasDetalle: SketchHojaDetalle[];
   anchoMm: number | null;
   altoMm: number | null;
@@ -1045,28 +1048,28 @@ export function convertSketchDimensionToCm(
   } else if (!alreadyInCm) {
     if (unit === 'mm') {
       // Si el modelo mezcló unidades dentro de la pieza y mandó metros (ej. 1.18) en un campo mm
-      cm = num > 0 && num <= 6 ? num * 100 : num / 10;
+      cm = num > 0 && num <= 12 ? num * 100 : num / 10;
     } else if (unit === 'm') {
       // Si el modelo mandó cm (ej. 77) dentro de una pieza marcada como m
-      cm = num > 10 && num <= 600 ? num : num > 600 && num <= 6000 ? num / 10 : num * 100;
-    } else if (num > 600 && num <= 6000) {
+      cm = num > 12 && num <= 1200 ? num : num > 1200 && num <= 12000 ? num / 10 : num * 100;
+    } else if (num > 1200 && num <= 12000) {
       // Probable lectura en milímetros sin etiqueta explícita
       cm = num / 10;
-    } else if (num > 0 && num <= 6) {
-      // Probable lectura en metros sin etiqueta explícita (ej. 1.50 x 1.20 o 1.18 mts)
+    } else if (num > 0 && num <= 12) {
+      // Probable lectura en metros sin etiqueta explícita (ej. 1.50 x 1.20 o 8.50 mts)
       cm = num * 100;
     }
   } else {
     // Incluso si el modelo dijo "anchoCm", corregir errores obvios de escala (mm o m)
-    if (num > 600 && num <= 6000) {
+    if (num > 1200 && num <= 12000) {
       cm = num / 10;
-    } else if (num > 0 && num <= 6) {
+    } else if (num > 0 && num <= 12) {
       cm = num * 100;
     }
   }
 
   const rounded = Math.round(cm * 10) / 10;
-  if (rounded < 5 || rounded > 1000) return null;
+  if (rounded < 5 || rounded > 1200) return null;
   return rounded;
 }
 
@@ -1193,13 +1196,19 @@ export function normalizeScannedSketchResult(
     hojasDetalle.every((h) => h.ancho > 0)
   ) {
     const sumAnchos = hojasDetalle.reduce((acc, h) => acc + h.ancho, 0);
-    if (sumAnchos >= 5 && sumAnchos <= 1000) {
+    if (sumAnchos >= 5 && sumAnchos <= 1200) {
       anchoCm = Math.round(sumAnchos * 10) / 10;
     }
   }
 
   const fijoSuperior = normalizeSketchFijoSuperior(
     raw.fijoSuperior,
+    effectiveUnit,
+    effectiveAlreadyCm,
+    altoCm
+  );
+  const fijoInferior = normalizeSketchFijoSuperior(
+    raw.fijoInferior,
     effectiveUnit,
     effectiveAlreadyCm,
     altoCm
@@ -1228,6 +1237,13 @@ export function normalizeScannedSketchResult(
     layoutParts.push(
       `Fijo superior ${formatMedida(fijoSuperior.alto)} cm${
         fijoSuperior.divisiones > 1 ? ` (${fijoSuperior.divisiones} div.)` : ''
+      }`
+    );
+  }
+  if (fijoInferior.activo) {
+    layoutParts.push(
+      `Fijo inferior ${formatMedida(fijoInferior.alto)} cm${
+        fijoInferior.divisiones > 1 ? ` (${fijoInferior.divisiones} div.)` : ''
       }`
     );
   }
@@ -1271,8 +1287,9 @@ export function normalizeScannedSketchResult(
     anchoCm && altoCm
       ? `${formatMedida(anchoCm)} × ${formatMedida(altoCm)} cm (${anchoMm} × ${altoMm} mm)`
       : 'Medidas por confirmar';
-  const fijoTag = fijoSuperior.activo ? ` · Fijo sup. ${formatMedida(fijoSuperior.alto)} cm` : '';
-  const resumenCorto = `${tipo} · ${dimsSummary}${hojasDistribucion ? ` · ${hojasDistribucion}` : ''}${fijoTag}`;
+  const fijoSupTag = fijoSuperior.activo ? ` · Fijo sup. ${formatMedida(fijoSuperior.alto)} cm` : '';
+  const fijoInfTag = fijoInferior.activo ? ` · Fijo inf. ${formatMedida(fijoInferior.alto)} cm` : '';
+  const resumenCorto = `${tipo} · ${dimsSummary}${hojasDistribucion ? ` · ${hojasDistribucion}` : ''}${fijoSupTag}${fijoInfTag}`;
 
   return {
     tipo,
@@ -1282,6 +1299,7 @@ export function normalizeScannedSketchResult(
     hojasCorredizas,
     hojasFijas,
     fijoSuperior,
+    fijoInferior,
     hojasDetalle,
     anchoMm,
     altoMm,
@@ -1386,7 +1404,8 @@ export function applyQuickDispositionToSketchItem<T extends NormalizedSketchScan
     item.anchoCm && item.altoCm
       ? `${formatMedida(item.anchoCm)} × ${formatMedida(item.altoCm)} cm (${item.anchoMm ?? Math.round(item.anchoCm * 10)} × ${item.altoMm ?? Math.round(item.altoCm * 10)} mm)`
       : 'Medidas por confirmar';
-  const fijoTag = item.fijoSuperior?.activo ? ` · Fijo sup. ${formatMedida(item.fijoSuperior.alto)} cm` : '';
+  const fijoSupTag = item.fijoSuperior?.activo ? ` · Fijo sup. ${formatMedida(item.fijoSuperior.alto)} cm` : '';
+  const fijoInfTag = item.fijoInferior?.activo ? ` · Fijo inf. ${formatMedida(item.fijoInferior.alto)} cm` : '';
 
   return {
     ...item,
@@ -1398,7 +1417,7 @@ export function applyQuickDispositionToSketchItem<T extends NormalizedSketchScan
     hojasFijas: nextHojasFijas,
     hojasDetalle: [],
     notasFormateadas: `Croquis IA: Disposición ${nextHojasDistribucion} (${nextHojas} hoja${nextHojas === 1 ? '' : 's'})`,
-    resumenCorto: `${nextTipo} · ${dimsSummary} · ${nextHojasDistribucion}${fijoTag}`,
+    resumenCorto: `${nextTipo} · ${dimsSummary} · ${nextHojasDistribucion}${fijoSupTag}${fijoInfTag}`,
   };
 }
 
@@ -1451,6 +1470,7 @@ export function buildLevantamientoPiezasFromMultiSketch(
     const isMosqAbatible = item.tipo === 'Mosquitero abatible';
     const hojasStr = item.hojasDistribucion || (item.tipo === 'Ventana Fija' ? 'O' : undefined);
     const fijoSup = item.fijoSuperior?.activo ? item.fijoSuperior : undefined;
+    const fijoInf = item.fijoInferior?.activo ? item.fijoInferior : undefined;
     const hojasDet = item.hojasDetalle && item.hojasDetalle.length > 0 ? item.hojasDetalle : undefined;
 
     const fotoLimpia = buildCleanSvgDataUrl({
@@ -1476,6 +1496,7 @@ export function buildLevantamientoPiezasFromMultiSketch(
       mosquitero: isMosqAbatible ? 'Mosquitero abatible' : defaultSpecs.mosquitero || 'Sin mosquitero',
       ...(hojasStr ? { hojas: hojasStr } : {}),
       ...(fijoSup ? { fijoSuperior: fijoSup } : {}),
+      ...(fijoInf ? { fijoInferior: fijoInf } : {}),
       ...(hojasDet ? { hojasDetalle: hojasDet } : {}),
       notas: item.notasFormateadas || '',
       foto: fotoLimpia,

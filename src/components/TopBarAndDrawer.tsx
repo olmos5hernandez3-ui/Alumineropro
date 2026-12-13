@@ -17,6 +17,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  QrCode,
   RefreshCw,
   Scale,
   Store,
@@ -1865,14 +1866,30 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             type="button"
             id="btn-drawer-recomendar"
             onClick={onOpenRecomendar}
-            className={`flex items-center justify-between w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-[13.5px] font-extrabold text-left cursor-pointer transition-all active:scale-[0.99] ${
-              isDark
-                ? 'border-emerald-400/75 bg-gradient-to-r from-emerald-600/35 to-teal-600/35 hover:from-emerald-600/50 text-white'
-                : 'border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-950'
-            }`}
+            className="flex items-center justify-between gap-2.5 w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border-2 border-amber-300 dark:border-amber-200 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:via-amber-400 hover:to-orange-400 text-slate-950 text-left cursor-pointer shadow-lg shadow-amber-500/30 transition-all active:scale-[0.985]"
           >
-            <span>📲 Recomendar App (QR)</span>
-            <span className="text-[16px] leading-none">›</span>
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-950/15 border border-slate-950/20 text-slate-950 shrink-0"
+                aria-hidden="true"
+              >
+                <QrCode className="w-5 h-5 stroke-[2.4]" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[14px] font-black text-slate-950 leading-tight">
+                  📲 Recomendar App (QR)
+                </span>
+                <span className="block text-[11px] font-bold text-slate-900/90 leading-snug">
+                  Comparte con colegas en 1 toque
+                </span>
+              </span>
+            </span>
+            <span
+              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-950/15 text-slate-950 text-[16px] font-black leading-none shrink-0"
+              aria-hidden="true"
+            >
+              ›
+            </span>
           </button>
 
           {/* 5. Sugerir Línea o Perfil */}

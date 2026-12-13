@@ -5863,10 +5863,10 @@ export function validatePiezaDimensiones(
       error: `Medidas sospechosas (${ancho} × ${alto} cm): el ancho y el alto deben ser mayores a 0 cm.`,
     };
   }
-  if (ancho >= 600 || alto >= 600) {
+  if (ancho > 1200 || alto > 1200) {
     return {
       valid: false,
-      error: `Medidas sospechosas (${ancho} × ${alto} cm): el ancho y el alto deben ser menores a 600 cm.`,
+      error: `Medidas sospechosas (${ancho} × ${alto} cm): el ancho y el alto no pueden superar 1,200 cm (12 m).`,
     };
   }
   return { valid: true };
@@ -6146,7 +6146,7 @@ export const MEXICO_ALUMINUM_SYSTEMS: MexicoAluminumSystemItem[] = [
 // ==================== VALIDACIÓN REALISTA DE MEDIDAS (LEVANTAMIENTO) ====================
 
 export const LEV_MIN_CM = 15;
-export const LEV_MAX_CM = 500;
+export const LEV_MAX_CM = 1200;
 
 export function validateLevantamientoStrictRange(
   anchoCm: number,
@@ -6215,7 +6215,7 @@ export function validateRealisticOpeningDimensions(
   }
 
   const ratio = Math.max(ancho / alto, alto / ancho);
-  if (ratio > 12) {
+  if (ratio > 20) {
     return {
       valid: false,
       error: `Proporción irreal (${ancho} × ${alto} cm): revisa que el ancho y el alto estén en la misma unidad (cm o m).`,

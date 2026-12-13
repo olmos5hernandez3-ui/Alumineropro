@@ -437,9 +437,23 @@ export function classifyUnifiedMainCategory(params: {
   if (params.isGlassPanel) return 'vidrios_bano';
 
   const catNorm = normalizeCatalogSearchText(params.cloudCategoria || '');
+  const nameNorm = normalizeCatalogSearchText(params.nombre || '');
   const textNorm = normalizeCatalogSearchText(
     `${params.nombre} ${params.linea || ''} ${params.serie || ''} ${params.subcategoria || ''} ${params.uso || ''}`
   );
+
+  // Explicit hardware fasteners (rivets & screws) always stay in Herrajes even if description mentions bath/vinyl
+  if (
+    params.tipo !== 'perfil' &&
+    (nameNorm.includes('remach') ||
+      nameNorm.includes('rivet') ||
+      nameNorm.includes('tornill') ||
+      nameNorm.includes('pija') ||
+      nameNorm.includes('taquete') ||
+      nameNorm.includes('chilillo'))
+  ) {
+    return 'herrajes';
+  }
 
   // Explicit cloud categories for sealants, vinyls & mesh
   if (
@@ -588,6 +602,74 @@ export function classifyUnifiedSubfamilia(
   }
 
   if (mainCategory === 'herrajes') {
+    const nameNorm = normalizeCatalogSearchText(params.nombre || '');
+    const primaryHay = normalizeCatalogSearchText(
+      `${params.nombre} ${params.subcategoria || ''} ${params.cloudCategoria || ''}`
+    );
+
+    const isScrewText = (txt: string): boolean =>
+      txt.includes('tornill') ||
+      txt.includes('pija') ||
+      txt.includes('taquete') ||
+      txt.includes('chilillo') ||
+      txt.includes('birlo') ||
+      txt.includes('tuerca') ||
+      txt.includes('rondana') ||
+      txt.includes('arandela');
+
+    const isRivetText = (txt: string): boolean =>
+      txt.includes('remach') ||
+      txt.includes('rivet') ||
+      /\bpop\b/.test(txt);
+
+    // 1) Fastener identity in item name takes priority over secondary description text
+    //    so rivets mentioning "para escuadras o jaladeras" stay in Remaches,
+    //    and any screw misgrouped under a Remaches cloud category lands cleanly in Tornillería.
+    if (isScrewText(nameNorm)) {
+      return 'Tornillería';
+    }
+    if (isRivetText(nameNorm)) {
+      return 'Remaches';
+    }
+
+    // 2) Match primary hardware family by item name/subcategoria first
+    if (primaryHay.includes('carretilla') || primaryHay.includes('rodamiento') || primaryHay.includes('carro')) {
+      return 'Carretillas';
+    }
+    if (primaryHay.includes('bisagra') || primaryHay.includes('pivote') || primaryHay.includes('hidraulica')) {
+      return 'Bisagras';
+    }
+    if (primaryHay.includes('chapa') || primaryHay.includes('cerradura') || primaryHay.includes('multipunto') || primaryHay.includes('cerrojo')) {
+      return 'Chapas';
+    }
+    if (primaryHay.includes('jaladera') || primaryHay.includes('toallero') || primaryHay.includes('unero') || primaryHay.includes('tirador')) {
+      return 'Jaladeras';
+    }
+    if (primaryHay.includes('cierre') || primaryHay.includes('seguro') || primaryHay.includes('manija') || primaryHay.includes('manilla') || primaryHay.includes('cremona')) {
+      return 'Cierres y Manillas';
+    }
+    if (primaryHay.includes('conector') || primaryHay.includes('escuadra') || primaryHay.includes('herraje ara') || primaryHay.includes('herraje punto') || primaryHay.includes('clip') || primaryHay.includes('soporte')) {
+      return 'Conectores y Escuadras';
+    }
+    if (isRivetText(primaryHay) && !isScrewText(primaryHay)) {
+      return 'Remaches';
+    }
+    if (isScrewText(primaryHay)) {
+      return 'Tornillería';
+    }
+    if (primaryHay.includes('barra') || primaryHay.includes('brazo') || primaryHay.includes('cierrapuertas') || primaryHay.includes('antipanico')) {
+      return 'Barras y Brazos';
+    }
+
+    // 3) Fallback across full text including uso/descripcion (excluding incidental phrases like "con remaches" / "incluye remaches")
+    const hasIncidentalRivetMention =
+      /(?:con|sin|incluye|usa|fijacion con|fijar con|para)\s+remach/.test(hay);
+    if (isRivetText(hay) && !hasIncidentalRivetMention && !isScrewText(nameNorm)) {
+      return 'Remaches';
+    }
+    if (isScrewText(hay)) {
+      return 'Tornillería';
+    }
     if (hay.includes('carretilla') || hay.includes('rodamiento') || hay.includes('carro')) {
       return 'Carretillas';
     }
@@ -605,9 +687,6 @@ export function classifyUnifiedSubfamilia(
     }
     if (hay.includes('conector') || hay.includes('escuadra') || hay.includes('herraje ara') || hay.includes('herraje punto') || hay.includes('clip') || hay.includes('soporte')) {
       return 'Conectores y Escuadras';
-    }
-    if (hay.includes('pija') || hay.includes('tornill') || hay.includes('remache') || hay.includes('taquete')) {
-      return 'Tornillería y Remaches';
     }
     if (hay.includes('barra') || hay.includes('brazo') || hay.includes('cierrapuertas') || hay.includes('antipanico')) {
       return 'Barras y Brazos';
@@ -1703,6 +1782,53 @@ export function buildBrandsForCategory(
  */
 function getItemSubfamilias(it: UnifiedCatalogItem): string[] {
   const primary = it.subfamilia || 'General';
+  if (it.mainCategory === 'herrajes') {
+    const nameNorm = normalizeCatalogSearchText(it.nombre || '');
+    const fullNorm = normalizeCatalogSearchText(
+      `${it.nombre || ''} ${it.subcategoria || ''} ${it.uso || ''} ${it.linea || ''}`
+    );
+    const isExplicitScrew =
+      nameNorm.includes('tornill') ||
+      nameNorm.includes('pija') ||
+      nameNorm.includes('taquete') ||
+      nameNorm.includes('chilillo') ||
+      nameNorm.includes('birlo') ||
+      nameNorm.includes('tuerca');
+    if (isExplicitScrew) {
+      return ['Tornillería'];
+    }
+    const isExplicitOtherHardware =
+      nameNorm.includes('manija') ||
+      nameNorm.includes('manilla') ||
+      nameNorm.includes('cierre') ||
+      nameNorm.includes('cerradura') ||
+      nameNorm.includes('chapa') ||
+      nameNorm.includes('jaladera') ||
+      nameNorm.includes('bisagra') ||
+      nameNorm.includes('carretilla') ||
+      nameNorm.includes('brazo') ||
+      nameNorm.includes('barra') ||
+      nameNorm.includes('escuadra') ||
+      nameNorm.includes('pivote');
+    const nameOrCatNorm = normalizeCatalogSearchText(
+      `${it.nombre || ''} ${it.subcategoria || ''} ${it.cloudCategoria || ''}`
+    );
+    const hasIncidentalRivetMention =
+      /(?:con|sin|incluye|usa|fijacion con|fijar con|para)\s+remach/.test(fullNorm);
+    const isRealRivetMatch =
+      nameNorm.includes('remach') ||
+      nameNorm.includes('rivet') ||
+      /\bpop\b/.test(nameNorm) ||
+      (!isExplicitOtherHardware &&
+        (nameOrCatNorm.includes('remach') ||
+          nameOrCatNorm.includes('rivet') ||
+          ((fullNorm.includes('remach') || fullNorm.includes('rivet')) &&
+            !hasIncidentalRivetMention)));
+    if (isRealRivetMatch && primary !== 'Remaches') {
+      return [primary, 'Remaches'];
+    }
+    return [primary];
+  }
   if (it.mainCategory !== 'perfiles') return [primary];
   const noteNorm = normalizeCatalogSearchText(`${it.notasTaller || ''} ${it.uso || ''}`);
   const isShared2And3 =
@@ -1712,6 +1838,97 @@ function getItemSubfamilias(it: UnifiedCatalogItem): string[] {
   if (!isShared2And3) return [primary];
   const set = new Set<string>([primary, 'Serie 2"', 'Serie 3"']);
   return Array.from(set);
+}
+
+export type CatalogSortMode = 'mas_usados' | 'az';
+
+export const PERFILES_WORKSHOP_PRIORITY_GROUPS: ReadonlyArray<{
+  label: string;
+  keywords: ReadonlyArray<string>;
+}> = [
+  { label: 'Cerco', keywords: ['cerco'] },
+  { label: 'Zoclo', keywords: ['zoclo'] },
+  { label: 'Riel', keywords: ['riel'] },
+  { label: 'Traslape', keywords: ['traslape'] },
+  { label: 'Bolsa', keywords: ['bolsa'] },
+  { label: 'Junquillo', keywords: ['junquillo'] },
+  { label: 'Mosquitero', keywords: ['mosquitero'] },
+  { label: 'Tubo', keywords: ['tubo', 'tubular'] },
+  { label: 'Ángulo', keywords: ['angulo'] },
+  { label: 'Duela', keywords: ['duela'] },
+];
+
+export const HERRAJES_WORKSHOP_PRIORITY_GROUPS: ReadonlyArray<{
+  label: string;
+  keywords: ReadonlyArray<string>;
+}> = [
+  { label: 'Carretilla', keywords: ['carretilla', 'rodamiento'] },
+  { label: 'Jaladera', keywords: ['jaladera', 'tirador', 'unero'] },
+  { label: 'Cerradura', keywords: ['cerradura', 'chapa'] },
+  { label: 'Bisagra', keywords: ['bisagra'] },
+  { label: 'Brazo', keywords: ['brazo'] },
+  { label: 'Felpa', keywords: ['felpa'] },
+  { label: 'Vinil', keywords: ['vinil'] },
+  { label: 'Escuadra', keywords: ['escuadra'] },
+  { label: 'Tornillo', keywords: ['tornill', 'pija'] },
+  { label: 'Remache', keywords: ['remach', 'rivet'] },
+];
+
+export function getCatalogWorkshopPriorityRank(
+  item: Pick<UnifiedCatalogItem, 'nombre' | 'subcategoria' | 'subfamilia' | 'mainCategory'>,
+  categoryOverride?: CatalogMainCategoryId
+): number {
+  const effectiveCategory = categoryOverride ?? item.mainCategory;
+  const groups =
+    effectiveCategory === 'perfiles'
+      ? PERFILES_WORKSHOP_PRIORITY_GROUPS
+      : HERRAJES_WORKSHOP_PRIORITY_GROUPS;
+
+  const nameNorm = normalizeCatalogSearchText(item.nombre || '');
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i].keywords.some((kw) => nameNorm.includes(kw))) {
+      return i;
+    }
+  }
+
+  const secondaryNorm = normalizeCatalogSearchText(
+    `${item.subcategoria || ''} ${item.subfamilia || ''}`
+  );
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i].keywords.some((kw) => secondaryNorm.includes(kw))) {
+      return i;
+    }
+  }
+
+  return groups.length;
+}
+
+/**
+ * Orden inteligente del Catálogo Visual:
+ * - 'mas_usados': agrupa primero las piezas más utilizadas en taller y ordena A–Z dentro de cada grupo y en el resto.
+ * - 'az': orden alfabético estricto de la A a la Z por nombre (desempate por clave).
+ */
+export function sortCatalogItems<
+  T extends Pick<UnifiedCatalogItem, 'nombre' | 'clave' | 'subcategoria' | 'subfamilia' | 'mainCategory'>,
+>(items: T[], sortMode: CatalogSortMode, activeCategory?: CatalogMainCategoryId): T[] {
+  const copy = [...items];
+  copy.sort((a, b) => {
+    if (sortMode === 'mas_usados') {
+      const rankA = getCatalogWorkshopPriorityRank(a, activeCategory);
+      const rankB = getCatalogWorkshopPriorityRank(b, activeCategory);
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    const nameCmp = (a.nombre || '').localeCompare(b.nombre || '', 'es', {
+      sensitivity: 'base',
+      numeric: true,
+    });
+    if (nameCmp !== 0) return nameCmp;
+    return (a.clave || '').localeCompare(b.clave || '', 'es', {
+      sensitivity: 'base',
+      numeric: true,
+    });
+  });
+  return copy;
 }
 
 export function buildSubfamiliasForSelection(
