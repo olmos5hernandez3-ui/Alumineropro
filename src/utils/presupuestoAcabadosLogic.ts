@@ -205,3 +205,27 @@ export function formatQuoteViewDate(ts?: number | null): string {
     return '';
   }
 }
+
+export interface QuoteViewsBadgeInfo {
+  count: number;
+  isOpened: boolean;
+  label: string;
+  ultimaVistaLabel: string;
+}
+
+export function formatQuoteViewsBadge(
+  vistas?: number | null,
+  ultimaVista?: number | null
+): QuoteViewsBadgeInfo {
+  const count =
+    typeof vistas === 'number' && Number.isFinite(vistas) && vistas > 0
+      ? Math.floor(vistas)
+      : 0;
+  const isOpened = count >= 1;
+  return {
+    count,
+    isOpened,
+    label: isOpened ? `👁️ ${formatQuoteViewsLabel(count)}` : '👁️ Sin abrir',
+    ultimaVistaLabel: isOpened ? formatQuoteViewDate(ultimaVista) : '',
+  };
+}

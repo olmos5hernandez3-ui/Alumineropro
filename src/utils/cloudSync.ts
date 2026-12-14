@@ -8,11 +8,13 @@ import {
   getDocsFromServer,
   increment,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
@@ -5084,23 +5086,33 @@ export async function publishPresupuestoInteractivoCloud(
     (/^ALM-[A-Z0-9_-]{3,40}$/i.test(cleanDeviceId) ? `device_${cleanDeviceId}` : '');
   if (!resolvedOwnerUid) return false;
 
-  const now = Date.now();
+  const now = Math.round(Date.now());
+  const tallerResponsable = String(quote.tallerResponsable || '').trim().slice(0, 120);
+  const tallerTel = String(quote.tallerTel || '').trim().slice(0, 40);
+  const tallerUbicacion = String(quote.tallerUbicacion || '').trim().slice(0, 180);
+  const tallerLogoDataUrl =
+    typeof quote.tallerLogoDataUrl === 'string' && quote.tallerLogoDataUrl.length <= 180000
+      ? quote.tallerLogoDataUrl.trim()
+      : '';
+  const clienteTel = String(quote.clienteTel || '').trim().slice(0, 40);
+  const clienteDir = String(quote.clienteDir || '').trim().slice(0, 200);
+  const banco = String(quote.banco || '').trim().slice(0, 80);
+  const titularCuenta = String(quote.titularCuenta || '').trim().slice(0, 140);
+  const clabeTarjeta = String(quote.clabeTarjeta || '').trim().slice(0, 32);
+
   const payload: Record<string, unknown> = {
     id: safeId,
-    folio: String(quote.folio || '').slice(0, 40),
-    fechaLabel: String(quote.fechaLabel || '').slice(0, 32),
+    folio: String(quote.folio || 'COT-0001').trim().slice(0, 40) || 'COT-0001',
+    fechaLabel: String(quote.fechaLabel || new Date(now).toLocaleDateString('es-MX')).slice(0, 32),
     estatus: quote.estatus === 'aprobado_cliente' ? 'aprobado_cliente' : 'enviado',
-    tallerNombre: String(quote.tallerNombre || 'Taller de Aluminio y Vidrio').slice(0, 120),
-    tallerResponsable: String(quote.tallerResponsable || '').slice(0, 120),
-    tallerTel: String(quote.tallerTel || '').slice(0, 40),
-    tallerUbicacion: String(quote.tallerUbicacion || '').slice(0, 180),
-    tallerLogoDataUrl:
-      typeof quote.tallerLogoDataUrl === 'string' && quote.tallerLogoDataUrl.length <= 180000
-        ? quote.tallerLogoDataUrl
-        : '',
-    clienteNombre: String(quote.clienteNombre || 'Cliente General').slice(0, 140),
-    clienteTel: String(quote.clienteTel || '').slice(0, 40),
-    clienteDir: String(quote.clienteDir || '').slice(0, 200),
+    tallerNombre: String(quote.tallerNombre || 'Taller de Aluminio y Vidrio').trim().slice(0, 120) || 'Taller de Aluminio y Vidrio',
+    ...(tallerResponsable ? { tallerResponsable } : {}),
+    ...(tallerTel ? { tallerTel } : {}),
+    ...(tallerUbicacion ? { tallerUbicacion } : {}),
+    ...(tallerLogoDataUrl ? { tallerLogoDataUrl } : {}),
+    clienteNombre: String(quote.clienteNombre || 'Cliente General').trim().slice(0, 140) || 'Cliente General',
+    ...(clienteTel ? { clienteTel } : {}),
+    ...(clienteDir ? { clienteDir } : {}),
     partidas: (quote.partidas || []).slice(0, 60).map((item) => ({
       id: String(item.id || '').slice(0, 64),
       titulo: String(item.titulo || '').slice(0, 120),
@@ -5121,32 +5133,35 @@ export async function publishPresupuestoInteractivoCloud(
       ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
     })),
     subtotal: Number.isFinite(quote.subtotal) ? Number(quote.subtotal) : 0,
-    descuentoPct: Number.isFinite(quote.descuentoPct) ? Number(quote.descuentoPct) : 0,
-    descuentoVal: Number.isFinite(quote.descuentoVal) ? Number(quote.descuentoVal) : 0,
+    ...(Number.isFinite(quote.descuentoPct) && Number(quote.descuentoPct) > 0
+      ? { descuentoPct: Number(quote.descuentoPct) }
+      : {}),
+    ...(Number.isFinite(quote.descuentoVal) && Number(quote.descuentoVal) > 0
+      ? { descuentoVal: Number(quote.descuentoVal) }
+      : {}),
     incluirIva: Boolean(quote.incluirIva),
-    ivaVal: Number.isFinite(quote.ivaVal) ? Number(quote.ivaVal) : 0,
+    ...(Number.isFinite(quote.ivaVal) && Number(quote.ivaVal) > 0
+      ? { ivaVal: Number(quote.ivaVal) }
+      : {}),
     total: Number.isFinite(quote.total) ? Number(quote.total) : 0,
     anticipoPct: Number.isFinite(quote.anticipoPct) ? Math.round(quote.anticipoPct) : 50,
     anticipoSugerido: Number.isFinite(quote.anticipoSugerido) ? Number(quote.anticipoSugerido) : 0,
     vigenciaDias: Math.max(1, Math.min(90, Math.round(Number(quote.vigenciaDias) || 15))),
     tiempoEntrega: String(quote.tiempoEntrega || '5 a 7 días hábiles').slice(0, 80),
-    banco: String(quote.banco || '').slice(0, 80),
-    titularCuenta: String(quote.titularCuenta || '').slice(0, 140),
-    clabeTarjeta: String(quote.clabeTarjeta || '').slice(0, 32),
+    ...(banco ? { banco } : {}),
+    ...(titularCuenta ? { titularCuenta } : {}),
+    ...(clabeTarjeta ? { clabeTarjeta } : {}),
     ownerUid: resolvedOwnerUid,
-    deviceId: cleanDeviceId,
+    ...(cleanDeviceId ? { deviceId: cleanDeviceId } : {}),
     createdAt: Math.round(quote.createdAt || now),
     updatedAt: now,
-    aprobadoPorClienteAt:
-      typeof quote.aprobadoPorClienteAt === 'number' && Number.isFinite(quote.aprobadoPorClienteAt)
-        ? Math.round(quote.aprobadoPorClienteAt)
-        : null,
+    ...(typeof quote.aprobadoPorClienteAt === 'number' && Number.isFinite(quote.aprobadoPorClienteAt)
+      ? { aprobadoPorClienteAt: Math.round(quote.aprobadoPorClienteAt) }
+      : {}),
     vistas: 0,
-    primeraVista: null,
-    ultimaVista: null,
-    permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
-    acabadosConfig: quote.acabadosConfig ?? null,
-    acabadosSeleccionados: quote.acabadosSeleccionados ?? null,
+    ...(quote.permitirCambioAcabados ? { permitirCambioAcabados: true } : {}),
+    ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
+    ...(quote.acabadosSeleccionados ? { acabadosSeleccionados: quote.acabadosSeleccionados } : {}),
   };
   try {
     await setDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
@@ -5213,6 +5228,84 @@ export async function fetchPresupuestosInteractivosBatchCloud(
   return results.filter((d): d is PresupuestoInteractivoDoc => Boolean(d));
 }
 
+export function subscribePresupuestosInteractivosCloud(
+  params: {
+    quoteIds: string[];
+    includeSignedInOwnerQuery?: boolean;
+  },
+  onDocs: (docs: PresupuestoInteractivoDoc[]) => void
+): () => void {
+  if (getFirestoreQuotaCircuitUntil() > Date.now()) {
+    return () => {};
+  }
+  const uniqueIds = Array.from(
+    new Set((params.quoteIds || []).map((id) => toSafeDocId(id)).filter((id): id is string => Boolean(id)))
+  ).slice(0, 25);
+
+  const unsubscribers: Array<() => void> = [];
+
+  for (const safeId of uniqueIds) {
+    try {
+      const unsub = onSnapshot(
+        doc(db, 'presupuestos_interactivos', safeId),
+        (snap) => {
+          if (snap.exists()) {
+            onDocs([snap.data() as PresupuestoInteractivoDoc]);
+          }
+        },
+        (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markFirestoreQuotaExceeded();
+          }
+        }
+      );
+      unsubscribers.push(unsub);
+    } catch {
+      // ignore listener setup failure
+    }
+  }
+
+  if (params.includeSignedInOwnerQuery && isFirebaseSignedIn() && auth.currentUser?.uid) {
+    try {
+      const ownerQuery = query(
+        collection(db, 'presupuestos_interactivos'),
+        where('ownerUid', '==', auth.currentUser.uid),
+        limit(25)
+      );
+      const unsubOwner = onSnapshot(
+        ownerQuery,
+        (snap) => {
+          const docs: PresupuestoInteractivoDoc[] = [];
+          snap.forEach((docSnap) => {
+            docs.push(docSnap.data() as PresupuestoInteractivoDoc);
+          });
+          if (docs.length > 0) {
+            onDocs(docs);
+          }
+        },
+        (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markFirestoreQuotaExceeded();
+          }
+        }
+      );
+      unsubscribers.push(unsubOwner);
+    } catch {
+      // ignore owner query setup failure
+    }
+  }
+
+  return () => {
+    for (const unsub of unsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  };
+}
+
 const trackedInteractiveQuoteViews = new Set<string>();
 
 export async function recordPresupuestoInteractivoViewCloud(
@@ -5240,7 +5333,7 @@ export async function recordPresupuestoInteractivoViewCloud(
   }
 
   trackedInteractiveQuoteViews.add(safeId);
-  const now = Date.now();
+  const now = Math.round(Date.now());
   const prevVistas =
     typeof existingDoc?.vistas === 'number' && Number.isFinite(existingDoc.vistas)
       ? Math.max(0, Math.floor(existingDoc.vistas))
@@ -5267,7 +5360,13 @@ export async function recordPresupuestoInteractivoViewCloud(
       primeraVista: hasPrimeraVista ? (existingDoc!.primeraVista as number) : now,
       ultimaVista: now,
     };
-  } catch {
+  } catch (err) {
+    trackedInteractiveQuoteViews.delete(safeId);
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+    } else if (!isFirestoreOfflineError(err)) {
+      console.warn('No se pudo registrar vista en presupuesto interactivo:', err);
+    }
     return null;
   }
 }

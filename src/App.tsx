@@ -232,6 +232,7 @@ import {
   saveSkin,
   saveSkinVariant,
   recordCotizacionGuardada,
+  syncCotizacionInteractiveMetadata,
   saveSobrantes,
   saveSobrantesVidrio,
   saveSugerenciasWhatsapp,
@@ -1897,18 +1898,32 @@ function AppContent() {
           saveLocalPresupuestoInteractivo(cloudDoc);
           setStandaloneQuoteDoc(cloudDoc);
         }
-        if (targetDoc) {
-          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, targetDoc);
+        if (cloudDoc) {
+          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, cloudDoc);
           if (!cancelled && viewRes?.tracked) {
             const withViews: PresupuestoInteractivoDoc = {
-              ...targetDoc,
+              ...cloudDoc,
               vistas: viewRes.vistas,
               primeraVista: viewRes.primeraVista,
               ultimaVista: viewRes.ultimaVista,
             };
             saveLocalPresupuestoInteractivo(withViews);
             setStandaloneQuoteDoc(withViews);
+            syncCotizacionInteractiveMetadata([
+              {
+                presupuestoInteractivoId: withViews.id,
+                folio: withViews.folio,
+                vistas: viewRes.vistas,
+                primeraVista: viewRes.primeraVista,
+                ultimaVista: viewRes.ultimaVista,
+              },
+            ]);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+            }
           }
+        } else if (targetDoc) {
+          setStandaloneQuoteDoc(targetDoc);
         }
       })
       .finally(() => {

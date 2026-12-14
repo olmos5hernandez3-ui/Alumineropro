@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CloudUpload, Eye } from 'lucide-react';
+import { CloudUpload } from 'lucide-react';
 import {
   CotizacionEstado,
   CotizacionGuardada,
@@ -16,12 +16,16 @@ import {
   OFFLINE_SYNC_QUEUE_EVENT,
   type OfflineCotizacionQueueItem,
 } from '../utils/offlineSyncQueue';
-import { loadLocalPresupuestosInteractivos } from '../utils/presupuestoInteractivo';
+import {
+  loadLocalPresupuestosInteractivos,
+  saveLocalPresupuestoInteractivo,
+  type PresupuestoInteractivoDoc,
+} from '../utils/presupuestoInteractivo';
 import {
   formatQuoteViewDate,
-  formatQuoteViewsLabel,
+  formatQuoteViewsBadge,
 } from '../utils/presupuestoAcabadosLogic';
-import { fetchPresupuestosInteractivosBatchCloud } from '../utils/cloudSync';
+import { subscribePresupuestosInteractivosCloud } from '../utils/cloudSync';
 import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
@@ -71,6 +75,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       const localQuotes = loadLocalPresupuestosInteractivos();
       const localUpdates = Object.values(localQuotes).map((q) => ({
         presupuestoInteractivoId: q.id,
+        folio: q.folio,
         vistas: q.vistas,
         primeraVista: q.primeraVista,
         ultimaVista: q.ultimaVista,
@@ -94,49 +99,79 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       return merged;
     };
 
-    const currentItems = syncLocal();
-    let cancelled = false;
-
-    if (isOnline) {
-      const interactiveIds = currentItems
-        .map((c) => c.presupuestoInteractivoId)
-        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-      if (interactiveIds.length > 0) {
-        void fetchPresupuestosInteractivosBatchCloud(interactiveIds).then((cloudDocs) => {
-          if (cancelled || cloudDocs.length === 0) return;
-          const next = syncCotizacionInteractiveMetadata(
-            cloudDocs.map((q) => ({
-              presupuestoInteractivoId: q.id,
-              vistas: q.vistas,
-              primeraVista: q.primeraVista,
-              ultimaVista: q.ultimaVista,
-              estatus: q.estatus,
-              aprobadaPorClienteAt: q.aprobadoPorClienteAt,
-              total: q.total,
-              acabadosSeleccionados: q.acabadosSeleccionados
-                ? {
-                    colorLabel: q.acabadosSeleccionados.colorLabel,
-                    vidrioLabel: q.acabadosSeleccionados.vidrioLabel,
-                    aperturaLabel: q.acabadosSeleccionados.aperturaLabel,
-                  }
-                : null,
-            }))
-          );
-          setItems(next);
-        });
-      }
-    }
+    syncLocal();
 
     window.addEventListener('focus', syncLocal);
+    window.addEventListener('storage', syncLocal);
     window.addEventListener('aluminero:cotizaciones-updated', syncLocal);
     window.addEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     return () => {
-      cancelled = true;
       window.removeEventListener('focus', syncLocal);
+      window.removeEventListener('storage', syncLocal);
       window.removeEventListener('aluminero:cotizaciones-updated', syncLocal);
       window.removeEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     };
-  }, [isOnline]);
+  }, []);
+
+  const interactiveIdsKey = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          items
+            .map((c) => c.presupuestoInteractivoId)
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        )
+      )
+        .sort()
+        .join(','),
+    [items]
+  );
+
+  const hasCardsWithoutInteractiveId = useMemo(
+    () => items.some((c) => !c.presupuestoInteractivoId),
+    [items]
+  );
+
+  useEffect(() => {
+    if (!isOnline) return;
+    const quoteIds = interactiveIdsKey ? interactiveIdsKey.split(',').filter(Boolean) : [];
+    if (quoteIds.length === 0 && !hasCardsWithoutInteractiveId) return;
+
+    const applyCloudDocs = (cloudDocs: PresupuestoInteractivoDoc[]) => {
+      if (!cloudDocs.length) return;
+      for (const q of cloudDocs) {
+        saveLocalPresupuestoInteractivo(q);
+      }
+      const next = syncCotizacionInteractiveMetadata(
+        cloudDocs.map((q) => ({
+          presupuestoInteractivoId: q.id,
+          folio: q.folio,
+          vistas: q.vistas,
+          primeraVista: q.primeraVista,
+          ultimaVista: q.ultimaVista,
+          estatus: q.estatus,
+          aprobadaPorClienteAt: q.aprobadoPorClienteAt,
+          total: q.total,
+          acabadosSeleccionados: q.acabadosSeleccionados
+            ? {
+                colorLabel: q.acabadosSeleccionados.colorLabel,
+                vidrioLabel: q.acabadosSeleccionados.vidrioLabel,
+                aperturaLabel: q.acabadosSeleccionados.aperturaLabel,
+              }
+            : null,
+        }))
+      );
+      setItems(next);
+    };
+
+    return subscribePresupuestosInteractivosCloud(
+      {
+        quoteIds,
+        includeSignedInOwnerQuery: hasCardsWithoutInteractiveId,
+      },
+      applyCloudDocs
+    );
+  }, [isOnline, interactiveIdsKey, hasCardsWithoutInteractiveId]);
 
   const filteredByStatus = useMemo(
     () => filterCotizacionesByEstado(items, filtroEstado),
@@ -448,21 +483,38 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                             <span>En cola offline</span>
                           </span>
                         )}
-                        {formatQuoteViewsLabel(c.vistas) && (
-                          <span
-                            data-testid="cotizacion-vistas-badge"
-                            title={[
-                              c.primeraVista ? `Primera vista: ${formatQuoteViewDate(c.primeraVista)}` : '',
-                              c.ultimaVista ? `Última vista: ${formatQuoteViewDate(c.ultimaVista)}` : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-300 bg-white text-slate-600 text-[10.5px] font-bold"
-                          >
-                            <Eye className="w-3 h-3 text-blue-600 shrink-0" aria-hidden="true" />
-                            <span>{formatQuoteViewsLabel(c.vistas)}</span>
-                          </span>
-                        )}
+                        {(() => {
+                          const viewsBadge = formatQuoteViewsBadge(c.vistas, c.ultimaVista);
+                          return (
+                            <span
+                              data-testid="cotizacion-vistas-badge"
+                              data-vistas={viewsBadge.count}
+                              title={[
+                                c.primeraVista ? `Primera vista: ${formatQuoteViewDate(c.primeraVista)}` : '',
+                                c.ultimaVista ? `Última vista: ${formatQuoteViewDate(c.ultimaVista)}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                              className={`inline-flex flex-col items-start px-2.5 py-0.5 rounded-lg border leading-tight ${
+                                viewsBadge.isOpened
+                                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                                  : 'border-slate-300 bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              <span className="text-[10.5px] font-extrabold whitespace-nowrap">
+                                {viewsBadge.label}
+                              </span>
+                              {viewsBadge.isOpened && viewsBadge.ultimaVistaLabel && (
+                                <span
+                                  data-testid="cotizacion-ultima-vista"
+                                  className="text-[9.5px] font-semibold text-blue-700 whitespace-nowrap"
+                                >
+                                  Última vista: {viewsBadge.ultimaVistaLabel}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()}
                         <span className="text-[11.5px] text-slate-500 font-semibold">{c.fecha}</span>
                       </div>
 

@@ -1348,6 +1348,7 @@ export function markCotizacionAprobadaPorCliente(
 export function syncCotizacionInteractiveMetadata(
   updates: Array<{
     presupuestoInteractivoId: string;
+    folio?: string;
     vistas?: number;
     primeraVista?: number | null;
     ultimaVista?: number | null;
@@ -1365,15 +1366,24 @@ export function syncCotizacionInteractiveMetadata(
   const list = loadCotizacionesGuardadas(storage);
   if (!updates.length || !list.length) return list;
   const byQuoteId = new Map(updates.map((u) => [u.presupuestoInteractivoId, u]));
+  const byFolio = new Map<string, (typeof updates)[number]>();
+  for (const u of updates) {
+    const cleanFolio = String(u.folio || '').trim().toUpperCase();
+    if (cleanFolio && !byFolio.has(cleanFolio)) {
+      byFolio.set(cleanFolio, u);
+    }
+  }
   let changed = false;
   const next = list.map((c) => {
-    if (!c.presupuestoInteractivoId) return c;
-    const upd = byQuoteId.get(c.presupuestoInteractivoId);
+    const upd =
+      (c.presupuestoInteractivoId ? byQuoteId.get(c.presupuestoInteractivoId) : undefined) ||
+      byFolio.get(String(c.folio || '').trim().toUpperCase());
     if (!upd) return c;
     changed = true;
     const isClientApproved = upd.estatus === 'aprobado_cliente';
     return {
       ...c,
+      presupuestoInteractivoId: c.presupuestoInteractivoId || upd.presupuestoInteractivoId,
       ...(typeof upd.vistas === 'number' && Number.isFinite(upd.vistas)
         ? { vistas: Math.max(c.vistas || 0, Math.floor(upd.vistas)) }
         : {}),

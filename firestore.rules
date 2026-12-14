@@ -967,12 +967,7 @@ service cloud.firestore {
     }
 
     function isValidPresupuestoInteractivoDoc(data, quoteId) {
-      return data.keys().hasAll([
-          'id', 'folio', 'fechaLabel', 'estatus', 'tallerNombre', 'clienteNombre',
-          'partidas', 'subtotal', 'total', 'anticipoPct', 'anticipoSugerido',
-          'ownerUid', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'id', 'folio', 'fechaLabel', 'estatus',
           'tallerNombre', 'tallerResponsable', 'tallerTel', 'tallerUbicacion', 'tallerLogoDataUrl',
           'clienteNombre', 'clienteTel', 'clienteDir',
@@ -988,7 +983,7 @@ service cloud.firestore {
         && data.id == quoteId
         && isValidReqString(data, 'folio', 1, 40)
         && isValidReqString(data, 'fechaLabel', 1, 32)
-        && data.estatus in ['enviado', 'aprobado_cliente']
+        && 'estatus' in data && data.estatus in ['enviado', 'aprobado_cliente']
         && isValidReqString(data, 'tallerNombre', 1, 120)
         && isValidOptString(data, 'tallerResponsable', 120)
         && isValidOptString(data, 'tallerTel', 40)
@@ -1070,7 +1065,7 @@ service cloud.firestore {
           || (
             incoming().estatus == existing().estatus
             && incoming().vistas is int
-            && incoming().vistas == existing().get('vistas', 0) + 1
+            && incoming().vistas == (('vistas' in existing() && existing().vistas is int) ? existing().vistas : 0) + 1
             && isValidTimestampMs(incoming().ultimaVista)
             && (
               (!('primeraVista' in existing()) || existing().primeraVista == null)
