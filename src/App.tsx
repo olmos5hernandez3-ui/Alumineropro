@@ -148,6 +148,7 @@ import {
   loadAccessBlocked,
   loadCloudAccountSession,
   loadContratoCliente,
+  deleteCotizacionGuardada,
   loadCotizacionesGuardadas,
   loadCotizacionReminders,
   loadDeletedAdminKeySigs,
@@ -1899,12 +1900,14 @@ function AppContent() {
           setStandaloneQuoteDoc(cloudDoc);
         }
         if (cloudDoc) {
-          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, cloudDoc);
+          const exactDocId = cloudDoc.id || standaloneQuoteId;
+          const viewRes = await recordPresupuestoInteractivoViewCloud(exactDocId, cloudDoc);
           if (!cancelled && viewRes?.tracked) {
             setStandaloneQuoteDoc((prev) => {
-              const baseDoc = prev && prev.id === cloudDoc.id ? prev : cloudDoc;
+              const baseDoc = prev && prev.id === exactDocId ? prev : cloudDoc;
               const withViews: PresupuestoInteractivoDoc = {
                 ...baseDoc,
+                id: exactDocId,
                 vistas: viewRes.vistas,
                 primeraVista: viewRes.primeraVista,
                 ultimaVista: viewRes.ultimaVista,
@@ -1914,7 +1917,7 @@ function AppContent() {
             });
             syncCotizacionInteractiveMetadata([
               {
-                presupuestoInteractivoId: cloudDoc.id,
+                presupuestoInteractivoId: exactDocId,
                 folio: cloudDoc.folio,
                 vistas: viewRes.vistas,
                 primeraVista: viewRes.primeraVista,
@@ -1927,8 +1930,9 @@ function AppContent() {
           }
         } else if (targetDoc) {
           setStandaloneQuoteDoc(targetDoc);
+          const exactDocId = targetDoc.id || standaloneQuoteId;
           // Even if opened from local/fallback cache, attempt view increment in Firestore if doc exists
-          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, targetDoc);
+          const viewRes = await recordPresupuestoInteractivoViewCloud(exactDocId, targetDoc);
           if (!cancelled && viewRes?.tracked) {
             setStandaloneQuoteDoc((prev) => {
               const baseDoc = prev && prev.id === targetDoc.id ? prev : targetDoc;
@@ -3715,6 +3719,18 @@ function AppContent() {
       );
     },
     [sobrantes, sobrantesVidrio, obrasAprobadas, showToast]
+  );
+
+  const handleEliminarCotizacionDefinitiva = useCallback(
+    (cotizacion: CotizacionGuardada) => {
+      const updatedList = deleteCotizacionGuardada(cotizacion.id);
+      setCotizacionesCount(updatedList.length);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+      }
+      showToast(`🗑️ Cotización #${cotizacion.folio} eliminada definitivamente`);
+    },
+    [showToast]
   );
 
   const handleGenerarContratoDesdeCotizacion = useCallback(
@@ -5992,6 +6008,7 @@ function AppContent() {
             onGoHoja={handleEntrarHoja}
             onAprobarCotizacion={handleAprobarCotizacionConDescuento}
             onRechazarCotizacion={handleRechazarCotizacionYLiberar}
+            onEliminarCotizacion={handleEliminarCotizacionDefinitiva}
             onGenerarContrato={handleGenerarContratoDesdeCotizacion}
             onShowToast={showToast}
           />

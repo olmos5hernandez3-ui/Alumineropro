@@ -654,6 +654,32 @@ html[data-theme="dark"] [data-preserve-light="true"] .text-emerald-900, html[dat
   color: #065f46;
 }
 
+#presupuesto-interactivo-approved-banner,
+html[data-theme="dark"] #presupuesto-interactivo-approved-banner,
+html[data-theme="dark"] [data-preserve-light="true"] #presupuesto-interactivo-approved-banner,
+html[data-theme="light"] #presupuesto-interactivo-approved-banner {
+  background-color: #ecfdf5 !important;
+  color: #064e3b !important;
+}
+
+#presupuesto-interactivo-approved-banner strong,
+#presupuesto-interactivo-approved-banner span,
+#presupuesto-interactivo-approved-banner p,
+html[data-theme="dark"] #presupuesto-interactivo-approved-banner strong,
+html[data-theme="dark"] #presupuesto-interactivo-approved-banner span,
+html[data-theme="dark"] #presupuesto-interactivo-approved-banner p,
+html[data-theme="dark"] [data-preserve-light="true"] #presupuesto-interactivo-approved-banner strong,
+html[data-theme="dark"] [data-preserve-light="true"] #presupuesto-interactivo-approved-banner span,
+html[data-theme="dark"] [data-preserve-light="true"] #presupuesto-interactivo-approved-banner p {
+  color: #064e3b !important;
+}
+
+#presupuesto-interactivo-approved-banner .approved-banner-subtext,
+html[data-theme="dark"] #presupuesto-interactivo-approved-banner .approved-banner-subtext,
+html[data-theme="dark"] [data-preserve-light="true"] #presupuesto-interactivo-approved-banner .approved-banner-subtext {
+  color: #14532d !important;
+}
+
 html[data-theme="dark"] [data-preserve-light="true"] .text-white {
   color: #fff;
 }

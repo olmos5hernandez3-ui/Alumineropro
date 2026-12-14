@@ -5199,16 +5199,24 @@ export async function updatePresupuestoInteractivoPermitirAcabadosCloud(
   }
 }
 
+function toExactQuoteDocId(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (/^[a-zA-Z0-9_-]{3,128}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return toSafeDocId(trimmed);
+}
+
 export async function fetchPresupuestoInteractivoCloud(
   quoteId: string
 ): Promise<PresupuestoInteractivoDoc | null> {
-  const safeId = toSafeDocId(quoteId);
-  if (!safeId) return null;
-  const ref = doc(db, 'presupuestos_interactivos', safeId);
+  const exactId = toExactQuoteDocId(quoteId);
+  if (!exactId) return null;
+  const ref = doc(db, 'presupuestos_interactivos', exactId);
   try {
     const snap = await getDocFromServer(ref);
     if (!snap.exists()) return null;
-    return snap.data() as PresupuestoInteractivoDoc;
+    return { ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id };
   } catch (err) {
     if (isFirestoreQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
@@ -5217,7 +5225,7 @@ export async function fetchPresupuestoInteractivoCloud(
     try {
       const snap = await getDoc(ref);
       if (!snap.exists()) return null;
-      return snap.data() as PresupuestoInteractivoDoc;
+      return { ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id };
     } catch {
       return null;
     }
@@ -5228,15 +5236,15 @@ export async function fetchPresupuestosInteractivosBatchCloud(
   quoteIds: string[]
 ): Promise<PresupuestoInteractivoDoc[]> {
   const uniqueIds = Array.from(
-    new Set(quoteIds.map((id) => toSafeDocId(id)).filter((id): id is string => Boolean(id)))
+    new Set(quoteIds.map((id) => toExactQuoteDocId(id)).filter((id): id is string => Boolean(id)))
   ).slice(0, 25);
   if (uniqueIds.length === 0) return [];
   if (getFirestoreQuotaCircuitUntil() > Date.now()) return [];
   const results = await Promise.all(
-    uniqueIds.map(async (safeId) => {
+    uniqueIds.map(async (exactId) => {
       try {
-        const snap = await getDoc(doc(db, 'presupuestos_interactivos', safeId));
-        return snap.exists() ? (snap.data() as PresupuestoInteractivoDoc) : null;
+        const snap = await getDoc(doc(db, 'presupuestos_interactivos', exactId));
+        return snap.exists() ? ({ ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id }) : null;
       } catch (err) {
         if (isFirestoreQuotaExceededError(err)) {
           markFirestoreQuotaExceeded();
@@ -5259,18 +5267,18 @@ export function subscribePresupuestosInteractivosCloud(
     return () => {};
   }
   const uniqueIds = Array.from(
-    new Set((params.quoteIds || []).map((id) => toSafeDocId(id)).filter((id): id is string => Boolean(id)))
+    new Set((params.quoteIds || []).map((id) => toExactQuoteDocId(id)).filter((id): id is string => Boolean(id)))
   ).slice(0, 25);
 
   const unsubscribers: Array<() => void> = [];
 
-  for (const safeId of uniqueIds) {
+  for (const exactId of uniqueIds) {
     try {
       const unsub = onSnapshot(
-        doc(db, 'presupuestos_interactivos', safeId),
+        doc(db, 'presupuestos_interactivos', exactId),
         (snap) => {
           if (snap.exists()) {
-            onDocs([snap.data() as PresupuestoInteractivoDoc]);
+            onDocs([{ ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id }]);
           }
         },
         (err) => {
@@ -5309,7 +5317,7 @@ export function subscribePresupuestosInteractivosCloud(
         (snap) => {
           const docs: PresupuestoInteractivoDoc[] = [];
           snap.forEach((docSnap) => {
-            docs.push(docSnap.data() as PresupuestoInteractivoDoc);
+            docs.push({ ...(docSnap.data() as PresupuestoInteractivoDoc), id: docSnap.id });
           });
           if (docs.length > 0) {
             onDocs(docs);
@@ -5368,11 +5376,12 @@ export async function recordPresupuestoInteractivoViewCloud(
   primeraVista: number | null;
   ultimaVista: number | null;
 } | null> {
-  const safeId = toSafeDocId(quoteId);
+  const exactDocId = toExactQuoteDocId(existingDoc?.id || quoteId);
+  const currentUid = auth.currentUser?.uid || '';
   const isOwnerLoggedIn = Boolean(
-    auth.currentUser?.uid &&
+    currentUid &&
       existingDoc?.ownerUid &&
-      auth.currentUser.uid === existingDoc.ownerUid
+      currentUid === existingDoc.ownerUid
   );
   const isAdminLoggedIn =
     Boolean(options?.isAdminSession) ||
@@ -5380,16 +5389,16 @@ export async function recordPresupuestoInteractivoViewCloud(
     isOwnerLoggedIn;
   if (
     !shouldTrackInteractiveQuoteView({
-      quoteId: safeId,
+      quoteId: exactDocId,
       isAdminLoggedIn,
       alreadyTrackedIds: trackedInteractiveQuoteViews,
     }) ||
-    !safeId
+    !exactDocId
   ) {
     return null;
   }
 
-  trackedInteractiveQuoteViews.add(safeId);
+  trackedInteractiveQuoteViews.add(exactDocId);
   const now = Math.max(Math.round(Date.now()), Math.round(existingDoc?.createdAt || 0));
   const prevVistas =
     typeof existingDoc?.vistas === 'number' && Number.isFinite(existingDoc.vistas)
@@ -5409,7 +5418,7 @@ export async function recordPresupuestoInteractivoViewCloud(
     updatePayload.primeraVista = now;
   }
 
-  const ref = doc(db, 'presupuestos_interactivos', safeId);
+  const ref = doc(db, 'presupuestos_interactivos', exactDocId);
   try {
     await updateDoc(ref, updatePayload);
     return {
@@ -5436,7 +5445,7 @@ export async function recordPresupuestoInteractivoViewCloud(
         err = retryErr;
       }
     }
-    trackedInteractiveQuoteViews.delete(safeId);
+    trackedInteractiveQuoteViews.delete(exactDocId);
     if (isFirestoreQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
     } else if (!isFirestoreOfflineError(err)) {
@@ -5461,8 +5470,8 @@ export async function approvePresupuestoInteractivoCloud(
   > | null,
   minCreatedAt?: number
 ): Promise<boolean> {
-  const safeId = toSafeDocId(quoteId);
-  if (!safeId) return false;
+  const exactDocId = toExactQuoteDocId(quoteId);
+  if (!exactDocId) return false;
   const ts = Math.max(
     Math.round(Number.isFinite(approvedAt) ? approvedAt : Date.now()),
     Math.round(Number.isFinite(minCreatedAt) ? Number(minCreatedAt) : 0)
@@ -5505,7 +5514,7 @@ export async function approvePresupuestoInteractivoCloud(
       : 0;
     updatePayload.acabadosSeleccionados = finishUpdate.acabadosSeleccionados;
   }
-  const ref = doc(db, 'presupuestos_interactivos', safeId);
+  const ref = doc(db, 'presupuestos_interactivos', exactDocId);
   try {
     await updateDoc(ref, updatePayload);
     return true;
@@ -5521,6 +5530,31 @@ export async function approvePresupuestoInteractivoCloud(
     return false;
   }
 }
+
+export async function deletePresupuestoInteractivoCloud(
+  quoteId: string
+): Promise<{ deleted: boolean; permissionDenied?: boolean }> {
+  const exactDocId = toExactQuoteDocId(quoteId);
+  if (!exactDocId) return { deleted: false };
+  const ref = doc(db, 'presupuestos_interactivos', exactDocId);
+  try {
+    await deleteDoc(ref);
+    return { deleted: true };
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return { deleted: false };
+    }
+    if (isFirestorePermissionDeniedError(err)) {
+      return { deleted: false, permissionDenied: true };
+    }
+    if (!isFirestoreOfflineError(err)) {
+      console.warn('No se pudo eliminar presupuesto interactivo en Firestore:', err);
+    }
+    return { deleted: false };
+  }
+}
+
 
 
 

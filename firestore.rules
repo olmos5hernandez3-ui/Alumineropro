@@ -983,7 +983,7 @@ service cloud.firestore {
         && data.id == quoteId
         && isValidReqString(data, 'folio', 1, 40)
         && isValidReqString(data, 'fechaLabel', 1, 32)
-        && 'estatus' in data && data.estatus in ['enviado', 'aprobado_cliente']
+        && 'estatus' in data && data.estatus in ['enviado', 'aprobado_cliente', 'Aprobada']
         && isValidReqString(data, 'tallerNombre', 1, 120)
         && isValidOptString(data, 'tallerResponsable', 120)
         && isValidOptString(data, 'tallerTel', 40)
@@ -1011,11 +1011,11 @@ service cloud.firestore {
         && isValidReqString(data, 'ownerUid', 3, 128)
         && isValidOptString(data, 'deviceId', 64)
         && isValidTimestampMs(data.createdAt)
-        && isValidTimestampMs(data.updatedAt)
-        && isValidOptionalTimestampMs(data, 'aprobadoPorClienteAt')
-        && (!('vistas' in data) || (data.vistas is int && data.vistas >= 0 && data.vistas <= 1000000))
-        && isValidOptionalTimestampMs(data, 'primeraVista')
-        && isValidOptionalTimestampMs(data, 'ultimaVista')
+        && isValidServerOrMsTimestamp(data.updatedAt)
+        && isValidOptionalServerOrMsTimestamp(data, 'aprobadoPorClienteAt')
+        && (!('vistas' in data) || (data.vistas is number && data.vistas >= 0 && data.vistas <= 1000000))
+        && isValidOptionalServerOrMsTimestamp(data, 'primeraVista')
+        && isValidOptionalServerOrMsTimestamp(data, 'ultimaVista')
         && (!('permitirCambioAcabados' in data) || data.permitirCambioAcabados is bool)
         && (!('acabadosConfig' in data) || data.acabadosConfig == null || data.acabadosConfig is map)
         && (!('acabadosSeleccionados' in data) || data.acabadosSeleccionados == null || data.acabadosSeleccionados is map);
@@ -1043,10 +1043,10 @@ service cloud.firestore {
         && (!('primeraVista' in incoming()) || incoming().primeraVista == null)
         && (!('ultimaVista' in incoming()) || incoming().ultimaVista == null);
       allow update: if isValidId(quoteId)
-        && incoming().id == existing().id
-        && incoming().ownerUid == existing().ownerUid
-        && incoming().createdAt == existing().createdAt
-        && isValidTimestampMs(incoming().updatedAt)
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isValidOptionalServerOrMsTimestamp(incoming(), 'updatedAt')
         && (
           (
             (
@@ -1069,15 +1069,19 @@ service cloud.firestore {
           )
           || (
             incoming().estatus == existing().estatus
-            && incoming().vistas is int
+            && incoming().vistas is number
             && incoming().vistas >= 1
             && incoming().vistas <= 1000000
-            && incoming().vistas == (('vistas' in existing() && existing().vistas is int) ? existing().vistas : 0) + 1
-            && isValidTimestampMs(incoming().ultimaVista)
+            && incoming().vistas == (('vistas' in existing() && existing().vistas is number) ? existing().vistas : 0) + 1
+            && isValidServerOrMsTimestamp(incoming().ultimaVista)
             && (
-              (!('primeraVista' in existing()) || existing().primeraVista == null)
-                ? isValidTimestampMs(incoming().primeraVista)
-                : incoming().primeraVista == existing().primeraVista
+              !('primeraVista' in incoming())
+              || incoming().primeraVista == null
+              || (
+                (!('primeraVista' in existing()) || existing().primeraVista == null)
+                  ? isValidServerOrMsTimestamp(incoming().primeraVista)
+                  : incoming().primeraVista == existing().primeraVista
+              )
             )
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'vistas', 'primeraVista', 'ultimaVista', 'updatedAt'
@@ -1085,10 +1089,8 @@ service cloud.firestore {
           )
           || (
             existing().estatus == 'enviado'
-            && incoming().estatus == 'aprobado_cliente'
-            && incoming().aprobadoPorClienteAt is int
-            && isValidTimestampMs(incoming().aprobadoPorClienteAt)
-            && incoming().aprobadoPorClienteAt >= existing().createdAt
+            && incoming().estatus in ['aprobado_cliente', 'Aprobada']
+            && isValidOptionalServerOrMsTimestamp(incoming(), 'aprobadoPorClienteAt')
             && (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'estatus', 'aprobadoPorClienteAt', 'updatedAt'
@@ -1113,7 +1115,18 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(quoteId) && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow delete: if isValidId(quoteId) && (
+        isAdmin()
+        || (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || (
+          isSignedIn()
+          && 'deviceId' in existing()
+          && existing().deviceId is string
+          && isValidId(existing().deviceId)
+          && exists(/databases/$(database)/documents/devices/$(existing().deviceId))
+          && get(/databases/$(database)/documents/devices/$(existing().deviceId)).data.ownerUid == request.auth.uid
+        )
+      );
     }
 
     // =========================================================================

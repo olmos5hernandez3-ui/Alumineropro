@@ -751,7 +751,7 @@
         "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "folio": { "type": "string", "minLength": 1, "maxLength": 40 },
         "fechaLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
-        "estatus": { "type": "string", "enum": ["enviado", "aprobado_cliente"] },
+        "estatus": { "type": "string", "enum": ["enviado", "aprobado_cliente", "Aprobada"] },
         "tallerNombre": { "type": "string", "minLength": 1, "maxLength": 120 },
         "tallerResponsable": { "type": "string", "maxLength": 120 },
         "tallerTel": { "type": "string", "maxLength": 40 },

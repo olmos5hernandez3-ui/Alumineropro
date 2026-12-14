@@ -25,7 +25,7 @@ import {
   PresupuestoAcabadosSeleccion,
 } from './presupuestoAcabadosLogic';
 
-export type PresupuestoInteractivoStatus = 'enviado' | 'aprobado_cliente';
+export type PresupuestoInteractivoStatus = 'enviado' | 'aprobado_cliente' | 'Aprobada';
 
 export interface PresupuestoInteractivoPartida {
   id: string;
@@ -85,6 +85,7 @@ export interface PresupuestoInteractivoDoc {
 
 export const PRESUPUESTO_INTERACTIVO_STORAGE_KEY = 'aluminero_presupuestos_interactivos_v1';
 export const INTERACTIVE_QUOTE_PUBLIC_ORIGIN = 'https://alumineropro.pages.dev';
+export const FALLBACK_APPROVAL_WHATSAPP_DIGITS = '525665310723';
 
 export function sanitizeWhatsappDigits(raw: string | undefined): string {
   const digits = String(raw || '').replace(/\D+/g, '');
@@ -457,9 +458,9 @@ export function buildApprovalWhatsappUrl(params: {
     params.total,
     params.acabadosSeleccionados
   );
-  const digits = sanitizeWhatsappDigits(params.tallerTel);
+  const digits = sanitizeWhatsappDigits(params.tallerTel) || FALLBACK_APPROVAL_WHATSAPP_DIGITS;
   const encoded = encodeURIComponent(message);
-  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  return `https://wa.me/${digits}?text=${encoded}`;
 }
 
 export function buildQuestionWhatsappMessage(folio: string, tallerNombre?: string): string {
@@ -537,7 +538,7 @@ export function encodePresupuestoCompactToken(doc: PresupuestoInteractivoDoc): s
     i: doc.id,
     f: doc.folio,
     d: doc.fechaLabel,
-    e: doc.estatus === 'aprobado_cliente' ? 1 : 0,
+    e: doc.estatus === 'aprobado_cliente' || doc.estatus === 'Aprobada' ? 1 : 0,
     tn: doc.tallerNombre,
     tr: doc.tallerResponsable || '',
     tt: doc.tallerTel,
@@ -717,4 +718,21 @@ export function markLocalPresupuestoInteractivoApproved(
   };
   saveLocalPresupuestoInteractivo(updated, storage);
   return updated;
+}
+
+export function deleteLocalPresupuestoInteractivo(
+  docId: string,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
+): boolean {
+  if (!storage || !docId) return false;
+  try {
+    const map = loadLocalPresupuestosInteractivos(storage);
+    if (!(docId in map)) return false;
+    const nextMap = { ...map };
+    delete nextMap[docId];
+    storage.setItem(PRESUPUESTO_INTERACTIVO_STORAGE_KEY, JSON.stringify(nextMap));
+    return true;
+  } catch {
+    return false;
+  }
 }

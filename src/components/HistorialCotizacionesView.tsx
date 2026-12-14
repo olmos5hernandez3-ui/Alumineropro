@@ -3,6 +3,7 @@ import { CloudUpload } from 'lucide-react';
 import {
   CotizacionEstado,
   CotizacionGuardada,
+  deleteCotizacionGuardada,
   filterCotizacionesByEstado,
   formatMXN,
   loadCotizacionesGuardadas,
@@ -17,6 +18,7 @@ import {
   type OfflineCotizacionQueueItem,
 } from '../utils/offlineSyncQueue';
 import {
+  deleteLocalPresupuestoInteractivo,
   loadLocalPresupuestosInteractivos,
   saveLocalPresupuestoInteractivo,
   type PresupuestoInteractivoDoc,
@@ -25,7 +27,10 @@ import {
   formatQuoteViewDate,
   formatQuoteViewsBadge,
 } from '../utils/presupuestoAcabadosLogic';
-import { subscribePresupuestosInteractivosCloud } from '../utils/cloudSync';
+import {
+  deletePresupuestoInteractivoCloud,
+  subscribePresupuestosInteractivosCloud,
+} from '../utils/cloudSync';
 import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
@@ -34,6 +39,7 @@ interface Props {
   onGoHoja: () => void;
   onAprobarCotizacion?: (cotizacion: CotizacionGuardada) => DeduccionResumen | null;
   onRechazarCotizacion?: (cotizacion: CotizacionGuardada) => void;
+  onEliminarCotizacion?: (cotizacion: CotizacionGuardada) => void;
   onGenerarContrato?: (cotizacion: CotizacionGuardada) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -56,6 +62,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   onGoHoja,
   onAprobarCotizacion,
   onRechazarCotizacion,
+  onEliminarCotizacion,
   onGenerarContrato,
   onShowToast,
 }) => {
@@ -65,6 +72,8 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   );
   const [filtroEstado, setFiltroEstado] = useState<'todas' | CotizacionEstado>('enviada');
   const [busqueda, setBusqueda] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [recienAprobada, setRecienAprobada] = useState<{
     cotizacion: CotizacionGuardada;
     resumen?: DeduccionResumen | null;
@@ -252,6 +261,33 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     queueOfflineStateChange(updated, 'rechazada');
     if (recienAprobada?.cotizacion.id === cot.id) {
       setRecienAprobada(null);
+    }
+  };
+
+  const handleConfirmDelete = async (cot: CotizacionGuardada) => {
+    if (deletingId) return;
+    setDeletingId(cot.id);
+    try {
+      if (cot.presupuestoInteractivoId) {
+        await deletePresupuestoInteractivoCloud(cot.presupuestoInteractivoId);
+        deleteLocalPresupuestoInteractivo(cot.presupuestoInteractivoId);
+      }
+      if (onEliminarCotizacion) {
+        onEliminarCotizacion(cot);
+      } else {
+        deleteCotizacionGuardada(cot.id);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+        }
+        onShowToast(`🗑️ Cotización #${cot.folio} eliminada definitivamente`);
+      }
+      setItems(loadCotizacionesGuardadas());
+      setConfirmDeleteId(null);
+      if (recienAprobada?.cotizacion.id === cot.id) {
+        setRecienAprobada(null);
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -633,13 +669,51 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                       )}
 
                       {c.estado === 'rechazada' && (
-                        <button
-                          type="button"
-                          onClick={() => handleApprove(c)}
-                          className="min-h-[36px] px-3 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-[11.5px] font-extrabold cursor-pointer"
-                        >
-                          Reactivar y Aprobar
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(c)}
+                            className="min-h-[36px] px-3 py-1 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-[11.5px] font-extrabold cursor-pointer"
+                          >
+                            Reactivar y Aprobar
+                          </button>
+
+                          {confirmDeleteId === c.id ? (
+                            <div className="flex items-center gap-1.5 px-2 py-1 rounded-xl bg-rose-50 border border-rose-300">
+                              <span className="text-[11px] font-bold text-rose-800 whitespace-nowrap">
+                                ¿Borrar?
+                              </span>
+                              <button
+                                type="button"
+                                data-action="confirmar-eliminar-cotizacion"
+                                disabled={deletingId === c.id}
+                                onClick={() => void handleConfirmDelete(c)}
+                                className="min-h-[30px] px-2.5 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-60"
+                              >
+                                {deletingId === c.id ? 'Borrando...' : 'Sí, eliminar'}
+                              </button>
+                              <button
+                                type="button"
+                                data-action="cancelar-eliminar-cotizacion"
+                                disabled={deletingId === c.id}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[30px] px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              data-action="eliminar-cotizacion"
+                              onClick={() => setConfirmDeleteId(c.id)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-xl bg-rose-50/80 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11.5px] font-bold cursor-pointer"
+                              title="Eliminar definitivamente esta cotización cancelada"
+                            >
+                              🗑️ Eliminar
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>

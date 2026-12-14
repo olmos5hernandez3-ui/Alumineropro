@@ -1352,7 +1352,7 @@ export function syncCotizacionInteractiveMetadata(
     vistas?: number;
     primeraVista?: number | null;
     ultimaVista?: number | null;
-    estatus?: 'enviado' | 'aprobado_cliente';
+    estatus?: 'enviado' | 'aprobado_cliente' | 'Aprobada';
     aprobadaPorClienteAt?: number | null;
     total?: number;
     acabadosSeleccionados?: {
@@ -1368,7 +1368,7 @@ export function syncCotizacionInteractiveMetadata(
   const byQuoteId = new Map(updates.map((u) => [u.presupuestoInteractivoId, u]));
   const byFolio = new Map<string, (typeof updates)[number]>();
   for (const u of updates) {
-    const cleanFolio = String(u.folio || '').trim().toUpperCase();
+    const cleanFolio = String(u.folio || '').trim().replace(/^#+/, '').toUpperCase();
     if (cleanFolio && !byFolio.has(cleanFolio)) {
       byFolio.set(cleanFolio, u);
     }
@@ -1377,10 +1377,10 @@ export function syncCotizacionInteractiveMetadata(
   const next = list.map((c) => {
     const upd =
       (c.presupuestoInteractivoId ? byQuoteId.get(c.presupuestoInteractivoId) : undefined) ||
-      byFolio.get(String(c.folio || '').trim().toUpperCase());
+      byFolio.get(String(c.folio || '').trim().replace(/^#+/, '').toUpperCase());
     if (!upd) return c;
     changed = true;
-    const isClientApproved = upd.estatus === 'aprobado_cliente';
+    const isClientApproved = upd.estatus === 'aprobado_cliente' || upd.estatus === 'Aprobada';
     return {
       ...c,
       presupuestoInteractivoId: c.presupuestoInteractivoId || upd.presupuestoInteractivoId,
@@ -1409,6 +1409,18 @@ export function syncCotizacionInteractiveMetadata(
     };
   });
   if (changed) {
+    saveCotizacionesGuardadas(next, storage);
+  }
+  return next;
+}
+
+export function deleteCotizacionGuardada(
+  id: string,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
+): CotizacionGuardada[] {
+  const list = loadCotizacionesGuardadas(storage);
+  const next = list.filter((c) => c.id !== id);
+  if (next.length !== list.length) {
     saveCotizacionesGuardadas(next, storage);
   }
   return next;

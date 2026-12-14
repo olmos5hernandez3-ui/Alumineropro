@@ -159,7 +159,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
     });
   }, [initialDoc]);
 
-  const isApproved = quoteDoc.estatus === 'aprobado_cliente';
+  const isApproved = quoteDoc.estatus === 'aprobado_cliente' || quoteDoc.estatus === 'Aprobada';
   const canCustomizeFinishes = Boolean(quoteDoc.permitirCambioAcabados);
   const activeColor: ColorId = normalizeClienteColor(
     quoteDoc.acabadosSeleccionados?.color ??
@@ -186,7 +186,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
     apertura?: ClienteAperturaId;
   }) => {
     setQuoteDoc((prev) => {
-      if (prev.estatus === 'aprobado_cliente' || !prev.permitirCambioAcabados) {
+      if (prev.estatus === 'aprobado_cliente' || prev.estatus === 'Aprobada' || !prev.permitirCambioAcabados) {
         return prev;
       }
       const prevColor = normalizeClienteColor(
@@ -297,6 +297,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
     if (approving) return;
     if (isApproved) {
       if (approvalAnchorRef.current) {
+        approvalAnchorRef.current.href = approvalWaUrl;
         approvalAnchorRef.current.click();
       }
       return;
@@ -318,6 +319,19 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       updatedAt: now,
       ...(finalAcabados ? { acabadosSeleccionados: finalAcabados } : {}),
     };
+    const finalWaUrl = buildApprovalWhatsappUrl({
+      folio: updated.folio,
+      total: updated.total,
+      tallerTel: updated.tallerTel,
+      acabadosSeleccionados: updated.acabadosSeleccionados,
+    });
+
+    // Abrir WhatsApp en el mismo gesto de clic (vista pública ?cot=...) con mensaje y acabados ya armados
+    if (mode === 'standalone' && approvalAnchorRef.current) {
+      approvalAnchorRef.current.href = finalWaUrl;
+      approvalAnchorRef.current.click();
+    }
+
     setQuoteDoc(updated);
     setJustApprovedNotice(true);
     saveLocalPresupuestoInteractivo(updated);
@@ -780,29 +794,27 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             id="presupuesto-interactivo-approved-banner"
             role="status"
             aria-live="polite"
-            className={`rounded-2xl border-2 p-4 flex items-start gap-3 shadow-sm ${
-              justApprovedNotice
-                ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+            className={`rounded-2xl border-2 p-4 flex items-start gap-3 shadow-sm bg-[#ecfdf5] text-[#064e3b] ${
+              justApprovedNotice ? 'border-emerald-500' : 'border-emerald-300'
             }`}
           >
-            <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="text-[12.5px] leading-snug space-y-1">
-              <strong className="block text-[13.5px] font-black text-emerald-900">
+            <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="text-[12.5px] leading-snug space-y-1 text-[#064e3b]">
+              <strong className="block text-[13.5px] font-black text-[#064e3b]">
                 ✅ ¡Tu presupuesto quedó aprobado!
               </strong>
-              <span className="block">
-                Folio #{cleanFolio} confirmado por <strong className="mono">{formatMXN(quoteDoc.total)}</strong>
+              <span className="block text-[#064e3b] font-medium">
+                Folio #{cleanFolio} confirmado por <strong className="mono font-black text-[#064e3b]">{formatMXN(quoteDoc.total)}</strong>
                 {approvedDateText ? ` el ${approvedDateText}` : ''}. El taller recibió tu aprobación automáticamente.
               </span>
               {quoteDoc.acabadosSeleccionados && (
-                <span className="block text-[11.5px] font-bold text-emerald-900">
+                <span className="block text-[11.5px] font-bold text-[#14532d] approved-banner-subtext">
                   Acabados confirmados: Perfil {quoteDoc.acabadosSeleccionados.colorLabel} ·{' '}
                   {quoteDoc.acabadosSeleccionados.vidrioLabel} · Apertura{' '}
                   {quoteDoc.acabadosSeleccionados.aperturaLabel}.
                 </span>
               )}
-              <span className="block text-[11.5px] text-emerald-800">
+              <span className="block text-[11.5px] font-medium text-[#14532d] approved-banner-subtext">
                 Cuando gustes, envía tu comprobante de anticipo por WhatsApp para programar fabricación.
               </span>
             </div>
