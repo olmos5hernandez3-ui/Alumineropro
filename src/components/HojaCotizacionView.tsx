@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildKitCompletoMostrador,
   buildOrdenMostradorWhatsappText,
@@ -58,6 +58,7 @@ import {
 import {
   buildInteractiveQuoteShareUrl,
   buildPresupuestoInteractivoFromHoja,
+  generatePresupuestoInteractivoId,
   PresupuestoInteractivoDoc,
   saveLocalPresupuestoInteractivo,
 } from '../utils/presupuestoInteractivo';
@@ -226,6 +227,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [interactiveShareUrl, setInteractiveShareUrl] = useState<string>('');
   const [interactivePublishedCloud, setInteractivePublishedCloud] = useState<boolean>(false);
   const [permitirClienteAcabados, setPermitirClienteAcabados] = useState<boolean>(false);
+  const interactivePublishPromiseRef = useRef<Promise<boolean> | null>(null);
   const [currentFolio, setCurrentFolio] = useState<string>(() => peekNextCotizacionFolio());
   const [clientesGuardados, setClientesGuardados] = useState<ClienteGuardado[]>(() => loadClientes());
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
@@ -348,7 +350,9 @@ export const HojaCotizacionView: React.FC<Props> = ({
     );
     setInteractiveQuoteDoc(doc);
     setPdfPreviewOpen(false);
-    void publishPresupuestoInteractivoCloud(doc).then((published) => {
+    const publishPromise = publishPresupuestoInteractivoCloud(doc);
+    interactivePublishPromiseRef.current = publishPromise;
+    void publishPromise.then((published) => {
       if (published) {
         setInteractivePublishedCloud(true);
         setInteractiveShareUrl(
@@ -2135,7 +2139,53 @@ export const HojaCotizacionView: React.FC<Props> = ({
                 updatedAt: Date.now(),
               };
               saveLocalPresupuestoInteractivo(next);
-              void updatePresupuestoInteractivoPermitirAcabadosCloud(next.id, enabled);
+              const pendingPublish = interactivePublishPromiseRef.current;
+              void Promise.resolve(pendingPublish)
+                .catch(() => false)
+                .then(async () => {
+                  const updated = await updatePresupuestoInteractivoPermitirAcabadosCloud(
+                    next.id,
+                    enabled,
+                    next.acabadosConfig
+                  );
+                  if (updated) return;
+                  // En modo sin sesión Google, Firestore permite create (no update del dueño):
+                  // republicamos con un nuevo ID limpio para que ?cot=... refleje el permiso real.
+                  const freshNow = Math.round(Date.now());
+                  const republished: PresupuestoInteractivoDoc = {
+                    ...next,
+                    id: generatePresupuestoInteractivoId(next.folio),
+                    createdAt: freshNow,
+                    updatedAt: freshNow,
+                  };
+                  saveLocalPresupuestoInteractivo(republished);
+                  const repubPromise = publishPresupuestoInteractivoCloud(republished);
+                  interactivePublishPromiseRef.current = repubPromise;
+                  const ok = await repubPromise;
+                  setInteractiveQuoteDoc((curr) =>
+                    curr && curr.folio === republished.folio ? republished : curr
+                  );
+                  setInteractivePublishedCloud(ok);
+                  setInteractiveShareUrl(
+                    buildInteractiveQuoteShareUrl({
+                      doc: republished,
+                      publishedInCloud: ok,
+                    })
+                  );
+                  recordCotizacionGuardada({
+                    folio: republished.folio,
+                    fecha: republished.fechaLabel,
+                    cliente: republished.clienteNombre,
+                    telefono: republished.clienteTel,
+                    direccion: republished.clienteDir,
+                    total: republished.total,
+                    piezasCount: republished.partidas.length,
+                    presupuestoInteractivoId: republished.id,
+                  });
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+                  }
+                });
               return next;
             });
           }}

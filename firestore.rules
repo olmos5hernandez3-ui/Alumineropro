@@ -1043,28 +1043,35 @@ service cloud.firestore {
         && (!('primeraVista' in incoming()) || incoming().primeraVista == null)
         && (!('ultimaVista' in incoming()) || incoming().ultimaVista == null);
       allow update: if isValidId(quoteId)
-        && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
         && incoming().id == existing().id
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
+        && isValidTimestampMs(incoming().updatedAt)
         && (
-          isAdmin()
-          || (
-            isSignedIn()
-            && existing().ownerUid == request.auth.uid
-            && existing().estatus == 'enviado'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'tallerNombre', 'tallerResponsable', 'tallerTel', 'tallerUbicacion', 'tallerLogoDataUrl',
-              'clienteNombre', 'clienteTel', 'clienteDir', 'partidas',
-              'subtotal', 'descuentoPct', 'descuentoVal', 'incluirIva', 'ivaVal', 'total',
-              'anticipoPct', 'anticipoSugerido', 'vigenciaDias', 'tiempoEntrega',
-              'banco', 'titularCuenta', 'clabeTarjeta', 'permitirCambioAcabados', 'acabadosConfig',
-              'updatedAt'
-            ])
+          (
+            (
+              isAdmin()
+              || (
+                isSignedIn()
+                && existing().ownerUid == request.auth.uid
+                && existing().estatus == 'enviado'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'tallerNombre', 'tallerResponsable', 'tallerTel', 'tallerUbicacion', 'tallerLogoDataUrl',
+                  'clienteNombre', 'clienteTel', 'clienteDir', 'partidas',
+                  'subtotal', 'descuentoPct', 'descuentoVal', 'incluirIva', 'ivaVal', 'total',
+                  'anticipoPct', 'anticipoSugerido', 'vigenciaDias', 'tiempoEntrega',
+                  'banco', 'titularCuenta', 'clabeTarjeta', 'permitirCambioAcabados', 'acabadosConfig',
+                  'updatedAt'
+                ])
+              )
+            )
+            && isValidPresupuestoInteractivoDoc(incoming(), quoteId)
           )
           || (
             incoming().estatus == existing().estatus
             && incoming().vistas is int
+            && incoming().vistas >= 1
+            && incoming().vistas <= 1000000
             && incoming().vistas == (('vistas' in existing() && existing().vistas is int) ? existing().vistas : 0) + 1
             && isValidTimestampMs(incoming().ultimaVista)
             && (
@@ -1080,6 +1087,7 @@ service cloud.firestore {
             existing().estatus == 'enviado'
             && incoming().estatus == 'aprobado_cliente'
             && incoming().aprobadoPorClienteAt is int
+            && isValidTimestampMs(incoming().aprobadoPorClienteAt)
             && incoming().aprobadoPorClienteAt >= existing().createdAt
             && (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -1087,6 +1095,15 @@ service cloud.firestore {
               ])
               || (
                 existing().get('permitirCambioAcabados', false) == true
+                && incoming().partidas is list
+                && incoming().partidas.size() <= 60
+                && (incoming().partidas.size() == 0 || incoming().partidas[0] is map)
+                && incoming().subtotal is number && incoming().subtotal >= 0 && incoming().subtotal <= 500000000
+                && (!('descuentoVal' in incoming()) || (incoming().descuentoVal is number && incoming().descuentoVal >= 0 && incoming().descuentoVal <= 500000000))
+                && (!('ivaVal' in incoming()) || (incoming().ivaVal is number && incoming().ivaVal >= 0 && incoming().ivaVal <= 500000000))
+                && incoming().total is number && incoming().total >= 0 && incoming().total <= 500000000
+                && incoming().anticipoSugerido is number && incoming().anticipoSugerido >= 0 && incoming().anticipoSugerido <= 500000000
+                && (!('acabadosSeleccionados' in incoming()) || incoming().acabadosSeleccionados == null || incoming().acabadosSeleccionados is map)
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                   'estatus', 'aprobadoPorClienteAt', 'updatedAt',
                   'partidas', 'subtotal', 'descuentoVal', 'ivaVal', 'total',

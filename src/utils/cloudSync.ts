@@ -5073,17 +5073,21 @@ export async function publishPresupuestoInteractivoCloud(
 ): Promise<boolean> {
   const safeId = toSafeDocId(quote.id);
   if (!safeId) return false;
-  if (!isFirebaseSignedIn() || !auth.currentUser?.uid) {
+  const rawDeviceId = String(quote.deviceId || '').trim().slice(0, 64);
+  const cleanDeviceId = /^ALM-[A-Z0-9_-]{3,40}$/i.test(rawDeviceId)
+    ? rawDeviceId.toUpperCase()
+    : rawDeviceId;
+  const hasValidDeviceOwnership = /^ALM-[A-Z0-9_-]{3,40}$/.test(cleanDeviceId);
+  if ((!isFirebaseSignedIn() || !auth.currentUser?.uid) && !hasValidDeviceOwnership) {
     try {
       await signInAnonymously(auth);
     } catch {
       // Anonymous auth may be disabled; fall back to validated deviceId ownership
     }
   }
-  const cleanDeviceId = String(quote.deviceId || '').trim().slice(0, 64);
   const resolvedOwnerUid =
     auth.currentUser?.uid ||
-    (/^ALM-[A-Z0-9_-]{3,40}$/i.test(cleanDeviceId) ? `device_${cleanDeviceId}` : '');
+    (hasValidDeviceOwnership ? `device_${cleanDeviceId}` : '');
   if (!resolvedOwnerUid) return false;
 
   const now = Math.round(Date.now());
@@ -5159,7 +5163,7 @@ export async function publishPresupuestoInteractivoCloud(
       ? { aprobadoPorClienteAt: Math.round(quote.aprobadoPorClienteAt) }
       : {}),
     vistas: 0,
-    ...(quote.permitirCambioAcabados ? { permitirCambioAcabados: true } : {}),
+    permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
     ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
     ...(quote.acabadosSeleccionados ? { acabadosSeleccionados: quote.acabadosSeleccionados } : {}),
   };
@@ -5175,15 +5179,20 @@ export async function publishPresupuestoInteractivoCloud(
 
 export async function updatePresupuestoInteractivoPermitirAcabadosCloud(
   quoteId: string,
-  permitirCambioAcabados: boolean
+  permitirCambioAcabados: boolean,
+  acabadosConfig?: PresupuestoInteractivoDoc['acabadosConfig']
 ): Promise<boolean> {
   const safeId = toSafeDocId(quoteId);
   if (!safeId) return false;
+  const payload: Record<string, unknown> = {
+    permitirCambioAcabados: Boolean(permitirCambioAcabados),
+    updatedAt: Math.round(Date.now()),
+  };
+  if (acabadosConfig) {
+    payload.acabadosConfig = acabadosConfig;
+  }
   try {
-    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), {
-      permitirCambioAcabados: Boolean(permitirCambioAcabados),
-      updatedAt: Date.now(),
-    });
+    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
     return true;
   } catch {
     return false;
@@ -5195,12 +5204,23 @@ export async function fetchPresupuestoInteractivoCloud(
 ): Promise<PresupuestoInteractivoDoc | null> {
   const safeId = toSafeDocId(quoteId);
   if (!safeId) return null;
+  const ref = doc(db, 'presupuestos_interactivos', safeId);
   try {
-    const snap = await getDoc(doc(db, 'presupuestos_interactivos', safeId));
+    const snap = await getDocFromServer(ref);
     if (!snap.exists()) return null;
     return snap.data() as PresupuestoInteractivoDoc;
-  } catch {
-    return null;
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded();
+      return null;
+    }
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return null;
+      return snap.data() as PresupuestoInteractivoDoc;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -5265,14 +5285,26 @@ export function subscribePresupuestosInteractivosCloud(
     }
   }
 
-  if (params.includeSignedInOwnerQuery && isFirebaseSignedIn() && auth.currentUser?.uid) {
+  let ownerUnsub: (() => void) | null = null;
+  let subscribedOwnerUid = '';
+  const attachOwnerQueryForUid = (uid: string) => {
+    if (!uid || uid === subscribedOwnerUid) return;
+    if (ownerUnsub) {
+      try {
+        ownerUnsub();
+      } catch {
+        // ignore cleanup error
+      }
+      ownerUnsub = null;
+    }
+    subscribedOwnerUid = uid;
     try {
       const ownerQuery = query(
         collection(db, 'presupuestos_interactivos'),
-        where('ownerUid', '==', auth.currentUser.uid),
+        where('ownerUid', '==', uid),
         limit(25)
       );
-      const unsubOwner = onSnapshot(
+      ownerUnsub = onSnapshot(
         ownerQuery,
         (snap) => {
           const docs: PresupuestoInteractivoDoc[] = [];
@@ -5289,13 +5321,31 @@ export function subscribePresupuestosInteractivosCloud(
           }
         }
       );
-      unsubscribers.push(unsubOwner);
     } catch {
       // ignore owner query setup failure
     }
+  };
+
+  if (params.includeSignedInOwnerQuery) {
+    if (isFirebaseSignedIn() && auth.currentUser?.uid) {
+      attachOwnerQueryForUid(auth.currentUser.uid);
+    }
+    const unsubAuth = subscribeFirebaseAuth((user) => {
+      if (user?.uid) {
+        attachOwnerQueryForUid(user.uid);
+      }
+    });
+    unsubscribers.push(unsubAuth);
   }
 
   return () => {
+    if (ownerUnsub) {
+      try {
+        ownerUnsub();
+      } catch {
+        // ignore cleanup error
+      }
+    }
     for (const unsub of unsubscribers) {
       try {
         unsub();
@@ -5319,8 +5369,15 @@ export async function recordPresupuestoInteractivoViewCloud(
   ultimaVista: number | null;
 } | null> {
   const safeId = toSafeDocId(quoteId);
+  const isOwnerLoggedIn = Boolean(
+    auth.currentUser?.uid &&
+      existingDoc?.ownerUid &&
+      auth.currentUser.uid === existingDoc.ownerUid
+  );
   const isAdminLoggedIn =
-    Boolean(options?.isAdminSession) || isFirebaseAdminUser(auth.currentUser);
+    Boolean(options?.isAdminSession) ||
+    isFirebaseAdminUser(auth.currentUser) ||
+    isOwnerLoggedIn;
   if (
     !shouldTrackInteractiveQuoteView({
       quoteId: safeId,
@@ -5333,7 +5390,7 @@ export async function recordPresupuestoInteractivoViewCloud(
   }
 
   trackedInteractiveQuoteViews.add(safeId);
-  const now = Math.round(Date.now());
+  const now = Math.max(Math.round(Date.now()), Math.round(existingDoc?.createdAt || 0));
   const prevVistas =
     typeof existingDoc?.vistas === 'number' && Number.isFinite(existingDoc.vistas)
       ? Math.max(0, Math.floor(existingDoc.vistas))
@@ -5352,8 +5409,9 @@ export async function recordPresupuestoInteractivoViewCloud(
     updatePayload.primeraVista = now;
   }
 
+  const ref = doc(db, 'presupuestos_interactivos', safeId);
   try {
-    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), updatePayload);
+    await updateDoc(ref, updatePayload);
     return {
       tracked: true,
       vistas: prevVistas + 1,
@@ -5361,6 +5419,23 @@ export async function recordPresupuestoInteractivoViewCloud(
       ultimaVista: now,
     };
   } catch (err) {
+    if (!hasPrimeraVista && isFirestorePermissionDeniedError(err)) {
+      try {
+        await updateDoc(ref, {
+          vistas: increment(1),
+          ultimaVista: now,
+          updatedAt: now,
+        });
+        return {
+          tracked: true,
+          vistas: prevVistas + 1,
+          primeraVista: existingDoc?.primeraVista ?? now,
+          ultimaVista: now,
+        };
+      } catch (retryErr) {
+        err = retryErr;
+      }
+    }
     trackedInteractiveQuoteViews.delete(safeId);
     if (isFirestoreQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
@@ -5383,17 +5458,23 @@ export async function approvePresupuestoInteractivoCloud(
     | 'total'
     | 'anticipoSugerido'
     | 'acabadosSeleccionados'
-  > | null
+  > | null,
+  minCreatedAt?: number
 ): Promise<boolean> {
   const safeId = toSafeDocId(quoteId);
   if (!safeId) return false;
-  const ts = Math.round(approvedAt);
-  const updatePayload: Record<string, unknown> = {
+  const ts = Math.max(
+    Math.round(Number.isFinite(approvedAt) ? approvedAt : Date.now()),
+    Math.round(Number.isFinite(minCreatedAt) ? Number(minCreatedAt) : 0)
+  );
+  const minimalPayload: Record<string, unknown> = {
     estatus: 'aprobado_cliente',
     aprobadoPorClienteAt: ts,
     updatedAt: ts,
   };
-  if (finishUpdate && finishUpdate.acabadosSeleccionados) {
+  const updatePayload: Record<string, unknown> = { ...minimalPayload };
+  const hasFinishPayload = Boolean(finishUpdate && finishUpdate.acabadosSeleccionados);
+  if (hasFinishPayload && finishUpdate) {
     updatePayload.partidas = (finishUpdate.partidas || []).slice(0, 60).map((item) => ({
       id: String(item.id || '').slice(0, 64),
       titulo: String(item.titulo || '').slice(0, 120),
@@ -5424,10 +5505,19 @@ export async function approvePresupuestoInteractivoCloud(
       : 0;
     updatePayload.acabadosSeleccionados = finishUpdate.acabadosSeleccionados;
   }
+  const ref = doc(db, 'presupuestos_interactivos', safeId);
   try {
-    await updateDoc(doc(db, 'presupuestos_interactivos', safeId), updatePayload);
+    await updateDoc(ref, updatePayload);
     return true;
-  } catch {
+  } catch (err) {
+    if (hasFinishPayload && isFirestorePermissionDeniedError(err)) {
+      try {
+        await updateDoc(ref, minimalPayload);
+        return true;
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }

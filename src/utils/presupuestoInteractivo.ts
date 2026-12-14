@@ -8,6 +8,7 @@ import {
 } from './alumineroLogic';
 import {
   ContratoClienteInfo,
+  DEFAULT_TALLER,
   formatMXN,
   HojaState,
   TallerConfig,
@@ -90,6 +91,53 @@ export function sanitizeWhatsappDigits(raw: string | undefined): string {
   if (!digits) return '';
   if (digits.length === 10) return `52${digits}`;
   return digits;
+}
+
+export function splitClientPhoneForWhatsapp(raw: string | undefined): {
+  prefix: string;
+  localNumber: string;
+} {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return { prefix: '+52', localNumber: '' };
+  }
+  const plusMatch = trimmed.match(/^\+(\d{1,4})[\s-]*([\d\s()-]*)$/);
+  if (plusMatch) {
+    return {
+      prefix: `+${plusMatch[1]}`,
+      localNumber: plusMatch[2].replace(/\D+/g, ''),
+    };
+  }
+  const digits = trimmed.replace(/\D+/g, '');
+  if (!digits) {
+    return { prefix: '+52', localNumber: '' };
+  }
+  if (digits.length === 12 && digits.startsWith('52')) {
+    return { prefix: '+52', localNumber: digits.slice(2) };
+  }
+  return { prefix: '+52', localNumber: digits };
+}
+
+export function buildWhatsappPhoneDigits(params: {
+  prefix?: string;
+  phone?: string;
+}): string {
+  const rawPhone = String(params.phone ?? '').trim();
+  if (!rawPhone) return '';
+  if (rawPhone.startsWith('+')) {
+    return rawPhone.replace(/\D+/g, '');
+  }
+  const phoneDigits = rawPhone.replace(/\D+/g, '');
+  if (!phoneDigits) return '';
+  const prefixDigits =
+    params.prefix === undefined
+      ? '52'
+      : String(params.prefix).replace(/\D+/g, '');
+  if (!prefixDigits) return phoneDigits;
+  if (phoneDigits.length > 10 && phoneDigits.startsWith(prefixDigits)) {
+    return phoneDigits;
+  }
+  return `${prefixDigits}${phoneDigits}`;
 }
 
 export function cleanFolioTag(folio: string): string {
@@ -286,8 +334,14 @@ export function recalculatePresupuestoWithAcabados(
     apertura: ClienteAperturaId;
   }
 ): PresupuestoInteractivoDoc {
-  const cfg = doc.acabadosConfig;
-  if (!cfg) return doc;
+  const cfg =
+    doc.acabadosConfig ||
+    buildAcabadosConfigFromTaller({
+      taller: DEFAULT_TALLER,
+      colorBase: doc.partidas?.[0]?.colorInicial ?? 'natural',
+      vidrioBase: doc.partidas?.[0]?.vidrioInicial ?? 'claro6',
+      aperturaBase: doc.partidas?.[0]?.aperturaInicial ?? 'corrediza',
+    });
 
   const selColor = normalizeClienteColor(selection.color);
   const selVidrio = normalizeClienteVidrio(selection.vidrio);
@@ -428,9 +482,17 @@ export function buildQuestionWhatsappUrl(params: {
 export function buildSendInteractiveQuoteToClientWhatsappUrl(params: {
   doc: PresupuestoInteractivoDoc;
   shareUrl: string;
+  recipientPhone?: string;
+  countryPrefix?: string;
 }): string {
   const { doc, shareUrl } = params;
-  const digits = sanitizeWhatsappDigits(doc.clienteTel);
+  const digits =
+    params.recipientPhone !== undefined
+      ? buildWhatsappPhoneDigits({
+          prefix: params.countryPrefix,
+          phone: params.recipientPhone,
+        })
+      : sanitizeWhatsappDigits(doc.clienteTel);
   const lines = [
     `¡Hola${doc.clienteNombre && doc.clienteNombre !== 'Cliente General' ? ` ${doc.clienteNombre}` : ''}! 👋`,
     `Te comparto tu presupuesto interactivo *Folio #${cleanFolioTag(doc.folio)}* de *${doc.tallerNombre}* por *${formatMXN(doc.total)}*.`,

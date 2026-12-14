@@ -1901,18 +1901,21 @@ function AppContent() {
         if (cloudDoc) {
           const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, cloudDoc);
           if (!cancelled && viewRes?.tracked) {
-            const withViews: PresupuestoInteractivoDoc = {
-              ...cloudDoc,
-              vistas: viewRes.vistas,
-              primeraVista: viewRes.primeraVista,
-              ultimaVista: viewRes.ultimaVista,
-            };
-            saveLocalPresupuestoInteractivo(withViews);
-            setStandaloneQuoteDoc(withViews);
+            setStandaloneQuoteDoc((prev) => {
+              const baseDoc = prev && prev.id === cloudDoc.id ? prev : cloudDoc;
+              const withViews: PresupuestoInteractivoDoc = {
+                ...baseDoc,
+                vistas: viewRes.vistas,
+                primeraVista: viewRes.primeraVista,
+                ultimaVista: viewRes.ultimaVista,
+              };
+              saveLocalPresupuestoInteractivo(withViews);
+              return withViews;
+            });
             syncCotizacionInteractiveMetadata([
               {
-                presupuestoInteractivoId: withViews.id,
-                folio: withViews.folio,
+                presupuestoInteractivoId: cloudDoc.id,
+                folio: cloudDoc.folio,
                 vistas: viewRes.vistas,
                 primeraVista: viewRes.primeraVista,
                 ultimaVista: viewRes.ultimaVista,
@@ -1924,6 +1927,21 @@ function AppContent() {
           }
         } else if (targetDoc) {
           setStandaloneQuoteDoc(targetDoc);
+          // Even if opened from local/fallback cache, attempt view increment in Firestore if doc exists
+          const viewRes = await recordPresupuestoInteractivoViewCloud(standaloneQuoteId, targetDoc);
+          if (!cancelled && viewRes?.tracked) {
+            setStandaloneQuoteDoc((prev) => {
+              const baseDoc = prev && prev.id === targetDoc.id ? prev : targetDoc;
+              const withViews: PresupuestoInteractivoDoc = {
+                ...baseDoc,
+                vistas: viewRes.vistas,
+                primeraVista: viewRes.primeraVista,
+                ultimaVista: viewRes.ultimaVista,
+              };
+              saveLocalPresupuestoInteractivo(withViews);
+              return withViews;
+            });
+          }
         }
       })
       .finally(() => {
@@ -5347,29 +5365,44 @@ function AppContent() {
   if (standaloneQuoteId) {
     if (standaloneQuoteDoc) {
       return (
-        <PresupuestoInteractivoView
-          doc={standaloneQuoteDoc}
-          mode="standalone"
-          onApproved={(updated) => {
-            setStandaloneQuoteDoc(updated);
-          }}
-          onBackToApp={() => {
-            setStandaloneQuoteId(null);
-            setStandaloneQuoteDoc(null);
-            if (!isRunningInIframe() && typeof window !== 'undefined') {
-              try {
-                const url = new URL(window.location.href);
-                url.searchParams.delete('cot');
-                url.searchParams.delete('presupuesto');
-                url.searchParams.delete('p');
-                window.history.replaceState({}, '', url.toString());
-              } catch {
-                // ignore history error
+        <>
+          <PresupuestoInteractivoView
+            doc={standaloneQuoteDoc}
+            mode="standalone"
+            onApproved={(updated) => {
+              setStandaloneQuoteDoc(updated);
+            }}
+            onBackToApp={() => {
+              setStandaloneQuoteId(null);
+              setStandaloneQuoteDoc(null);
+              if (!isRunningInIframe() && typeof window !== 'undefined') {
+                try {
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete('cot');
+                  url.searchParams.delete('presupuesto');
+                  url.searchParams.delete('p');
+                  window.history.replaceState({}, '', url.toString());
+                } catch {
+                  // ignore history error
+                }
               }
-            }
-          }}
-          onShowToast={showToast}
-        />
+            }}
+            onShowToast={showToast}
+          />
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-[10000] px-4 py-2.5 rounded-xl text-[13.5px] font-bold shadow-2xl max-w-[90vw] text-center ${
+                toast.topSuccess
+                  ? 'top-4 bg-emerald-600 text-white border border-emerald-400/60 toast-slide-down'
+                  : 'bottom-6 bg-slate-900/95 text-white border border-slate-700'
+              }`}
+            >
+              {toast.msg}
+            </div>
+          )}
+        </>
       );
     }
     return (

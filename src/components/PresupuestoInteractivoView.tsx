@@ -27,8 +27,10 @@ import {
   PresupuestoInteractivoDoc,
   recalculatePresupuestoWithAcabados,
   saveLocalPresupuestoInteractivo,
+  splitClientPhoneForWhatsapp,
 } from '../utils/presupuestoInteractivo';
 import {
+  buildAcabadosSeleccion,
   CLIENTE_APERTURA_OPTIONS,
   CLIENTE_COLOR_OPTIONS,
   CLIENTE_VIDRIO_OPTIONS,
@@ -97,24 +99,85 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
 }) => {
   const [quoteDoc, setQuoteDoc] = useState<PresupuestoInteractivoDoc>(initialDoc);
   const [approving, setApproving] = useState(false);
+  const [justApprovedNotice, setJustApprovedNotice] = useState(false);
   const [clabeCopied, setClabeCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [waPrefix, setWaPrefix] = useState<string>(
+    () => splitClientPhoneForWhatsapp(initialDoc.clienteTel).prefix
+  );
+  const [waPhone, setWaPhone] = useState<string>(
+    () => splitClientPhoneForWhatsapp(initialDoc.clienteTel).localNumber
+  );
   const approvalAnchorRef = useRef<HTMLAnchorElement | null>(null);
+  const approvedBannerRef = useRef<HTMLDivElement | null>(null);
+  const lastQuoteIdForPhoneRef = useRef<string>(initialDoc.id);
 
   useEffect(() => {
-    setQuoteDoc(initialDoc);
+    if (lastQuoteIdForPhoneRef.current !== initialDoc.id) {
+      lastQuoteIdForPhoneRef.current = initialDoc.id;
+      const parsed = splitClientPhoneForWhatsapp(initialDoc.clienteTel);
+      setWaPrefix(parsed.prefix);
+      setWaPhone(parsed.localNumber);
+      setJustApprovedNotice(false);
+    }
+    setQuoteDoc((prev) => {
+      if (!prev || prev.id !== initialDoc.id) return initialDoc;
+      const preserveLocalApproval =
+        prev.estatus === 'aprobado_cliente' && initialDoc.estatus !== 'aprobado_cliente';
+      const mergedBase: PresupuestoInteractivoDoc = {
+        ...initialDoc,
+        vistas: initialDoc.vistas ?? prev.vistas,
+        primeraVista: initialDoc.primeraVista ?? prev.primeraVista,
+        ultimaVista: initialDoc.ultimaVista ?? prev.ultimaVista,
+        ...(preserveLocalApproval
+          ? {
+              estatus: prev.estatus,
+              aprobadoPorClienteAt: prev.aprobadoPorClienteAt,
+              partidas: prev.partidas,
+              subtotal: prev.subtotal,
+              descuentoVal: prev.descuentoVal,
+              ivaVal: prev.ivaVal,
+              total: prev.total,
+              anticipoSugerido: prev.anticipoSugerido,
+              acabadosSeleccionados: prev.acabadosSeleccionados,
+            }
+          : {}),
+      };
+      if (
+        !preserveLocalApproval &&
+        mergedBase.estatus !== 'aprobado_cliente' &&
+        mergedBase.permitirCambioAcabados &&
+        prev.acabadosSeleccionados
+      ) {
+        return recalculatePresupuestoWithAcabados(mergedBase, {
+          color: prev.acabadosSeleccionados.color,
+          vidrio: prev.acabadosSeleccionados.vidrio,
+          apertura: prev.acabadosSeleccionados.apertura,
+        });
+      }
+      return mergedBase;
+    });
   }, [initialDoc]);
 
   const isApproved = quoteDoc.estatus === 'aprobado_cliente';
-  const canCustomizeFinishes = Boolean(quoteDoc.permitirCambioAcabados && quoteDoc.acabadosConfig);
+  const canCustomizeFinishes = Boolean(quoteDoc.permitirCambioAcabados);
   const activeColor: ColorId = normalizeClienteColor(
-    quoteDoc.acabadosSeleccionados?.color ?? quoteDoc.acabadosConfig?.colorBase ?? 'natural'
+    quoteDoc.acabadosSeleccionados?.color ??
+      quoteDoc.acabadosConfig?.colorBase ??
+      quoteDoc.partidas?.[0]?.colorInicial ??
+      'natural'
   );
   const activeVidrio: VidrioId = normalizeClienteVidrio(
-    quoteDoc.acabadosSeleccionados?.vidrio ?? quoteDoc.acabadosConfig?.vidrioBase ?? 'claro6'
+    quoteDoc.acabadosSeleccionados?.vidrio ??
+      quoteDoc.acabadosConfig?.vidrioBase ??
+      quoteDoc.partidas?.[0]?.vidrioInicial ??
+      'claro6'
   );
   const activeApertura: ClienteAperturaId = normalizeClienteApertura(
-    quoteDoc.acabadosSeleccionados?.apertura ?? quoteDoc.acabadosConfig?.aperturaBase ?? 'corrediza'
+    quoteDoc.acabadosSeleccionados?.apertura ??
+      quoteDoc.acabadosConfig?.aperturaBase ??
+      quoteDoc.partidas?.[0]?.aperturaInicial ??
+      'corrediza'
   );
 
   const handleSelectClientFinishes = (next: {
@@ -122,14 +185,34 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
     vidrio?: VidrioId;
     apertura?: ClienteAperturaId;
   }) => {
-    if (isApproved || !canCustomizeFinishes) return;
-    setQuoteDoc((prev) =>
-      recalculatePresupuestoWithAcabados(prev, {
-        color: next.color ?? activeColor,
-        vidrio: next.vidrio ?? activeVidrio,
-        apertura: next.apertura ?? activeApertura,
-      })
-    );
+    setQuoteDoc((prev) => {
+      if (prev.estatus === 'aprobado_cliente' || !prev.permitirCambioAcabados) {
+        return prev;
+      }
+      const prevColor = normalizeClienteColor(
+        prev.acabadosSeleccionados?.color ??
+          prev.acabadosConfig?.colorBase ??
+          prev.partidas?.[0]?.colorInicial ??
+          'natural'
+      );
+      const prevVidrio = normalizeClienteVidrio(
+        prev.acabadosSeleccionados?.vidrio ??
+          prev.acabadosConfig?.vidrioBase ??
+          prev.partidas?.[0]?.vidrioInicial ??
+          'claro6'
+      );
+      const prevApertura = normalizeClienteApertura(
+        prev.acabadosSeleccionados?.apertura ??
+          prev.acabadosConfig?.aperturaBase ??
+          prev.partidas?.[0]?.aperturaInicial ??
+          'corrediza'
+      );
+      return recalculatePresupuestoWithAcabados(prev, {
+        color: next.color ?? prevColor,
+        vidrio: next.vidrio ?? prevVidrio,
+        apertura: next.apertura ?? prevApertura,
+      });
+    });
   };
 
   const cleanFolio = cleanFolioTag(quoteDoc.folio);
@@ -168,9 +251,11 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         ? buildSendInteractiveQuoteToClientWhatsappUrl({
             doc: quoteDoc,
             shareUrl,
+            recipientPhone: waPhone,
+            countryPrefix: waPrefix,
           })
         : '',
-    [quoteDoc, shareUrl]
+    [quoteDoc, shareUrl, waPhone, waPrefix]
   );
 
   const approvedDateText = useMemo(() => {
@@ -210,15 +295,31 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
 
   const handleApproveBudget = async () => {
     if (approving) return;
+    if (isApproved) {
+      if (approvalAnchorRef.current) {
+        approvalAnchorRef.current.click();
+      }
+      return;
+    }
     setApproving(true);
-    const now = Date.now();
+    const now = Math.max(Math.round(Date.now()), Math.round(quoteDoc.createdAt || 0));
+    const finalAcabados = canCustomizeFinishes
+      ? quoteDoc.acabadosSeleccionados ??
+        buildAcabadosSeleccion({
+          color: activeColor,
+          vidrio: activeVidrio,
+          apertura: activeApertura,
+        })
+      : quoteDoc.acabadosSeleccionados ?? null;
     const updated: PresupuestoInteractivoDoc = {
       ...quoteDoc,
       estatus: 'aprobado_cliente',
       aprobadoPorClienteAt: quoteDoc.aprobadoPorClienteAt || now,
       updatedAt: now,
+      ...(finalAcabados ? { acabadosSeleccionados: finalAcabados } : {}),
     };
     setQuoteDoc(updated);
+    setJustApprovedNotice(true);
     saveLocalPresupuestoInteractivo(updated);
     markLocalPresupuestoInteractivoApproved(updated.id, updated.aprobadoPorClienteAt || now);
     markCotizacionAprobadaPorCliente({
@@ -239,7 +340,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
     }
     onApproved?.(updated);
-    onShowToast?.(`Presupuesto Folio #${cleanFolio} marcado como Aprobado por el cliente`, true);
+    onShowToast?.(`✅ Presupuesto Folio #${cleanFolio} aprobado con éxito`, true);
 
     try {
       await approvePresupuestoInteractivoCloud(
@@ -255,7 +356,8 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
               anticipoSugerido: updated.anticipoSugerido,
               acabadosSeleccionados: updated.acabadosSeleccionados,
             }
-          : null
+          : null,
+        updated.createdAt
       );
     } catch {
       // keep local approval even offline
@@ -263,9 +365,10 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       setApproving(false);
     }
 
-    // Open WhatsApp via native anchor click (no window.open)
-    if (approvalAnchorRef.current) {
-      approvalAnchorRef.current.click();
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        approvedBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
     }
   };
 
@@ -406,11 +509,12 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                           type="button"
                           id={`btn-cliente-color-${opt.id}`}
                           aria-pressed={selected}
-                          disabled={isApproved}
+                          data-selected={selected ? 'true' : 'false'}
+                          disabled={isApproved || approving}
                           onClick={() => handleSelectClientFinishes({ color: opt.id })}
                           className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
                             selected
-                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] ring-2 ring-blue-500/40 shadow-sm'
                               : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                           }`}
                         >
@@ -420,6 +524,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                             aria-hidden="true"
                           />
                           <span>{opt.corto}</span>
+                          {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
                         </button>
                       );
                     })}
@@ -440,11 +545,12 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                           type="button"
                           id={`btn-cliente-vidrio-${opt.id}`}
                           aria-pressed={selected}
-                          disabled={isApproved}
+                          data-selected={selected ? 'true' : 'false'}
+                          disabled={isApproved || approving}
                           onClick={() => handleSelectClientFinishes({ vidrio: opt.id })}
                           className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
                             selected
-                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] ring-2 ring-blue-500/40 shadow-sm'
                               : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                           }`}
                         >
@@ -454,6 +560,7 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                             aria-hidden="true"
                           />
                           <span>{opt.corto}</span>
+                          {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
                         </button>
                       );
                     })}
@@ -474,15 +581,17 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                           type="button"
                           id={`btn-cliente-apertura-${opt.id}`}
                           aria-pressed={selected}
-                          disabled={isApproved}
+                          data-selected={selected ? 'true' : 'false'}
+                          disabled={isApproved || approving}
                           onClick={() => handleSelectClientFinishes({ apertura: opt.id })}
-                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-60 ${
+                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
                             selected
-                              ? 'bg-[#0B2545] text-white border-[#0B2545] shadow-sm'
+                              ? 'bg-[#0B2545] text-white border-[#0B2545] ring-2 ring-blue-500/40 shadow-sm'
                               : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
                           }`}
                         >
-                          {opt.label}
+                          <span>{opt.label}</span>
+                          {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
                         </button>
                       );
                     })}
@@ -545,7 +654,9 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         <div className="rounded-2xl bg-slate-900 text-white p-4 space-y-2 shadow-md">
           <div className="flex items-center justify-between text-[12.5px] text-slate-300">
             <span>Subtotal</span>
-            <strong className="mono text-white">{formatMXN(quoteDoc.subtotal)}</strong>
+            <strong id="presupuesto-interactivo-subtotal" className="mono text-white">
+              {formatMXN(quoteDoc.subtotal)}
+            </strong>
           </div>
           {quoteDoc.descuentoVal > 0 && (
             <div className="flex items-center justify-between text-[12.5px] text-emerald-300">
@@ -665,17 +776,34 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         {/* Confirmación si ya fue aprobada */}
         {isApproved && (
           <div
+            ref={approvedBannerRef}
             id="presupuesto-interactivo-approved-banner"
-            className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5 flex items-start gap-2.5 text-emerald-950"
+            role="status"
+            aria-live="polite"
+            className={`rounded-2xl border-2 p-4 flex items-start gap-3 shadow-sm ${
+              justApprovedNotice
+                ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+            }`}
           >
             <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="text-[12.5px] leading-snug">
-              <strong className="block font-black text-emerald-900">
-                ✅ Presupuesto aprobado por el cliente
+            <div className="text-[12.5px] leading-snug space-y-1">
+              <strong className="block text-[13.5px] font-black text-emerald-900">
+                ✅ ¡Tu presupuesto quedó aprobado!
               </strong>
-              <span>
-                Folio #{cleanFolio} confirmado
-                {approvedDateText ? ` el ${approvedDateText}` : ''}. Envía tu comprobante de anticipo por WhatsApp para programar fabricación.
+              <span className="block">
+                Folio #{cleanFolio} confirmado por <strong className="mono">{formatMXN(quoteDoc.total)}</strong>
+                {approvedDateText ? ` el ${approvedDateText}` : ''}. El taller recibió tu aprobación automáticamente.
+              </span>
+              {quoteDoc.acabadosSeleccionados && (
+                <span className="block text-[11.5px] font-bold text-emerald-900">
+                  Acabados confirmados: Perfil {quoteDoc.acabadosSeleccionados.colorLabel} ·{' '}
+                  {quoteDoc.acabadosSeleccionados.vidrioLabel} · Apertura{' '}
+                  {quoteDoc.acabadosSeleccionados.aperturaLabel}.
+                </span>
+              )}
+              <span className="block text-[11.5px] text-emerald-800">
+                Cuando gustes, envía tu comprobante de anticipo por WhatsApp para programar fabricación.
               </span>
             </div>
           </div>
@@ -847,21 +975,82 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            {sendToClientWaUrl && (
-              <a
-                id="btn-presupuesto-enviar-cliente-wa"
-                href={sendToClientWaUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onShowToast?.('Abriendo WhatsApp para enviar enlace al cliente', true)}
-                className="flex-1 min-w-[200px] min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[13px] no-underline inline-flex items-center justify-center gap-2 shadow-md"
+          <div className="space-y-2">
+            <div className="rounded-xl bg-slate-900/90 border border-slate-700 p-2.5 space-y-1.5">
+              <label
+                htmlFor="inp-presupuesto-wa-phone"
+                className="block text-[11.5px] font-extrabold text-slate-200"
               >
-                <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Enviar enlace por WhatsApp al cliente</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              </a>
-            )}
+                Teléfono de WhatsApp del cliente (opcional)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="inp-presupuesto-wa-prefix"
+                  type="text"
+                  inputMode="tel"
+                  aria-label="Prefijo internacional de WhatsApp"
+                  value={waPrefix}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^+\d]/g, '').slice(0, 5);
+                    setWaPrefix(cleaned);
+                  }}
+                  placeholder="+52"
+                  className="w-[68px] min-h-[38px] px-2 rounded-lg bg-slate-800 border border-slate-600 text-white text-[13px] font-bold mono text-center"
+                />
+                <input
+                  id="inp-presupuesto-wa-phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={waPhone}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^\d\s()-]/g, '').slice(0, 18);
+                    setWaPhone(cleaned);
+                  }}
+                  placeholder="Ej. 33 1234 5678 (vacío = elegir contacto)"
+                  className="flex-1 min-w-0 min-h-[38px] px-3 rounded-lg bg-slate-800 border border-slate-600 text-white text-[13px] font-semibold mono"
+                />
+                {waPhone.trim() !== '' && (
+                  <button
+                    type="button"
+                    id="btn-presupuesto-wa-clear"
+                    onClick={() => setWaPhone('')}
+                    aria-label="Borrar teléfono para elegir contacto en WhatsApp"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11.5px] font-bold cursor-pointer shrink-0"
+                  >
+                    Vaciar
+                  </button>
+                )}
+              </div>
+              <p className="m-0 text-[10.5px] text-slate-400 leading-snug">
+                {waPhone.replace(/\D+/g, '')
+                  ? `Se abrirá chat directo al ${waPrefix || ''} ${waPhone.trim()}.`
+                  : 'Déjalo vacío para abrir WhatsApp general y elegir cualquier contacto de tu lista.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {sendToClientWaUrl && (
+                <a
+                  id="btn-presupuesto-enviar-cliente-wa"
+                  href={sendToClientWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() =>
+                    onShowToast?.(
+                      waPhone.replace(/\D+/g, '')
+                        ? 'Abriendo WhatsApp con el teléfono indicado'
+                        : 'Abriendo WhatsApp para elegir contacto de tu lista',
+                      true
+                    )
+                  }
+                  className="flex-1 min-w-[200px] min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[13px] no-underline inline-flex items-center justify-center gap-2 shadow-md"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Enviar enlace por WhatsApp al cliente</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </a>
+              )}
+            </div>
           </div>
         </div>
 
