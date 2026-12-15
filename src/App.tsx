@@ -87,6 +87,7 @@ import {
   updateUserProfileEstadoInCloud,
   uploadCloudAccountBackup,
   verifyDeviceStatusInCloud,
+  publishPresupuestoInteractivoCloudDetailed,
 } from './utils/cloudSync';
 import {
   loadLocalPresupuestosInteractivos,
@@ -94,6 +95,10 @@ import {
   PresupuestoInteractivoDoc,
   saveLocalPresupuestoInteractivo,
 } from './utils/presupuestoInteractivo';
+import {
+  buildPartidasForModulacionFromCotizacion,
+  buildPresupuestoInteractivoFromCotizacionGuardada,
+} from './utils/cotizacionToModulacion';
 import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
 import { sanitizePartidaFotoDataUrl } from './utils/levantamientoSelection';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -311,6 +316,7 @@ import {
   auth,
   consumeGoogleRedirectResult,
   ensureFirestoreReadAuth,
+  isFirebaseAdminUser,
   signOutFirebase,
   subscribeFirebaseAuth,
 } from './firebase';
@@ -513,20 +519,24 @@ function AppContent() {
       return null;
     }
   });
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
   const [cloudSelfDevice, setCloudSelfDevice] = useState<CloudDeviceRecord | null>(null);
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const [modAutoOpenDespieceToken, setModAutoOpenDespieceToken] = useState<number>(0);
 
   const fullAccess = useMemo(
     () =>
       resolveGlobalFullAccess({
         deviceId,
+        userEmail: firebaseUser?.email || auth.currentUser?.email || null,
+        isAdmin: isFirebaseAdminUser(firebaseUser || auth.currentUser),
         licencia,
         rawLocalLicencia: loadRawLicenciaRecord(),
         cloudDevice: cloudSelfDevice,
         cortesiasMap: loadCortesiasVitalicias(),
         now: nowTs,
       }),
-    [deviceId, licencia, cloudSelfDevice, nowTs]
+    [deviceId, firebaseUser, licencia, cloudSelfDevice, nowTs]
   );
 
   const hasFullAccess = fullAccess.hasFullAccess;
@@ -948,7 +958,6 @@ function AppContent() {
     loadCloudAccountSession()
   );
   const [cloudAccountSyncing, setCloudAccountSyncing] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
   const [homeGlobalPerfiles, setHomeGlobalPerfiles] = useState<CloudCatalogPerfilDoc[]>(() => {
     const cached = loadGlobalCatalogCache();
     return Array.isArray(cached?.perfiles) ? cached.perfiles : [];
@@ -1891,6 +1900,7 @@ function AppContent() {
     let cancelled = false;
     setStandaloneQuoteLoading(true);
     void ensureFirestoreReadAuth()
+      .catch(() => false)
       .then(() => fetchPresupuestoInteractivoCloud(standaloneQuoteId))
       .then(async (cloudDoc) => {
         if (cancelled) return;
@@ -3733,6 +3743,58 @@ function AppContent() {
     [showToast]
   );
 
+  const handleCargarCotizacionEnModulacion = useCallback(
+    (cotizacion: CotizacionGuardada) => {
+      const localInteractiveMap = loadLocalPresupuestosInteractivos();
+      const cleanFolio = String(cotizacion.folio || '').trim().replace(/^#+/, '').toUpperCase();
+      const interactiveDoc =
+        (cotizacion.presupuestoInteractivoId
+          ? localInteractiveMap[cotizacion.presupuestoInteractivoId]
+          : null) ||
+        Object.values(localInteractiveMap).find(
+          (q) => String(q.folio || '').trim().replace(/^#+/, '').toUpperCase() === cleanFolio
+        ) ||
+        null;
+
+      const { partidas, acabadosAplicados } = buildPartidasForModulacionFromCotizacion({
+        cotizacion,
+        interactiveDoc,
+        toleranciasPorLinea: taller.toleranciasPorLinea,
+        ajusteDescuentos: taller.ajusteDescuentos,
+      });
+
+      if (partidas.length === 0) {
+        showToast(
+          `La cotización ${cotizacion.folio} no contiene partidas detalladas para optimizar cortes.`
+        );
+        return;
+      }
+
+      setHoja((prev) => ({
+        ...prev,
+        proyecto: cotizacion.cliente || prev.proyecto,
+        clienteTel: cotizacion.telefono || prev.clienteTel,
+        clienteDir: cotizacion.direccion || prev.clienteDir,
+        partidas,
+        descuentoPct: cotizacion.descuentoPct ?? prev.descuentoPct,
+        incluirIva: cotizacion.incluirIva ?? prev.incluirIva,
+        anticipoPct: cotizacion.anticipoPct ?? prev.anticipoPct,
+        vigenciaDias: cotizacion.vigenciaDias ?? prev.vigenciaDias,
+        tiempoEntrega: cotizacion.tiempoEntrega ?? prev.tiempoEntrega,
+      }));
+      setModAutoOpenDespieceToken((n) => n + 1);
+      navigateTo('modulacion');
+      const acabNote = acabadosAplicados?.colorLabel
+        ? ` (${[acabadosAplicados.colorLabel, acabadosAplicados.vidrioLabel].filter(Boolean).join(' · ')})`
+        : '';
+      showToast(
+        `📐 ${partidas.length} partida(s) de ${cotizacion.folio}${acabNote} cargadas en Modulación y Corte (6.10 m)`,
+        true
+      );
+    },
+    [taller.toleranciasPorLinea, taller.ajusteDescuentos, navigateTo, showToast]
+  );
+
   const handleGenerarContratoDesdeCotizacion = useCallback(
     (cotizacion: CotizacionGuardada) => {
       const partidasParaContrato =
@@ -3813,6 +3875,9 @@ function AppContent() {
       ...(params.fijoInferior?.activo ? { fijoInferior: params.fijoInferior } : {}),
       ...(params.fijoIzquierdo?.activo ? { fijoIzquierdo: params.fijoIzquierdo } : {}),
       ...(params.fijoDerecho?.activo ? { fijoDerecho: params.fijoDerecho } : {}),
+      ...(params.usarZocloArribaAbajoL3 !== undefined
+        ? { usarZocloArribaAbajoL3: params.usarZocloArribaAbajoL3 }
+        : {}),
       totalLinea: cot.totalFinal,
       despiece,
     };
@@ -3863,6 +3928,7 @@ function AppContent() {
       fijoInferior: p.fijoInferior?.activo ? p.fijoInferior : undefined,
       fijoIzquierdo: p.fijoIzquierdo?.activo ? p.fijoIzquierdo : undefined,
       fijoDerecho: p.fijoDerecho?.activo ? p.fijoDerecho : undefined,
+      usarZocloArribaAbajoL3: p.usarZocloArribaAbajoL3 ?? true,
       tolerancias: getToleranciasDefaultParaLinea(safeLinea, taller.toleranciasPorLinea),
     });
     setModoPrecio(p.modoPrecio);
@@ -4369,6 +4435,8 @@ function AppContent() {
     };
   }, []);
 
+  const lastAutoOfflineFlushAtRef = useRef<number>(0);
+
   const handleFlushOfflineCotizacionesQueue = async (opts?: {
     manual?: boolean;
     silentIfUnlinked?: boolean;
@@ -4392,58 +4460,152 @@ function AppContent() {
       return;
     }
 
-    const curSession = cloudAccountSessionRef.current;
-    if (!curSession) {
-      if (opts?.manual) {
-        openGlobalModal('cloudBackup');
-        showToast(
-          `Conecta tu cuenta en la nube para sincronizar ${pending.length} cotización(es) pendiente(s)`
-        );
-      }
-      return;
-    }
-
     syncingOfflineQueueRef.current = true;
     setSyncingOfflineQueue(true);
     try {
-      const result = await flushOfflineCotizacionesQueue(async () => {
-        const res = await uploadCloudAccountBackup({
-          email: curSession.email,
-          sessionToken: curSession.sessionToken,
-          deviceId,
-          licencia: licenciaRef.current,
-          backup: buildCurrentCloudBackup(),
-        });
-        if (res.sessionExpired) {
-          handleRemoteSessionClosed();
-          return {
-            ok: false,
-            needsAuth: true,
-            error: 'Sesión cerrada en otro dispositivo',
-          };
-        }
-        if (res.ok) {
-          const ts = res.updatedAt || Date.now();
-          setCloudAccountSession((prev) =>
-            prev && prev.sessionToken === curSession.sessionToken
-              ? { ...prev, lastBackedUpAt: ts }
-              : prev
+      const result = await flushOfflineCotizacionesQueue(async (items) => {
+        const syncedKeys: string[] = [];
+        const dropKeys: string[] = [];
+        let sawOffline = false;
+        let sawPermissionError = false;
+        let lastErr = '';
+
+        const savedQuotes = loadCotizacionesGuardadas();
+        const localInteractiveMap = loadLocalPresupuestosInteractivos();
+        let updatedSavedQuotes = false;
+        const nextSavedQuotes = [...savedQuotes];
+
+        for (const item of items) {
+          const cleanItemFolio = String(item.folio || '').trim().replace(/^#+/, '').toUpperCase();
+          const quoteIdx = nextSavedQuotes.findIndex(
+            (q) =>
+              (item.cotizacionId && q.id === item.cotizacionId) ||
+              (cleanItemFolio &&
+                String(q.folio || '').trim().replace(/^#+/, '').toUpperCase() === cleanItemFolio)
           );
-          return { ok: true };
+          const matchedQuote = quoteIdx >= 0 ? nextSavedQuotes[quoteIdx] : null;
+
+          // If it's a draft-only item or the quote was deleted locally, clear it cleanly
+          if (item.action === 'save_hoja_draft' || (!matchedQuote && !cleanItemFolio)) {
+            syncedKeys.push(item.key);
+            continue;
+          }
+
+          let interactiveDoc: PresupuestoInteractivoDoc | null =
+            (matchedQuote?.presupuestoInteractivoId
+              ? localInteractiveMap[matchedQuote.presupuestoInteractivoId]
+              : null) ||
+            (cleanItemFolio
+              ? Object.values(localInteractiveMap).find(
+                  (d) =>
+                    String(d.folio || '').trim().replace(/^#+/, '').toUpperCase() ===
+                    cleanItemFolio
+                ) || null
+              : null);
+
+          if (!interactiveDoc && matchedQuote) {
+            interactiveDoc = buildPresupuestoInteractivoFromCotizacionGuardada({
+              cotizacion: matchedQuote,
+              taller,
+              deviceId,
+              ownerUid: auth.currentUser?.uid,
+            });
+            saveLocalPresupuestoInteractivo(interactiveDoc);
+          }
+
+          if (!interactiveDoc) {
+            // Stale queue entry referencing a quote that no longer exists locally
+            dropKeys.push(item.key);
+            continue;
+          }
+
+          const pubRes = await publishPresupuestoInteractivoCloudDetailed({
+            ...interactiveDoc,
+            deviceId: interactiveDoc.deviceId || deviceId,
+            ownerUid: interactiveDoc.ownerUid || auth.currentUser?.uid,
+          });
+
+          if (pubRes.ok) {
+            syncedKeys.push(item.key);
+            if (matchedQuote && quoteIdx >= 0 && pubRes.docId && !matchedQuote.presupuestoInteractivoId) {
+              nextSavedQuotes[quoteIdx] = {
+                ...matchedQuote,
+                presupuestoInteractivoId: pubRes.docId,
+              };
+              updatedSavedQuotes = true;
+            }
+          } else if (pubRes.offline) {
+            sawOffline = true;
+            lastErr = pubRes.error || 'Sin conexión a internet';
+          } else if (pubRes.permissionDenied) {
+            // Trap permission errors cleanly so the queue never gets stuck in an infinite loop
+            sawPermissionError = true;
+            dropKeys.push(item.key);
+            lastErr = pubRes.error || 'Permisos insuficientes en Firestore';
+          } else if (item.attempts >= 2) {
+            dropKeys.push(item.key);
+            lastErr = pubRes.error || 'No se pudo subir esta cotización';
+          } else {
+            lastErr = pubRes.error || 'Error temporal al sincronizar con Firestore';
+          }
         }
+
+        if (updatedSavedQuotes) {
+          saveCotizacionesGuardadas(nextSavedQuotes);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+          }
+        }
+
+        // Also sync CloudAccount backup if the user has an active backup session
+        const curSession = cloudAccountSessionRef.current;
+        if (curSession && !sawOffline) {
+          try {
+            const res = await uploadCloudAccountBackup({
+              email: curSession.email,
+              sessionToken: curSession.sessionToken,
+              deviceId,
+              licencia: licenciaRef.current,
+              backup: buildCurrentCloudBackup(),
+            });
+            if (res.sessionExpired) {
+              handleRemoteSessionClosed();
+            } else if (res.ok) {
+              const ts = res.updatedAt || Date.now();
+              setCloudAccountSession((prev) =>
+                prev && prev.sessionToken === curSession.sessionToken
+                  ? { ...prev, lastBackedUpAt: ts }
+                  : prev
+              );
+            }
+          } catch {
+            // Backup failure must not block or loop Firestore quote sync
+          }
+        }
+
+        const allHandled = syncedKeys.length + dropKeys.length >= items.length;
         return {
-          ok: false,
-          offline: res.offline,
-          error: res.error || 'No se pudo completar la sincronización',
+          ok: allHandled && !sawOffline,
+          syncedKeys,
+          dropKeys,
+          offline: sawOffline,
+          permissionDenied: sawPermissionError,
+          error: lastErr || undefined,
         };
       });
 
       setOfflineSyncQueue(loadOfflineCotizacionesQueue());
-      if (result.ok && result.flushedCount > 0) {
+      if (result.flushedCount > 0) {
         showToast(
-          `✓ ${result.flushedCount} cotización(es) pendiente(s) sincronizada(s) en la nube`,
+          `✓ ${result.flushedCount} cotización(es) sincronizada(s) en Firestore`,
           true
         );
+      } else if (result.permissionDenied && opts?.manual) {
+        showToast(
+          'Cola liberada · Inicia sesión con tu cuenta para respaldar nuevas cotizaciones en la nube'
+        );
+      } else if (result.ok && opts?.manual) {
+        showToast('Cola offline sincronizada correctamente', true);
       } else if (!result.ok && opts?.manual) {
         showToast(result.error || 'No se pudo sincronizar la cola en este momento');
       }
@@ -4453,12 +4615,14 @@ function AppContent() {
     }
   };
 
-  // Vacía automáticamente la cola persistente al recuperar internet o al iniciar sesión en la nube
+  // Vacía automáticamente la cola persistente al recuperar internet o al iniciar sesión
   useEffect(() => {
     if (!isOnline) return;
     if (offlineSyncQueue.length === 0) return;
-    if (!cloudAccountSession?.sessionToken) return;
+    const now = Date.now();
+    if (now - lastAutoOfflineFlushAtRef.current < 4000) return;
     const timer = window.setTimeout(() => {
+      lastAutoOfflineFlushAtRef.current = Date.now();
       void handleFlushOfflineCotizacionesQueue({ silentIfUnlinked: true });
     }, 900);
     return () => window.clearTimeout(timer);
@@ -6010,6 +6174,7 @@ function AppContent() {
             onRechazarCotizacion={handleRechazarCotizacionYLiberar}
             onEliminarCotizacion={handleEliminarCotizacionDefinitiva}
             onGenerarContrato={handleGenerarContratoDesdeCotizacion}
+            onCargarEnModulacion={handleCargarCotizacionEnModulacion}
             onShowToast={showToast}
           />
         )}
@@ -6186,6 +6351,7 @@ function AppContent() {
               proActive={proActive}
               sobrantes={sobrantes}
               partidas={hoja.partidas}
+              autoOpenDespieceToken={modAutoOpenDespieceToken}
               ajusteDescuentos={taller.ajusteDescuentos}
               optimizadorConfig={taller.optimizador}
               inventarioPreciosUnitarios={taller.inventarioPreciosUnitarios}

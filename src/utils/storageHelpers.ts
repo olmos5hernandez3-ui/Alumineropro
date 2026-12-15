@@ -1381,6 +1381,12 @@ export function syncCotizacionInteractiveMetadata(
     if (!upd) return c;
     changed = true;
     const isClientApproved = upd.estatus === 'aprobado_cliente' || upd.estatus === 'Aprobada';
+    const isLocallyCanceled =
+      c.estado === 'rechazada' &&
+      (!upd.aprobadaPorClienteAt ||
+        !c.canceladaAt ||
+        c.canceladaAt >= upd.aprobadaPorClienteAt);
+    const shouldApplyClientApproval = isClientApproved && !isLocallyCanceled;
     return {
       ...c,
       presupuestoInteractivoId: c.presupuestoInteractivoId || upd.presupuestoInteractivoId,
@@ -1393,7 +1399,7 @@ export function syncCotizacionInteractiveMetadata(
       ...(typeof upd.ultimaVista === 'number' && Number.isFinite(upd.ultimaVista)
         ? { ultimaVista: upd.ultimaVista }
         : {}),
-      ...(isClientApproved
+      ...(shouldApplyClientApproval
         ? {
             estado: 'aprobada' as CotizacionEstado,
             aprobadaPorCliente: true,

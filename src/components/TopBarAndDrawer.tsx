@@ -159,30 +159,46 @@ export const TopBar: React.FC<TopBarProps> = ({
     nowTs
   );
   const effectiveIsPro = hasFullAccess || badge.isPro || paidLicenseActive || proActive;
-  const fallbackFullAccessBadge =
-    planBadgeText && planBadgeText !== 'Versión Gratuita'
+  const isVitaliciaLic = Boolean(
+    licencia?.plan === 'vitalicia' ||
+      licencia?.isVitalicia === true ||
+      licencia?.planCode === 'V' ||
+      licencia?.planCode === 'VITALICIO' ||
+      planBadgeText === 'PRO • Vitalicio' ||
+      planBadgeText === 'PRO · Vitalicia'
+  );
+  const fallbackFullAccessBadge = isVitaliciaLic
+    ? 'PRO • Vitalicio'
+    : planBadgeText && planBadgeText !== 'Versión Gratuita'
       ? planBadgeText
       : licencia?.cortesia === true || licencia?.tipo === 'prueba_gratis' || licencia?.planCode === 'P'
         ? 'PRO · Cortesía'
-        : 'PRO · Vitalicia';
+        : 'PRO • Vitalicio';
   const licChipText =
-    effectiveIsPro && (badge.text === 'Versión Gratuita' || (planBadgeText && (planBadgeText === 'PRO · Vitalicia' || planBadgeText === 'PRO · Cortesía')))
+    effectiveIsPro &&
+    (isVitaliciaLic ||
+      badge.text === 'Versión Gratuita' ||
+      (planBadgeText &&
+        (planBadgeText === 'PRO • Vitalicio' ||
+          planBadgeText === 'PRO · Vitalicia' ||
+          planBadgeText === 'PRO · Cortesía')))
       ? fallbackFullAccessBadge
       : effectiveIsPro
         ? badge.text
         : 'Versión Gratuita';
+  const hasTopAlertBadge = !isOnline || pendingSyncCount > 0 || unreadMessagesCount > 0;
 
   return (
     <header
-      className={`sticky top-0 z-40 w-full max-w-[100vw] overflow-x-hidden box-border h-[62px] backdrop-blur-lg border-b transition-colors ${
+      className={`sticky top-0 z-40 w-full max-w-[100vw] overflow-x-clip box-border h-[62px] backdrop-blur-lg border-b transition-colors ${
         isDark
           ? 'metal-topbar-dark text-white'
           : 'bg-white/95 border-slate-300/90 text-slate-900 shadow-sm'
       }`}
     >
-      <div className="w-full max-w-full lg:max-w-[1120px] mx-auto h-full px-1.5 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-2 box-border">
-        {/* Lado izquierdo: Botón regresar (←) en internas, o Logo AP + Título completo sin corte */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="w-full max-w-full lg:max-w-[1120px] mx-auto h-full px-1.5 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-2 box-border min-w-0">
+        {/* Lado izquierdo: Botón regresar (←) en internas, o Logo AP + Título adaptable para nunca empujar el menú */}
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 overflow-hidden">
           {currentView !== 'menu' && (
             <button
               type="button"
@@ -208,15 +224,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Aluminero Pro"
             aria-label="Logotipo Aluminero Pro"
             className={`p-0 border-0 bg-transparent rounded-[10px] shrink-0 select-none ${
-              currentView !== 'menu' && (!isOnline || pendingSyncCount > 0) ? 'hidden sm:block' : ''
+              currentView !== 'menu' && hasTopAlertBadge ? 'hidden sm:block' : ''
             }`}
           >
-            <AlumineroProMetallicLogo size={32} className="block w-[26px] h-[26px] sm:w-[34px] sm:h-[34px]" />
+            <AlumineroProMetallicLogo size={32} className="block w-[24px] h-[24px] sm:w-[34px] sm:h-[34px]" />
           </div>
           {currentView === 'menu' && (
             <span
               id="title-ap"
-              className={`block p-0 font-extrabold text-[14.5px] sm:text-[18px] tracking-tight text-left whitespace-nowrap shrink-0 select-none ${
+              className={`block min-w-0 truncate p-0 font-extrabold text-[13px] sm:text-[18px] tracking-tight text-left select-none ${
                 isDark ? 'text-slate-50 drop-shadow-[0_1px_6px_rgba(56,189,248,0.28)]' : 'text-slate-900'
               }`}
             >
@@ -225,7 +241,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Lado derecho: Estado Offline / Cola Sync, Inicio (internas), Campana avisos, Calculadora, Estado PRO, Menú */}
+        {/* Lado derecho: Estado Offline / Cola Sync, Inicio (internas), Campana avisos, Calculadora, Estado PRO, Menú (3 rayitas SIEMPRE visible) */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {!isOnline ? (
             <button
@@ -245,13 +261,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ? `Sin conexión a internet. ${pendingSyncCount} cotizaciones pendientes de sincronizar`
                   : 'Sin conexión a internet'
               }
-              className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full border border-rose-300/90 bg-rose-600 text-white text-[10px] sm:text-[11.5px] font-extrabold shadow-[0_2px_10px_rgba(225,29,72,0.42)] whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform"
+              className="inline-flex items-center gap-1 min-h-[30px] sm:min-h-[36px] px-1.5 sm:px-2.5 py-1 rounded-full border border-rose-300/90 bg-rose-600 text-white text-[9.5px] sm:text-[11.5px] font-extrabold shadow-[0_2px_10px_rgba(225,29,72,0.42)] whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform"
             >
               <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">Sin red</span>
+              <span className="hidden min-[410px]:inline sm:hidden">Sin red</span>
               <span className="hidden sm:inline">Sin conexión</span>
               {pendingSyncCount > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-white text-rose-700 text-[9.5px] font-black leading-tight">
+                <span className="px-1 py-0.2 rounded-full bg-white text-rose-700 text-[9px] font-black leading-tight">
                   {pendingSyncCount}
                 </span>
               )}
@@ -274,7 +290,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ? `Sincronizando ${pendingSyncCount} cotizaciones`
                   : `${pendingSyncCount} cotizaciones pendientes de sincronizar`
               }
-              className={`inline-flex items-center gap-1 min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full border text-[10px] sm:text-[11.5px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform ${
+              className={`inline-flex items-center gap-1 min-h-[30px] sm:min-h-[36px] px-1.5 sm:px-2.5 py-1 rounded-full border text-[9.5px] sm:text-[11.5px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform ${
                 isDark
                   ? 'border-amber-300/80 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
                   : 'border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200'
@@ -288,7 +304,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span className="hidden sm:inline">
                 {syncingOfflineQueue ? 'Sincronizando' : 'Por sincronizar'}
               </span>
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black leading-tight">
+              <span className="px-1 py-0.2 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black leading-tight">
                 {pendingSyncCount}
               </span>
             </button>
@@ -386,7 +402,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             id="btn-top-lic"
             onClick={onOpenPro}
-            className={`min-h-[30px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-full border text-[10px] sm:text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-95 ${
+            className={`min-h-[30px] sm:min-h-[36px] max-w-[116px] sm:max-w-none truncate px-2 sm:px-3 py-1 rounded-full border text-[9.5px] sm:text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-95 ${
               effectiveIsPro
                 ? isDark
                   ? 'border-emerald-400/80 bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-[0_3px_12px_rgba(16,185,129,0.35)]'
@@ -404,7 +420,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             id="btn-open-drawer"
             onClick={onOpenDrawer}
             aria-label="Abrir menú lateral"
-            className={`min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-[10px] sm:rounded-[11px] border inline-flex items-center justify-center cursor-pointer shrink-0 transition-all active:scale-95 ${
+            title="Menú principal"
+            className={`min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] rounded-[10px] sm:rounded-[11px] border inline-flex items-center justify-center cursor-pointer shrink-0 z-10 transition-all active:scale-95 ${
               isDark
                 ? 'metal-icon-btn'
                 : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-900'
@@ -1676,13 +1693,18 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
               {proActive || hasFullAccess
                 ? isTrialActive
                   ? 'Prueba PRO'
-                  : planBadgeText && planBadgeText !== 'Versión Gratuita'
-                    ? planBadgeText
-                    : licencia?.cortesia === true || licencia?.tipo === 'prueba_gratis'
-                      ? 'PRO · Cortesía'
-                      : licencia?.plan === 'vitalicia' || licencia?.isVitalicia === true || licencia?.expiresAt === null
-                        ? 'PRO · Vitalicia'
-                        : 'Activa'
+                  : licencia?.plan === 'vitalicia' ||
+                      licencia?.isVitalicia === true ||
+                      licencia?.planCode === 'V' ||
+                      planBadgeText === 'PRO • Vitalicio'
+                    ? 'PRO • Vitalicio'
+                    : planBadgeText && planBadgeText !== 'Versión Gratuita'
+                      ? planBadgeText
+                      : licencia?.cortesia === true || licencia?.tipo === 'prueba_gratis'
+                        ? 'PRO · Cortesía'
+                        : licencia?.expiresAt === null
+                          ? 'PRO • Vitalicio'
+                          : 'Activa'
                 : 'Gratuita'}
             </span>
           </div>

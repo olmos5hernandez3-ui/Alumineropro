@@ -5068,11 +5068,64 @@ export async function deleteSingleUserPermanentlyCloud(params: {
 
 // ==================== PRESUPUESTO INTERACTIVO (APROBACIÓN EN 1 TOQUE) ====================
 
-export async function publishPresupuestoInteractivoCloud(
+function toOptionalMillis(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    return Math.round(val);
+  }
+  if (val && typeof val === 'object') {
+    const maybeTs = val as { toMillis?: () => number; seconds?: number };
+    if (typeof maybeTs.toMillis === 'function') {
+      const ms = maybeTs.toMillis();
+      if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) return Math.round(ms);
+    }
+    if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds) && maybeTs.seconds > 0) {
+      return Math.round(maybeTs.seconds * 1000);
+    }
+  }
+  return null;
+}
+
+function normalizePresupuestoDocFromSnap(
+  data: Record<string, unknown>,
+  docId: string
+): PresupuestoInteractivoDoc {
+  const createdAt = toOptionalMillis(data.createdAt) ?? Math.round(Date.now());
+  const updatedAt = toOptionalMillis(data.updatedAt) ?? createdAt;
+  const primeraVista = toOptionalMillis(data.primeraVista);
+  const ultimaVista = toOptionalMillis(data.ultimaVista);
+  const aprobadoPorClienteAt = toOptionalMillis(data.aprobadoPorClienteAt);
+  const vistas =
+    typeof data.vistas === 'number' && Number.isFinite(data.vistas)
+      ? Math.max(0, Math.floor(data.vistas))
+      : 0;
+  return {
+    ...(data as unknown as PresupuestoInteractivoDoc),
+    id: docId,
+    createdAt,
+    updatedAt,
+    vistas,
+    ...(primeraVista !== null ? { primeraVista } : {}),
+    ...(ultimaVista !== null ? { ultimaVista } : {}),
+    ...(aprobadoPorClienteAt !== null ? { aprobadoPorClienteAt } : {}),
+  };
+}
+
+export interface PublishPresupuestoCloudResult {
+  ok: boolean;
+  docId?: string;
+  alreadyExists?: boolean;
+  permissionDenied?: boolean;
+  offline?: boolean;
+  error?: string;
+}
+
+export async function publishPresupuestoInteractivoCloudDetailed(
   quote: PresupuestoInteractivoDoc
-): Promise<boolean> {
-  const safeId = toSafeDocId(quote.id);
-  if (!safeId) return false;
+): Promise<PublishPresupuestoCloudResult> {
+  const safeId = toExactQuoteDocId(quote.id);
+  if (!safeId) {
+    return { ok: false, error: 'ID de cotización inválido' };
+  }
   const rawDeviceId = String(quote.deviceId || '').trim().slice(0, 64);
   const cleanDeviceId = /^ALM-[A-Z0-9_-]{3,40}$/i.test(rawDeviceId)
     ? rawDeviceId.toUpperCase()
@@ -5088,7 +5141,9 @@ export async function publishPresupuestoInteractivoCloud(
   const resolvedOwnerUid =
     auth.currentUser?.uid ||
     (hasValidDeviceOwnership ? `device_${cleanDeviceId}` : '');
-  if (!resolvedOwnerUid) return false;
+  if (!resolvedOwnerUid) {
+    return { ok: false, permissionDenied: true, error: 'Sin identificador de propietario para Firestore' };
+  }
 
   const now = Math.round(Date.now());
   const tallerResponsable = String(quote.tallerResponsable || '').trim().slice(0, 120);
@@ -5104,11 +5159,78 @@ export async function publishPresupuestoInteractivoCloud(
   const titularCuenta = String(quote.titularCuenta || '').trim().slice(0, 140);
   const clabeTarjeta = String(quote.clabeTarjeta || '').trim().slice(0, 32);
 
-  const payload: Record<string, unknown> = {
+  const sanitizedPartidas = (quote.partidas || []).slice(0, 60).map((item) => ({
+    id: String(item.id || '').slice(0, 64),
+    titulo: String(item.titulo || '').slice(0, 120),
+    detalle: String(item.detalle || '').slice(0, 180),
+    medidas: String(item.medidas || '').slice(0, 60),
+    cantidad: Math.max(1, Math.round(Number(item.cantidad) || 1)),
+    precioUnitario: Number.isFinite(item.precioUnitario) ? Number(item.precioUnitario) : 0,
+    totalLinea: Number.isFinite(item.totalLinea) ? Number(item.totalLinea) : 0,
+    ...(typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2)
+      ? { areaM2: item.areaM2 }
+      : {}),
+    ...(typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
+      ? { baseTotalLinea: item.baseTotalLinea }
+      : {}),
+    ...(item.colorInicial ? { colorInicial: item.colorInicial } : {}),
+    ...(item.vidrioInicial ? { vidrioInicial: item.vidrioInicial } : {}),
+    ...(item.aperturaInicial ? { aperturaInicial: item.aperturaInicial } : {}),
+    ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
+  }));
+
+  const ref = doc(db, 'presupuestos_interactivos', safeId);
+
+  // Check if document already exists so we never clobber live views/approval or trigger permission-denied on immutable fields
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Record<string, unknown>;
+      const existingEstatus = String(existingData.estatus || 'enviado');
+      const existingOwner = String(existingData.ownerUid || '');
+      const canUpdateFields =
+        isFirebaseAdminUser(auth.currentUser) ||
+        (Boolean(auth.currentUser?.uid) &&
+          existingOwner === auth.currentUser?.uid &&
+          existingEstatus === 'enviado');
+
+      if (canUpdateFields) {
+        try {
+          await updateDoc(ref, {
+            clienteNombre: String(quote.clienteNombre || 'Cliente General').trim().slice(0, 140) || 'Cliente General',
+            ...(clienteTel ? { clienteTel } : {}),
+            ...(clienteDir ? { clienteDir } : {}),
+            partidas: sanitizedPartidas,
+            subtotal: Number.isFinite(quote.subtotal) ? Number(quote.subtotal) : 0,
+            total: Number.isFinite(quote.total) ? Number(quote.total) : 0,
+            anticipoPct: Number.isFinite(quote.anticipoPct) ? Math.round(quote.anticipoPct) : 50,
+            anticipoSugerido: Number.isFinite(quote.anticipoSugerido) ? Number(quote.anticipoSugerido) : 0,
+            permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
+            ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
+            updatedAt: now,
+          });
+        } catch (updateErr) {
+          if (isFirestoreOfflineError(updateErr)) {
+            return { ok: false, offline: true, error: 'Sin conexión a internet' };
+          }
+          // Document already exists in Firestore; do not trap queue on non-critical field update error
+        }
+      }
+      return { ok: true, docId: safeId, alreadyExists: true };
+    }
+  } catch (checkErr) {
+    if (isFirestoreOfflineError(checkErr)) {
+      return { ok: false, offline: true, error: 'Sin conexión a internet' };
+    }
+    // Proceed to create attempt if read check failed for a non-offline reason
+  }
+
+  // Firestore create rule strictly requires estatus == 'enviado', vistas == 0, and no aprobadoPorClienteAt
+  const createPayload: Record<string, unknown> = {
     id: safeId,
     folio: String(quote.folio || 'COT-0001').trim().slice(0, 40) || 'COT-0001',
     fechaLabel: String(quote.fechaLabel || new Date(now).toLocaleDateString('es-MX')).slice(0, 32),
-    estatus: quote.estatus === 'aprobado_cliente' ? 'aprobado_cliente' : 'enviado',
+    estatus: 'enviado',
     tallerNombre: String(quote.tallerNombre || 'Taller de Aluminio y Vidrio').trim().slice(0, 120) || 'Taller de Aluminio y Vidrio',
     ...(tallerResponsable ? { tallerResponsable } : {}),
     ...(tallerTel ? { tallerTel } : {}),
@@ -5117,25 +5239,7 @@ export async function publishPresupuestoInteractivoCloud(
     clienteNombre: String(quote.clienteNombre || 'Cliente General').trim().slice(0, 140) || 'Cliente General',
     ...(clienteTel ? { clienteTel } : {}),
     ...(clienteDir ? { clienteDir } : {}),
-    partidas: (quote.partidas || []).slice(0, 60).map((item) => ({
-      id: String(item.id || '').slice(0, 64),
-      titulo: String(item.titulo || '').slice(0, 120),
-      detalle: String(item.detalle || '').slice(0, 180),
-      medidas: String(item.medidas || '').slice(0, 60),
-      cantidad: Math.max(1, Math.round(Number(item.cantidad) || 1)),
-      precioUnitario: Number.isFinite(item.precioUnitario) ? Number(item.precioUnitario) : 0,
-      totalLinea: Number.isFinite(item.totalLinea) ? Number(item.totalLinea) : 0,
-      ...(typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2)
-        ? { areaM2: item.areaM2 }
-        : {}),
-      ...(typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
-        ? { baseTotalLinea: item.baseTotalLinea }
-        : {}),
-      ...(item.colorInicial ? { colorInicial: item.colorInicial } : {}),
-      ...(item.vidrioInicial ? { vidrioInicial: item.vidrioInicial } : {}),
-      ...(item.aperturaInicial ? { aperturaInicial: item.aperturaInicial } : {}),
-      ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
-    })),
+    partidas: sanitizedPartidas,
     subtotal: Number.isFinite(quote.subtotal) ? Number(quote.subtotal) : 0,
     ...(Number.isFinite(quote.descuentoPct) && Number(quote.descuentoPct) > 0
       ? { descuentoPct: Number(quote.descuentoPct) }
@@ -5157,24 +5261,50 @@ export async function publishPresupuestoInteractivoCloud(
     ...(clabeTarjeta ? { clabeTarjeta } : {}),
     ownerUid: resolvedOwnerUid,
     ...(cleanDeviceId ? { deviceId: cleanDeviceId } : {}),
-    createdAt: Math.round(quote.createdAt || now),
+    createdAt: Math.round(toOptionalMillis(quote.createdAt) || now),
     updatedAt: now,
-    ...(typeof quote.aprobadoPorClienteAt === 'number' && Number.isFinite(quote.aprobadoPorClienteAt)
-      ? { aprobadoPorClienteAt: Math.round(quote.aprobadoPorClienteAt) }
-      : {}),
     vistas: 0,
     permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
     ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
     ...(quote.acabadosSeleccionados ? { acabadosSeleccionados: quote.acabadosSeleccionados } : {}),
   };
+
   try {
-    await setDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
-    return true;
+    await setDoc(ref, createPayload);
+    if (quote.estatus === 'aprobado_cliente' || quote.estatus === 'Aprobada') {
+      await approvePresupuestoInteractivoCloud(
+        safeId,
+        toOptionalMillis(quote.aprobadoPorClienteAt) || now,
+        null,
+        toOptionalMillis(quote.createdAt) || now
+      );
+    }
+    return { ok: true, docId: safeId };
   } catch (err) {
-    if (isFirestoreOfflineError(err) || isFirestorePermissionDeniedError(err)) return false;
+    if (isFirestoreOfflineError(err)) {
+      return { ok: false, offline: true, error: 'Sin conexión a internet' };
+    }
+    if (isFirestorePermissionDeniedError(err)) {
+      console.warn('Permiso denegado al publicar presupuesto interactivo en Firestore:', safeId, err);
+      return {
+        ok: false,
+        permissionDenied: true,
+        error: 'Permisos insuficientes en Firestore para esta cotización',
+      };
+    }
     console.warn('No se pudo publicar presupuesto interactivo en Firestore:', err);
-    return false;
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Error al subir cotización a Firestore',
+    };
   }
+}
+
+export async function publishPresupuestoInteractivoCloud(
+  quote: PresupuestoInteractivoDoc
+): Promise<boolean> {
+  const res = await publishPresupuestoInteractivoCloudDetailed(quote);
+  return res.ok;
 }
 
 export async function updatePresupuestoInteractivoPermitirAcabadosCloud(
@@ -5216,7 +5346,7 @@ export async function fetchPresupuestoInteractivoCloud(
   try {
     const snap = await getDocFromServer(ref);
     if (!snap.exists()) return null;
-    return { ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id };
+    return normalizePresupuestoDocFromSnap(snap.data() as Record<string, unknown>, snap.id);
   } catch (err) {
     if (isFirestoreQuotaExceededError(err)) {
       markFirestoreQuotaExceeded();
@@ -5225,7 +5355,7 @@ export async function fetchPresupuestoInteractivoCloud(
     try {
       const snap = await getDoc(ref);
       if (!snap.exists()) return null;
-      return { ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id };
+      return normalizePresupuestoDocFromSnap(snap.data() as Record<string, unknown>, snap.id);
     } catch {
       return null;
     }
@@ -5244,7 +5374,9 @@ export async function fetchPresupuestosInteractivosBatchCloud(
     uniqueIds.map(async (exactId) => {
       try {
         const snap = await getDoc(doc(db, 'presupuestos_interactivos', exactId));
-        return snap.exists() ? ({ ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id }) : null;
+        return snap.exists()
+          ? normalizePresupuestoDocFromSnap(snap.data() as Record<string, unknown>, snap.id)
+          : null;
       } catch (err) {
         if (isFirestoreQuotaExceededError(err)) {
           markFirestoreQuotaExceeded();
@@ -5278,7 +5410,7 @@ export function subscribePresupuestosInteractivosCloud(
         doc(db, 'presupuestos_interactivos', exactId),
         (snap) => {
           if (snap.exists()) {
-            onDocs([{ ...(snap.data() as PresupuestoInteractivoDoc), id: snap.id }]);
+            onDocs([normalizePresupuestoDocFromSnap(snap.data() as Record<string, unknown>, snap.id)]);
           }
         },
         (err) => {
@@ -5317,7 +5449,12 @@ export function subscribePresupuestosInteractivosCloud(
         (snap) => {
           const docs: PresupuestoInteractivoDoc[] = [];
           snap.forEach((docSnap) => {
-            docs.push({ ...(docSnap.data() as PresupuestoInteractivoDoc), id: docSnap.id });
+            docs.push(
+              normalizePresupuestoDocFromSnap(
+                docSnap.data() as Record<string, unknown>,
+                docSnap.id
+              )
+            );
           });
           if (docs.length > 0) {
             onDocs(docs);
@@ -5399,15 +5536,14 @@ export async function recordPresupuestoInteractivoViewCloud(
   }
 
   trackedInteractiveQuoteViews.add(exactDocId);
-  const now = Math.max(Math.round(Date.now()), Math.round(existingDoc?.createdAt || 0));
+  const existingCreatedAtMs = toOptionalMillis(existingDoc?.createdAt) ?? 0;
+  const now = Math.max(Math.round(Date.now()), existingCreatedAtMs);
   const prevVistas =
     typeof existingDoc?.vistas === 'number' && Number.isFinite(existingDoc.vistas)
       ? Math.max(0, Math.floor(existingDoc.vistas))
       : 0;
-  const hasPrimeraVista =
-    typeof existingDoc?.primeraVista === 'number' &&
-    Number.isFinite(existingDoc.primeraVista) &&
-    existingDoc.primeraVista > 0;
+  const existingPrimeraVistaMs = toOptionalMillis(existingDoc?.primeraVista);
+  const hasPrimeraVista = existingPrimeraVistaMs !== null && existingPrimeraVistaMs > 0;
 
   const updatePayload: Record<string, unknown> = {
     vistas: increment(1),
@@ -5424,7 +5560,7 @@ export async function recordPresupuestoInteractivoViewCloud(
     return {
       tracked: true,
       vistas: prevVistas + 1,
-      primeraVista: hasPrimeraVista ? (existingDoc!.primeraVista as number) : now,
+      primeraVista: hasPrimeraVista ? existingPrimeraVistaMs : now,
       ultimaVista: now,
     };
   } catch (err) {
@@ -5438,7 +5574,7 @@ export async function recordPresupuestoInteractivoViewCloud(
         return {
           tracked: true,
           vistas: prevVistas + 1,
-          primeraVista: existingDoc?.primeraVista ?? now,
+          primeraVista: existingPrimeraVistaMs ?? now,
           ultimaVista: now,
         };
       } catch (retryErr) {

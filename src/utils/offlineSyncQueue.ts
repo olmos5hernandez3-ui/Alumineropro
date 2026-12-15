@@ -200,56 +200,124 @@ export function isCotizacionPendingSync(
   );
 }
 
+export function isPermissionOrPermanentSyncError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const message =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : typeof err === 'string'
+        ? err.toLowerCase()
+        : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: unknown }).message || '').toLowerCase()
+          : '';
+  const combined = `${code} ${message}`;
+  return (
+    combined.includes('permission-denied') ||
+    combined.includes('permission_denied') ||
+    combined.includes('missing or insufficient permissions') ||
+    combined.includes('insufficient permissions') ||
+    combined.includes('invalid-argument') ||
+    combined.includes('permisos insuficientes')
+  );
+}
+
 export interface FlushOfflineQueueResult {
   flushedCount: number;
+  droppedCount?: number;
   remainingCount: number;
   ok: boolean;
   offline?: boolean;
   needsAuth?: boolean;
+  permissionDenied?: boolean;
   error?: string;
 }
 
 export async function flushOfflineCotizacionesQueue(
   executor: (items: OfflineCotizacionQueueItem[]) => Promise<{
     ok: boolean;
+    syncedKeys?: string[];
+    dropKeys?: string[];
     offline?: boolean;
     needsAuth?: boolean;
+    permissionDenied?: boolean;
     error?: string;
   }>,
   storage?: StorageLike
 ): Promise<FlushOfflineQueueResult> {
   const pending = loadOfflineCotizacionesQueue(storage);
   if (pending.length === 0) {
-    return { flushedCount: 0, remainingCount: 0, ok: true };
+    return { flushedCount: 0, droppedCount: 0, remainingCount: 0, ok: true };
   }
 
   const keys = pending.map((p) => p.key);
   try {
     const res = await executor(pending);
-    if (res.ok) {
-      const remaining = removeSyncedOfflineQueueKeys(keys, storage);
+
+    const syncedKeys = Array.isArray(res.syncedKeys)
+      ? res.syncedKeys.filter(Boolean)
+      : res.ok
+        ? keys
+        : [];
+    const dropKeys = Array.isArray(res.dropKeys)
+      ? res.dropKeys.filter(Boolean)
+      : res.permissionDenied
+        ? keys.filter((k) => !syncedKeys.includes(k))
+        : [];
+
+    const keysToRemove = Array.from(new Set([...syncedKeys, ...dropKeys]));
+    let remaining =
+      keysToRemove.length > 0
+        ? removeSyncedOfflineQueueKeys(keysToRemove, storage)
+        : loadOfflineCotizacionesQueue(storage);
+
+    if (res.ok && remaining.length === 0) {
       return {
-        flushedCount: pending.length,
-        remainingCount: remaining.length,
+        flushedCount: syncedKeys.length,
+        droppedCount: dropKeys.length,
+        remainingCount: 0,
         ok: true,
+        permissionDenied: res.permissionDenied,
+        error: res.error,
       };
     }
 
+    const failedKeys = keys.filter((k) => !keysToRemove.includes(k));
     const errMsg = res.error || (res.offline ? 'Sin conexión' : 'Pendiente de sincronización');
-    const remaining = markOfflineQueueItemsFailed(keys, errMsg, storage);
+    if (failedKeys.length > 0) {
+      remaining = markOfflineQueueItemsFailed(failedKeys, errMsg, storage);
+    }
+
     return {
-      flushedCount: 0,
+      flushedCount: syncedKeys.length,
+      droppedCount: dropKeys.length,
       remainingCount: remaining.length,
-      ok: false,
+      ok: remaining.length === 0 && !res.offline,
       offline: res.offline,
       needsAuth: res.needsAuth,
-      error: errMsg,
+      permissionDenied: res.permissionDenied,
+      error: res.error || (failedKeys.length > 0 ? errMsg : undefined),
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Error al sincronizar cotizaciones';
+    const isPermErr = isPermissionOrPermanentSyncError(err);
+    if (isPermErr) {
+      const remaining = removeSyncedOfflineQueueKeys(keys, storage);
+      return {
+        flushedCount: 0,
+        droppedCount: keys.length,
+        remainingCount: remaining.length,
+        ok: false,
+        permissionDenied: true,
+        error: errMsg,
+      };
+    }
     const remaining = markOfflineQueueItemsFailed(keys, errMsg, storage);
     return {
       flushedCount: 0,
+      droppedCount: 0,
       remainingCount: remaining.length,
       ok: false,
       error: errMsg,

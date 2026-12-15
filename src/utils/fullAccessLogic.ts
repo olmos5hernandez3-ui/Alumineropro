@@ -27,8 +27,16 @@ export interface FullAccessRecordInput {
   status?: string | null;
 }
 
+export const ADMIN_VITALICIO_EMAIL = 'olmos5hernandez3@gmail.com';
+
+export function isAdminVitalicioEmail(email?: string | null): boolean {
+  return typeof email === 'string' && email.trim().toLowerCase() === ADMIN_VITALICIO_EMAIL;
+}
+
 export interface GlobalFullAccessInput {
   deviceId?: string | null;
+  userEmail?: string | null;
+  isAdmin?: boolean;
   licencia?: FullAccessRecordInput | null;
   rawLocalLicencia?: FullAccessRecordInput | null;
   cloudDevice?: Partial<CloudDeviceRecord> | FullAccessRecordInput | null;
@@ -44,7 +52,7 @@ export interface GlobalFullAccessResolution {
   isVitalicia: boolean;
   isCortesia: boolean;
   isTimedTrial: boolean;
-  source: 'react' | 'localStorage' | 'cortesia_map' | 'firestore' | 'none';
+  source: 'admin' | 'react' | 'localStorage' | 'cortesia_map' | 'firestore' | 'none';
   effectiveLicencia: LicenciaState | null;
   badgeText: string;
 }
@@ -205,21 +213,25 @@ function buildEffectiveLicenciaFromRecord(
     typeof rec.expiresAt === 'number' && Number.isFinite(rec.expiresAt) && rec.expiresAt > 0;
   const expiresAt = isVitalicia && !hasFiniteExpiry ? null : hasFiniteExpiry ? (rec.expiresAt as number) : null;
   const planCode =
-    rawCode && rawCode !== 'FREE'
-      ? rawCode
-      : isCortesia
-        ? 'P'
-        : isVitalicia || expiresAt === null
-          ? 'V'
-          : 'PRO';
+    isVitalicia
+      ? 'V'
+      : rawCode && rawCode !== 'FREE'
+        ? rawCode
+        : isCortesia
+          ? 'P'
+          : expiresAt === null
+            ? 'V'
+            : 'PRO';
   const planLabel =
-    rawLabel && rawLabel.toLowerCase() !== 'versión gratuita' && rawLabel.toLowerCase() !== 'version gratuita'
-      ? rawLabel
-      : isCortesia
-        ? 'PRO · Cortesía'
-        : isVitalicia || expiresAt === null
-          ? 'PRO · Vitalicia'
-          : 'PRO';
+    isVitalicia
+      ? 'PRO • Vitalicio'
+      : rawLabel && rawLabel.toLowerCase() !== 'versión gratuita' && rawLabel.toLowerCase() !== 'version gratuita'
+        ? rawLabel
+        : isCortesia
+          ? 'PRO · Cortesía'
+          : expiresAt === null
+            ? 'PRO • Vitalicio'
+            : 'PRO';
   const key = String(rec.activatedKey || rec.lastKey || '').trim().toUpperCase();
   const linkedEmail = String(rec.linkedEmail || '').trim().toLowerCase();
   const plan: 'pro' | 'vitalicia' =
@@ -238,7 +250,7 @@ function buildEffectiveLicenciaFromRecord(
     ...(key ? { activatedKey: key } : {}),
     ...(rec.adminAssigned || isCortesia || isVitalicia ? { adminAssigned: true } : {}),
     ...(linkedEmail ? { linkedEmail } : {}),
-    ...(isCortesia ? { tipo: 'prueba_gratis' as const, cortesia: true } : rec.tipo === 'pagado' ? { tipo: 'pagado' as const } : {}),
+    ...(isCortesia && !isVitalicia ? { tipo: 'prueba_gratis' as const, cortesia: true } : rec.tipo === 'pagado' ? { tipo: 'pagado' as const } : {}),
     ...(isVitalicia ? { isVitalicia: true } : {}),
     isPro: true,
   };
@@ -246,26 +258,23 @@ function buildEffectiveLicenciaFromRecord(
 
 /**
  * Resuelve la etiqueta del badge superior (#btn-top-lic) garantizando que nunca muestre
- * "Versión Gratuita" mientras exista acceso completo Vitalicia / PRO / Cortesía.
+ * "Versión Gratuita" mientras exista acceso completo Vitalicia / PRO / Cortesía,
+ * y priorizando siempre "PRO • Vitalicio" para administradores y licencias vitalicias.
  */
 export function resolvePlanBadgeText(
   effectiveLicencia: FullAccessRecordInput | null | undefined,
-  flags: { hasFullAccess: boolean; isVitalicia: boolean; isCortesia: boolean },
+  flags: { hasFullAccess: boolean; isVitalicia: boolean; isCortesia: boolean; isAdmin?: boolean },
   now: number = Date.now()
 ): string {
   if (!flags.hasFullAccess) {
     return 'Versión Gratuita';
   }
 
-  if (flags.isCortesia && !flags.isVitalicia) {
-    return 'PRO · Cortesía';
+  if (flags.isAdmin || flags.isVitalicia) {
+    return 'PRO • Vitalicio';
   }
-  if (flags.isCortesia && flags.isVitalicia) {
-    // Cortesía vitalicia: mostrar "PRO · Cortesía" (cumple explícitamente PRO · Vitalicia o PRO · Cortesía)
+  if (flags.isCortesia) {
     return 'PRO · Cortesía';
-  }
-  if (flags.isVitalicia) {
-    return 'PRO · Vitalicia';
   }
 
   const lic = effectiveLicencia;
@@ -291,22 +300,61 @@ export function resolvePlanBadgeText(
     return shortPlan ? `PRO · ${shortPlan} · ${days}d ${hours}h` : `PRO · ${days}d ${hours}h`;
   }
 
-  return 'PRO · Vitalicia';
+  return 'PRO • Vitalicio';
 }
 
 /**
  * Resuelve la bandera maestra global `hasFullAccess` / `isPro` combinando:
+ * 0) Correo Administrador (`olmos5hernandez3@gmail.com`) -> siempre `PRO • Vitalicio`
  * 1) Estado de React (`licencia`, `directFlags`)
  * 2) `localStorage` (`rawLocalLicencia`, `cortesiasMap[deviceId]`)
  * 3) Firestore `devices/{deviceId}` (`cloudDevice`)
  *
- * Respeta explícitamente bloqueos/revocaciones administrativas desde la nube (`blocked`/`revoked`).
+ * Respeta explícitamente bloqueos/revocaciones administrativas desde la nube (`blocked`/`revoked`)
+ * para cuentas que no sean el Administrador principal.
  */
 export function resolveGlobalFullAccess(
   input: GlobalFullAccessInput
 ): GlobalFullAccessResolution {
   const now = input.now ?? Date.now();
   const normDeviceId = String(input.deviceId || '').trim().toUpperCase();
+
+  const isAdminAccount = Boolean(
+    input.isAdmin ||
+      isAdminVitalicioEmail(input.userEmail) ||
+      isAdminVitalicioEmail(input.licencia?.linkedEmail) ||
+      isAdminVitalicioEmail(input.rawLocalLicencia?.linkedEmail) ||
+      isAdminVitalicioEmail(input.cloudDevice?.linkedEmail)
+  );
+
+  // El correo administrador (olmos5hernandez3@gmail.com) siempre mantiene licencia PRO • Vitalicio
+  if (isAdminAccount) {
+    const effectiveLicencia: LicenciaState = {
+      active: true,
+      plan: 'vitalicia',
+      planCode: 'V',
+      planLabel: 'PRO • Vitalicio',
+      expiresAt: null,
+      activatedAt:
+        typeof input.licencia?.activatedAt === 'number' && input.licencia.activatedAt > 0
+          ? input.licencia.activatedAt
+          : now,
+      adminAssigned: true,
+      linkedEmail: ADMIN_VITALICIO_EMAIL,
+      isVitalicia: true,
+      isPro: true,
+    };
+    return {
+      hasFullAccess: true,
+      isPro: true,
+      isVitalicia: true,
+      isCortesia: false,
+      isTimedTrial: false,
+      source: 'admin',
+      effectiveLicencia,
+      badgeText: 'PRO • Vitalicio',
+    };
+  }
 
   // Si la nube marcó explícitamente bloqueo o revocación para este dispositivo, respetarlo
   if (input.cloudDevice && isRecordBlockedOrRevoked(input.cloudDevice)) {
@@ -337,7 +385,7 @@ export function resolveGlobalFullAccess(
         plan: cortesiaEntry.plan || 'vitalicia',
         tipo: cortesiaEntry.tipo || 'prueba_gratis',
         cortesia: true,
-        isVitalicia: true,
+        isVitalicia: cortesiaEntry.plan === 'vitalicia',
         isPro: true,
         planCode: 'P',
         planLabel: 'PRO · Cortesía',
@@ -352,11 +400,11 @@ export function resolveGlobalFullAccess(
     source: GlobalFullAccessResolution['source'];
     rec: FullAccessRecordInput | null | undefined;
   }> = [
+    { source: 'firestore', rec: input.cloudDevice },
     { source: 'react', rec: input.licencia },
     { source: 'react', rec: input.directFlags },
     { source: 'localStorage', rec: input.rawLocalLicencia },
     { source: 'cortesia_map', rec: cortesiaAsRecord },
-    { source: 'firestore', rec: input.cloudDevice },
   ];
 
   const validMatches = candidates.filter((c) => hasFullAccessFromRecord(c.rec, now));
@@ -374,7 +422,7 @@ export function resolveGlobalFullAccess(
     };
   }
 
-  // Combinar banderas de todas las fuentes vigentes para nunca perder vitalicia/cortesía
+  // Combinar banderas de todas las fuentes vigentes; si Firestore o la licencia tiene vitalicia, prevalece sobre cortesía
   let isVitalicia = false;
   let isCortesia = false;
   for (const m of validMatches) {
@@ -383,27 +431,33 @@ export function resolveGlobalFullAccess(
     if (cls.isCortesia) isCortesia = true;
   }
 
-  // Preferir la fuente permanente (vitalicia/cortesía) si existe junto a una prueba temporal
+  // Preferir la fuente vitalicia real (p. ej. Firestore / licencia) si existe
   const preferred =
     validMatches.find((m) => {
       const cls = classifyRecordFlags(m.rec);
+      return cls.isVitalicia && !cls.isCortesia;
+    }) ||
+    validMatches.find((m) => {
+      const cls = classifyRecordFlags(m.rec);
       return cls.isVitalicia || cls.isCortesia;
-    }) || validMatches[0];
+    }) ||
+    validMatches[0];
 
+  const effectiveIsCortesia = isVitalicia ? false : isCortesia;
   const effectiveLicencia = buildEffectiveLicenciaFromRecord(
     {
       ...(preferred.rec as FullAccessRecordInput),
-      ...(isVitalicia ? { isVitalicia: true, plan: 'vitalicia' } : {}),
-      ...(isCortesia ? { cortesia: true, tipo: 'prueba_gratis' } : {}),
+      ...(isVitalicia ? { isVitalicia: true, plan: 'vitalicia', planCode: 'V', planLabel: 'PRO • Vitalicio', cortesia: false } : {}),
+      ...(effectiveIsCortesia ? { cortesia: true, tipo: 'prueba_gratis' } : {}),
       isPro: true,
     },
     now
   );
 
-  const isTimedTrial = !isVitalicia && !isCortesia && isRecordTimedTrial(preferred.rec, now);
+  const isTimedTrial = !isVitalicia && !effectiveIsCortesia && isRecordTimedTrial(preferred.rec, now);
   const badgeText = resolvePlanBadgeText(
     effectiveLicencia,
-    { hasFullAccess: true, isVitalicia, isCortesia },
+    { hasFullAccess: true, isVitalicia, isCortesia: effectiveIsCortesia },
     now
   );
 
@@ -411,7 +465,7 @@ export function resolveGlobalFullAccess(
     hasFullAccess: true,
     isPro: true,
     isVitalicia,
-    isCortesia,
+    isCortesia: effectiveIsCortesia,
     isTimedTrial,
     source: preferred.source,
     effectiveLicencia,

@@ -1489,6 +1489,34 @@ export const TrabajoView: React.FC<Props> = ({
                       );
                     })}
                   </div>
+                  {params.linea === '3' && params.apertura === 'corrediza' && (
+                    <label
+                      htmlFor="chk-l3-zoclo-arriba-abajo"
+                      className="mt-2.5 flex items-center justify-between gap-2.5 p-2.5 rounded-lg border border-blue-200 bg-blue-50/70 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-extrabold text-blue-950">
+                          Usar Zoclo (7835) arriba y abajo en hojas sin fijo
+                        </div>
+                        <div className="text-[10.5px] text-slate-600 mt-0.5">
+                          {params.fijoSuperior?.activo || params.fijoInferior?.activo
+                            ? 'Ventana con fijo activo: se usa Cabezal de Hoja (7836) arriba automáticamente.'
+                            : params.usarZocloArribaAbajoL3 !== false
+                              ? `Activo: ${Math.max(2, params.hojas) * 2} piezas de Zoclo (7835) arriba y abajo (sin 7836).`
+                              : 'Desactivado: usa Cabezal de Hoja (7836) arriba y Zoclo abajo.'}
+                        </div>
+                      </div>
+                      <input
+                        id="chk-l3-zoclo-arriba-abajo"
+                        type="checkbox"
+                        checked={params.usarZocloArribaAbajoL3 !== false}
+                        onChange={(e) =>
+                          onChangeParams({ usarZocloArribaAbajoL3: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-blue-600 shrink-0 cursor-pointer"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
             </div>

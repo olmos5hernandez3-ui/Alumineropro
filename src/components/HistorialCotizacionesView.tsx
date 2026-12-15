@@ -31,6 +31,11 @@ import {
   deletePresupuestoInteractivoCloud,
   subscribePresupuestosInteractivosCloud,
 } from '../utils/cloudSync';
+import {
+  COLORES_CONFIG,
+  LINEAS_CONFIG,
+  VIDRIOS_CONFIG,
+} from '../utils/alumineroLogic';
 import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
@@ -41,6 +46,7 @@ interface Props {
   onRechazarCotizacion?: (cotizacion: CotizacionGuardada) => void;
   onEliminarCotizacion?: (cotizacion: CotizacionGuardada) => void;
   onGenerarContrato?: (cotizacion: CotizacionGuardada) => void;
+  onCargarEnModulacion?: (cotizacion: CotizacionGuardada) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -64,6 +70,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   onRechazarCotizacion,
   onEliminarCotizacion,
   onGenerarContrato,
+  onCargarEnModulacion,
   onShowToast,
 }) => {
   const [items, setItems] = useState<CotizacionGuardada[]>(() => loadCotizacionesGuardadas());
@@ -74,6 +81,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   const [busqueda, setBusqueda] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedDetailId, setSelectedDetailId] = useState<string | null>(null);
   const [recienAprobada, setRecienAprobada] = useState<{
     cotizacion: CotizacionGuardada;
     resumen?: DeduccionResumen | null;
@@ -144,7 +152,6 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   useEffect(() => {
     if (!isOnline) return;
     const quoteIds = interactiveIdsKey ? interactiveIdsKey.split(',').filter(Boolean) : [];
-    if (quoteIds.length === 0 && !hasCardsWithoutInteractiveId) return;
 
     const applyCloudDocs = (cloudDocs: PresupuestoInteractivoDoc[]) => {
       if (!cloudDocs.length) return;
@@ -176,7 +183,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     return subscribePresupuestosInteractivosCloud(
       {
         quoteIds,
-        includeSignedInOwnerQuery: hasCardsWithoutInteractiveId,
+        includeSignedInOwnerQuery: true,
       },
       applyCloudDocs
     );
@@ -262,6 +269,8 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     if (recienAprobada?.cotizacion.id === cot.id) {
       setRecienAprobada(null);
     }
+    // Mover inmediatamente a la pestaña de Rechazadas / Canceladas donde está el botón 🗑️ Eliminar
+    setFiltroEstado('rechazada');
   };
 
   const handleConfirmDelete = async (cot: CotizacionGuardada) => {
@@ -283,6 +292,9 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       }
       setItems(loadCotizacionesGuardadas());
       setConfirmDeleteId(null);
+      if (selectedDetailId === cot.id) {
+        setSelectedDetailId(null);
+      }
       if (recienAprobada?.cotizacion.id === cot.id) {
         setRecienAprobada(null);
       }
@@ -290,6 +302,25 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       setDeletingId(null);
     }
   };
+
+  const selectedDetail = useMemo(
+    () => (selectedDetailId ? items.find((c) => c.id === selectedDetailId) || null : null),
+    [items, selectedDetailId]
+  );
+
+  const selectedInteractiveDoc = useMemo(() => {
+    if (!selectedDetail) return null;
+    const localMap = loadLocalPresupuestosInteractivos();
+    if (selectedDetail.presupuestoInteractivoId && localMap[selectedDetail.presupuestoInteractivoId]) {
+      return localMap[selectedDetail.presupuestoInteractivoId];
+    }
+    const cleanFolio = String(selectedDetail.folio || '').trim().replace(/^#+/, '').toUpperCase();
+    return (
+      Object.values(localMap).find(
+        (q) => String(q.folio || '').trim().replace(/^#+/, '').toUpperCase() === cleanFolio
+      ) || null
+    );
+  }, [selectedDetail]);
 
   return (
     <section id="view-cotizaciones" className="screen-animate">
@@ -490,7 +521,23 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                   key={c.id}
                   data-cotizacion-id={c.id}
                   data-cotizacion-folio={c.folio}
-                  className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 sm:p-4 flex flex-col gap-3"
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`Ver detalle de cotización ${c.folio} de ${c.cliente}`}
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+                      return;
+                    }
+                    setSelectedDetailId(c.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedDetailId(c.id);
+                    }
+                  }}
+                  className="rounded-2xl border border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/30 hover:shadow-md p-3.5 sm:p-4 flex flex-col gap-3 cursor-pointer transition-all"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -620,10 +667,16 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                           ))}
                         </div>
                       )}
+                      <div className="mt-2 text-[11px] font-bold text-blue-700">
+                        Tocar tarjeta para ver detalle completo y cargar en Modulación y Corte →
+                      </div>
                     </div>
 
                     {/* Acciones por estatus */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div
+                      className="flex flex-wrap items-center gap-2 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {c.estado === 'enviada' && (
                         <>
                           <button
@@ -723,6 +776,201 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Modal de detalle completo de cotización + botón directo a Modulación y Corte */}
+      {selectedDetail && (
+        <div
+          id="modal-cotizacion-detalle"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-cotizacion-detalle-title"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          onClick={() => setSelectedDetailId(null)}
+        >
+          <div
+            className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-2xl bg-white text-slate-900 border border-slate-300 shadow-2xl p-4 sm:p-5 flex flex-col gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mono px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-[11.5px] font-extrabold">
+                    {selectedDetail.folio}
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${ESTADO_BADGE_CLASSES[selectedDetail.estado]}`}
+                  >
+                    {selectedDetail.aprobadaPorCliente && selectedDetail.estado === 'aprobada'
+                      ? '🟢 Aprobada por el cliente'
+                      : ESTADO_LABELS[selectedDetail.estado]}
+                  </span>
+                  {(() => {
+                    const vb = formatQuoteViewsBadge(selectedDetail.vistas, selectedDetail.ultimaVista);
+                    return (
+                      <span className="px-2 py-0.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-[10.5px] font-extrabold">
+                        {vb.label}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <h2
+                  id="modal-cotizacion-detalle-title"
+                  className="m-0 mt-1.5 text-[18px] font-extrabold text-slate-900 truncate"
+                >
+                  {selectedDetail.cliente}
+                </h2>
+                <div className="text-[12px] text-slate-600 mt-0.5">
+                  {[
+                    selectedDetail.fecha,
+                    selectedDetail.telefono ? `Tel: ${selectedDetail.telefono}` : '',
+                    selectedDetail.direccion || '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-cerrar-cotizacion-detalle"
+                onClick={() => setSelectedDetailId(null)}
+                aria-label="Cerrar detalle de cotización"
+                className="min-w-[34px] min-h-[34px] rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-[15px] cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Acabados elegidos por el cliente */}
+            {(selectedDetail.acabadosSeleccionados || selectedInteractiveDoc?.acabadosSeleccionados) && (
+              <div
+                id="modal-cotizacion-acabados"
+                className="p-3 rounded-xl border border-blue-300 bg-blue-50 text-blue-950"
+              >
+                <div className="text-[11.5px] font-extrabold uppercase tracking-wide text-blue-800 mb-1">
+                  Acabados elegidos por el cliente
+                </div>
+                <div className="flex flex-wrap gap-2 text-[12px] font-bold">
+                  {(() => {
+                    const acab =
+                      selectedDetail.acabadosSeleccionados ||
+                      selectedInteractiveDoc?.acabadosSeleccionados;
+                    return (
+                      <>
+                        {acab?.colorLabel && (
+                          <span className="px-2.5 py-1 rounded-lg bg-white border border-blue-200">
+                            Color: <strong>{acab.colorLabel}</strong>
+                          </span>
+                        )}
+                        {acab?.vidrioLabel && (
+                          <span className="px-2.5 py-1 rounded-lg bg-white border border-blue-200">
+                            Vidrio: <strong>{acab.vidrioLabel}</strong>
+                          </span>
+                        )}
+                        {acab?.aperturaLabel && (
+                          <span className="px-2.5 py-1 rounded-lg bg-white border border-blue-200">
+                            Apertura: <strong>{acab.aperturaLabel}</strong>
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {/* Listado completo de partidas y medidas */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[13px] font-extrabold text-slate-900">
+                  Partidas y Medidas ({selectedDetail.partidas?.length || selectedInteractiveDoc?.partidas?.length || selectedDetail.piezasCount || 0})
+                </span>
+                <span className="mono text-[15px] font-extrabold text-blue-700">
+                  Total: {formatMXN(selectedDetail.total)}
+                </span>
+              </div>
+
+              {Array.isArray(selectedDetail.partidas) && selectedDetail.partidas.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  {selectedDetail.partidas.map((p, idx) => (
+                    <div
+                      key={p.id || idx}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-extrabold text-slate-900">
+                          {idx + 1}. {p.etiqueta || p.area || 'Partida'} ·{' '}
+                          <span className="text-blue-700">
+                            {LINEAS_CONFIG[p.linea]?.nombre || p.linea}
+                          </span>
+                        </div>
+                        <div className="text-[12px] text-slate-600 mt-0.5 font-semibold">
+                          Medidas: <strong className="mono text-slate-900">{p.anchoCm} × {p.altoCm} cm</strong> · Cant: <strong>{p.cantidad}</strong> · Color:{' '}
+                          <strong>{COLORES_CONFIG[p.color]?.nombre || p.color}</strong> · Vidrio:{' '}
+                          <strong>{VIDRIOS_CONFIG[p.vidrio]?.nombre || p.vidrio}</strong>
+                        </div>
+                      </div>
+                      <div className="mono text-[13px] font-extrabold text-slate-900 shrink-0">
+                        {formatMXN(p.totalLinea)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : Array.isArray(selectedInteractiveDoc?.partidas) && selectedInteractiveDoc.partidas.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  {selectedInteractiveDoc.partidas.map((p, idx) => (
+                    <div
+                      key={p.id || idx}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-extrabold text-slate-900">
+                          {idx + 1}. {p.titulo}
+                        </div>
+                        <div className="text-[12px] text-slate-600 mt-0.5 font-semibold">
+                          Medidas: <strong className="mono text-slate-900">{p.medidas}</strong> · Cant: <strong>{p.cantidad}</strong>
+                          {p.detalle ? ` · ${p.detalle}` : ''}
+                        </div>
+                      </div>
+                      <div className="mono text-[13px] font-extrabold text-slate-900 shrink-0">
+                        {formatMXN(p.totalLinea)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-[12px] text-slate-600 font-semibold">
+                  Esta cotización resume {selectedDetail.piezasCount || 0} partida(s) por {formatMXN(selectedDetail.total)}.
+                </div>
+              )}
+            </div>
+
+            {/* Acciones directas del detalle */}
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              {onCargarEnModulacion && (
+                <button
+                  type="button"
+                  id="btn-cotizacion-cargar-modulacion"
+                  onClick={() => {
+                    const target = selectedDetail;
+                    setSelectedDetailId(null);
+                    onCargarEnModulacion(target);
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-extrabold cursor-pointer shadow-md"
+                >
+                  📐 Cargar en Modulación y Corte
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedDetailId(null)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[12.5px] font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

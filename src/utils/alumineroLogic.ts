@@ -1996,6 +1996,8 @@ export interface TrabajoParams {
   fijoInferior?: { activo: boolean; alto: number; divisiones?: number };
   fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
   fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
+  /** Línea 3": sustituir Cabezal de Hoja (7836) por Zoclo (7835) arriba y abajo cuando no lleva fijo superior ni inferior (true por defecto) */
+  usarZocloArribaAbajoL3?: boolean;
   tolerancias: ToleranciasCorte;
 }
 
@@ -3995,32 +3997,47 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       }
 
       if (esL3 && brandSliding) {
+        const tieneFijoSupOInf = Boolean(params.fijoSuperior?.activo || params.fijoInferior?.activo);
+        const usarZocloAmbosLados = params.usarZocloArribaAbajoL3 !== false && !tieneFijoSupOInf;
         const useZoclo2Venas = H >= 150 || isDosCorredizasEffective;
         const zocloEntry = brandSliding.hoja.zoclo;
-        perfiles.push(
-          {
-            perfilId: brandSliding.hoja.cabezal.perfilId,
+        if (usarZocloAmbosLados) {
+          perfiles.push({
+            perfilId: 'zoclo1v',
             nombre: isDosCorredizas2H
-              ? `Cabezal de Hoja Corrediza (${brandSliding.hoja.cabezal.codigo})`
-              : `Cabezal de Hoja (${brandSliding.hoja.cabezal.codigo})`,
-            funcion: `Horizontal superior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
-            pzas: numHojas * qty,
+              ? 'Zoclo Hoja Corrediza arriba y abajo (7835)'
+              : 'Zoclo arriba y abajo (7835)',
+            funcion: `Horizontal superior e inferior de hojas sin fijo (Zoclo 7835) · ${zocloFormulaNote} · ${config2HLabel}`,
+            pzas: numHojas * 2 * qty,
             angulo: es45 ? '45°' : '90°',
             medidaCm: hojaHoriz,
-          },
-          {
-            perfilId: useZoclo2Venas ? 'zoclo2v' : zocloEntry.perfilId,
-            nombre: useZoclo2Venas
-              ? isDosCorredizas2H
-                ? 'Zoclo 2 Venas Corrediza (7842)'
-                : 'Zoclo 2 Venas (7842)'
-              : `${zocloEntry.nombre === 'Zoclo Ventana' ? 'Zoclo Ventana' : 'Zoclo Inferior'} (${zocloEntry.codigo})`,
-            funcion: `Horizontal inferior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
-            pzas: numHojas * qty,
-            angulo: es45 ? '45°' : '90°',
-            medidaCm: hojaHoriz,
-          }
-        );
+          });
+        } else {
+          perfiles.push(
+            {
+              perfilId: brandSliding.hoja.cabezal.perfilId,
+              nombre: isDosCorredizas2H
+                ? `Cabezal de Hoja Corrediza (${brandSliding.hoja.cabezal.codigo})`
+                : `Cabezal de Hoja (${brandSliding.hoja.cabezal.codigo})`,
+              funcion: `Horizontal superior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
+              pzas: numHojas * qty,
+              angulo: es45 ? '45°' : '90°',
+              medidaCm: hojaHoriz,
+            },
+            {
+              perfilId: useZoclo2Venas ? 'zoclo2v' : zocloEntry.perfilId,
+              nombre: useZoclo2Venas
+                ? isDosCorredizas2H
+                  ? 'Zoclo 2 Venas Corrediza (7842)'
+                  : 'Zoclo 2 Venas (7842)'
+                : `${zocloEntry.nombre === 'Zoclo Ventana' ? 'Zoclo Ventana' : 'Zoclo Inferior'} (${zocloEntry.codigo})`,
+              funcion: `Horizontal inferior de hoja · ${zocloFormulaNote} · ${config2HLabel}`,
+              pzas: numHojas * qty,
+              angulo: es45 ? '45°' : '90°',
+              medidaCm: hojaHoriz,
+            }
+          );
+        }
       } else if (esL2 && brandSliding && brandSliding.hoja.zocloCabezalUnificado) {
         // Extrusiones Metálicas Serie 2": 11044 Zoclo Cabezal (superior e inferior de hojas)
         perfiles.push({
@@ -4799,6 +4816,7 @@ export interface PartidaObra {
   fijoInferior?: { activo: boolean; alto: number; divisiones?: number };
   fijoIzquierdo?: { activo: boolean; ancho: number; divisiones?: number };
   fijoDerecho?: { activo: boolean; ancho: number; divisiones?: number };
+  usarZocloArribaAbajoL3?: boolean;
   notas?: string;
   totalLinea: number;
   despiece: DespieceCalculado;
@@ -6855,13 +6873,16 @@ export function formatLicenseCountdownBadge(
   );
 
   if (licencia?.active || isExplicitCortesia || isExplicitVitalicia || isExplicitPro) {
+    if (isExplicitVitalicia) {
+      return { text: 'PRO • Vitalicio', isPro: true, isTrial: false, days: 9999, hours: 0 };
+    }
     if (isExplicitCortesia) {
       if (licencia?.expiresAt === null || licencia?.expiresAt === undefined || licencia.expiresAt > nowTs) {
         return { text: 'PRO · Cortesía', isPro: true, isTrial: false, days: 9999, hours: 0 };
       }
     }
-    if (isExplicitVitalicia || licencia?.expiresAt === null || licencia?.expiresAt === undefined) {
-      return { text: 'PRO · Vitalicia', isPro: true, isTrial: false, days: 9999, hours: 0 };
+    if (licencia?.expiresAt === null || licencia?.expiresAt === undefined) {
+      return { text: 'PRO • Vitalicio', isPro: true, isTrial: false, days: 9999, hours: 0 };
     }
     if (licencia.expiresAt > nowTs) {
       const remMs = Math.max(0, licencia.expiresAt - nowTs);

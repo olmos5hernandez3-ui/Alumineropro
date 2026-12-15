@@ -649,6 +649,10 @@ export interface ModulacionCorredizaOptions {
   conIntermedio?: boolean;
   intermedioCorto?: boolean;
   zocloReforzado?: boolean;
+  /** Línea 3": usar Zoclo (7835) arriba y abajo en ventanas sin fijo (true por defecto) */
+  usarZocloArribaAbajo?: boolean;
+  /** Indica si la ventana lleva fijo superior o inferior (en cuyo caso se mantiene Cabezal 7836) */
+  tieneFijoSupInf?: boolean;
   brandId?: string | null;
 }
 
@@ -963,35 +967,56 @@ export function getPerfilesBaseModulacion(
       const intermedioPerfil: PerfilCatalogoId = options.intermedioCorto ? 'alumer_9382c' : 'alumer_9382';
       const intermedioCodigo = options.intermedioCorto ? '9082 C' : '9082';
       const intermedioNombre = options.intermedioCorto ? 'Intermedio Corto' : 'Intermedio';
+      const usarZocloAmbosLados =
+        options.usarZocloArribaAbajo !== false && !options.tieneFijoSupInf;
+      const hLabel = (n: number) => (n === 1 ? 'x1 horizontal' : `x${n} horizontales`);
+      const vLabel = (n: number) => (n === 1 ? 'x1 vertical' : `x${n} verticales`);
 
       if (isDosCorredizas) {
         for (const leafNum of [1, 2] as const) {
           const secId: ModulacionSeccionId = leafNum === 1 ? 'hoja-movil-1' : 'hoja-movil-2';
-          base.push(
-            {
-              id: `cabezal_movil_${leafNum}`,
-              seccion: secId,
-              codigo: cabezalEntry.codigo,
-              perfilId: cabezalEntry.perfilId,
-              nombre: `${cabezalEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
-              rol: `Horizontal superior de Hoja Móvil ${leafNum} corrediza 3" (${slidingBrandL3.brandLabel})`,
-              orientacion: 'horizontal',
-              cantidad: 1,
-              cantidadLabel: 'x1 horizontal',
-              calcRule: 'zoclo',
-            },
-            {
+          if (usarZocloAmbosLados) {
+            base.push({
               id: `zoclo_movil_${leafNum}`,
               seccion: secId,
               codigo: zocloEntry.codigo,
               perfilId: zocloEntry.perfilId,
-              nombre: `${zocloEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
-              rol: `Horizontal inferior con carretillas de Hoja Móvil ${leafNum} 3" (${slidingBrandL3.brandLabel})`,
+              nombre: `${zocloEntry.nombre} arriba y abajo Hoja Móvil ${leafNum} (X-X)`,
+              rol: `Horizontal superior e inferior de Hoja Móvil ${leafNum} sin fijo 3" (${slidingBrandL3.brandLabel})`,
               orientacion: 'horizontal',
-              cantidad: 1,
-              cantidadLabel: 'x1 horizontal',
+              cantidad: 2,
+              cantidadLabel: 'x2 horizontales',
               calcRule: 'zoclo',
-            },
+            });
+          } else {
+            base.push(
+              {
+                id: `cabezal_movil_${leafNum}`,
+                seccion: secId,
+                codigo: cabezalEntry.codigo,
+                perfilId: cabezalEntry.perfilId,
+                nombre: `${cabezalEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+                rol: `Horizontal superior de Hoja Móvil ${leafNum} corrediza 3" (${slidingBrandL3.brandLabel})`,
+                orientacion: 'horizontal',
+                cantidad: 1,
+                cantidadLabel: 'x1 horizontal',
+                calcRule: 'zoclo',
+              },
+              {
+                id: `zoclo_movil_${leafNum}`,
+                seccion: secId,
+                codigo: zocloEntry.codigo,
+                perfilId: zocloEntry.perfilId,
+                nombre: `${zocloEntry.nombre} Hoja Móvil ${leafNum} (X-X)`,
+                rol: `Horizontal inferior con carretillas de Hoja Móvil ${leafNum} 3" (${slidingBrandL3.brandLabel})`,
+                orientacion: 'horizontal',
+                cantidad: 1,
+                cantidadLabel: 'x1 horizontal',
+                calcRule: 'zoclo',
+              }
+            );
+          }
+          base.push(
             {
               id: `cerco_movil_${leafNum}`,
               seccion: secId,
@@ -1033,37 +1058,52 @@ export function getPerfilesBaseModulacion(
           }
         }
       } else {
-        const hojasFijas = hojas === 3 ? 2 : 1;
-        const hojasMoviles = 1;
-        const traslapesMovil = hojas === 3 ? 2 : 1;
-        const hLabel = (n: number) => (n === 1 ? 'x1 horizontal' : `x${n} horizontales`);
-        const vLabel = (n: number) => (n === 1 ? 'x1 vertical' : `x${n} verticales`);
+        const hojasFijas = hojas === 4 ? 2 : hojas === 3 ? 2 : 1;
+        const hojasMoviles = hojas === 4 ? 2 : 1;
+        const traslapesMovil = hojas === 4 ? 2 : hojas === 3 ? 2 : 1;
 
-        base.push(
-          {
-            id: 'cabezal_fija',
-            seccion: 'hoja-fija',
-            codigo: cabezalEntry.codigo,
-            perfilId: cabezalEntry.perfilId,
-            nombre: `${cabezalEntry.nombre} Hoja Fija`,
-            rol: `Horizontal superior de la hoja fija (${slidingBrandL3.brandLabel})`,
-            orientacion: 'horizontal',
-            cantidad: hojasFijas,
-            cantidadLabel: hLabel(hojasFijas),
-            calcRule: 'zoclo',
-          },
-          {
+        if (usarZocloAmbosLados) {
+          base.push({
             id: 'zoclo_fija',
             seccion: 'hoja-fija',
             codigo: zocloEntry.codigo,
             perfilId: zocloEntry.perfilId,
-            nombre: `${zocloEntry.nombre} Hoja Fija`,
-            rol: `Horizontal inferior de la hoja fija (${slidingBrandL3.brandLabel})`,
+            nombre: `${zocloEntry.nombre} arriba y abajo Hoja Fija`,
+            rol: `Horizontal superior e inferior de la hoja fija sin fijo (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
-            cantidad: hojasFijas,
-            cantidadLabel: hLabel(hojasFijas),
+            cantidad: hojasFijas * 2,
+            cantidadLabel: hLabel(hojasFijas * 2),
             calcRule: 'zoclo',
-          },
+          });
+        } else {
+          base.push(
+            {
+              id: 'cabezal_fija',
+              seccion: 'hoja-fija',
+              codigo: cabezalEntry.codigo,
+              perfilId: cabezalEntry.perfilId,
+              nombre: `${cabezalEntry.nombre} Hoja Fija`,
+              rol: `Horizontal superior de la hoja fija (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: hojasFijas,
+              cantidadLabel: hLabel(hojasFijas),
+              calcRule: 'zoclo',
+            },
+            {
+              id: 'zoclo_fija',
+              seccion: 'hoja-fija',
+              codigo: zocloEntry.codigo,
+              perfilId: zocloEntry.perfilId,
+              nombre: `${zocloEntry.nombre} Hoja Fija`,
+              rol: `Horizontal inferior de la hoja fija (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: hojasFijas,
+              cantidadLabel: hLabel(hojasFijas),
+              calcRule: 'zoclo',
+            }
+          );
+        }
+        base.push(
           {
             id: 'cerco_fija',
             seccion: 'hoja-fija',
@@ -1104,31 +1144,48 @@ export function getPerfilesBaseModulacion(
           });
         }
 
-        base.push(
-          {
-            id: 'cabezal_movil',
-            seccion: 'hoja-movil',
-            codigo: cabezalEntry.codigo,
-            perfilId: cabezalEntry.perfilId,
-            nombre: `${cabezalEntry.nombre} Hoja Móvil`,
-            rol: `Horizontal superior de la hoja corrediza (${slidingBrandL3.brandLabel})`,
-            orientacion: 'horizontal',
-            cantidad: hojasMoviles,
-            cantidadLabel: hLabel(hojasMoviles),
-            calcRule: 'zoclo',
-          },
-          {
+        if (usarZocloAmbosLados) {
+          base.push({
             id: 'zoclo_movil',
             seccion: 'hoja-movil',
             codigo: zocloEntry.codigo,
             perfilId: zocloEntry.perfilId,
-            nombre: `${zocloEntry.nombre} Hoja Móvil`,
-            rol: `Horizontal inferior con carretillas de la hoja corrediza (${slidingBrandL3.brandLabel})`,
+            nombre: `${zocloEntry.nombre} arriba y abajo Hoja Móvil`,
+            rol: `Horizontal superior e inferior de la hoja corrediza sin fijo (${slidingBrandL3.brandLabel})`,
             orientacion: 'horizontal',
-            cantidad: hojasMoviles,
-            cantidadLabel: hLabel(hojasMoviles),
+            cantidad: hojasMoviles * 2,
+            cantidadLabel: hLabel(hojasMoviles * 2),
             calcRule: 'zoclo',
-          },
+          });
+        } else {
+          base.push(
+            {
+              id: 'cabezal_movil',
+              seccion: 'hoja-movil',
+              codigo: cabezalEntry.codigo,
+              perfilId: cabezalEntry.perfilId,
+              nombre: `${cabezalEntry.nombre} Hoja Móvil`,
+              rol: `Horizontal superior de la hoja corrediza (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: hojasMoviles,
+              cantidadLabel: hLabel(hojasMoviles),
+              calcRule: 'zoclo',
+            },
+            {
+              id: 'zoclo_movil',
+              seccion: 'hoja-movil',
+              codigo: zocloEntry.codigo,
+              perfilId: zocloEntry.perfilId,
+              nombre: `${zocloEntry.nombre} Hoja Móvil`,
+              rol: `Horizontal inferior con carretillas de la hoja corrediza (${slidingBrandL3.brandLabel})`,
+              orientacion: 'horizontal',
+              cantidad: hojasMoviles,
+              cantidadLabel: hLabel(hojasMoviles),
+              calcRule: 'zoclo',
+            }
+          );
+        }
+        base.push(
           {
             id: 'cerco_movil',
             seccion: 'hoja-movil',
@@ -1560,6 +1617,8 @@ export function calcularModulacionCortes(input: {
   conIntermedio?: boolean;
   intermedioCorto?: boolean;
   zocloReforzado?: boolean;
+  usarZocloArribaAbajo?: boolean;
+  tieneFijoSupInf?: boolean;
   brandId?: string | null;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   reglasDescuento?: DiscountRuleRecord[];
@@ -1959,6 +2018,8 @@ export function calcularModulacionCortes(input: {
         conIntermedio: input.conIntermedio,
         intermedioCorto: input.intermedioCorto,
         zocloReforzado: input.zocloReforzado,
+        usarZocloArribaAbajo: input.usarZocloArribaAbajo,
+        tieneFijoSupInf: input.tieneFijoSupInf,
         brandId: input.brandId,
       }
     ).map((item) => {

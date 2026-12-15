@@ -102,6 +102,7 @@ interface ModulacionCortesViewProps {
   proActive: boolean;
   sobrantes: SobranteItem[];
   partidas?: PartidaObra[];
+  autoOpenDespieceToken?: number;
   onAddSobrante: (item: Omit<SobranteItem, 'id' | 'fecha'>) => void;
   onSendToHoja: (partida: PartidaObra, goToHoja: boolean) => boolean | void;
   onSendVidriosToOptimizer?: (vidrios: CorteVidrio[]) => void;
@@ -237,6 +238,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   proActive,
   sobrantes,
   partidas = [],
+  autoOpenDespieceToken,
   onSendToHoja,
   onSendVidriosToOptimizer,
   step: controlledStep,
@@ -302,6 +304,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     useState<ConfiguracionHojasCorrediza>('fijo-corredizo');
   const [intermedioL3Mode, setIntermedioL3Mode] = useState<'none' | '9082' | '9082c'>('none');
   const [zocloL3Reforzado, setZocloL3Reforzado] = useState<boolean>(false);
+  const [usarZocloArribaAbajoL3, setUsarZocloArribaAbajoL3] = useState<boolean>(true);
 
   const [unidad, setUnidad] = useState<'cm' | 'm'>('cm');
   const [anchoInput, setAnchoInput] = useState<string>('120');
@@ -316,6 +319,22 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [toolsSourcePref, setToolsSourcePref] = useState<'auto' | 'seleccionadas' | 'cotizacion'>('auto');
   const [pdfOrdenLoading, setPdfOrdenLoading] = useState<boolean>(false);
   const despieceTotalPanelRef = useRef<HTMLDivElement | null>(null);
+  const lastAutoOpenTokenRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (
+      typeof autoOpenDespieceToken === 'number' &&
+      autoOpenDespieceToken > 0 &&
+      autoOpenDespieceToken !== lastAutoOpenTokenRef.current
+    ) {
+      lastAutoOpenTokenRef.current = autoOpenDespieceToken;
+      setToolsSourcePref('cotizacion');
+      setShowHojaDespiece(true);
+      window.setTimeout(() => {
+        despieceTotalPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+  }, [autoOpenDespieceToken]);
   const [localPaso5Tab, setLocalPaso5Tab] = useState<'cortes' | 'tramos'>('cortes');
   const [cortadosMap, setCortadosMap] = useState<Record<string, number>>({});
   const [collapsedCutSections, setCollapsedCutSections] = useState<Record<string, boolean>>({});
@@ -793,6 +812,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         conIntermedio: intermedioL3Mode !== 'none',
         intermedioCorto: intermedioL3Mode === '9082c',
         zocloReforzado: zocloL3Reforzado,
+        usarZocloArribaAbajo: usarZocloArribaAbajoL3,
         brandId: preferredBrandId,
       }),
     [
@@ -804,6 +824,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       distribucionHojas,
       intermedioL3Mode,
       zocloL3Reforzado,
+      usarZocloArribaAbajoL3,
       preferredBrandId,
     ]
   );
@@ -839,6 +860,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       conIntermedio: intermedioL3Mode !== 'none',
       intermedioCorto: intermedioL3Mode === '9082c',
       zocloReforzado: zocloL3Reforzado,
+      usarZocloArribaAbajo: usarZocloArribaAbajoL3,
     });
     return {
       ...base,
@@ -858,6 +880,7 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     preferredBrandId,
     effectiveConfigHojas,
     hojasCount,
+    usarZocloArribaAbajoL3,
     distribucionHojas,
     intermedioL3Mode,
     zocloL3Reforzado,
@@ -2266,6 +2289,22 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
                       Zoclo 2 Venas 7842
                     </button>
                   </div>
+
+                  <label
+                    htmlFor="chk-mod-l3-zoclo-arriba-abajo"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white/90 cursor-pointer"
+                  >
+                    <span className="text-[11px] font-extrabold text-blue-950">
+                      Usar Zoclo (7835) arriba y abajo en hojas sin fijo
+                    </span>
+                    <input
+                      id="chk-mod-l3-zoclo-arriba-abajo"
+                      type="checkbox"
+                      checked={usarZocloArribaAbajoL3}
+                      onChange={(e) => setUsarZocloArribaAbajoL3(e.target.checked)}
+                      className="w-4 h-4 accent-blue-600 shrink-0 cursor-pointer"
+                    />
+                  </label>
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
