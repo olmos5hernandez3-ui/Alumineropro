@@ -1,7 +1,8 @@
-export const SKETCH_MAX_DIMENSION_PX = 1024;
-export const SKETCH_JPEG_QUALITY = 0.75;
-export const SKETCH_SCAN_TIMEOUT_MS = 20_000;
+export const SKETCH_MAX_DIMENSION_PX = 768;
+export const SKETCH_JPEG_QUALITY = 0.65;
+export const SKETCH_SCAN_TIMEOUT_MS = 45_000;
 export const SKETCH_COMPRESSION_TIMEOUT_MS = 10_000;
+export const SKETCH_THINKING_BUDGET = 0;
 
 export const SKETCH_GEMINI_MODEL = 'gemini-2.5-flash';
 
@@ -13,7 +14,7 @@ export const SKETCH_GEMINI_MODELS = [
 ] as const;
 
 export const SKETCH_TIMEOUT_USER_MESSAGE =
-  'El análisis del croquis tardó más de 20 segundos o la conexión está inestable. Revisa tu señal y presiona Reintentar.';
+  'El análisis del croquis tardó más de 45 segundos o la conexión está inestable. Revisa tu señal y presiona Reintentar.';
 
 export const SKETCH_COMPRESSION_USER_MESSAGE =
   'No se pudo comprimir o procesar la foto del croquis en tu dispositivo. Intenta tomar la foto de nuevo o elegir otra imagen.';
@@ -52,7 +53,7 @@ export class SketchScanCancelledError extends Error {
 
 /**
  * Calcula las nuevas dimensiones de una imagen asegurando que su lado mayor
- * nunca supere `maxDimension` (por defecto 1024px) y sin agrandar imágenes pequeñas.
+ * nunca supere `maxDimension` (por defecto 768px) y sin agrandar imágenes pequeñas.
  */
 export function computeResizedDimensions(
   width: number,
@@ -176,16 +177,44 @@ export function isSketchCancelledError(err: unknown): boolean {
   return rec.code === 'SKETCH_SCAN_CANCELLED';
 }
 
+export function extractSketchTechnicalErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const rec = err as {
+      detail?: unknown;
+      message?: unknown;
+      code?: unknown;
+      status?: unknown;
+      name?: unknown;
+    };
+    const detailStr = typeof rec.detail === 'string' ? rec.detail.trim() : '';
+    if (detailStr) return detailStr;
+    const msgStr = typeof rec.message === 'string' ? rec.message.trim() : '';
+    if (msgStr) return msgStr;
+    const parts = [rec.name, rec.code, rec.status]
+      .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+    if (parts.length > 0) return parts.join(' ');
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  return '';
+}
+
 export function formatSketchScanErrorMessage(err: unknown): {
   message: string;
+  technicalDetail: string;
   isTimeout: boolean;
   isCompression: boolean;
   isNetwork: boolean;
   isCancelled: boolean;
 } {
+  const technicalDetail = extractSketchTechnicalErrorMessage(err);
+
   if (isSketchCancelledError(err)) {
     return {
       message: 'Escaneo cancelado. Puedes tomar o subir otra foto cuando gustes.',
+      technicalDetail: '',
       isTimeout: false,
       isCompression: false,
       isNetwork: false,
@@ -196,6 +225,7 @@ export function formatSketchScanErrorMessage(err: unknown): {
   if (err instanceof SketchCompressionError) {
     return {
       message: err.message || SKETCH_COMPRESSION_USER_MESSAGE,
+      technicalDetail,
       isTimeout: false,
       isCompression: true,
       isNetwork: false,
@@ -209,6 +239,7 @@ export function formatSketchScanErrorMessage(err: unknown): {
         err instanceof SketchScanTimeoutError && err.message
           ? err.message
           : SKETCH_TIMEOUT_USER_MESSAGE,
+      technicalDetail: technicalDetail || 'TIMEOUT',
       isTimeout: true,
       isCompression: false,
       isNetwork: false,
@@ -231,6 +262,7 @@ export function formatSketchScanErrorMessage(err: unknown): {
   if (errName === 'AbortError') {
     return {
       message: SKETCH_TIMEOUT_USER_MESSAGE,
+      technicalDetail: technicalDetail || 'AbortError',
       isTimeout: true,
       isCompression: false,
       isNetwork: false,
@@ -246,6 +278,7 @@ export function formatSketchScanErrorMessage(err: unknown): {
   ) {
     return {
       message: SKETCH_NETWORK_USER_MESSAGE,
+      technicalDetail: technicalDetail || rawMsg || 'NetworkError',
       isTimeout: false,
       isCompression: false,
       isNetwork: true,
@@ -257,6 +290,7 @@ export function formatSketchScanErrorMessage(err: unknown): {
     message:
       rawMsg ||
       'No se pudo analizar el croquis con IA. Verifica tu conexión y presiona Reintentar.',
+    technicalDetail,
     isTimeout: false,
     isCompression: false,
     isNetwork: false,

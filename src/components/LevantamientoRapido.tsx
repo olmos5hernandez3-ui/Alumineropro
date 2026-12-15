@@ -300,6 +300,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const [sketchScanning, setSketchScanning] = useState<boolean>(false);
   const [sketchPreviewUrl, setSketchPreviewUrl] = useState<string>('');
   const [sketchError, setSketchError] = useState<string | null>(null);
+  const [sketchErrorDetail, setSketchErrorDetail] = useState<string | null>(null);
   const [sketchOfflineAlert, setSketchOfflineAlert] = useState<boolean>(false);
   const [sketchResult, setSketchResult] = useState<NormalizedSketchScanResult | null>(null);
   const [multiSketchItems, setMultiSketchItems] = useState<EditableMultiSketchItem[]>([]);
@@ -1182,12 +1183,14 @@ export const LevantamientoRapido: React.FC<Props> = ({
     if (!currentlyOnline) {
       setSketchOfflineAlert(true);
       setSketchError(null);
+      setSketchErrorDetail(null);
       setSketchPanelOpen(false);
       notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
       return;
     }
     setSketchOfflineAlert(false);
     setSketchError(null);
+    setSketchErrorDetail(null);
     setSketchPanelOpen((prev) => !prev);
   };
 
@@ -1206,6 +1209,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
     if (!currentlyOnline) {
       setSketchOfflineAlert(true);
       setSketchError(null);
+      setSketchErrorDetail(null);
       if (sketchCameraInputRef.current) sketchCameraInputRef.current.value = '';
       if (sketchGalleryInputRef.current) sketchGalleryInputRef.current.value = '';
       notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
@@ -1220,12 +1224,13 @@ export const LevantamientoRapido: React.FC<Props> = ({
 
     setSketchOfflineAlert(false);
     setSketchError(null);
+    setSketchErrorDetail(null);
     setSketchResult(null);
     setMultiSketchItems([]);
     setSketchScanning(true);
 
     try {
-      // 1. Compresión segura y rápida en cliente: máx. 1024px en su lado mayor y JPEG 0.75 dentro de try/catch
+      // 1. Compresión ultrarrápida para móvil en cliente: máx. 768px en su lado mayor y JPEG 0.65 dentro de try/catch
       let cleanBase64 = '';
       try {
         const compressed = await compressImageForSketchScan(
@@ -1239,6 +1244,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
         const formattedComp = formatSketchScanErrorMessage(compErr);
         console.error('[Escanear Croquis IA] Error al comprimir imagen:', compErr);
         setSketchError(formattedComp.message);
+        setSketchErrorDetail(formattedComp.technicalDetail || null);
         notify(formattedComp.message);
         return;
       }
@@ -1247,7 +1253,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
         throw new SketchScanCancelledError();
       }
 
-      // 2. Llamada a gemini-2.5-flash (@google/genai) con timeout estricto de 20 segundos (AbortController + Promise.race)
+      // 2. Llamada a gemini-2.5-flash (@google/genai) con thinkingBudget: 0 y timeout de 45 segundos (AbortController + Promise.race)
       const { analyzeSketchWithGemini } = await import('../utils/geminiClient');
       const rawGeminiResult = await withAbortableTimeout(
         (timeoutSignal) =>
@@ -1367,6 +1373,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       if (isSketchCancelledError(err)) {
         const formattedCancel = formatSketchScanErrorMessage(err);
         setSketchError(formattedCancel.message);
+        setSketchErrorDetail(null);
         return;
       }
       const nowOffline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -1374,11 +1381,16 @@ export const LevantamientoRapido: React.FC<Props> = ({
         setIsOnline(false);
         setSketchOfflineAlert(true);
         setSketchError(null);
+        setSketchErrorDetail(null);
         notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
       } else {
         console.error('[Escanear Croquis IA] Error al analizar croquis:', err);
         const formatted = formatSketchScanErrorMessage(err);
         setSketchError(formatted.message);
+        setSketchErrorDetail(
+          formatted.technicalDetail ||
+            (err instanceof Error && err.message ? err.message : null)
+        );
         notify(formatted.message);
       }
     } finally {
@@ -1398,6 +1410,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       return;
     }
     setSketchError(null);
+    setSketchErrorDetail(null);
     setSketchPanelOpen(true);
   };
 
@@ -2285,7 +2298,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       <strong style={{ display: 'block', color: isLightMode ? '#0f172a' : '#ffffff' }}>
                         Leyendo croquis y medidas a mano...
                       </strong>
-                      Identificando tipo de pieza, ancho, alto y hojas X / O (máx. 20 seg).
+                      Identificando tipo de pieza, ancho, alto y hojas X / O (máx. 45 seg).
                     </div>
                     <button
                       type="button"
@@ -2331,6 +2344,26 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     }}
                   >
                     <div>⚠️ {sketchError}</div>
+                    {sketchErrorDetail && (
+                      <div
+                        id="sketch-scan-error-detail"
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 500,
+                          fontFamily:
+                            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                          lineHeight: 1.35,
+                          opacity: 0.88,
+                          wordBreak: 'break-word',
+                          paddingTop: '4px',
+                          borderTop: isLightMode
+                            ? '1px dashed rgba(220, 38, 38, 0.35)'
+                            : '1px dashed rgba(254, 202, 202, 0.3)',
+                        }}
+                      >
+                        Detalle técnico: {sketchErrorDetail}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                       <button
                         type="button"
@@ -2356,6 +2389,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                         id="btn-sketch-choose-another"
                         onClick={() => {
                           setSketchError(null);
+                          setSketchErrorDetail(null);
                           setSketchPanelOpen(true);
                         }}
                         style={{

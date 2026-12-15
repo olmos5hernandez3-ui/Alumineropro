@@ -4,6 +4,7 @@ import {
   isSketchTimeoutError,
   SKETCH_GEMINI_MODELS,
   SKETCH_SCAN_TIMEOUT_MS,
+  SKETCH_THINKING_BUDGET,
   withAbortableTimeout,
 } from './sketchScannerUtils';
 
@@ -118,6 +119,7 @@ async function generateWithFallbackModels(
     contents: unknown;
     systemInstruction?: string;
     temperature?: number;
+    thinkingBudget?: number;
     responseMimeType: string;
     responseSchema: Record<string, unknown>;
     models?: readonly string[];
@@ -144,6 +146,9 @@ async function generateWithFallbackModels(
       }
       if (request.abortSignal) {
         config.abortSignal = request.abortSignal;
+      }
+      if (typeof request.thinkingBudget === 'number' && model.startsWith('gemini-2.5')) {
+        config.thinkingConfig = { thinkingBudget: request.thinkingBudget };
       }
       // Gemini 4 models should not receive explicit temperature overrides
       if (typeof request.temperature === 'number' && !model.startsWith('gemini-4')) {
@@ -250,6 +255,7 @@ async function scanSketchViaBackendApi(
   const payload = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     error?: string;
+    detail?: string;
     errorCode?: string;
     piezas?: Array<Record<string, unknown>>;
     result?: Record<string, unknown>;
@@ -258,9 +264,12 @@ async function scanSketchViaBackendApi(
   if (!res.ok || !payload.ok || (!Array.isArray(payload.piezas) && !payload.result && !payload.data)) {
     const err = new Error(
       payload.error || `No se pudo analizar el croquis en el servidor (HTTP ${res.status}).`
-    ) as Error & { status?: number; code?: string; backendUnavailable?: boolean };
+    ) as Error & { status?: number; code?: string; detail?: string; backendUnavailable?: boolean };
     err.status = res.status;
     if (payload.errorCode) err.code = payload.errorCode;
+    if (typeof payload.detail === 'string' && payload.detail.trim()) {
+      err.detail = payload.detail.trim();
+    }
     if (
       res.status === 404 ||
       res.status === 405 ||
@@ -465,6 +474,7 @@ export async function analyzeSketchWithGemini(
           },
         ],
         temperature: 0.1,
+        thinkingBudget: SKETCH_THINKING_BUDGET,
         responseMimeType: 'application/json',
         responseSchema,
       });

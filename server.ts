@@ -22,6 +22,7 @@ import {
   isSketchTimeoutError,
   SKETCH_GEMINI_MODELS,
   SKETCH_SCAN_TIMEOUT_MS,
+  SKETCH_THINKING_BUDGET,
   SKETCH_TIMEOUT_USER_MESSAGE,
   withAbortableTimeout,
 } from './src/utils/sketchScannerUtils.ts';
@@ -563,9 +564,11 @@ async function startServer(): Promise<void> {
                   config: {
                     abortSignal: signal,
                     systemInstruction,
-                    ...(candidateModel.startsWith('gemini-4')
-                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                      : {}),
+                    ...(candidateModel.startsWith('gemini-2.5')
+                      ? { thinkingConfig: { thinkingBudget: SKETCH_THINKING_BUDGET } }
+                      : candidateModel.startsWith('gemini-4')
+                        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                        : {}),
                     responseMimeType: 'application/json',
                     responseSchema,
                   },
