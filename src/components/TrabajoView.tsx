@@ -984,25 +984,6 @@ export const TrabajoView: React.FC<Props> = ({
                         : `${params.apertura === 'fija' ? '1 hoja fija' : `${params.hojas} hojas`} · ${colorCfg.nombre}`}
                   </p>
                 </div>
-                <div className="flex gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    id="btn-simular-apertura"
-                    onClick={handleToggleSim}
-                    className="inline-flex items-center justify-center min-h-[38px] px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold cursor-pointer"
-                  >
-                    {simPlaying ? 'Pausar Simulación' : proActive ? 'Simular Apertura' : 'Simular Apertura 🔒'}
-                  </button>
-                  {!esPuerta && params.linea !== 'mosq-fijo' && (
-                    <button
-                      type="button"
-                      onClick={() => onChangeParams({ invertido: !params.invertido })}
-                      className="inline-flex items-center justify-center min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-900 text-[12px] font-bold cursor-pointer"
-                    >
-                      ⇄ Invertir
-                    </button>
-                  )}
-                </div>
               </div>
 
               {/* Opciones específicas de Cancel para Baño (Alumer) */}
@@ -1351,6 +1332,30 @@ export const TrabajoView: React.FC<Props> = ({
                 </div>
               )}
 
+              <div
+                id="blueprint-sim-controls"
+                className="mb-2.5 flex items-center justify-end gap-2 flex-wrap"
+              >
+                <button
+                  type="button"
+                  id="btn-simular-apertura"
+                  onClick={handleToggleSim}
+                  className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold cursor-pointer shadow-sm"
+                >
+                  {simPlaying ? 'Pausar Simulación' : proActive ? 'Simular Apertura' : 'Simular Apertura 🔒'}
+                </button>
+                {!esPuerta && params.linea !== 'mosq-fijo' && (
+                  <button
+                    type="button"
+                    id="btn-invertir-plano"
+                    onClick={() => onChangeParams({ invertido: !params.invertido })}
+                    className="inline-flex items-center justify-center min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-[12px] font-bold cursor-pointer shadow-sm"
+                  >
+                    ⇄ Invertir
+                  </button>
+                )}
+              </div>
+
               {(simPlaying || simProgress > 0) && (
                 <div className="mb-2.5 p-2.5 rounded-[10px] bg-slate-100 border border-slate-200">
                   <div className="flex items-center justify-between text-[11.5px] font-bold text-slate-600 mb-1.5">
@@ -1366,7 +1371,10 @@ export const TrabajoView: React.FC<Props> = ({
                 </div>
               )}
 
-              <div className="border border-slate-300 rounded-xl bg-[#FAFBFD] overflow-hidden">
+              <div
+                id="blueprint-svg-container"
+                className="border border-slate-300 rounded-xl bg-[#FAFBFD] overflow-hidden"
+              >
                 <BlueprintSvg params={params} despiece={despiece} simProgress={simProgress} />
               </div>
 

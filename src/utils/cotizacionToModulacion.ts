@@ -17,6 +17,7 @@ import {
   PresupuestoInteractivoDoc,
   PresupuestoInteractivoPartida,
 } from './presupuestoInteractivo';
+import { canPartidaSwitchCorredizaProyeccion } from './presupuestoAcabadosLogic';
 import type { CotizacionGuardada, HojaState, TallerConfig } from './storageHelpers';
 
 function normText(v?: string | null): string {
@@ -219,9 +220,16 @@ export function buildPartidasForModulacionFromCotizacion(params: {
     const nextVidrio = acabados?.vidrioLabel
       ? resolveVidrioIdFromLabel(acabados.vidrioLabel, p.vidrio)
       : p.vidrio;
-    const aperturaPatch = acabados?.aperturaLabel
-      ? resolveAperturaFromLabel(acabados.aperturaLabel, p.apertura)
-      : { apertura: p.apertura, dobleCorrediza: p.dobleCorrediza };
+    const canSwitchApertura = canPartidaSwitchCorredizaProyeccion({
+      apertura: p.apertura,
+      categoria: p.categoria,
+      lineaId: p.linea,
+      titulo: p.etiqueta || p.area,
+    });
+    const aperturaPatch =
+      canSwitchApertura && acabados?.aperturaLabel
+        ? resolveAperturaFromLabel(acabados.aperturaLabel, p.apertura)
+        : { apertura: p.apertura, dobleCorrediza: p.dobleCorrediza };
     const nextApertura = aperturaPatch.apertura;
     const nextDobleCorrediza =
       aperturaPatch.dobleCorrediza !== undefined ? aperturaPatch.dobleCorrediza : p.dobleCorrediza;

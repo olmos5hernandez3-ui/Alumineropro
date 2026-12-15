@@ -79,6 +79,105 @@ export function getClienteAperturaLabel(apertura: ClienteAperturaId): string {
   return apertura === 'proyeccion' ? 'Proyección' : 'Corrediza';
 }
 
+export function getAperturaOriginalLabel(apertura?: string | null): string {
+  const norm = String(apertura || '')
+    .trim()
+    .toLowerCase();
+  if (norm === 'fija' || norm === 'fijo') return 'Fija';
+  if (norm === 'abatible') return 'Abatible';
+  if (norm === 'oscilobatiente') return 'Oscilobatiente';
+  if (norm === 'proyeccion' || norm === 'proyección') return 'Proyección';
+  if (norm === 'banderola') return 'Banderola';
+  if (norm === 'guillotina') return 'Guillotina';
+  if (norm === 'plegable') return 'Plegable';
+  if (norm === 'proteccion' || norm === 'protección') return 'Fija con Protección';
+  if (norm === 'corrediza') return 'Corrediza';
+  return '';
+}
+
+export interface PartidaAperturaSwitchInput {
+  admiteCambioApertura?: boolean;
+  aperturaOriginal?: string | null;
+  apertura?: string | null;
+  categoria?: string | null;
+  lineaId?: string | null;
+  linea?: string | null;
+  lineaNombre?: string | null;
+  titulo?: string | null;
+  detalle?: string | null;
+}
+
+/**
+ * Determina si una partida admite cambio global entre Corrediza y Proyección
+ * desde el selector interactivo del cliente (?cot=...).
+ * Respeta siempre ventanas fijas, abatibles puras, puertas, canceles y mosquiteros.
+ */
+export function canPartidaSwitchCorredizaProyeccion(item: PartidaAperturaSwitchInput): boolean {
+  if (item.admiteCambioApertura === false) return false;
+  if (item.admiteCambioApertura === true) return true;
+
+  const categoria = String(item.categoria || '')
+    .trim()
+    .toLowerCase();
+  if (categoria === 'puertas') return false;
+
+  const lineaKey = String(item.lineaId || item.linea || '')
+    .trim()
+    .toLowerCase();
+  if (
+    lineaKey.startsWith('puerta-') ||
+    lineaKey.startsWith('cancel-') ||
+    lineaKey.startsWith('mosq-') ||
+    lineaKey.includes('fija') ||
+    lineaKey.includes('abatible')
+  ) {
+    return false;
+  }
+
+  const rawApertura = String(item.aperturaOriginal ?? item.apertura ?? '')
+    .trim()
+    .toLowerCase();
+  if (rawApertura) {
+    return rawApertura === 'corrediza' || rawApertura === 'proyeccion' || rawApertura === 'proyección';
+  }
+
+  const combined = `${item.titulo || ''} ${item.detalle || ''} ${item.lineaNombre || ''}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const hasSwitchableKeyword = /\b(corrediz[ao]s?|proyecci?on|proyectante)\b/i.test(combined);
+  if (hasSwitchableKeyword) return true;
+
+  const isNonSwitchableText =
+    /\b(ventana\s+fija|vidrio\s+fijo|panel\s+fijo|hoja\s+fija|canc[e]?l\s+fijo|fija\b|abatibles?|oscilobatientes?|puertas?|mosquiteros?|banderolas?|guillotinas?|plegables?|cancel\s+de\s+bano|cancel\s+bano)\b/i.test(
+      combined
+    );
+  if (isNonSwitchableText) return false;
+
+  return true;
+}
+
+export function inferNonSwitchableAperturaLabel(item: PartidaAperturaSwitchInput): string {
+  const explicit = getAperturaOriginalLabel(item.aperturaOriginal ?? item.apertura);
+  if (explicit && explicit !== 'Corrediza' && explicit !== 'Proyección') {
+    return explicit;
+  }
+  const combined = `${item.titulo || ''} ${item.detalle || ''} ${item.lineaNombre || ''}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (/\boscilobatiente/i.test(combined)) return 'Oscilobatiente';
+  if (/\babatible/i.test(combined)) return 'Abatible';
+  if (/\bbanderola/i.test(combined)) return 'Banderola';
+  if (/\bguillotina/i.test(combined)) return 'Guillotina';
+  if (/\bplegable/i.test(combined)) return 'Plegable';
+  if (/\b(puerta|cancel|mosquitero)/i.test(combined)) return '';
+  if (/\bfij[ao]\b/i.test(combined)) return 'Fija';
+  return explicit || '';
+}
+
+
 /**
  * Construye una fotografía ligera de los precios existentes en Mi Taller
  * (acabados, vidrios y herrajes de corrediza/proyección) sin tocar el motor

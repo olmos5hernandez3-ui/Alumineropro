@@ -1,13 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CloudUpload } from 'lucide-react';
 import {
   CotizacionEstado,
   CotizacionGuardada,
+  DEFAULT_TALLER,
   deleteCotizacionGuardada,
   filterCotizacionesByEstado,
   formatMXN,
   loadCotizacionesGuardadas,
+  renewCotizacionGuardadaVigenciaLocal,
   syncCotizacionInteractiveMetadata,
+  TallerConfig,
   updateCotizacionEstado,
 } from '../utils/storageHelpers';
 import {
@@ -18,9 +22,11 @@ import {
   type OfflineCotizacionQueueItem,
 } from '../utils/offlineSyncQueue';
 import {
+  buildSendInteractiveQuoteToClientWhatsappUrl,
   deleteLocalPresupuestoInteractivo,
   loadLocalPresupuestosInteractivos,
   saveLocalPresupuestoInteractivo,
+  splitClientPhoneForWhatsapp,
   type PresupuestoInteractivoDoc,
 } from '../utils/presupuestoInteractivo';
 import {
@@ -29,8 +35,14 @@ import {
 } from '../utils/presupuestoAcabadosLogic';
 import {
   deletePresupuestoInteractivoCloud,
+  publishPresupuestoInteractivoCloudDetailed,
+  renewPresupuestoInteractivoVigenciaCloud,
   subscribePresupuestosInteractivosCloud,
 } from '../utils/cloudSync';
+import {
+  getCotizacionVigenciaStatus,
+  prepareCotizacionForResend,
+} from '../utils/historialCotizacionActions';
 import {
   COLORES_CONFIG,
   LINEAS_CONFIG,
@@ -40,6 +52,8 @@ import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
 
 interface Props {
   isOnline?: boolean;
+  taller?: TallerConfig;
+  deviceId?: string;
   onSyncPendingQueue?: () => void;
   onGoHoja: () => void;
   onAprobarCotizacion?: (cotizacion: CotizacionGuardada) => DeduccionResumen | null;
@@ -47,6 +61,7 @@ interface Props {
   onEliminarCotizacion?: (cotizacion: CotizacionGuardada) => void;
   onGenerarContrato?: (cotizacion: CotizacionGuardada) => void;
   onCargarEnModulacion?: (cotizacion: CotizacionGuardada) => void;
+  onEditarActualizarCotizacion?: (cotizacion: CotizacionGuardada) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -64,6 +79,8 @@ const ESTADO_BADGE_CLASSES: Record<CotizacionEstado, string> = {
 
 export const HistorialCotizacionesView: React.FC<Props> = ({
   isOnline = true,
+  taller,
+  deviceId,
   onSyncPendingQueue,
   onGoHoja,
   onAprobarCotizacion,
@@ -71,6 +88,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   onEliminarCotizacion,
   onGenerarContrato,
   onCargarEnModulacion,
+  onEditarActualizarCotizacion,
   onShowToast,
 }) => {
   const [items, setItems] = useState<CotizacionGuardada[]>(() => loadCotizacionesGuardadas());
@@ -82,6 +100,12 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedDetailId, setSelectedDetailId] = useState<string | null>(null);
+  const [resendPanelOpen, setResendPanelOpen] = useState(false);
+  const [resendPrefix, setResendPrefix] = useState('+52');
+  const [resendPhone, setResendPhone] = useState('');
+  const [renovarVigencia8Dias, setRenovarVigencia8Dias] = useState(false);
+  const [resendingWa, setResendingWa] = useState(false);
+  const resendAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const [recienAprobada, setRecienAprobada] = useState<{
     cotizacion: CotizacionGuardada;
     resumen?: DeduccionResumen | null;
@@ -321,6 +345,86 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       ) || null
     );
   }, [selectedDetail]);
+
+  const selectedVigenciaStatus = useMemo(
+    () =>
+      selectedDetail
+        ? getCotizacionVigenciaStatus(selectedDetail, selectedInteractiveDoc)
+        : null,
+    [selectedDetail, selectedInteractiveDoc]
+  );
+
+  useEffect(() => {
+    setResendPanelOpen(false);
+    if (!selectedDetail) return;
+    const parsed = splitClientPhoneForWhatsapp(
+      selectedDetail.telefono || selectedInteractiveDoc?.clienteTel
+    );
+    setResendPrefix(parsed.prefix);
+    setResendPhone(parsed.localNumber);
+    const vig = getCotizacionVigenciaStatus(selectedDetail, selectedInteractiveDoc);
+    setRenovarVigencia8Dias(vig.vencidaOMasDe8Dias);
+  }, [selectedDetailId]);
+
+  const handleConfirmarReenviarWhatsapp = async () => {
+    if (!selectedDetail || resendingWa) return;
+    setResendingWa(true);
+    try {
+      const effectiveTaller = taller || DEFAULT_TALLER;
+      const shouldRenew = Boolean(renovarVigencia8Dias);
+      const { updatedCotizacion, interactiveDoc, shareUrl } = prepareCotizacionForResend({
+        cotizacion: selectedDetail,
+        interactiveDoc: selectedInteractiveDoc,
+        taller: effectiveTaller,
+        deviceId,
+        renovarVigencia: shouldRenew,
+      });
+
+      saveLocalPresupuestoInteractivo(interactiveDoc);
+
+      if (shouldRenew || !selectedDetail.presupuestoInteractivoId) {
+        const nextList = renewCotizacionGuardadaVigenciaLocal(selectedDetail.id, {
+          fecha: updatedCotizacion.fecha,
+          vigenciaDias: updatedCotizacion.vigenciaDias ?? 8,
+          updatedAt: updatedCotizacion.updatedAt ?? Date.now(),
+          presupuestoInteractivoId: interactiveDoc.id,
+        });
+        setItems(nextList);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('aluminero:cotizaciones-updated'));
+        }
+      }
+
+      if (isOnline) {
+        if (shouldRenew) {
+          await renewPresupuestoInteractivoVigenciaCloud(interactiveDoc, 8).catch(() => false);
+        } else if (!selectedInteractiveDoc) {
+          await publishPresupuestoInteractivoCloudDetailed(interactiveDoc).catch(() => null);
+        }
+      }
+
+      const waUrl = buildSendInteractiveQuoteToClientWhatsappUrl({
+        doc: interactiveDoc,
+        shareUrl,
+        recipientPhone: resendPhone,
+        countryPrefix: resendPrefix,
+      });
+
+      if (resendAnchorRef.current) {
+        resendAnchorRef.current.href = waUrl;
+        resendAnchorRef.current.click();
+      }
+
+      onShowToast(
+        shouldRenew
+          ? `📲 Vigencia renovada por 8 días y enlace ${interactiveDoc.id} listo en WhatsApp.`
+          : `📲 Enlace ${interactiveDoc.id} listo para reenviar por WhatsApp.`,
+        true
+      );
+    } finally {
+      setResendingWa(false);
+    }
+  };
 
   return (
     <section id="view-cotizaciones" className="screen-animate">
@@ -778,15 +882,17 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       </div>
 
       {/* Modal de detalle completo de cotización + botón directo a Modulación y Corte */}
-      {selectedDetail && (
-        <div
-          id="modal-cotizacion-detalle"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-cotizacion-detalle-title"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
-          onClick={() => setSelectedDetailId(null)}
-        >
+      {selectedDetail &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            id="modal-cotizacion-detalle"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-cotizacion-detalle-title"
+            className="fixed inset-0 z-[9990] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+            onClick={() => setSelectedDetailId(null)}
+          >
           <div
             className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-2xl bg-white text-slate-900 border border-slate-300 shadow-2xl p-4 sm:p-5 flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
@@ -944,8 +1050,131 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
               )}
             </div>
 
+            {/* Panel desplegable de Reenvío por WhatsApp (con renovación de vigencia +8 días) */}
+            {resendPanelOpen && (
+              <div
+                id="modal-cotizacion-reenviar-panel"
+                className="p-3.5 rounded-xl border border-emerald-300 bg-emerald-50 text-slate-900 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[12.5px] font-extrabold text-emerald-950">
+                    📲 Reenviar presupuesto interactivo por WhatsApp
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setResendPanelOpen(false)}
+                    className="px-2 py-0.5 rounded-lg border border-emerald-300 bg-white text-[11px] font-bold text-slate-700 cursor-pointer"
+                  >
+                    Ocultar
+                  </button>
+                </div>
+
+                {selectedVigenciaStatus?.vencidaOMasDe8Dias && (
+                  <label
+                    htmlFor="chk-reenviar-renovar-vigencia"
+                    id="modal-cotizacion-vigencia-banner"
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 cursor-pointer"
+                  >
+                    <input
+                      id="chk-reenviar-renovar-vigencia"
+                      type="checkbox"
+                      checked={renovarVigencia8Dias}
+                      onChange={(e) => setRenovarVigencia8Dias(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
+                    />
+                    <span className="text-[11.5px] leading-snug font-semibold">
+                      <strong className="block font-extrabold">
+                        ⏰ Cotización con {selectedVigenciaStatus.diasTranscurridos} día(s) (vigencia {selectedVigenciaStatus.vigenciaDias} días)
+                      </strong>
+                      Actualizar fecha a hoy y renovar vigencia por <strong>8 días más</strong> antes de reenviar el mismo enlace <code className="mono">?cot=...</code>.
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex items-center gap-1.5 flex-1">
+                    <input
+                      type="tel"
+                      id="input-reenviar-wa-prefix"
+                      aria-label="Prefijo de país"
+                      value={resendPrefix}
+                      onChange={(e) => setResendPrefix(e.target.value)}
+                      placeholder="+52"
+                      className="w-[68px] min-h-[38px] px-2 rounded-xl border border-slate-300 bg-white text-slate-900 text-[12.5px] font-extrabold text-center mono"
+                    />
+                    <input
+                      type="tel"
+                      id="input-reenviar-wa-phone"
+                      aria-label="Teléfono del cliente para WhatsApp"
+                      value={resendPhone}
+                      onChange={(e) => setResendPhone(e.target.value)}
+                      placeholder="Teléfono (o deja vacío para elegir contacto)"
+                      className="flex-1 min-w-0 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-[12.5px] font-bold"
+                    />
+                    {resendPhone.trim() && (
+                      <button
+                        type="button"
+                        id="btn-reenviar-wa-vaciar"
+                        onClick={() => setResendPhone('')}
+                        className="min-h-[38px] px-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[11.5px] font-bold cursor-pointer shrink-0"
+                      >
+                        Libre
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-confirmar-reenviar-wa"
+                    disabled={resendingWa}
+                    onClick={() => void handleConfirmarReenviarWhatsapp()}
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-sm disabled:opacity-60 shrink-0"
+                  >
+                    {resendingWa
+                      ? 'Preparando...'
+                      : renovarVigencia8Dias
+                        ? '🔄 Renovar +8 días y Enviar'
+                        : '📲 Enviar por WhatsApp'}
+                  </button>
+                </div>
+
+                <a
+                  ref={resendAnchorRef}
+                  href="https://wa.me/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hidden"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                >
+                  Reenviar WhatsApp
+                </a>
+              </div>
+            )}
+
             {/* Acciones directas del detalle */}
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                id="btn-cotizacion-reenviar-wa"
+                onClick={() => setResendPanelOpen((prev) => !prev)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-md"
+              >
+                📲 Reenviar WhatsApp
+              </button>
+              {onEditarActualizarCotizacion && (
+                <button
+                  type="button"
+                  id="btn-cotizacion-editar-actualizar"
+                  onClick={() => {
+                    const target = selectedDetail;
+                    setSelectedDetailId(null);
+                    onEditarActualizarCotizacion(target);
+                  }}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-md"
+                >
+                  ✏️ Editar / Actualizar Precios
+                </button>
+              )}
               {onCargarEnModulacion && (
                 <button
                   type="button"
@@ -969,8 +1198,9 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </section>
   );
 };

@@ -99,6 +99,7 @@ import {
   buildPartidasForModulacionFromCotizacion,
   buildPresupuestoInteractivoFromCotizacionGuardada,
 } from './utils/cotizacionToModulacion';
+import { buildEditableHojaFromCotizacionConPreciosVigentes } from './utils/historialCotizacionActions';
 import { PresupuestoInteractivoView } from './components/PresupuestoInteractivoView';
 import { sanitizePartidaFotoDataUrl } from './utils/levantamientoSelection';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -3795,6 +3796,51 @@ function AppContent() {
     [taller.toleranciasPorLinea, taller.ajusteDescuentos, navigateTo, showToast]
   );
 
+  const handleEditarActualizarCotizacion = useCallback(
+    (cotizacion: CotizacionGuardada) => {
+      const localMap = loadLocalPresupuestosInteractivos();
+      const cleanFolio = String(cotizacion.folio || '').trim().replace(/^#+/, '').toUpperCase();
+      const interactiveDoc =
+        (cotizacion.presupuestoInteractivoId
+          ? localMap[cotizacion.presupuestoInteractivoId]
+          : null) ||
+        Object.values(localMap).find(
+          (q) => String(q.folio || '').trim().replace(/^#+/, '').toUpperCase() === cleanFolio
+        ) ||
+        null;
+
+      const result = buildEditableHojaFromCotizacionConPreciosVigentes({
+        cotizacion,
+        interactiveDoc,
+        taller,
+        cobrarMinM2Default: cobrarMinM2,
+      });
+
+      if (result.partidasCount === 0) {
+        showToast(
+          `La cotización ${cotizacion.folio} no tiene partidas detalladas para cargar en la Hoja.`
+        );
+        return;
+      }
+
+      setHoja(result.hoja);
+      setContratoCliente((prev) => ({
+        ...prev,
+        nombre: result.cliente.nombre || prev.nombre,
+        telefono: result.cliente.telefono ?? prev.telefono,
+        direccion: result.cliente.direccion ?? prev.direccion,
+        anticipoPct: result.cliente.anticipoPct ?? prev.anticipoPct,
+        vigenciaDias: 8,
+      }));
+      navigateTo('hoja');
+      showToast(
+        `✏️ Copia editable de ${cotizacion.folio} cargada (${result.partidasCount} partida(s) recalculadas con precios vigentes de Mi Taller).`,
+        true
+      );
+    },
+    [taller, cobrarMinM2, navigateTo, showToast]
+  );
+
   const handleGenerarContratoDesdeCotizacion = useCallback(
     (cotizacion: CotizacionGuardada) => {
       const partidasParaContrato =
@@ -5544,10 +5590,35 @@ function AppContent() {
 
   if (standaloneQuoteId) {
     if (standaloneQuoteDoc) {
+      const belongsToCurrentWorkshop =
+        !standaloneQuoteDoc.ownerUid ||
+        (Boolean(firebaseUser?.uid) && standaloneQuoteDoc.ownerUid === firebaseUser?.uid) ||
+        (Boolean(deviceId) &&
+          (standaloneQuoteDoc.deviceId === deviceId ||
+            standaloneQuoteDoc.ownerUid === `device_${deviceId}`)) ||
+        (Boolean(taller.nombre) &&
+          standaloneQuoteDoc.tallerNombre.trim().toLowerCase() === taller.nombre.trim().toLowerCase());
+      const hydratedStandaloneDoc: PresupuestoInteractivoDoc =
+        belongsToCurrentWorkshop &&
+        !standaloneQuoteDoc.banco &&
+        !standaloneQuoteDoc.titularCuenta &&
+        !standaloneQuoteDoc.clabeTarjeta &&
+        Boolean(
+          (taller.banco || '').trim() ||
+            (taller.titularCuenta || '').trim() ||
+            (taller.clabeTarjeta || '').trim()
+        )
+          ? {
+              ...standaloneQuoteDoc,
+              banco: (taller.banco || '').trim() || undefined,
+              titularCuenta: (taller.titularCuenta || '').trim() || undefined,
+              clabeTarjeta: (taller.clabeTarjeta || '').trim() || undefined,
+            }
+          : standaloneQuoteDoc;
       return (
         <>
           <PresupuestoInteractivoView
-            doc={standaloneQuoteDoc}
+            doc={hydratedStandaloneDoc}
             mode="standalone"
             onApproved={(updated) => {
               setStandaloneQuoteDoc(updated);
@@ -6168,6 +6239,8 @@ function AppContent() {
         {displayedView === 'cotizaciones' && (
           <HistorialCotizacionesView
             isOnline={isOnline}
+            taller={taller}
+            deviceId={deviceId}
             onSyncPendingQueue={() => void handleFlushOfflineCotizacionesQueue({ manual: true })}
             onGoHoja={handleEntrarHoja}
             onAprobarCotizacion={handleAprobarCotizacionConDescuento}
@@ -6175,6 +6248,7 @@ function AppContent() {
             onEliminarCotizacion={handleEliminarCotizacionDefinitiva}
             onGenerarContrato={handleGenerarContratoDesdeCotizacion}
             onCargarEnModulacion={handleCargarCotizacionEnModulacion}
+            onEditarActualizarCotizacion={handleEditarActualizarCotizacion}
             onShowToast={showToast}
           />
         )}

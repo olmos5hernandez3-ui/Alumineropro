@@ -31,6 +31,7 @@ import {
 } from '../utils/presupuestoInteractivo';
 import {
   buildAcabadosSeleccion,
+  canPartidaSwitchCorredizaProyeccion,
   CLIENTE_APERTURA_OPTIONS,
   CLIENTE_COLOR_OPTIONS,
   CLIENTE_VIDRIO_OPTIONS,
@@ -126,6 +127,9 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         prev.estatus === 'aprobado_cliente' && initialDoc.estatus !== 'aprobado_cliente';
       const mergedBase: PresupuestoInteractivoDoc = {
         ...initialDoc,
+        banco: initialDoc.banco || prev.banco,
+        titularCuenta: initialDoc.titularCuenta || prev.titularCuenta,
+        clabeTarjeta: initialDoc.clabeTarjeta || prev.clabeTarjeta,
         vistas: initialDoc.vistas ?? prev.vistas,
         primeraVista: initialDoc.primeraVista ?? prev.primeraVista,
         ultimaVista: initialDoc.ultimaVista ?? prev.ultimaVista,
@@ -214,6 +218,15 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
       });
     });
   };
+
+  const switchableAperturaCount = useMemo(
+    () => (quoteDoc.partidas || []).filter((p) => canPartidaSwitchCorredizaProyeccion(p)).length,
+    [quoteDoc.partidas]
+  );
+  const nonSwitchableAperturaCount = Math.max(
+    0,
+    (quoteDoc.partidas || []).length - switchableAperturaCount
+  );
 
   const cleanFolio = cleanFolioTag(quoteDoc.folio);
   const clabeRaw = normalizeClabeRawForCopy(quoteDoc.clabeTarjeta);
@@ -586,30 +599,49 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
                   <span className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
                     Apertura
                   </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {CLIENTE_APERTURA_OPTIONS.map((opt) => {
-                      const selected = activeApertura === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          id={`btn-cliente-apertura-${opt.id}`}
-                          aria-pressed={selected}
-                          data-selected={selected ? 'true' : 'false'}
-                          disabled={isApproved || approving}
-                          onClick={() => handleSelectClientFinishes({ apertura: opt.id })}
-                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
-                            selected
-                              ? 'bg-[#0B2545] text-white border-[#0B2545] ring-2 ring-blue-500/40 shadow-sm'
-                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
-                          }`}
+                  {switchableAperturaCount > 0 ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {CLIENTE_APERTURA_OPTIONS.map((opt) => {
+                          const selected = activeApertura === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              id={`btn-cliente-apertura-${opt.id}`}
+                              aria-pressed={selected}
+                              data-selected={selected ? 'true' : 'false'}
+                              disabled={isApproved || approving}
+                              onClick={() => handleSelectClientFinishes({ apertura: opt.id })}
+                              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
+                                selected
+                                  ? 'bg-[#0B2545] text-white border-[#0B2545] ring-2 ring-blue-500/40 shadow-sm'
+                                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {nonSwitchableAperturaCount > 0 && (
+                        <p
+                          id="presupuesto-apertura-mixed-note"
+                          className="m-0 mt-1.5 text-[10.5px] font-semibold text-slate-600 leading-snug"
                         >
-                          <span>{opt.label}</span>
-                          {selected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                          Solo aplica a partidas corredizas o proyección; las partidas fijas o abatibles conservan su apertura original.
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p
+                      id="presupuesto-apertura-fixed-note"
+                      className="m-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-semibold text-slate-600 leading-snug"
+                    >
+                      Las partidas de este presupuesto son fijas o abatibles y conservan su apertura original.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -717,27 +749,34 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
         {hasBankData ? (
           <div
             id="presupuesto-interactivo-banco-card"
-            className="rounded-2xl border-[1.5px] border-sky-200 bg-sky-50/75 p-4 space-y-2.5"
+            data-preserve-light="true"
+            className="rounded-2xl border-[1.5px] border-sky-300 bg-sky-50 p-4 space-y-2.5 text-[#0B2545]"
           >
             <div className="flex items-center gap-2 text-[#0B2545]">
               <CreditCard className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-              <span className="text-[12.5px] font-black uppercase tracking-wide">
-                Datos para Depósito / Transferencia de Anticipo
+              <span className="text-[12.5px] font-black uppercase tracking-wide text-[#0B2545]">
+                DATOS PARA DEPÓSITO / TRANSFERENCIA DE ANTICIPO
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12.5px]">
               {quoteDoc.banco && (
-                <div className="bg-white rounded-xl border border-sky-100 px-3 py-2">
-                  <span className="block text-[10px] font-extrabold uppercase text-slate-400">
+                <div
+                  data-preserve-light="true"
+                  className="bg-white rounded-xl border border-sky-200 px-3 py-2"
+                >
+                  <span className="block text-[10px] font-extrabold uppercase text-slate-500">
                     Banco
                   </span>
                   <strong className="text-slate-900 font-extrabold">{quoteDoc.banco}</strong>
                 </div>
               )}
               {quoteDoc.titularCuenta && (
-                <div className="bg-white rounded-xl border border-sky-100 px-3 py-2">
-                  <span className="block text-[10px] font-extrabold uppercase text-slate-400">
+                <div
+                  data-preserve-light="true"
+                  className="bg-white rounded-xl border border-sky-200 px-3 py-2"
+                >
+                  <span className="block text-[10px] font-extrabold uppercase text-slate-500">
                     Titular
                   </span>
                   <strong className="text-slate-900 font-extrabold break-words">
@@ -748,10 +787,13 @@ export const PresupuestoInteractivoView: React.FC<PresupuestoInteractivoViewProp
             </div>
 
             {clabeRaw && (
-              <div className="bg-white rounded-xl border border-sky-200 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div
+                data-preserve-light="true"
+                className="bg-white rounded-xl border border-sky-200 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
                 <div className="min-w-0">
-                  <span className="block text-[10px] font-extrabold uppercase text-slate-400">
-                    CLABE Interbancaria / Tarjeta
+                  <span className="block text-[10px] font-extrabold uppercase text-slate-500">
+                    Número de Cuenta / CLABE
                   </span>
                   <strong
                     id="presupuesto-interactivo-clabe"

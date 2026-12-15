@@ -339,11 +339,43 @@ html[data-theme="dark"] .bg-white\/95:not([data-preserve-light="true"]) {
 }
 
 html[data-theme="dark"] [data-preserve-light="true"] [class*="bg-blue-50/"],
+html[data-theme="dark"] [data-preserve-light="true"] [class*="bg-sky-50/"],
 html[data-theme="dark"] [data-preserve-light="true"] [class*="bg-slate-50/"],
 html[data-theme="dark"] [data-preserve-light="true"] [class*="bg-amber-50/"],
 html[data-theme="dark"] [data-preserve-light="true"] [class*="bg-emerald-50/"] {
   color: #0f172a;
   background-color: #f8fafc;
+}
+
+html[data-theme="dark"] #presupuesto-interactivo-banco-card {
+  background-color: #eff6ff !important;
+  border-color: #93c5fd !important;
+  color: #0b2545 !important;
+}
+
+html[data-theme="dark"] #presupuesto-interactivo-banco-card .bg-white {
+  background-color: #ffffff !important;
+  border-color: #bae6fd !important;
+}
+
+html[data-theme="dark"] #presupuesto-interactivo-banco-card strong,
+html[data-theme="dark"] #presupuesto-interactivo-banco-card #presupuesto-interactivo-clabe {
+  color: #0b2545 !important;
+}
+
+html[data-theme="dark"] #presupuesto-interactivo-banco-card #btn-presupuesto-copiar-clabe {
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] #presupuesto-interactivo-receipt > header,
+html[data-theme="dark"] #presupuesto-interactivo-receipt > header {
+  background: linear-gradient(135deg, #0b2545 0%, #133866 50%, #1d4ed8 100%) !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] #presupuesto-interactivo-receipt > header h1,
+html[data-theme="dark"] #presupuesto-interactivo-receipt > header h1 {
+  color: #ffffff !important;
 }
 
 html[data-theme="dark"] .hover\:bg-slate-50:hover {
@@ -4632,4 +4664,20 @@ html #btn-floating-assistant, html #floating-assistant-shell {
   animation-play-state: paused !important;
   animation: none !important;
 }
+
+html[data-theme="light"] #presupuesto-interactivo-receipt > header,
+html[data-skin][data-theme="light"] #presupuesto-interactivo-receipt > header,
+html[data-theme="dark"] #presupuesto-interactivo-receipt > header,
+html[data-skin][data-theme="dark"] #presupuesto-interactivo-receipt > header {
+  background: linear-gradient(135deg, #0b2545 0%, #133866 50%, #1d4ed8 100%) !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] #presupuesto-interactivo-receipt > header h1,
+html[data-skin][data-theme="light"] #presupuesto-interactivo-receipt > header h1,
+html[data-theme="dark"] #presupuesto-interactivo-receipt > header h1,
+html[data-skin][data-theme="dark"] #presupuesto-interactivo-receipt > header h1 {
+  color: #ffffff !important;
+}
+
 

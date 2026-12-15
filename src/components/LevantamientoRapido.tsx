@@ -964,17 +964,23 @@ export const LevantamientoRapido: React.FC<Props> = ({
   };
 
   const compressImageForSketchScan = (
-    file: File
+    file: File,
+    maxWidth = 1280,
+    quality = 0.8
   ): Promise<{ cleanBase64: string; thumbDataUrl: string }> =>
     new Promise((resolve, reject) => {
-      const renderImageToCanvas = (im: HTMLImageElement, cleanup?: () => void) => {
+      const renderSourceToCanvas = (
+        source: CanvasImageSource,
+        naturalW: number,
+        naturalH: number,
+        cleanup?: () => void
+      ) => {
         try {
-          const maxWidth = 1280;
-          const naturalW = im.naturalWidth || im.width || 1;
-          const naturalH = im.naturalHeight || im.height || 1;
-          const scale = Math.min(1, maxWidth / Math.max(naturalW, naturalH));
-          const w = Math.max(1, Math.round(naturalW * scale));
-          const h = Math.max(1, Math.round(naturalH * scale));
+          const safeW = Math.max(1, naturalW || 1);
+          const safeH = Math.max(1, naturalH || 1);
+          const scale = Math.min(1, maxWidth / Math.max(safeW, safeH));
+          const w = Math.max(1, Math.round(safeW * scale));
+          const h = Math.max(1, Math.round(safeH * scale));
           const scanCanvas = document.createElement('canvas');
           scanCanvas.width = w;
           scanCanvas.height = h;
@@ -986,8 +992,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
           }
           scanCtx.fillStyle = '#ffffff';
           scanCtx.fillRect(0, 0, w, h);
-          scanCtx.drawImage(im, 0, 0, w, h);
-          const scanDataUrl = scanCanvas.toDataURL('image/jpeg', 0.8);
+          scanCtx.drawImage(source, 0, 0, w, h);
+          const scanDataUrl = scanCanvas.toDataURL('image/jpeg', quality);
           const cleanBase64 = stripBase64DataUrlPrefix(scanDataUrl);
 
           const thumbW = Math.min(600, w);
@@ -1012,6 +1018,10 @@ export const LevantamientoRapido: React.FC<Props> = ({
         }
       };
 
+      const renderImageToCanvas = (im: HTMLImageElement, cleanup?: () => void) => {
+        renderSourceToCanvas(im, im.naturalWidth || im.width || 1, im.naturalHeight || im.height || 1, cleanup);
+      };
+
       const loadViaFileReader = () => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen seleccionado.'));
@@ -1024,17 +1034,38 @@ export const LevantamientoRapido: React.FC<Props> = ({
         reader.readAsDataURL(file);
       };
 
-      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-        const objectUrl = URL.createObjectURL(file);
-        const im = new Image();
-        im.onload = () => renderImageToCanvas(im, () => URL.revokeObjectURL(objectUrl));
-        im.onerror = () => {
-          URL.revokeObjectURL(objectUrl);
+      const loadViaImageElement = () => {
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          const objectUrl = URL.createObjectURL(file);
+          const im = new Image();
+          im.onload = () => renderImageToCanvas(im, () => URL.revokeObjectURL(objectUrl));
+          im.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            loadViaFileReader();
+          };
+          im.src = objectUrl;
+        } else {
           loadViaFileReader();
-        };
-        im.src = objectUrl;
+        }
+      };
+
+      // Respetar orientación EXIF real de fotos tomadas directo con cámara móvil
+      if (typeof createImageBitmap === 'function') {
+        createImageBitmap(file, { imageOrientation: 'from-image' })
+          .then((bitmap) => {
+            renderSourceToCanvas(bitmap, bitmap.width, bitmap.height, () => {
+              try {
+                bitmap.close();
+              } catch {
+                // ignore close errors
+              }
+            });
+          })
+          .catch(() => {
+            loadViaImageElement();
+          });
       } else {
-        loadViaFileReader();
+        loadViaImageElement();
       }
     });
 
@@ -1070,7 +1101,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
     setSketchScanning(true);
 
     try {
-      const { cleanBase64, thumbDataUrl } = await compressImageForSketchScan(file);
+      // 1920px @ 0.86 preserva cotas manuscritas y bordes de múltiples croquis en fotos directas de cámara
+      const { cleanBase64, thumbDataUrl } = await compressImageForSketchScan(file, 1920, 0.86);
       setSketchPreviewUrl(thumbDataUrl);
 
       const { analyzeSketchWithGemini } = await import('../utils/geminiClient');
@@ -1087,7 +1119,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
       setAccScannerOpen(true);
       setLocalError(null);
 
-      // Si detecta múltiples croquis en la hoja, abrir la tarjeta de revisión y carga masiva
+      // Si detecta múltiples croquis en la hoja (tanto desde cámara directa como desde archivo/galería), abrir revisión multi-croquis
       if (normalizedPieces.length > 1) {
         const ts = Date.now();
         const batchItems: EditableMultiSketchItem[] = normalizedPieces.map((piece, idx) => ({
@@ -1100,6 +1132,12 @@ export const LevantamientoRapido: React.FC<Props> = ({
           `✓ ${batchItems.length} croquis detectados en la hoja. Asigna su ubicación y agrégalos en un toque.`,
           true
         );
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            const card = document.getElementById('multi-sketch-review-card');
+            card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 120);
+        }
         return;
       }
 
@@ -1858,6 +1896,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.currentTarget.value = '';
                     if (f) void handleSketchFileSelected(f);
                   }}
                 />
@@ -1869,6 +1908,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.currentTarget.value = '';
                     if (f) void handleSketchFileSelected(f);
                   }}
                 />

@@ -109,6 +109,7 @@ async function generateWithFallbackModels(
   ai: GoogleGenAI,
   request: {
     contents: unknown;
+    systemInstruction?: string;
     temperature?: number;
     responseMimeType: string;
     responseSchema: Record<string, unknown>;
@@ -122,6 +123,9 @@ async function generateWithFallbackModels(
         responseMimeType: request.responseMimeType,
         responseSchema: request.responseSchema,
       };
+      if (request.systemInstruction) {
+        config.systemInstruction = request.systemInstruction;
+      }
       // Gemini 4 models should not receive explicit temperature overrides
       if (typeof request.temperature === 'number' && !model.startsWith('gemini-4')) {
         config.temperature = request.temperature;
@@ -180,6 +184,9 @@ function mapRawPieceToSchemaItem(raw: Record<string, unknown>): GeminiSketchSche
         : Number(altoVal) || 0,
     ...(raw.fijoSuperior && typeof raw.fijoSuperior === 'object'
       ? { fijoSuperior: raw.fijoSuperior as GeminiSketchFijoSuperior }
+      : {}),
+    ...(raw.fijoInferior && typeof raw.fijoInferior === 'object'
+      ? { fijoInferior: raw.fijoInferior as GeminiSketchFijoSuperior }
       : {}),
     ...(Array.isArray(raw.hojasDetalle)
       ? { hojasDetalle: raw.hojasDetalle as GeminiSketchHojaItem[] }
@@ -279,11 +286,15 @@ export async function analyzeSketchWithGemini(
   }
 
   const ai = getDirectGeminiClient();
+  const systemInstruction =
+    'Eres un técnico maestro aluminiero experto en lectura de fotografías de libreta (tanto fotos directas de cámara de celular con perspectiva/sombras/márgenes como imágenes subidas de galería). ' +
+    'REGLA CRÍTICA DE SEGMENTACIÓN MÚLTIPLE: Antes de responder, inspecciona los 4 cuadrantes de toda la fotografía (arriba-izquierda, arriba-derecha, abajo-izquierda, abajo-derecha) y cuenta TODOS los croquis independientes de ventanas, puertas o canceles dibujados en la hoja. ' +
+    'Si hay 2, 3, 4 o más dibujos separados en la misma foto, DEBES devolver TODOS y cada uno como elementos separados dentro de `piezas: [...]`. JAMÁS te detengas en el primer croquis ni fusiones dos dibujos distintos en uno solo.';
   const prompt = [
     'Eres un técnico experto en cancelería de aluminio y vidrio en México.',
-    'Analiza TODA la fotografía de esta hoja de libreta / croquis hechos a mano (o dibujo en pizarrón) recorriéndola de arriba hacia abajo y de izquierda a derecha.',
+    'Analiza TODA la fotografía de esta hoja de libreta / croquis hechos a mano (incluso si fue tomada directo con cámara de celular con fondo de mesa, renglones, inclinación o sombras), recorriendo TODOS los cuadrantes de arriba hacia abajo y de izquierda a derecha.',
     'Reglas críticas:',
-    '1. MULTI-CROQUIS: Extrae TODAS las ventanas, puertas o canceles separados que aparezcan en la hoja (pueden ser 1, 2, 4 o más croquis en una misma página) dentro del arreglo `piezas: [...]`. Nunca omitas ninguno ni combines dos croquis separados.',
+    '1. MULTI-CROQUIS OBLIGATORIO: Extrae TODAS las ventanas, puertas o canceles separados que aparezcan en la hoja (pueden ser 1, 2, 3, 4 o más croquis en una misma página) dentro del arreglo `piezas: [...]`. Nunca te quedes solo con la primera ventana ni omitas ningún dibujo separado.',
     '2. UBICACIÓN: Si hay texto manuscrito anotado junto, encima o debajo de un dibujo (ej. "Sala", "Baño", "Recámara 1", "Cocina", "Patio"), colócalo en `ubicacion` de esa pieza (o "" si no aparece texto).',
     '3. RECTÁNGULO SIN LETRAS: Si un croquis no tiene letra X, O, P, AI ni AD adentro (es solo un rectángulo con medidas), asígnalo por defecto como tipo: "Ventana Fija", configuracionHojas: "O", cantidadHojas: 1.',
     '4. Nomenclatura mexicana estándar de taller (NUNCA separes los códigos AI ni AD en letras sueltas):',
@@ -398,6 +409,7 @@ export async function analyzeSketchWithGemini(
 
   let rawText = '';
   const result = await generateWithFallbackModels(ai, {
+    systemInstruction,
     contents: [
       {
         role: 'user',
@@ -423,11 +435,25 @@ export async function analyzeSketchWithGemini(
   }
 
   const parsed = JSON.parse(extractJsonText(rawText)) as
-    | { piezas?: Array<Record<string, unknown>> }
+    | {
+        piezas?: Array<Record<string, unknown>>;
+        ventanas?: Array<Record<string, unknown>>;
+        croquis?: Array<Record<string, unknown>>;
+        items?: Array<Record<string, unknown>>;
+      }
+    | Array<Record<string, unknown>>
     | Record<string, unknown>;
-  const rawPiezas = Array.isArray((parsed as { piezas?: unknown }).piezas)
-    ? ((parsed as { piezas: Array<Record<string, unknown>> }).piezas)
-    : [parsed as Record<string, unknown>];
+  const rawPiezas = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray((parsed as { piezas?: unknown }).piezas)
+      ? (parsed as { piezas: Array<Record<string, unknown>> }).piezas
+      : Array.isArray((parsed as { ventanas?: unknown }).ventanas)
+        ? (parsed as { ventanas: Array<Record<string, unknown>> }).ventanas
+        : Array.isArray((parsed as { croquis?: unknown }).croquis)
+          ? (parsed as { croquis: Array<Record<string, unknown>> }).croquis
+          : Array.isArray((parsed as { items?: unknown }).items)
+            ? (parsed as { items: Array<Record<string, unknown>> }).items
+            : [parsed as Record<string, unknown>];
 
   return {
     piezas: rawPiezas.map((item) => mapRawPieceToSchemaItem(item)),

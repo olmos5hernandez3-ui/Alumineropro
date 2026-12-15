@@ -436,8 +436,8 @@ async function startServer(): Promise<void> {
       });
 
       const systemInstruction =
-        'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de hojas de libreta con uno o VARIOS croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
-        'REGLA MULTI-CROQUIS OBLIGATORIA: Recorre TODA la fotografía de arriba hacia abajo y de izquierda a derecha, y extrae TODAS las ventanas, puertas o canceles dibujados por separado en la hoja (pueden ser 1, 2, 4 o más croquis en una misma página). Nunca omitas ningún dibujo ni combines dos dibujos separados en uno solo. ' +
+        'Eres un experto maestro aluminiero y cancelero en México. Analizas fotografías de hojas de libreta (incluyendo fotos tomadas directo con cámara de celular con márgenes, inclinación, renglones o sombras) con uno o VARIOS croquis dibujados a mano o fotos de ventanas, puertas y canceles de aluminio/vidrio. ' +
+        'REGLA MULTI-CROQUIS OBLIGATORIA: Antes de emitir tu JSON, recorre los 4 cuadrantes completos de la fotografía (arriba-izquierda, arriba-derecha, abajo-izquierda, abajo-derecha), cuenta TODOS los croquis independientes visibles en la hoja (pueden ser 1, 2, 3, 4 o más croquis en una misma página) y devuelve TODOS como elementos separados en `piezas: [...]`. JAMÁS te detengas tras leer el primer croquis ni combines dos dibujos separados en uno solo. ' +
         'UBICACIÓN: Si hay texto anotado junto, encima o debajo de cada dibujo (ej. "Sala", "Baño", "Recámara 1", "Cocina", "Patio"), colócalo en el campo ubicacion de esa pieza; si no hay texto, devuelve "". ' +
         'UNIDADES MIXTAS: Normaliza automáticamente unidades mixtas dentro de una misma pieza convirtiendo SIEMPRE cada cota de manera independiente a CENTÍMETROS (cm) con decimales exactos (ej. si el ancho dice "77 cm" y el alto dice "1.18 mts", devuelve anchoCm: 77 y altoCm: 118; "77.5 cm" -> 77.5; "57.5" -> 57.5; "1200 mm" -> 120; "1.20 m" -> 120). ' +
         'RECTÁNGULO SIN LETRAS: Si un croquis es solo un rectángulo con medidas y NO tiene letra X, O, P, AI ni AD adentro ni flechas de apertura, asígnalo por defecto como tipo: "Ventana Fija", configuracionHojas: "O", hojas: "O", cantidadHojas: 1. ' +
@@ -446,7 +446,7 @@ async function startServer(): Promise<void> {
         'Si alguna medida no es legible en la imagen, devuelve 0 en ese campo y confianza "baja".';
 
       const promptText =
-        'Recorre TODA la fotografía (de arriba hacia abajo y de izquierda a derecha) y extrae TODAS las ventanas, puertas o canceles separados que aparezcan en la hoja. ' +
+        'Recorre TODOS los cuadrantes de la fotografía (arriba a abajo, izquierda a derecha, ignorando fondo de mesa, renglones o sombras de cámara) y extrae TODAS las ventanas, puertas o canceles separados que aparezcan en la hoja (2, 3, 4 o más si existen; nunca te quedes solo con el primero). ' +
         'Devuelve estrictamente un JSON válido con el arreglo `piezas: [...]`, donde cada elemento incluye: ' +
         '1) tipo ("Ventana Fija", "Ventana Corrediza", "Ventana Abatible / Proyección", "Puerta", "Mosquitero abatible", o "Cancel / Otro"; si no tiene letra X/O/P adentro usa "Ventana Fija"), ' +
         '2) ubicacion (texto anotado junto a ese dibujo, ej. "Sala", "Baño", "Recámara 1", o ""), ' +
@@ -601,8 +601,19 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const normalizedPiezas = Array.isArray(parsed.piezas)
-        ? normalizeScannedSketchPieces({ piezas: parsed.piezas })
+      const rawMultiList = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed.piezas)
+          ? parsed.piezas
+          : Array.isArray(parsed.ventanas)
+            ? parsed.ventanas
+            : Array.isArray(parsed.croquis)
+              ? parsed.croquis
+              : Array.isArray(parsed.items)
+                ? parsed.items
+                : null;
+      const normalizedPiezas = rawMultiList
+        ? normalizeScannedSketchPieces({ piezas: rawMultiList })
         : [
             normalizeScannedSketchResult({
               ...parsed,

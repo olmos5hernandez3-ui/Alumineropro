@@ -5098,12 +5098,18 @@ function normalizePresupuestoDocFromSnap(
     typeof data.vistas === 'number' && Number.isFinite(data.vistas)
       ? Math.max(0, Math.floor(data.vistas))
       : 0;
+  const bancoRaw = String(data.banco ?? '').trim();
+  const titularRaw = String(data.titularCuenta ?? data.titular ?? '').trim();
+  const clabeRaw = String(data.clabeTarjeta ?? data.clabe ?? data.numeroCuenta ?? '').trim();
   return {
     ...(data as unknown as PresupuestoInteractivoDoc),
     id: docId,
     createdAt,
     updatedAt,
     vistas,
+    ...(bancoRaw ? { banco: bancoRaw } : {}),
+    ...(titularRaw ? { titularCuenta: titularRaw } : {}),
+    ...(clabeRaw ? { clabeTarjeta: clabeRaw } : {}),
     ...(primeraVista !== null ? { primeraVista } : {}),
     ...(ultimaVista !== null ? { ultimaVista } : {}),
     ...(aprobadoPorClienteAt !== null ? { aprobadoPorClienteAt } : {}),
@@ -5176,6 +5182,11 @@ export async function publishPresupuestoInteractivoCloudDetailed(
     ...(item.colorInicial ? { colorInicial: item.colorInicial } : {}),
     ...(item.vidrioInicial ? { vidrioInicial: item.vidrioInicial } : {}),
     ...(item.aperturaInicial ? { aperturaInicial: item.aperturaInicial } : {}),
+    ...(item.aperturaOriginal ? { aperturaOriginal: String(item.aperturaOriginal).slice(0, 40) } : {}),
+    ...(typeof item.admiteCambioApertura === 'boolean'
+      ? { admiteCambioApertura: item.admiteCambioApertura }
+      : {}),
+    ...(item.lineaId ? { lineaId: String(item.lineaId).slice(0, 40) } : {}),
     ...(item.lineaNombre ? { lineaNombre: String(item.lineaNombre).slice(0, 80) } : {}),
   }));
 
@@ -5205,6 +5216,10 @@ export async function publishPresupuestoInteractivoCloudDetailed(
             total: Number.isFinite(quote.total) ? Number(quote.total) : 0,
             anticipoPct: Number.isFinite(quote.anticipoPct) ? Math.round(quote.anticipoPct) : 50,
             anticipoSugerido: Number.isFinite(quote.anticipoSugerido) ? Number(quote.anticipoSugerido) : 0,
+            vigenciaDias: Math.max(1, Math.min(90, Math.round(Number(quote.vigenciaDias) || 15))),
+            ...(banco ? { banco } : {}),
+            ...(titularCuenta ? { titularCuenta } : {}),
+            ...(clabeTarjeta ? { clabeTarjeta } : {}),
             permitirCambioAcabados: Boolean(quote.permitirCambioAcabados),
             ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
             updatedAt: now,
@@ -5325,6 +5340,52 @@ export async function updatePresupuestoInteractivoPermitirAcabadosCloud(
     await updateDoc(doc(db, 'presupuestos_interactivos', safeId), payload);
     return true;
   } catch {
+    return false;
+  }
+}
+
+export async function renewPresupuestoInteractivoVigenciaCloud(
+  quote: PresupuestoInteractivoDoc,
+  vigenciaDias = 8
+): Promise<boolean> {
+  const safeId = toExactQuoteDocId(quote.id);
+  if (!safeId) return false;
+  const now = Math.round(quote.updatedAt || Date.now());
+  const cleanVigencia = Math.max(1, Math.min(90, Math.round(Number(vigenciaDias) || 8)));
+  const ref = doc(db, 'presupuestos_interactivos', safeId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const pub = await publishPresupuestoInteractivoCloudDetailed({
+        ...quote,
+        id: safeId,
+        vigenciaDias: cleanVigencia,
+        updatedAt: now,
+      });
+      return pub.ok;
+    }
+    const existingData = snap.data() as Record<string, unknown>;
+    const existingEstatus = String(existingData.estatus || 'enviado');
+    const existingOwner = String(existingData.ownerUid || '');
+    const isAdmin = isFirebaseAdminUser(auth.currentUser);
+    const canOwnerUpdate =
+      Boolean(auth.currentUser?.uid) &&
+      existingOwner === auth.currentUser?.uid &&
+      existingEstatus === 'enviado';
+    if (!isAdmin && !canOwnerUpdate) {
+      return true;
+    }
+    const patch: Record<string, unknown> = {
+      vigenciaDias: cleanVigencia,
+      updatedAt: now,
+    };
+    if (isAdmin && quote.fechaLabel) {
+      patch.fechaLabel = String(quote.fechaLabel).slice(0, 32);
+    }
+    await updateDoc(ref, patch);
+    return true;
+  } catch (err) {
+    console.warn('No se pudo renovar la vigencia del presupuesto interactivo en Firestore:', err);
     return false;
   }
 }

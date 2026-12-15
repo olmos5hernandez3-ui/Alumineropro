@@ -1175,6 +1175,7 @@ export interface CotizacionGuardada {
   incluirIva?: boolean;
   anticipoPct?: number;
   vigenciaDias?: number;
+  updatedAt?: number;
   tiempoEntrega?: string;
   compromisosTramos?: CotizacionCompromisoTramo[];
   compromisosSobrantesPerfil?: CotizacionCompromisoSobrantePerfil[];
@@ -1412,6 +1413,37 @@ export function syncCotizacionInteractiveMetadata(
           }
         : {}),
       ...(upd.acabadosSeleccionados ? { acabadosSeleccionados: upd.acabadosSeleccionados } : {}),
+    };
+  });
+  if (changed) {
+    saveCotizacionesGuardadas(next, storage);
+  }
+  return next;
+}
+
+export function renewCotizacionGuardadaVigenciaLocal(
+  cotizacionId: string,
+  patch: {
+    fecha: string;
+    vigenciaDias: number;
+    updatedAt: number;
+    presupuestoInteractivoId?: string;
+  },
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
+): CotizacionGuardada[] {
+  const list = loadCotizacionesGuardadas(storage);
+  let changed = false;
+  const next = list.map((c) => {
+    if (c.id !== cotizacionId) return c;
+    changed = true;
+    return {
+      ...c,
+      fecha: patch.fecha,
+      vigenciaDias: Math.max(1, Math.min(90, Math.round(Number(patch.vigenciaDias) || 8))),
+      updatedAt: patch.updatedAt,
+      ...(patch.presupuestoInteractivoId
+        ? { presupuestoInteractivoId: patch.presupuestoInteractivoId }
+        : {}),
     };
   });
   if (changed) {

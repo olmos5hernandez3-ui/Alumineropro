@@ -1420,8 +1420,17 @@ export function normalizeScannedSketchPieces(raw: unknown): NormalizedSketchScan
   }
   if (typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
-    if (Array.isArray(obj.piezas)) {
-      const normalized = obj.piezas
+    const candidateArray = Array.isArray(obj.piezas)
+      ? obj.piezas
+      : Array.isArray(obj.ventanas)
+        ? obj.ventanas
+        : Array.isArray(obj.croquis)
+          ? obj.croquis
+          : Array.isArray(obj.items)
+            ? obj.items
+            : null;
+    if (candidateArray) {
+      const normalized = candidateArray
         .filter((item): item is RawSketchScanPayload => Boolean(item) && typeof item === 'object')
         .map((item) => normalizeScannedSketchResult(item));
       if (normalized.length > 0) return normalized;

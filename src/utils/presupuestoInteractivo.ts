@@ -16,8 +16,11 @@ import {
 import {
   buildAcabadosConfigFromTaller,
   buildAcabadosSeleccion,
+  canPartidaSwitchCorredizaProyeccion,
   ClienteAperturaId,
+  getAperturaOriginalLabel,
   getClienteAperturaLabel,
+  inferNonSwitchableAperturaLabel,
   normalizeClienteApertura,
   normalizeClienteColor,
   normalizeClienteVidrio,
@@ -40,6 +43,9 @@ export interface PresupuestoInteractivoPartida {
   colorInicial?: ColorId;
   vidrioInicial?: VidrioId;
   aperturaInicial?: ClienteAperturaId;
+  aperturaOriginal?: string;
+  admiteCambioApertura?: boolean;
+  lineaId?: string;
   lineaNombre?: string;
 }
 
@@ -221,12 +227,36 @@ export function buildPresupuestoInteractivoFromHoja(params: {
     const lineaNombre = LINEAS_CONFIG[p.linea]?.nombre || String(p.linea || 'Aluminio');
     const colorInicial = normalizeClienteColor(p.color);
     const vidrioInicial = normalizeClienteVidrio(p.vidrio);
+    const aperturaOriginal = String(p.apertura || 'corrediza').trim().toLowerCase();
     const aperturaInicial = normalizeClienteApertura(p.apertura);
+    const titulo = String(
+      p.etiqueta || p.area || (p as { ref?: string }).ref || `Pieza ${idx + 1}`
+    )
+      .trim()
+      .slice(0, 120);
+    const admiteCambioApertura = canPartidaSwitchCorredizaProyeccion({
+      aperturaOriginal,
+      lineaId: p.linea,
+      categoria: p.categoria || LINEAS_CONFIG[p.linea]?.categoria,
+      lineaNombre,
+      titulo,
+    });
     const colorCfg = COLORES_CONFIG[p.color];
     const colorLabel = colorCfg?.corto || colorCfg?.nombre || String(p.color || '');
     const rellenoLabel = p.relleno
       ? getRellenoLabel(p.relleno)
       : VIDRIOS_CONFIG[p.vidrio]?.nombre || '';
+    const originalFixedOrAbatLabel = !admiteCambioApertura
+      ? getAperturaOriginalLabel(aperturaOriginal)
+      : '';
+    const detalleParts = [lineaNombre, colorLabel, rellenoLabel];
+    if (
+      originalFixedOrAbatLabel &&
+      originalFixedOrAbatLabel !== 'Corrediza' &&
+      originalFixedOrAbatLabel !== 'Proyección'
+    ) {
+      detalleParts.push(originalFixedOrAbatLabel);
+    }
     const qty = Math.max(1, Math.round(Number(p.cantidad) || 1));
     const totalLinea = Math.round((Number(p.totalLinea) || 0) * 100) / 100;
     const precioUnitario = Math.round((totalLinea / qty) * 100) / 100;
@@ -237,12 +267,8 @@ export function buildPresupuestoInteractivoFromHoja(params: {
 
     return {
       id: String(p.id || `item-${idx + 1}`).slice(0, 64),
-      titulo: String(
-        p.etiqueta || p.area || (p as { ref?: string }).ref || `Pieza ${idx + 1}`
-      )
-        .trim()
-        .slice(0, 120),
-      detalle: [lineaNombre, colorLabel, rellenoLabel].filter(Boolean).join(' · ').slice(0, 180),
+      titulo,
+      detalle: detalleParts.filter(Boolean).join(' · ').slice(0, 180),
       medidas: ancho > 0 && alto > 0 ? `${ancho} × ${alto} cm` : 'Según plano',
       cantidad: qty,
       precioUnitario,
@@ -252,16 +278,20 @@ export function buildPresupuestoInteractivoFromHoja(params: {
       colorInicial,
       vidrioInicial,
       aperturaInicial,
+      aperturaOriginal: aperturaOriginal.slice(0, 40),
+      admiteCambioApertura,
+      lineaId: String(p.linea || '').slice(0, 40),
       lineaNombre: lineaNombre.slice(0, 80),
     };
   });
 
   const firstPartida = partidas[0];
+  const firstSwitchablePartida = partidas.find((p) => p.admiteCambioApertura !== false) || firstPartida;
   const acabadosConfig = buildAcabadosConfigFromTaller({
     taller,
     colorBase: firstPartida?.colorInicial ?? 'natural',
     vidrioBase: firstPartida?.vidrioInicial ?? 'claro6',
-    aperturaBase: firstPartida?.aperturaInicial ?? 'corrediza',
+    aperturaBase: firstSwitchablePartida?.aperturaInicial ?? 'corrediza',
   });
 
   const subtotal = Math.round(partidas.reduce((acc, item) => acc + item.totalLinea, 0) * 100) / 100;
@@ -366,16 +396,19 @@ export function recalculatePresupuestoWithAcabados(
     const baseVidrio = normalizeClienteVidrio(item.vidrioInicial ?? cfg.vidrioBase);
     const baseApertura = normalizeClienteApertura(item.aperturaInicial ?? cfg.aperturaBase);
 
+    const canSwitchApertura = canPartidaSwitchCorredizaProyeccion(item);
+
     const deltaColor =
       ((cfg.coloresExtraM2[selColor] ?? 0) - (cfg.coloresExtraM2[baseColor] ?? 0)) * areaM2 * qty;
     const deltaVidrio =
       ((cfg.vidriosPrecioM2[selVidrio] ?? 0) - (cfg.vidriosPrecioM2[baseVidrio] ?? 0)) *
       areaM2 *
       qty;
-    const deltaApertura =
-      ((cfg.aperturaDeltaUnidad[selApertura] ?? 0) -
-        (cfg.aperturaDeltaUnidad[baseApertura] ?? 0)) *
-      qty;
+    const deltaApertura = canSwitchApertura
+      ? ((cfg.aperturaDeltaUnidad[selApertura] ?? 0) -
+          (cfg.aperturaDeltaUnidad[baseApertura] ?? 0)) *
+        qty
+      : 0;
 
     const totalLinea = Math.max(
       0,
@@ -384,11 +417,14 @@ export function recalculatePresupuestoWithAcabados(
     const precioUnitario = Math.round((totalLinea / qty) * 100) / 100;
     const lineaPrefix =
       item.lineaNombre || (item.detalle ? item.detalle.split(' · ')[0] : 'Aluminio');
+    const itemAperturaLabel = canSwitchApertura
+      ? aperturaLabel
+      : inferNonSwitchableAperturaLabel(item);
 
     return {
       ...item,
       baseTotalLinea: baseTotal,
-      detalle: [lineaPrefix, colorLabel, vidrioLabel, aperturaLabel]
+      detalle: [lineaPrefix, colorLabel, vidrioLabel, itemAperturaLabel]
         .filter(Boolean)
         .join(' · ')
         .slice(0, 180),
