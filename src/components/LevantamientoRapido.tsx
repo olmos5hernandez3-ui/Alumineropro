@@ -50,6 +50,19 @@ import {
   stripBase64DataUrlPrefix,
 } from '../utils/levantamientoLogic';
 import {
+  computeResizedDimensions,
+  formatSketchScanErrorMessage,
+  isSketchCancelledError,
+  SKETCH_COMPRESSION_TIMEOUT_MS,
+  SKETCH_COMPRESSION_USER_MESSAGE,
+  SKETCH_JPEG_QUALITY,
+  SKETCH_MAX_DIMENSION_PX,
+  SKETCH_SCAN_TIMEOUT_MS,
+  SketchCompressionError,
+  SketchScanCancelledError,
+  withAbortableTimeout,
+} from '../utils/sketchScannerUtils';
+import {
   calcularDespiece,
   COLORES_CONFIG,
   CortePerfil,
@@ -329,7 +342,18 @@ export const LevantamientoRapido: React.FC<Props> = ({
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const sketchCameraInputRef = useRef<HTMLInputElement | null>(null);
   const sketchGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSketchFileRef = useRef<File | null>(null);
+  const sketchScanAbortRef = useRef<AbortController | null>(null);
   const lastTapRef = useRef<{ id: string; ts: number }>({ id: '', ts: 0 });
+
+  useEffect(() => {
+    return () => {
+      if (sketchScanAbortRef.current) {
+        sketchScanAbortRef.current.abort(new SketchScanCancelledError());
+        sketchScanAbortRef.current = null;
+      }
+    };
+  }, []);
 
   const brandOptions = useDynamicCatalogBrands();
   const brandLineaOpts = useMemo(
@@ -963,111 +987,194 @@ export const LevantamientoRapido: React.FC<Props> = ({
     reader.readAsDataURL(file);
   };
 
-  const compressImageForSketchScan = (
+  const compressImageForSketchScan = async (
     file: File,
-    maxWidth = 1280,
-    quality = 0.8
-  ): Promise<{ cleanBase64: string; thumbDataUrl: string }> =>
-    new Promise((resolve, reject) => {
-      const renderSourceToCanvas = (
-        source: CanvasImageSource,
-        naturalW: number,
-        naturalH: number,
-        cleanup?: () => void
-      ) => {
-        try {
-          const safeW = Math.max(1, naturalW || 1);
-          const safeH = Math.max(1, naturalH || 1);
-          const scale = Math.min(1, maxWidth / Math.max(safeW, safeH));
-          const w = Math.max(1, Math.round(safeW * scale));
-          const h = Math.max(1, Math.round(safeH * scale));
-          const scanCanvas = document.createElement('canvas');
-          scanCanvas.width = w;
-          scanCanvas.height = h;
-          const scanCtx = scanCanvas.getContext('2d');
-          if (!scanCtx) {
-            cleanup?.();
-            reject(new Error('No se pudo preparar el lienzo de compresión para el escáner.'));
-            return;
-          }
-          scanCtx.fillStyle = '#ffffff';
-          scanCtx.fillRect(0, 0, w, h);
-          scanCtx.drawImage(source, 0, 0, w, h);
-          const scanDataUrl = scanCanvas.toDataURL('image/jpeg', quality);
-          const cleanBase64 = stripBase64DataUrlPrefix(scanDataUrl);
+    maxDimension = SKETCH_MAX_DIMENSION_PX,
+    quality = SKETCH_JPEG_QUALITY
+  ): Promise<{ cleanBase64: string; thumbDataUrl: string }> => {
+    try {
+      return await withAbortableTimeout(
+        () =>
+          new Promise<{ cleanBase64: string; thumbDataUrl: string }>((resolve, reject) => {
+            let settled = false;
+            const safeResolve = (value: { cleanBase64: string; thumbDataUrl: string }) => {
+              if (settled) return;
+              settled = true;
+              resolve(value);
+            };
+            const safeReject = (err: unknown) => {
+              if (settled) return;
+              settled = true;
+              reject(
+                err instanceof SketchCompressionError
+                  ? err
+                  : new SketchCompressionError(
+                      err instanceof Error && err.message
+                        ? err.message
+                        : SKETCH_COMPRESSION_USER_MESSAGE
+                    )
+              );
+            };
 
-          const thumbW = Math.min(600, w);
-          const thumbH = Math.max(1, Math.round((h * thumbW) / w));
-          const thumbCanvas = document.createElement('canvas');
-          thumbCanvas.width = thumbW;
-          thumbCanvas.height = thumbH;
-          const thumbCtx = thumbCanvas.getContext('2d');
-          if (thumbCtx) {
-            thumbCtx.drawImage(scanCanvas, 0, 0, thumbW, thumbH);
-          }
-          const thumbDataUrl = thumbCtx ? thumbCanvas.toDataURL('image/jpeg', 0.65) : scanDataUrl;
-          cleanup?.();
-          resolve({ cleanBase64, thumbDataUrl });
-        } catch (canvasErr) {
-          cleanup?.();
-          reject(
-            canvasErr instanceof Error
-              ? canvasErr
-              : new Error('Error al comprimir la imagen del croquis.')
-          );
-        }
-      };
-
-      const renderImageToCanvas = (im: HTMLImageElement, cleanup?: () => void) => {
-        renderSourceToCanvas(im, im.naturalWidth || im.width || 1, im.naturalHeight || im.height || 1, cleanup);
-      };
-
-      const loadViaFileReader = () => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen seleccionado.'));
-        reader.onload = () => {
-          const im = new Image();
-          im.onerror = () => reject(new Error('La imagen seleccionada no es compatible o está dañada.'));
-          im.onload = () => renderImageToCanvas(im);
-          im.src = String(reader.result || '');
-        };
-        reader.readAsDataURL(file);
-      };
-
-      const loadViaImageElement = () => {
-        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-          const objectUrl = URL.createObjectURL(file);
-          const im = new Image();
-          im.onload = () => renderImageToCanvas(im, () => URL.revokeObjectURL(objectUrl));
-          im.onerror = () => {
-            URL.revokeObjectURL(objectUrl);
-            loadViaFileReader();
-          };
-          im.src = objectUrl;
-        } else {
-          loadViaFileReader();
-        }
-      };
-
-      // Respetar orientación EXIF real de fotos tomadas directo con cámara móvil
-      if (typeof createImageBitmap === 'function') {
-        createImageBitmap(file, { imageOrientation: 'from-image' })
-          .then((bitmap) => {
-            renderSourceToCanvas(bitmap, bitmap.width, bitmap.height, () => {
+            const renderSourceToCanvas = (
+              source: CanvasImageSource,
+              naturalW: number,
+              naturalH: number,
+              cleanup?: () => void
+            ) => {
+              let scanCanvas: HTMLCanvasElement | null = null;
+              let thumbCanvas: HTMLCanvasElement | null = null;
               try {
-                bitmap.close();
-              } catch {
-                // ignore close errors
+                const { width: w, height: h } = computeResizedDimensions(
+                  naturalW,
+                  naturalH,
+                  maxDimension
+                );
+                scanCanvas = document.createElement('canvas');
+                scanCanvas.width = w;
+                scanCanvas.height = h;
+                const scanCtx = scanCanvas.getContext('2d');
+                if (!scanCtx) {
+                  throw new SketchCompressionError(
+                    'No se pudo preparar el lienzo de compresión en este navegador.'
+                  );
+                }
+                scanCtx.fillStyle = '#ffffff';
+                scanCtx.fillRect(0, 0, w, h);
+                scanCtx.drawImage(source, 0, 0, w, h);
+                const scanDataUrl = scanCanvas.toDataURL('image/jpeg', quality);
+                const cleanBase64 = stripBase64DataUrlPrefix(scanDataUrl);
+                if (!cleanBase64 || cleanBase64.length < 32) {
+                  throw new SketchCompressionError(
+                    'La compresión de la imagen devolvió datos vacíos. Intenta con otra foto.'
+                  );
+                }
+
+                const thumbW = Math.min(480, w);
+                const thumbH = Math.max(1, Math.round((h * thumbW) / w));
+                thumbCanvas = document.createElement('canvas');
+                thumbCanvas.width = thumbW;
+                thumbCanvas.height = thumbH;
+                const thumbCtx = thumbCanvas.getContext('2d');
+                if (thumbCtx) {
+                  thumbCtx.drawImage(scanCanvas, 0, 0, thumbW, thumbH);
+                }
+                const thumbDataUrl = thumbCtx
+                  ? thumbCanvas.toDataURL('image/jpeg', 0.6)
+                  : scanDataUrl;
+
+                safeResolve({ cleanBase64, thumbDataUrl });
+              } catch (canvasErr) {
+                safeReject(canvasErr);
+              } finally {
+                try {
+                  cleanup?.();
+                } catch {
+                  // ignore cleanup errors
+                }
+                if (scanCanvas) {
+                  scanCanvas.width = 0;
+                  scanCanvas.height = 0;
+                }
+                if (thumbCanvas) {
+                  thumbCanvas.width = 0;
+                  thumbCanvas.height = 0;
+                }
               }
-            });
-          })
-          .catch(() => {
-            loadViaImageElement();
-          });
-      } else {
-        loadViaImageElement();
+            };
+
+            const renderImageToCanvas = (im: HTMLImageElement, cleanup?: () => void) => {
+              renderSourceToCanvas(
+                im,
+                im.naturalWidth || im.width || 0,
+                im.naturalHeight || im.height || 0,
+                cleanup
+              );
+            };
+
+            const loadViaFileReader = () => {
+              try {
+                const reader = new FileReader();
+                reader.onerror = () =>
+                  safeReject(
+                    new SketchCompressionError(
+                      'No se pudo leer el archivo de imagen seleccionado.'
+                    )
+                  );
+                reader.onload = () => {
+                  const im = new Image();
+                  im.onerror = () =>
+                    safeReject(
+                      new SketchCompressionError(
+                        'La imagen seleccionada no es compatible o está dañada.'
+                      )
+                    );
+                  im.onload = () => renderImageToCanvas(im);
+                  im.src = String(reader.result || '');
+                };
+                reader.readAsDataURL(file);
+              } catch (readerErr) {
+                safeReject(readerErr);
+              }
+            };
+
+            const loadViaImageElement = () => {
+              try {
+                if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                  const objectUrl = URL.createObjectURL(file);
+                  const im = new Image();
+                  im.onload = () => renderImageToCanvas(im, () => URL.revokeObjectURL(objectUrl));
+                  im.onerror = () => {
+                    URL.revokeObjectURL(objectUrl);
+                    loadViaFileReader();
+                  };
+                  im.src = objectUrl;
+                } else {
+                  loadViaFileReader();
+                }
+              } catch {
+                loadViaFileReader();
+              }
+            };
+
+            // Respetar orientación EXIF real de fotos tomadas directo con cámara móvil
+            try {
+              if (typeof createImageBitmap === 'function') {
+                createImageBitmap(file, { imageOrientation: 'from-image' })
+                  .then((bitmap) => {
+                    renderSourceToCanvas(bitmap, bitmap.width, bitmap.height, () => {
+                      try {
+                        bitmap.close();
+                      } catch {
+                        // ignore close errors
+                      }
+                    });
+                  })
+                  .catch(() => {
+                    loadViaImageElement();
+                  });
+              } else {
+                loadViaImageElement();
+              }
+            } catch {
+              loadViaImageElement();
+            }
+          }),
+        {
+          timeoutMs: SKETCH_COMPRESSION_TIMEOUT_MS,
+          timeoutMessage:
+            'La imagen tardó demasiado en procesarse en tu equipo. Intenta tomar una nueva foto o elegir una imagen más ligera.',
+        }
+      );
+    } catch (err) {
+      if (err instanceof SketchCompressionError) {
+        throw err;
       }
-    });
+      throw new SketchCompressionError(
+        err instanceof Error && err.message ? err.message : SKETCH_COMPRESSION_USER_MESSAGE
+      );
+    }
+  };
 
   const handleToggleSketchScanner = () => {
     const currentlyOnline = typeof navigator !== 'undefined' ? navigator.onLine : isOnline;
@@ -1084,15 +1191,32 @@ export const LevantamientoRapido: React.FC<Props> = ({
     setSketchPanelOpen((prev) => !prev);
   };
 
+  const handleCancelSketchScan = () => {
+    if (sketchScanAbortRef.current) {
+      sketchScanAbortRef.current.abort(new SketchScanCancelledError());
+      sketchScanAbortRef.current = null;
+    }
+    setSketchScanning(false);
+  };
+
   const handleSketchFileSelected = async (file: File) => {
+    lastSketchFileRef.current = file;
     const currentlyOnline = typeof navigator !== 'undefined' ? navigator.onLine : isOnline;
     setIsOnline(currentlyOnline);
     if (!currentlyOnline) {
       setSketchOfflineAlert(true);
       setSketchError(null);
+      if (sketchCameraInputRef.current) sketchCameraInputRef.current.value = '';
+      if (sketchGalleryInputRef.current) sketchGalleryInputRef.current.value = '';
       notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
       return;
     }
+
+    if (sketchScanAbortRef.current) {
+      sketchScanAbortRef.current.abort(new SketchScanCancelledError());
+    }
+    const scanController = new AbortController();
+    sketchScanAbortRef.current = scanController;
 
     setSketchOfflineAlert(false);
     setSketchError(null);
@@ -1101,12 +1225,46 @@ export const LevantamientoRapido: React.FC<Props> = ({
     setSketchScanning(true);
 
     try {
-      // 1920px @ 0.86 preserva cotas manuscritas y bordes de múltiples croquis en fotos directas de cámara
-      const { cleanBase64, thumbDataUrl } = await compressImageForSketchScan(file, 1920, 0.86);
-      setSketchPreviewUrl(thumbDataUrl);
+      // 1. Compresión segura y rápida en cliente: máx. 1024px en su lado mayor y JPEG 0.75 dentro de try/catch
+      let cleanBase64 = '';
+      try {
+        const compressed = await compressImageForSketchScan(
+          file,
+          SKETCH_MAX_DIMENSION_PX,
+          SKETCH_JPEG_QUALITY
+        );
+        cleanBase64 = compressed.cleanBase64;
+        setSketchPreviewUrl(compressed.thumbDataUrl);
+      } catch (compErr) {
+        const formattedComp = formatSketchScanErrorMessage(compErr);
+        console.error('[Escanear Croquis IA] Error al comprimir imagen:', compErr);
+        setSketchError(formattedComp.message);
+        notify(formattedComp.message);
+        return;
+      }
 
+      if (scanController.signal.aborted) {
+        throw new SketchScanCancelledError();
+      }
+
+      // 2. Llamada a gemini-2.5-flash (@google/genai) con timeout estricto de 20 segundos (AbortController + Promise.race)
       const { analyzeSketchWithGemini } = await import('../utils/geminiClient');
-      const rawGeminiResult = await analyzeSketchWithGemini(cleanBase64);
+      const rawGeminiResult = await withAbortableTimeout(
+        (timeoutSignal) =>
+          analyzeSketchWithGemini(cleanBase64, {
+            timeoutMs: SKETCH_SCAN_TIMEOUT_MS,
+            signal: timeoutSignal,
+          }),
+        {
+          timeoutMs: SKETCH_SCAN_TIMEOUT_MS,
+          externalSignal: scanController.signal,
+        }
+      );
+
+      if (scanController.signal.aborted) {
+        throw new SketchScanCancelledError();
+      }
+
       const normalizedPieces = normalizeScannedSketchPieces(rawGeminiResult);
 
       if (normalizedPieces.length === 0) {
@@ -1206,6 +1364,11 @@ export const LevantamientoRapido: React.FC<Props> = ({
         true
       );
     } catch (err) {
+      if (isSketchCancelledError(err)) {
+        const formattedCancel = formatSketchScanErrorMessage(err);
+        setSketchError(formattedCancel.message);
+        return;
+      }
       const nowOffline = typeof navigator !== 'undefined' && !navigator.onLine;
       if (nowOffline) {
         setIsOnline(false);
@@ -1213,19 +1376,29 @@ export const LevantamientoRapido: React.FC<Props> = ({
         setSketchError(null);
         notify(SKETCH_SCANNER_OFFLINE_MESSAGE);
       } else {
-        console.error('[Escanear Croquis IA] Error directo Gemini:', err);
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : String(err || 'Error desconocido al analizar el croquis con Gemini.');
-        setSketchError(msg);
-        notify(msg);
+        console.error('[Escanear Croquis IA] Error al analizar croquis:', err);
+        const formatted = formatSketchScanErrorMessage(err);
+        setSketchError(formatted.message);
+        notify(formatted.message);
       }
     } finally {
+      if (sketchScanAbortRef.current === scanController) {
+        sketchScanAbortRef.current = null;
+      }
       setSketchScanning(false);
       if (sketchCameraInputRef.current) sketchCameraInputRef.current.value = '';
       if (sketchGalleryInputRef.current) sketchGalleryInputRef.current.value = '';
     }
+  };
+
+  const handleRetrySketchScan = () => {
+    const previousFile = lastSketchFileRef.current;
+    if (previousFile) {
+      void handleSketchFileSelected(previousFile);
+      return;
+    }
+    setSketchError(null);
+    setSketchPanelOpen(true);
   };
 
   const handleMultiSketchDispositionChange = (tempId: string, code: LeafDispositionToken) => {
@@ -1896,7 +2069,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    e.currentTarget.value = '';
+                    e.target.value = '';
                     if (f) void handleSketchFileSelected(f);
                   }}
                 />
@@ -1908,7 +2081,7 @@ export const LevantamientoRapido: React.FC<Props> = ({
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    e.currentTarget.value = '';
+                    e.target.value = '';
                     if (f) void handleSketchFileSelected(f);
                   }}
                 />
@@ -2102,6 +2275,8 @@ export const LevantamientoRapido: React.FC<Props> = ({
                     )}
                     <div
                       style={{
+                        flex: 1,
+                        minWidth: 0,
                         fontSize: '12.5px',
                         color: isLightMode ? '#1e293b' : '#e0f2fe',
                         lineHeight: 1.4,
@@ -2110,28 +2285,97 @@ export const LevantamientoRapido: React.FC<Props> = ({
                       <strong style={{ display: 'block', color: isLightMode ? '#0f172a' : '#ffffff' }}>
                         Leyendo croquis y medidas a mano...
                       </strong>
-                      Identificando tipo de pieza, ancho, alto y hojas X / O.
+                      Identificando tipo de pieza, ancho, alto y hojas X / O (máx. 20 seg).
                     </div>
+                    <button
+                      type="button"
+                      id="btn-sketch-cancel-scan"
+                      onClick={handleCancelSketchScan}
+                      style={{
+                        flexShrink: 0,
+                        padding: '6px 10px',
+                        minHeight: '32px',
+                        borderRadius: '8px',
+                        border: isLightMode
+                          ? '1px solid #0284c7'
+                          : '1px solid rgba(125, 211, 252, 0.55)',
+                        background: isLightMode ? '#ffffff' : 'rgba(15, 23, 42, 0.55)',
+                        color: isLightMode ? '#0369a1' : '#e0f2fe',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Cancelar
+                    </button>
                   </div>
                 )}
 
-                {sketchError && (
+                {sketchError && !sketchScanning && (
                   <div
                     id="sketch-scan-error"
                     role="alert"
                     style={{
                       marginTop: '8px',
-                      padding: '10px 12px',
+                      padding: '12px',
                       borderRadius: '11px',
                       background: isLightMode ? '#fef2f2' : 'rgba(153, 27, 27, 0.28)',
                       border: isLightMode ? '1px solid #dc2626' : '1px solid rgba(248, 113, 113, 0.7)',
                       color: isLightMode ? '#991b1b' : '#fecaca',
                       fontSize: '12.5px',
                       fontWeight: 700,
-                      lineHeight: 1.4,
+                      lineHeight: 1.45,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
                     }}
                   >
-                    ⚠️ {sketchError}
+                    <div>⚠️ {sketchError}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      <button
+                        type="button"
+                        id="btn-sketch-retry"
+                        onClick={handleRetrySketchScan}
+                        style={{
+                          flex: '1 1 130px',
+                          minHeight: '38px',
+                          padding: '8px 12px',
+                          borderRadius: '9px',
+                          border: 'none',
+                          background: isLightMode ? '#dc2626' : '#ef4444',
+                          color: '#ffffff',
+                          fontSize: '12.5px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        🔄 Reintentar
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-sketch-choose-another"
+                        onClick={() => {
+                          setSketchError(null);
+                          setSketchPanelOpen(true);
+                        }}
+                        style={{
+                          flex: '1 1 130px',
+                          minHeight: '38px',
+                          padding: '8px 12px',
+                          borderRadius: '9px',
+                          border: isLightMode
+                            ? '1px solid #dc2626'
+                            : '1px solid rgba(254, 202, 202, 0.55)',
+                          background: isLightMode ? '#ffffff' : 'rgba(15, 23, 42, 0.45)',
+                          color: isLightMode ? '#991b1b' : '#fecaca',
+                          fontSize: '12.5px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        📷 Otra foto
+                      </button>
+                    </div>
                   </div>
                 )}
 

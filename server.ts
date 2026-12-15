@@ -19,6 +19,13 @@ import {
   normalizeScannedSketchResult,
 } from './src/utils/levantamientoLogic.ts';
 import {
+  isSketchTimeoutError,
+  SKETCH_GEMINI_MODELS,
+  SKETCH_SCAN_TIMEOUT_MS,
+  SKETCH_TIMEOUT_USER_MESSAGE,
+  withAbortableTimeout,
+} from './src/utils/sketchScannerUtils.ts';
+import {
   deduplicateCatalogItemsByPageAndKey,
   normalizeExtractedCatalogItem,
   parseRawBox2d,
@@ -528,50 +535,75 @@ async function startServer(): Promise<void> {
         ],
       };
 
-      const scanModelCandidates = [
-        'gemini-4-hydrogen',
-        'gemini-3.1-flash-lite',
-        'gemini-3.5-flash-lite',
-        'gemini-2.5-flash-lite',
-      ];
-      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
-      let lastModelErr: unknown = null;
-      for (let i = 0; i < scanModelCandidates.length; i++) {
-        const candidateModel = scanModelCandidates[i];
-        try {
-          response = await ai.models.generateContent({
-            model: candidateModel,
-            contents: contentsPayload,
-            config: {
-              systemInstruction,
-              ...(candidateModel.startsWith('gemini-4')
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          });
-          break;
-        } catch (modelErr) {
-          lastModelErr = modelErr;
-          const errMsg = modelErr instanceof Error ? modelErr.message : String(modelErr || '');
-          const errStatus = (modelErr as { status?: number } | null)?.status;
-          const isUnavailable =
-            errStatus === 404 ||
-            /NOT_FOUND|404|model.*not.*found|not.*supported|deprecated|unavailable/i.test(errMsg);
-          if (isUnavailable && i < scanModelCandidates.length - 1) {
-            console.warn(
-              `[scan-sketch] ${candidateModel} no disponible (${errStatus || '404'}), reintentando con ${scanModelCandidates[i + 1]}...`
-            );
-            continue;
-          }
-          throw modelErr;
+      const scanModelCandidates = SKETCH_GEMINI_MODELS;
+      const reqAbortController = new AbortController();
+      const onReqClose = () => {
+        if (!res.writableEnded) {
+          reqAbortController.abort();
         }
+      };
+      req.on('close', onReqClose);
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      try {
+        response = await withAbortableTimeout(
+          async (signal) => {
+            let lastModelErr: unknown = null;
+            for (let i = 0; i < scanModelCandidates.length; i++) {
+              if (signal.aborted) {
+                throw signal.reason instanceof Error
+                  ? signal.reason
+                  : new Error(SKETCH_TIMEOUT_USER_MESSAGE);
+              }
+              const candidateModel = scanModelCandidates[i];
+              try {
+                return await ai.models.generateContent({
+                  model: candidateModel,
+                  contents: contentsPayload,
+                  config: {
+                    abortSignal: signal,
+                    systemInstruction,
+                    ...(candidateModel.startsWith('gemini-4')
+                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                      : {}),
+                    responseMimeType: 'application/json',
+                    responseSchema,
+                  },
+                });
+              } catch (modelErr) {
+                lastModelErr = modelErr;
+                if (signal.aborted || isSketchTimeoutError(modelErr)) {
+                  throw modelErr;
+                }
+                const errMsg = modelErr instanceof Error ? modelErr.message : String(modelErr || '');
+                const errStatus = (modelErr as { status?: number } | null)?.status;
+                const isUnavailable =
+                  errStatus === 404 ||
+                  /NOT_FOUND|404|model.*not.*found|not.*supported|deprecated|unavailable/i.test(errMsg);
+                if (isUnavailable && i < scanModelCandidates.length - 1) {
+                  console.warn(
+                    `[scan-sketch] ${candidateModel} no disponible (${errStatus || '404'}), reintentando con ${scanModelCandidates[i + 1]}...`
+                  );
+                  continue;
+                }
+                throw modelErr;
+              }
+            }
+            throw lastModelErr instanceof Error
+              ? lastModelErr
+              : new Error('No se encontró un modelo Gemini disponible para escanear el croquis.');
+          },
+          {
+            timeoutMs: SKETCH_SCAN_TIMEOUT_MS,
+            timeoutMessage: SKETCH_TIMEOUT_USER_MESSAGE,
+            externalSignal: reqAbortController.signal,
+          }
+        );
+      } finally {
+        req.off('close', onReqClose);
       }
       if (!response) {
-        throw lastModelErr instanceof Error
-          ? lastModelErr
-          : new Error('No se encontró un modelo Gemini disponible para escanear el croquis.');
+        throw new Error('No se encontró un modelo Gemini disponible para escanear el croquis.');
       }
 
       const rawText = (response.text || '').trim();
@@ -642,14 +674,20 @@ async function startServer(): Promise<void> {
         result: normalizedPiezas[0],
       });
     } catch (err) {
+      if (res.headersSent) return;
       const errObj = err as { status?: number; code?: string; message?: string } | null;
       const errMsg = err instanceof Error ? err.message : String(err || 'Error desconocido');
-      const errCode = String(errObj?.status || errObj?.code || 'UPSTREAM_ERROR');
+      const errCode = isSketchTimeoutError(err)
+        ? 'TIMEOUT'
+        : String(errObj?.status || errObj?.code || 'UPSTREAM_ERROR');
       console.error('[scan-sketch] Error al analizar croquis:', errCode, errMsg);
 
       let userMessage = `Error al analizar el croquis (${errCode}). Verifica tu conexión o captura las medidas manualmente.`;
       let httpStatus = 502;
-      if (/API_KEY_INVALID|PERMISSION_DENIED|403|401|API key not valid/i.test(errMsg) || errObj?.status === 403 || errObj?.status === 401) {
+      if (isSketchTimeoutError(err)) {
+        httpStatus = 504;
+        userMessage = SKETCH_TIMEOUT_USER_MESSAGE;
+      } else if (/API_KEY_INVALID|PERMISSION_DENIED|403|401|API key not valid/i.test(errMsg) || errObj?.status === 403 || errObj?.status === 401) {
         httpStatus = 502;
         userMessage = 'Error de API Key de Gemini en el servidor (clave inválida o sin permisos). Puedes seguir capturando tus medidas manualmente.';
       } else if (/RESOURCE_EXHAUSTED|429|quota/i.test(errMsg) || errObj?.status === 429) {

@@ -1,6 +1,13 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  isSketchCancelledError,
+  isSketchTimeoutError,
+  SKETCH_GEMINI_MODELS,
+  SKETCH_SCAN_TIMEOUT_MS,
+  withAbortableTimeout,
+} from './sketchScannerUtils';
 
-export const GEMINI_DIRECT_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_DIRECT_MODEL = 'gemini-2.5-flash';
 
 export const GEMINI_FALLBACK_MODELS = [
   'gemini-4-hydrogen',
@@ -113,11 +120,20 @@ async function generateWithFallbackModels(
     temperature?: number;
     responseMimeType: string;
     responseSchema: Record<string, unknown>;
+    models?: readonly string[];
+    abortSignal?: AbortSignal;
   }
 ): Promise<{ text?: string; modelUsed: string }> {
+  const candidateModels =
+    request.models && request.models.length > 0 ? request.models : GEMINI_FALLBACK_MODELS;
   let lastError: unknown = null;
-  for (let i = 0; i < GEMINI_FALLBACK_MODELS.length; i++) {
-    const model = GEMINI_FALLBACK_MODELS[i];
+  for (let i = 0; i < candidateModels.length; i++) {
+    if (request.abortSignal?.aborted) {
+      throw request.abortSignal.reason instanceof Error
+        ? request.abortSignal.reason
+        : new Error('La solicitud a Gemini fue cancelada por tiempo límite.');
+    }
+    const model = candidateModels[i];
     try {
       const config: Record<string, unknown> = {
         responseMimeType: request.responseMimeType,
@@ -125,6 +141,9 @@ async function generateWithFallbackModels(
       };
       if (request.systemInstruction) {
         config.systemInstruction = request.systemInstruction;
+      }
+      if (request.abortSignal) {
+        config.abortSignal = request.abortSignal;
       }
       // Gemini 4 models should not receive explicit temperature overrides
       if (typeof request.temperature === 'number' && !model.startsWith('gemini-4')) {
@@ -138,9 +157,16 @@ async function generateWithFallbackModels(
       return { text: response.text, modelUsed: model };
     } catch (err) {
       lastError = err;
-      const hasNext = i < GEMINI_FALLBACK_MODELS.length - 1;
+      if (
+        request.abortSignal?.aborted ||
+        isSketchTimeoutError(err) ||
+        isSketchCancelledError(err)
+      ) {
+        throw err;
+      }
+      const hasNext = i < candidateModels.length - 1;
       if (hasNext && isModelNotFoundOrUnavailableError(err)) {
-        console.warn(`[GeminiClient] Modelo ${model} no disponible, probando respaldo ${GEMINI_FALLBACK_MODELS[i + 1]}...`);
+        console.warn(`[GeminiClient] Modelo ${model} no disponible, probando respaldo ${candidateModels[i + 1]}...`);
         continue;
       }
       throw err;
@@ -199,7 +225,8 @@ function mapRawPieceToSchemaItem(raw: Record<string, unknown>): GeminiSketchSche
 let sketchBackendApiUnavailable = false;
 
 async function scanSketchViaBackendApi(
-  cleanBase64Jpeg: string
+  cleanBase64Jpeg: string,
+  signal?: AbortSignal
 ): Promise<GeminiMultiSketchSchemaResponse> {
   const res = await fetch('/api/scan-sketch', {
     method: 'POST',
@@ -208,6 +235,7 @@ async function scanSketchViaBackendApi(
       imageBase64: cleanBase64Jpeg,
       mimeType: 'image/jpeg',
     }),
+    signal,
   });
   const contentType = String(res.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('application/json')) {
@@ -230,8 +258,9 @@ async function scanSketchViaBackendApi(
   if (!res.ok || !payload.ok || (!Array.isArray(payload.piezas) && !payload.result && !payload.data)) {
     const err = new Error(
       payload.error || `No se pudo analizar el croquis en el servidor (HTTP ${res.status}).`
-    ) as Error & { status?: number; backendUnavailable?: boolean };
+    ) as Error & { status?: number; code?: string; backendUnavailable?: boolean };
     err.status = res.status;
+    if (payload.errorCode) err.code = payload.errorCode;
     if (
       res.status === 404 ||
       res.status === 405 ||
@@ -266,26 +295,35 @@ async function scanSketchViaBackendApi(
 }
 
 export async function analyzeSketchWithGemini(
-  cleanBase64Jpeg: string
+  cleanBase64Jpeg: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<GeminiMultiSketchSchemaResponse> {
-  // 1. Intentar primero el endpoint de servidor (/api/scan-sketch) cuando el backend JSON está activo
-  if (!sketchBackendApiUnavailable && typeof fetch === 'function') {
-    try {
-      return await scanSketchViaBackendApi(cleanBase64Jpeg);
-    } catch (backendErr) {
-      const flagged = backendErr as { backendUnavailable?: boolean } | null;
-      const shouldFallback = Boolean(flagged?.backendUnavailable) || backendErr instanceof TypeError;
-      if (shouldFallback && resolveGeminiApiKey()) {
-        sketchBackendApiUnavailable = true;
-      } else if (!resolveGeminiApiKey()) {
-        throw backendErr;
-      } else {
-        throw backendErr;
+  const timeoutMs = options?.timeoutMs ?? SKETCH_SCAN_TIMEOUT_MS;
+  return withAbortableTimeout(
+    async (signal) => {
+      // 1. Intentar primero el endpoint de servidor (/api/scan-sketch) cuando el backend JSON está activo
+      if (!sketchBackendApiUnavailable && typeof fetch === 'function') {
+        try {
+          return await scanSketchViaBackendApi(cleanBase64Jpeg, signal);
+        } catch (backendErr) {
+          if (
+            signal.aborted ||
+            isSketchTimeoutError(backendErr) ||
+            isSketchCancelledError(backendErr)
+          ) {
+            throw backendErr;
+          }
+          const flagged = backendErr as { backendUnavailable?: boolean } | null;
+          const shouldFallback = Boolean(flagged?.backendUnavailable) || backendErr instanceof TypeError;
+          if (shouldFallback && resolveGeminiApiKey()) {
+            sketchBackendApiUnavailable = true;
+          } else {
+            throw backendErr;
+          }
+        }
       }
-    }
-  }
 
-  const ai = getDirectGeminiClient();
+      const ai = getDirectGeminiClient();
   const systemInstruction =
     'Eres un técnico maestro aluminiero experto en lectura de fotografías de libreta (tanto fotos directas de cámara de celular con perspectiva/sombras/márgenes como imágenes subidas de galería). ' +
     'REGLA CRÍTICA DE SEGMENTACIÓN MÚLTIPLE: Antes de responder, inspecciona los 4 cuadrantes de toda la fotografía (arriba-izquierda, arriba-derecha, abajo-izquierda, abajo-derecha) y cuenta TODOS los croquis independientes de ventanas, puertas o canceles dibujados en la hoja. ' +
@@ -407,57 +445,65 @@ export async function analyzeSketchWithGemini(
     required: ['piezas'],
   };
 
-  let rawText = '';
-  const result = await generateWithFallbackModels(ai, {
-    systemInstruction,
-    contents: [
-      {
-        role: 'user',
-        parts: [
+      let rawText = '';
+      const result = await generateWithFallbackModels(ai, {
+        models: SKETCH_GEMINI_MODELS,
+        abortSignal: signal,
+        systemInstruction,
+        contents: [
           {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: cleanBase64Jpeg,
-            },
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: 'image/jpeg',
+                  data: cleanBase64Jpeg,
+                },
+              },
+              { text: prompt },
+            ],
           },
-          { text: prompt },
         ],
-      },
-    ],
-    temperature: 0.1,
-    responseMimeType: 'application/json',
-    responseSchema,
-  });
-  rawText = result.text || '';
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema,
+      });
+      rawText = result.text || '';
 
-  if (!rawText.trim()) {
-    throw new Error('Gemini devolvió una respuesta vacía al analizar el croquis.');
-  }
-
-  const parsed = JSON.parse(extractJsonText(rawText)) as
-    | {
-        piezas?: Array<Record<string, unknown>>;
-        ventanas?: Array<Record<string, unknown>>;
-        croquis?: Array<Record<string, unknown>>;
-        items?: Array<Record<string, unknown>>;
+      if (!rawText.trim()) {
+        throw new Error('Gemini devolvió una respuesta vacía al analizar el croquis.');
       }
-    | Array<Record<string, unknown>>
-    | Record<string, unknown>;
-  const rawPiezas = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray((parsed as { piezas?: unknown }).piezas)
-      ? (parsed as { piezas: Array<Record<string, unknown>> }).piezas
-      : Array.isArray((parsed as { ventanas?: unknown }).ventanas)
-        ? (parsed as { ventanas: Array<Record<string, unknown>> }).ventanas
-        : Array.isArray((parsed as { croquis?: unknown }).croquis)
-          ? (parsed as { croquis: Array<Record<string, unknown>> }).croquis
-          : Array.isArray((parsed as { items?: unknown }).items)
-            ? (parsed as { items: Array<Record<string, unknown>> }).items
-            : [parsed as Record<string, unknown>];
 
-  return {
-    piezas: rawPiezas.map((item) => mapRawPieceToSchemaItem(item)),
-  };
+      const parsed = JSON.parse(extractJsonText(rawText)) as
+        | {
+            piezas?: Array<Record<string, unknown>>;
+            ventanas?: Array<Record<string, unknown>>;
+            croquis?: Array<Record<string, unknown>>;
+            items?: Array<Record<string, unknown>>;
+          }
+        | Array<Record<string, unknown>>
+        | Record<string, unknown>;
+      const rawPiezas = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray((parsed as { piezas?: unknown }).piezas)
+          ? (parsed as { piezas: Array<Record<string, unknown>> }).piezas
+          : Array.isArray((parsed as { ventanas?: unknown }).ventanas)
+            ? (parsed as { ventanas: Array<Record<string, unknown>> }).ventanas
+            : Array.isArray((parsed as { croquis?: unknown }).croquis)
+              ? (parsed as { croquis: Array<Record<string, unknown>> }).croquis
+              : Array.isArray((parsed as { items?: unknown }).items)
+                ? (parsed as { items: Array<Record<string, unknown>> }).items
+                : [parsed as Record<string, unknown>];
+
+      return {
+        piezas: rawPiezas.map((item) => mapRawPieceToSchemaItem(item)),
+      };
+    },
+    {
+      timeoutMs,
+      externalSignal: options?.signal,
+    }
+  );
 }
 
 export async function suggestCostSavingsWithGemini(payload: {
