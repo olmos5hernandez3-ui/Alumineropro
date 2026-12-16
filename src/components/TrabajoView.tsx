@@ -7,6 +7,7 @@ import {
   ColorId,
   CotizacionCalculada,
   DespieceCalculado,
+  getAjusteColorPerfilPct,
   getConfiguracionHojasLabel,
   getHerrajeCatalogPrice,
   getRellenoLabel,
@@ -1688,12 +1689,16 @@ export const TrabajoView: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="text-[14px] font-extrabold">Acabado de Perfil</span>
                 <span className="text-[12px] text-slate-500 mono">
-                  {colorCfg.extraM2 > 0 ? `+$${colorCfg.extraM2}/m²` : 'Base'}
+                  {(() => {
+                    const pct = getAjusteColorPerfilPct(params.color, taller.ajustesColorPerfilPct);
+                    return pct > 0 ? `+${pct}% perfil` : 'Base (0%)';
+                  })()}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {Object.values(COLORES_CONFIG).map((c) => {
                   const active = params.color === c.id;
+                  const pct = getAjusteColorPerfilPct(c.id, taller.ajustesColorPerfilPct);
                   return (
                     <button
                       key={c.id}
@@ -1712,7 +1717,7 @@ export const TrabajoView: React.FC<Props> = ({
                           {c.nombre}
                         </span>
                         <span className="block text-[11px] text-slate-500 mono">
-                          {c.extraM2 > 0 ? `+$${c.extraM2}/m²` : 'Incluido'}
+                          {pct > 0 ? `+${pct}% perfil` : 'Incluido (0%)'}
                         </span>
                       </div>
                     </button>
@@ -2609,7 +2614,10 @@ export const TrabajoView: React.FC<Props> = ({
                     <div className="flex justify-between">
                       <span>Panel {rellenoLabel}</span>
                       <span className="mono font-bold text-slate-900">
-                        {formatMXN(modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraVidrioM2 * params.cantidad : 0)}
+                        {formatMXN(
+                          cot.montoExtraVidrio ??
+                            (modoPrecio === 'm2' ? cot.areaCobradaM2 * cot.extraVidrioM2 * params.cantidad : 0)
+                        )}
                       </span>
                     </div>
                   )}

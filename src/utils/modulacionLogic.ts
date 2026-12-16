@@ -5,6 +5,7 @@ import {
   calcularMedidaZocloCorredizo,
   CATALOGO_PERFILES,
   ColorId,
+  ColorPerfilAjusteId,
   COLORES_CONFIG,
   ConfiguracionHojasCorrediza,
   CortePerfil,
@@ -2778,6 +2779,8 @@ export function buildPartidaFromModulacion(
     descDistribuidorPct?: number;
     precioListaTramo?: number;
     sentidoPuerta?: 'izq' | 'der';
+    rellenoPreciosM2?: Record<string, number>;
+    ajustesColorPerfilPct?: Partial<Record<ColorPerfilAjusteId, number>>;
   }
 ): PartidaObra {
   const qty = Math.max(1, Math.round(Number(options?.cantidad) || 1));
@@ -2851,6 +2854,8 @@ export function buildPartidaFromModulacion(
         color: options?.color || 'natural',
         vidrio: options?.vidrio || 'claro6',
         relleno: options?.relleno,
+        rellenoPreciosM2: options?.rellenoPreciosM2,
+        ajustesColorPerfilPct: options?.ajustesColorPerfilPct,
         modoPrecio: 'perfiles',
         precioInput: rate,
         cantidad: qty,
@@ -2927,6 +2932,8 @@ export function buildPartidasFromModulacionSelection(params: {
   descDistribuidorPct?: number;
   precioListaTramo?: number;
   sentidoPuerta?: 'izq' | 'der';
+  rellenoPreciosM2?: Record<string, number>;
+  ajustesColorPerfilPct?: Partial<Record<ColorPerfilAjusteId, number>>;
   timestampBase?: number;
 }): PartidaObra[] {
   const ts = params.timestampBase ?? Date.now();
@@ -2939,6 +2946,8 @@ export function buildPartidasFromModulacionSelection(params: {
     descDistribuidorPct: params.descDistribuidorPct,
     precioListaTramo: params.precioListaTramo,
     sentidoPuerta: params.sentidoPuerta,
+    rellenoPreciosM2: params.rellenoPreciosM2,
+    ajustesColorPerfilPct: params.ajustesColorPerfilPct,
   };
 
   if (params.multiJobResult && params.multiJobResult.items.length > 0) {

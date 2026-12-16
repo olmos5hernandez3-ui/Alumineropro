@@ -261,6 +261,8 @@ export function buildEditableHojaFromCotizacionConPreciosVigentes(params: {
       vidrio: p.vidrio,
       relleno: p.relleno,
       rellenoPrecioM2: getRellenoPrecioM2(p.relleno, taller.rellenoPreciosM2, p.vidrio),
+      rellenoPreciosM2: taller.rellenoPreciosM2,
+      ajustesColorPerfilPct: taller.ajustesColorPerfilPct,
       modoPrecio,
       precioInput: precioInputBase,
       cantidad: qty,

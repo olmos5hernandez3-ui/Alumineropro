@@ -2,6 +2,7 @@ import {
   COLORES_CONFIG,
   ColorId,
   getRellenoLabel,
+  getRellenoPrecioM2,
   LINEAS_CONFIG,
   VIDRIOS_CONFIG,
   VidrioId,
@@ -39,6 +40,8 @@ export interface PresupuestoInteractivoPartida {
   precioUnitario: number;
   totalLinea: number;
   areaM2?: number;
+  areaVidrioM2?: number;
+  rellenoPrecioBaseM2?: number;
   baseTotalLinea?: number;
   colorInicial?: ColorId;
   vidrioInicial?: VidrioId;
@@ -264,6 +267,16 @@ export function buildPresupuestoInteractivoFromHoja(params: {
     const alto = Number(p.altoCm) || 0;
     const rawAreaM2 = ancho > 0 && alto > 0 ? (ancho * alto) / 10000 : 1;
     const areaM2 = Math.round(Math.max(p.cobrarMinM2 ? 1 : 0.1, rawAreaM2) * 1000) / 1000;
+    const totalGlassAreaFromDespiece = Array.isArray(p.despiece?.vidrios)
+      ? p.despiece.vidrios.reduce((acc, v) => acc + Math.max(0, Number(v.areaM2) || 0), 0)
+      : 0;
+    const areaVidrioM2 =
+      totalGlassAreaFromDespiece > 0
+        ? Math.round((totalGlassAreaFromDespiece / qty) * 1000) / 1000
+        : areaM2;
+    const rellenoPrecioBaseM2 = p.relleno
+      ? getRellenoPrecioM2(p.relleno, taller.rellenoPreciosM2, vidrioInicial)
+      : undefined;
 
     return {
       id: String(p.id || `item-${idx + 1}`).slice(0, 64),
@@ -274,6 +287,8 @@ export function buildPresupuestoInteractivoFromHoja(params: {
       precioUnitario,
       totalLinea,
       areaM2,
+      areaVidrioM2,
+      ...(typeof rellenoPrecioBaseM2 === 'number' ? { rellenoPrecioBaseM2 } : {}),
       baseTotalLinea: totalLinea,
       colorInicial,
       vidrioInicial,
@@ -392,6 +407,10 @@ export function recalculatePresupuestoWithAcabados(
       typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2) && item.areaM2 > 0
         ? item.areaM2
         : 1;
+    const glassAreaM2 =
+      typeof item.areaVidrioM2 === 'number' && Number.isFinite(item.areaVidrioM2) && item.areaVidrioM2 > 0
+        ? item.areaVidrioM2
+        : areaM2;
     const baseColor = normalizeClienteColor(item.colorInicial ?? cfg.colorBase);
     const baseVidrio = normalizeClienteVidrio(item.vidrioInicial ?? cfg.vidrioBase);
     const baseApertura = normalizeClienteApertura(item.aperturaInicial ?? cfg.aperturaBase);
@@ -400,10 +419,16 @@ export function recalculatePresupuestoWithAcabados(
 
     const deltaColor =
       ((cfg.coloresExtraM2[selColor] ?? 0) - (cfg.coloresExtraM2[baseColor] ?? 0)) * areaM2 * qty;
-    const deltaVidrio =
-      ((cfg.vidriosPrecioM2[selVidrio] ?? 0) - (cfg.vidriosPrecioM2[baseVidrio] ?? 0)) *
-      areaM2 *
-      qty;
+    const baseVidrioPrecioM2 =
+      typeof item.rellenoPrecioBaseM2 === 'number' &&
+      Number.isFinite(item.rellenoPrecioBaseM2) &&
+      item.rellenoPrecioBaseM2 >= 0
+        ? item.rellenoPrecioBaseM2
+        : (cfg.vidriosPrecioM2[baseVidrio] ?? 0);
+    const selVidrioPrecioM2 =
+      selVidrio === baseVidrio ? baseVidrioPrecioM2 : (cfg.vidriosPrecioM2[selVidrio] ?? 0);
+    // Diferencial de vidrio sumado estrictamente por m² de cristal, nunca multiplicando toda la partida
+    const deltaVidrio = (selVidrioPrecioM2 - baseVidrioPrecioM2) * glassAreaM2 * qty;
     const deltaApertura = canSwitchApertura
       ? ((cfg.aperturaDeltaUnidad[selApertura] ?? 0) -
           (cfg.aperturaDeltaUnidad[baseApertura] ?? 0)) *

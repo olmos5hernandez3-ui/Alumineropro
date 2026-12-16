@@ -49,7 +49,12 @@ export const PanelRellenoSelector: React.FC<Props> = ({
     customPrices,
     vidrioFallback
   );
-  const extraVsClaro6 = Math.round(precioM2Actual - 440);
+  const baseClaro6M2 = getRellenoPrecioM2(
+    { categoria: 'flotado', materialId: 'flot-claro', espesorMm: 6 },
+    customPrices,
+    'claro6'
+  );
+  const extraVsClaro6 = Math.round(precioM2Actual - baseClaro6M2);
 
   const handleSelectCategoria = (catId: RellenoCategoriaId) => {
     const first = PANEL_RELLENO_CATALOGO.find((i) => i.categoria === catId);
@@ -112,7 +117,7 @@ export const PanelRellenoSelector: React.FC<Props> = ({
         </div>
         <span className="mono text-[12px] font-extrabold px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700">
           {extraVsClaro6 === 0
-            ? 'Base ($440/m²)'
+            ? `Base ($${Math.round(baseClaro6M2)}/m²)`
             : extraVsClaro6 > 0
               ? `+$${extraVsClaro6}/m²`
               : `-$${Math.abs(extraVsClaro6)}/m²`}

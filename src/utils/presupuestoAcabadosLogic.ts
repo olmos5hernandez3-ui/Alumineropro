@@ -1,6 +1,10 @@
 import {
   COLORES_CONFIG,
   ColorId,
+  ColorPerfilAjusteId,
+  DEFAULT_VIDRIO_CLARO6_M2,
+  getAjusteColorPerfilPct,
+  LINEAS_CONFIG,
   VIDRIOS_CONFIG,
   VidrioId,
 } from './alumineroLogic';
@@ -14,7 +18,13 @@ export interface PresupuestoAcabadosConfig {
   vidrioBase: VidrioId;
   aperturaBase: ClienteAperturaId;
   coloresExtraM2: Record<ColorId, number>;
+  coloresAjustePct?: Partial<Record<ColorPerfilAjusteId, number>>;
   vidriosPrecioM2: Record<VidrioId, number>;
+  vidriosAdicionalesPrecioM2?: {
+    esmerilado6: number;
+    reflecta6: number;
+    templado: number;
+  };
   aperturaDeltaUnidad: Record<ClienteAperturaId, number>;
 }
 
@@ -186,7 +196,13 @@ export function inferNonSwitchableAperturaLabel(item: PartidaAperturaSwitchInput
 export function buildAcabadosConfigFromTaller(params: {
   taller: Pick<
     TallerConfig,
-    'precioListaTramo' | 'preciosPorAcabado' | 'rellenoPreciosM2' | 'herrajesPrecios' | 'utilidadManoObraPct'
+    | 'precioListaTramo'
+    | 'preciosPorAcabado'
+    | 'ajustesColorPerfilPct'
+    | 'tarifasBase'
+    | 'rellenoPreciosM2'
+    | 'herrajesPrecios'
+    | 'utilidadManoObraPct'
   >;
   colorBase?: unknown;
   vidrioBase?: unknown;
@@ -199,9 +215,49 @@ export function buildAcabadosConfigFromTaller(params: {
       : 35;
   const factorUtilidad = 1 + utilidadPct / 100;
 
+  const rellenoPrices = taller.rellenoPreciosM2 || {};
+  const resolveVidrioM2 = (rellenoKey: string, fallback: number, altKeys?: string[]): number => {
+    const direct = rellenoPrices[rellenoKey];
+    if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) {
+      return round2(direct);
+    }
+    if (altKeys) {
+      for (const k of altKeys) {
+        const alt = rellenoPrices[k];
+        if (typeof alt === 'number' && Number.isFinite(alt) && alt >= 0) {
+          return round2(alt);
+        }
+      }
+    }
+    return fallback;
+  };
+
+  const claro6M2 = resolveVidrioM2('flot-claro__6', DEFAULT_VIDRIO_CLARO6_M2);
+  const customAjustesPct = taller.ajustesColorPerfilPct || {};
+  const coloresAjustePct: Record<ColorPerfilAjusteId, number> = {
+    natural: getAjusteColorPerfilPct('natural', customAjustesPct),
+    blanco: getAjusteColorPerfilPct('blanco', customAjustesPct),
+    negro: getAjusteColorPerfilPct('negro', customAjustesPct),
+    bronce: getAjusteColorPerfilPct('bronce', customAjustesPct),
+    madera: getAjusteColorPerfilPct('madera', customAjustesPct),
+  };
+
+  const refTarifaM2 =
+    typeof taller.tarifasBase?.['3'] === 'number' && Number.isFinite(taller.tarifasBase['3']) && taller.tarifasBase['3'] > 0
+      ? taller.tarifasBase['3']
+      : LINEAS_CONFIG['3'].tarifaBaseDefault;
+  const refPerfilBaseM2 = Math.max(1000, refTarifaM2 - claro6M2);
+
   const customAcabados = taller.preciosPorAcabado || {};
   const naturalTramoPrice = getAcabadoCurrentPrice('natural', taller.precioListaTramo, customAcabados);
   const resolveColorExtraM2 = (colorId: ColorId): number => {
+    const hasExplicitPct =
+      typeof customAjustesPct[colorId] === 'number' &&
+      Number.isFinite(customAjustesPct[colorId]) &&
+      (customAjustesPct[colorId] as number) >= 0;
+    if (hasExplicitPct) {
+      return round2(Math.max(0, refPerfilBaseM2 * ((customAjustesPct[colorId] as number) / 100)));
+    }
     if (colorId === 'natural') return 0;
     const customVal = customAcabados[colorId];
     if (typeof customVal === 'number' && Number.isFinite(customVal) && customVal > 0) {
@@ -209,13 +265,7 @@ export function buildAcabadosConfigFromTaller(params: {
       const diffTramo = colorTramoPrice - naturalTramoPrice;
       return round2(Math.max(0, diffTramo * factorUtilidad));
     }
-    return COLORES_CONFIG[colorId]?.extraM2 ?? 0;
-  };
-
-  const rellenoPrices = taller.rellenoPreciosM2 || {};
-  const resolveVidrioM2 = (vidrioId: VidrioId, rellenoKey: string, fallback: number): number => {
-    const val = rellenoPrices[rellenoKey];
-    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? round2(val) : fallback;
+    return round2(Math.max(0, refPerfilBaseM2 * (coloresAjustePct[colorId] / 100)));
   };
 
   const herrajes = taller.herrajesPrecios || {};
@@ -241,11 +291,20 @@ export function buildAcabadosConfigFromTaller(params: {
       negro: resolveColorExtraM2('negro'),
       madera: resolveColorExtraM2('madera'),
     },
+    coloresAjustePct,
     vidriosPrecioM2: {
-      claro4: resolveVidrioM2('claro4', 'flot-claro__4', 290),
-      claro6: resolveVidrioM2('claro6', 'flot-claro__6', 440),
-      filtrasol6: resolveVidrioM2('filtrasol6', 'flot-filtrasol__6', 720),
-      tintex6: resolveVidrioM2('tintex6', 'flot-tintex__6', 760),
+      claro4: resolveVidrioM2('flot-claro__4', 270),
+      claro6: claro6M2,
+      filtrasol6: resolveVidrioM2('flot-filtrasol__6', 520),
+      tintex6: resolveVidrioM2('flot-tintex__6', 540),
+    },
+    vidriosAdicionalesPrecioM2: {
+      esmerilado6: resolveVidrioM2('temp-esmerilado__6', 780),
+      reflecta6: resolveVidrioM2('flot-reflecta-azul__6', 950, [
+        'flot-reflecta-ambar__6',
+        'flot-reflecta-verde__6',
+      ]),
+      templado: resolveVidrioM2('temp-claro__9.5', 1450),
     },
     aperturaDeltaUnidad: {
       corrediza: 0,

@@ -22,6 +22,7 @@ export type LineaId =
   | 'puerta-europea';
 
 export type ColorId = 'natural' | 'blanco' | 'negro' | 'madera';
+export type ColorPerfilAjusteId = 'natural' | 'blanco' | 'negro' | 'bronce' | 'madera';
 export type VidrioId = 'claro4' | 'claro6' | 'filtrasol6' | 'tintex6';
 export {
   ESTADOS_MEXICO,
@@ -591,6 +592,134 @@ export const COLORES_CONFIG: Record<ColorId, ColorConfig> = {
   },
 };
 
+export const DEFAULT_VIDRIO_CLARO6_M2 = 380;
+
+export const DEFAULT_AJUSTES_COLOR_PERFIL_PCT: Record<ColorPerfilAjusteId, number> = {
+  natural: 0,
+  blanco: 10,
+  negro: 15,
+  bronce: 15,
+  madera: 35,
+};
+
+export interface TallerColorPerfilAjusteItem {
+  id: ColorPerfilAjusteId;
+  nombre: string;
+  desc: string;
+  swatch: string;
+  defaultPct: number;
+}
+
+export const TALLER_COLOR_PERFIL_AJUSTE_ITEMS: TallerColorPerfilAjusteItem[] = [
+  { id: 'natural', nombre: 'Natural', desc: 'Anodizado natural (base)', swatch: '#CBD5E1', defaultPct: 0 },
+  { id: 'blanco', nombre: 'Blanco', desc: 'Pintura electrostática blanca', swatch: '#F8FAFC', defaultPct: 10 },
+  { id: 'negro', nombre: 'Negro', desc: 'Anodizado / texturizado negro', swatch: '#1E293B', defaultPct: 15 },
+  { id: 'bronce', nombre: 'Bronce', desc: 'Anodizado bronce / champagne', swatch: '#8C6D46', defaultPct: 15 },
+  { id: 'madera', nombre: 'Acabado Madera', desc: 'Sublimado tipo madera', swatch: '#8B5A2B', defaultPct: 35 },
+];
+
+export function getAjusteColorPerfilPct(
+  colorId: ColorPerfilAjusteId | string,
+  customAjustes?: Partial<Record<ColorPerfilAjusteId, number>> | Record<string, number>
+): number {
+  const key = (
+    colorId === 'blanco' ||
+    colorId === 'negro' ||
+    colorId === 'bronce' ||
+    colorId === 'madera' ||
+    colorId === 'natural'
+      ? colorId
+      : 'natural'
+  ) as ColorPerfilAjusteId;
+  const raw = customAjustes?.[key];
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.min(200, round2(raw));
+  }
+  return DEFAULT_AJUSTES_COLOR_PERFIL_PCT[key];
+}
+
+export interface TallerVidrioTarifaItem {
+  id: 'claro6' | 'tintex6' | 'filtrasol6' | 'esmerilado6' | 'reflecta6' | 'templado';
+  nombre: string;
+  desc: string;
+  rellenoKey: string;
+  syncKeys: string[];
+  defaultPrecioM2: number;
+  swatch: string;
+}
+
+export const TALLER_VIDRIO_TARIFAS_ITEMS: TallerVidrioTarifaItem[] = [
+  {
+    id: 'claro6',
+    nombre: 'Claro 6 mm',
+    desc: 'Cristal flotado transparente base',
+    rellenoKey: 'flot-claro__6',
+    syncKeys: ['flot-claro__6'],
+    defaultPrecioM2: 380,
+    swatch: '#BAE6FD',
+  },
+  {
+    id: 'tintex6',
+    nombre: 'Tintex 6 mm',
+    desc: 'Cristal tintado verde control solar',
+    rellenoKey: 'flot-tintex__6',
+    syncKeys: ['flot-tintex__6'],
+    defaultPrecioM2: 540,
+    swatch: '#6EE7B7',
+  },
+  {
+    id: 'filtrasol6',
+    nombre: 'Filtrasol 6 mm',
+    desc: 'Cristal humo / bronce control solar',
+    rellenoKey: 'flot-filtrasol__6',
+    syncKeys: ['flot-filtrasol__6'],
+    defaultPrecioM2: 520,
+    swatch: '#64748B',
+  },
+  {
+    id: 'esmerilado6',
+    nombre: 'Esmerilado 6 mm',
+    desc: 'Acabado satinado / sandblast',
+    rellenoKey: 'temp-esmerilado__6',
+    syncKeys: ['temp-esmerilado__6'],
+    defaultPrecioM2: 780,
+    swatch: '#E2E8F0',
+  },
+  {
+    id: 'reflecta6',
+    nombre: 'Reflecta 6 mm',
+    desc: 'Vidrio reflectivo tipo espejo (Ámbar / Verde / Azul)',
+    rellenoKey: 'flot-reflecta-azul__6',
+    syncKeys: ['flot-reflecta-azul__6', 'flot-reflecta-ambar__6', 'flot-reflecta-verde__6'],
+    defaultPrecioM2: 950,
+    swatch: '#38BDF8',
+  },
+  {
+    id: 'templado',
+    nombre: 'Templado',
+    desc: 'Cristal de seguridad templado 9.5 mm',
+    rellenoKey: 'temp-claro__9.5',
+    syncKeys: ['temp-claro__9.5'],
+    defaultPrecioM2: 1450,
+    swatch: '#7DD3FC',
+  },
+];
+
+export function getTallerVidrioTarifaM2(
+  item: TallerVidrioTarifaItem,
+  customPrices?: Record<string, number>
+): number {
+  if (customPrices) {
+    for (const k of item.syncKeys) {
+      const v = customPrices[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        return round2(v);
+      }
+    }
+  }
+  return item.defaultPrecioM2;
+}
+
 export interface VidrioConfig {
   id: VidrioId;
   nombre: string;
@@ -600,10 +729,10 @@ export interface VidrioConfig {
 }
 
 export const VIDRIOS_CONFIG: Record<VidrioId, VidrioConfig> = {
-  claro4: { id: 'claro4', nombre: 'Vidrio claro 4 mm', extraM2: -150, swatch: '#DBEAFE', fill: '#DBEAFE' },
+  claro4: { id: 'claro4', nombre: 'Vidrio claro 4 mm', extraM2: -110, swatch: '#DBEAFE', fill: '#DBEAFE' },
   claro6: { id: 'claro6', nombre: 'Vidrio claro 6 mm', extraM2: 0, swatch: '#BAE6FD', fill: '#BAE6FD' },
-  filtrasol6: { id: 'filtrasol6', nombre: 'Filtrasol 6 mm', extraM2: 280, swatch: '#64748B', fill: '#64748B' },
-  tintex6: { id: 'tintex6', nombre: 'Tintex 6 mm', extraM2: 320, swatch: '#6EE7B7', fill: '#6EE7B7' },
+  filtrasol6: { id: 'filtrasol6', nombre: 'Filtrasol 6 mm', extraM2: 140, swatch: '#64748B', fill: '#64748B' },
+  tintex6: { id: 'tintex6', nombre: 'Tintex 6 mm', extraM2: 160, swatch: '#6EE7B7', fill: '#6EE7B7' },
 };
 
 export type RellenoCategoriaId = 'flotado' | 'templado' | 'espejo' | 'plastico' | 'duela';
@@ -651,8 +780,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Cristal flotado transparente de alta claridad para ventana o puerta.',
     espesoresMm: [3, 4, 6, 9, 12],
     defaultEspesorMm: 6,
-    precioBaseM2: 440,
-    espesorPreciosM2: { 3: 240, 4: 290, 6: 440, 9: 680, 12: 960 },
+    precioBaseM2: 380,
+    espesorPreciosM2: { 3: 220, 4: 270, 6: 380, 9: 620, 12: 880 },
     swatch: 'linear-gradient(135deg, #E0F2FE 0%, #BAE6FD 60%, #7DD3FC 100%)',
     fill: '#BAE6FD',
     vidrioCompatId: 'claro6',
@@ -664,8 +793,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Control solar tono humo/bronce grisáceo que reduce el calor interior.',
     espesoresMm: [3, 6],
     defaultEspesorMm: 6,
-    precioBaseM2: 720,
-    espesorPreciosM2: { 3: 520, 6: 720 },
+    precioBaseM2: 520,
+    espesorPreciosM2: { 3: 400, 6: 520 },
     swatch: 'linear-gradient(135deg, #94A3B8 0%, #64748B 55%, #334155 100%)',
     fill: '#64748B',
     vidrioCompatId: 'filtrasol6',
@@ -677,8 +806,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Cristal tintado verde arquitectónico con filtración UV y fresca apariencia.',
     espesoresMm: [3, 6],
     defaultEspesorMm: 6,
-    precioBaseM2: 760,
-    espesorPreciosM2: { 3: 560, 6: 760 },
+    precioBaseM2: 540,
+    espesorPreciosM2: { 3: 420, 6: 540 },
     swatch: 'linear-gradient(135deg, #A7F3D0 0%, #34D399 55%, #059669 100%)',
     fill: '#6EE7B7',
     vidrioCompatId: 'tintex6',
@@ -703,8 +832,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Vidrio reflectivo bronce/ámbar tipo espejo de día para privacidad en fachadas.',
     espesoresMm: [6],
     defaultEspesorMm: 6,
-    precioBaseM2: 1150,
-    espesorPreciosM2: { 6: 1150 },
+    precioBaseM2: 950,
+    espesorPreciosM2: { 6: 950 },
     swatch: 'linear-gradient(135deg, #FDE68A 0%, #D97706 42%, #FFFBEB 54%, #92400E 100%)',
     fill: 'url(#fill-reflecta-ambar)',
     vidrioCompatId: 'filtrasol6',
@@ -716,8 +845,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Vidrio reflectivo esmeralda metálico para ahorro térmico y privacidad exterior.',
     espesoresMm: [6],
     defaultEspesorMm: 6,
-    precioBaseM2: 1150,
-    espesorPreciosM2: { 6: 1150 },
+    precioBaseM2: 950,
+    espesorPreciosM2: { 6: 950 },
     swatch: 'linear-gradient(135deg, #A7F3D0 0%, #059669 42%, #ECFDF5 54%, #065F46 100%)',
     fill: 'url(#fill-reflecta-verde)',
     vidrioCompatId: 'tintex6',
@@ -729,8 +858,8 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
     descripcion: 'Vidrio reflectivo azul metálico ideal para fachadas modernas y ventanales.',
     espesoresMm: [6],
     defaultEspesorMm: 6,
-    precioBaseM2: 1150,
-    espesorPreciosM2: { 6: 1150 },
+    precioBaseM2: 950,
+    espesorPreciosM2: { 6: 950 },
     swatch: 'linear-gradient(135deg, #BFDBFE 0%, #1D4ED8 42%, #EFF6FF 54%, #1E3A8A 100%)',
     fill: 'url(#fill-reflecta-azul)',
     vidrioCompatId: 'claro6',
@@ -778,12 +907,12 @@ export const PANEL_RELLENO_CATALOGO: PanelRellenoItem[] = [
   {
     id: 'temp-esmerilado',
     categoria: 'templado',
-    nombre: 'Esmerilado / Sandblast Templado',
+    nombre: 'Esmerilado / Sandblast',
     descripcion: 'Acabado satinado translúcido para privacidad total en baños y oficinas.',
     espesoresMm: [6, 9.5],
-    defaultEspesorMm: 9.5,
-    precioBaseM2: 1890,
-    espesorPreciosM2: { 6: 1520, 9.5: 1890 },
+    defaultEspesorMm: 6,
+    precioBaseM2: 780,
+    espesorPreciosM2: { 6: 780, 9.5: 1580 },
     swatch: 'linear-gradient(135deg, #F8FAFC 0%, #E2E8F0 50%, #CBD5E1 100%)',
     fill: 'url(#fill-esmerilado)',
     vidrioCompatId: 'claro6',
@@ -4206,9 +4335,12 @@ export interface DesglosePerfilCosto {
 export interface CotizacionCalculada {
   areaRealM2: number;
   areaCobradaM2: number;
+  areaVidrioUnitariaM2?: number;
   tarifaBaseM2: number;
   extraColorM2: number;
+  colorAjustePct?: number;
   extraVidrioM2: number;
+  montoExtraVidrio?: number;
   tarifaCombinadaM2: number;
   subtotalUnitario: number;
   subtotalPiezas: number;
@@ -4274,6 +4406,8 @@ export function calcularCotizacion(args: {
   vidrio: VidrioId;
   relleno?: PanelRellenoSelection;
   rellenoPrecioM2?: number;
+  rellenoPreciosM2?: Record<string, number>;
+  ajustesColorPerfilPct?: Partial<Record<ColorPerfilAjusteId, number>>;
   modoPrecio: 'm2' | 'base' | 'perfiles';
   precioInput: number;
   cantidad: number;
@@ -4297,6 +4431,8 @@ export function calcularCotizacion(args: {
     vidrio,
     relleno,
     rellenoPrecioM2,
+    rellenoPreciosM2,
+    ajustesColorPerfilPct,
     modoPrecio,
     precioInput,
     cantidad,
@@ -4316,30 +4452,38 @@ export function calcularCotizacion(args: {
   const areaCobradaM2 = cobrarMinM2 && areaRealM2 < 1 ? 1 : areaRealM2;
   const esMosq = Boolean(LINEAS_CONFIG[linea]?.esMosquitero);
 
+  const baseClaro6M2 =
+    rellenoPreciosM2 &&
+    typeof rellenoPreciosM2['flot-claro__6'] === 'number' &&
+    Number.isFinite(rellenoPreciosM2['flot-claro__6']) &&
+    rellenoPreciosM2['flot-claro__6'] >= 0
+      ? round2(rellenoPreciosM2['flot-claro__6'])
+      : DEFAULT_VIDRIO_CLARO6_M2;
+
   const hasCustomRelleno =
     Boolean(relleno) ||
     (typeof rellenoPrecioM2 === 'number' && Number.isFinite(rellenoPrecioM2));
   const effectiveRellenoM2 = hasCustomRelleno
     ? typeof rellenoPrecioM2 === 'number' && Number.isFinite(rellenoPrecioM2)
       ? round2(Math.max(0, rellenoPrecioM2))
-      : getRellenoPrecioM2(relleno, undefined, vidrio)
+      : getRellenoPrecioM2(relleno, rellenoPreciosM2, vidrio)
     : vidrio === 'filtrasol6'
-      ? 720
+      ? getRellenoPrecioM2(getDefaultRellenoFromVidrio('filtrasol6'), rellenoPreciosM2, 'filtrasol6')
       : vidrio === 'tintex6'
-        ? 760
+        ? getRellenoPrecioM2(getDefaultRellenoFromVidrio('tintex6'), rellenoPreciosM2, 'tintex6')
         : vidrio === 'claro4'
-          ? 290
-          : 440;
+          ? getRellenoPrecioM2(getDefaultRellenoFromVidrio('claro4'), rellenoPreciosM2, 'claro4')
+          : baseClaro6M2;
 
   const herrajesAdicionalesMonto = calcularTotalHerrajesAdicionales(args.herrajesAdicionales);
 
+  // Ajuste por color de perfil (%) configurado en Mi Taller (Natural 0%, Blanco, Negro, Bronce, Madera)
+  const colorAjustePct = getAjusteColorPerfilPct(color, ajustesColorPerfilPct);
+  const colorFactor = 1 + colorAjustePct / 100;
+
   // Costo real de aluminio estrictamente con los perfiles reales del despiece (SIN inflar piezas ni factores ocultos)
   const descFactor = Math.max(0.2, 1 - Math.min(80, Math.max(0, descDistribuidorPct)) / 100);
-  const tramoNeto = round2(
-    Math.max(100, precioListaTramo) *
-      descFactor *
-      (color === 'madera' ? 1.25 : color === 'negro' ? 1.08 : 1)
-  );
+  const tramoNeto = round2(Math.max(100, precioListaTramo) * descFactor * colorFactor);
 
   const desglosePerfiles: DesglosePerfilCosto[] = [];
   let costoAluminioReal = 0;
@@ -4377,22 +4521,18 @@ export function calcularCotizacion(args: {
     costoAluminioReal = round2((Math.max(0, despiece.totalAluminioM) / TRAMO_STD_M) * tramoNeto);
   }
 
+  const totalVidrioAreaM2 = round2(
+    Array.isArray(despiece.vidrios)
+      ? despiece.vidrios.reduce((s, v) => s + Math.max(0, Number(v.areaM2) || 0), 0)
+      : 0
+  );
+  const areaVidrioUnitariaM2 =
+    !esMosq && totalVidrioAreaM2 > 0 ? round2(totalVidrioAreaM2 / qty) : areaCobradaM2;
+
   const costoVidrioReal = round2(
     esMosq
       ? despiece.telaMosquiteraM2 * 95
-      : despiece.vidrios.reduce(
-          (s, v) =>
-            s +
-            v.areaM2 *
-              (hasCustomRelleno
-                ? effectiveRellenoM2
-                : vidrio === 'filtrasol6' || vidrio === 'tintex6'
-                  ? 580
-                  : vidrio === 'claro4'
-                    ? 320
-                    : 440),
-          0
-        )
+      : despiece.vidrios.reduce((s, v) => s + Math.max(0, Number(v.areaM2) || 0) * effectiveRellenoM2, 0)
   );
 
   // Costo real de herrajes según tipología (proyección, abatible, fija, puerta, corrediza, mosquitero)
@@ -4440,15 +4580,25 @@ export function calcularCotizacion(args: {
   const utilidadManoObraMonto = round2(costoMaterialEstimado * (utilidadManoObraPct / 100));
   const precioPorDespieceReal = round2(costoMaterialEstimado + utilidadManoObraMonto);
 
-  const extraColorM2 = COLORES_CONFIG[color]?.extraM2 ?? 0;
-  const extraVidrioM2 = esMosq
-    ? 0
-    : hasCustomRelleno
-      ? round2(effectiveRellenoM2 - 440)
-      : (VIDRIOS_CONFIG[vidrio]?.extraM2 ?? 0);
   const tarifaBaseM2 = Math.max(0, Number(precioInput) || 0);
+  const hasExplicitColorPct =
+    ajustesColorPerfilPct !== undefined &&
+    typeof ajustesColorPerfilPct[color] === 'number' &&
+    Number.isFinite(ajustesColorPerfilPct[color]);
+  const perfilBaseM2 = Math.max(0, tarifaBaseM2 - (esMosq ? 0 : baseClaro6M2));
+  const extraColorM2 =
+    hasExplicitColorPct || ajustesColorPerfilPct !== undefined
+      ? round2(perfilBaseM2 * (colorAjustePct / 100))
+      : (COLORES_CONFIG[color]?.extraM2 ?? 0);
+
+  // El diferencial de vidrio se suma estrictamente por metro cuadrado de cristal (m²), NUNCA multiplicando toda la partida
+  const extraVidrioM2 = esMosq ? 0 : round2(effectiveRellenoM2 - baseClaro6M2);
+  const montoExtraVidrioUnitario =
+    modoPrecio === 'm2' && !esMosq ? round2(areaVidrioUnitariaM2 * extraVidrioM2) : 0;
+  const montoExtraVidrio = round2(montoExtraVidrioUnitario * qty);
+
   const tarifaCombinadaM2 =
-    modoPrecio === 'm2' ? Math.max(0, tarifaBaseM2 + extraColorM2 + extraVidrioM2) : tarifaBaseM2;
+    modoPrecio === 'm2' ? Math.max(0, round2(tarifaBaseM2 + extraColorM2 + extraVidrioM2)) : tarifaBaseM2;
 
   let subtotalPiezas = 0;
   let subtotalUnitario = 0;
@@ -4462,7 +4612,9 @@ export function calcularCotizacion(args: {
     baseConExtra = round2(subtotalPiezas + extraPctMonto);
   } else {
     subtotalUnitario =
-      modoPrecio === 'm2' ? round2(areaCobradaM2 * tarifaCombinadaM2) : round2(tarifaBaseM2);
+      modoPrecio === 'm2'
+        ? Math.max(0, round2(areaCobradaM2 * (tarifaBaseM2 + extraColorM2) + montoExtraVidrioUnitario))
+        : round2(tarifaBaseM2);
     subtotalPiezas = round2(subtotalUnitario * qty);
     extraPctMonto = round2(subtotalPiezas * (Math.max(0, extraPct || 0) / 100));
     baseConExtra = round2(subtotalPiezas + extraPctMonto + herrajesAdicionalesMonto);
@@ -4476,9 +4628,12 @@ export function calcularCotizacion(args: {
   return {
     areaRealM2,
     areaCobradaM2,
+    areaVidrioUnitariaM2,
     tarifaBaseM2,
     extraColorM2,
+    colorAjustePct,
     extraVidrioM2,
+    montoExtraVidrio,
     tarifaCombinadaM2,
     subtotalUnitario,
     subtotalPiezas,
@@ -7080,11 +7235,11 @@ export const DEFAULT_REFERENCE_PRICES: ReferencePricesDoc = {
     { id: 'ref-alu-eu', categoria: 'aluminio', nombre: 'Ventana Línea Europea (Tarifa m²)', unidad: 'm²', precioSugerido: 4250, lineaId: 'europea' },
     { id: 'ref-alu-pb', categoria: 'aluminio', nombre: 'Puerta Batiente Alumer (Tarifa m²)', unidad: 'm²', precioSugerido: 4050, lineaId: 'puerta-abatible' },
     { id: 'ref-alu-cb', categoria: 'aluminio', nombre: 'Cancel de Baño Semilujo (Tarifa m²)', unidad: 'm²', precioSugerido: 2550, lineaId: 'cancel-bano' },
-    { id: 'ref-vid-c4', categoria: 'vidrio', nombre: 'Vidrio Claro 4 mm', unidad: 'm²', precioSugerido: 310, rellenoKey: 'flot-claro__4' },
-    { id: 'ref-vid-c6', categoria: 'vidrio', nombre: 'Vidrio Claro 6 mm', unidad: 'm²', precioSugerido: 460, rellenoKey: 'flot-claro__6' },
-    { id: 'ref-vid-f6', categoria: 'vidrio', nombre: 'Vidrio Filtrasol 6 mm', unidad: 'm²', precioSugerido: 750, rellenoKey: 'flot-filtrasol__6' },
-    { id: 'ref-vid-t6', categoria: 'vidrio', nombre: 'Vidrio Tintex Verde 6 mm', unidad: 'm²', precioSugerido: 790, rellenoKey: 'flot-tintex__6' },
-    { id: 'ref-vid-temp9', categoria: 'vidrio', nombre: 'Vidrio Templado Claro 9.5 mm', unidad: 'm²', precioSugerido: 1520, rellenoKey: 'temp-claro__9.5' },
+    { id: 'ref-vid-c4', categoria: 'vidrio', nombre: 'Vidrio Claro 4 mm', unidad: 'm²', precioSugerido: 270, rellenoKey: 'flot-claro__4' },
+    { id: 'ref-vid-c6', categoria: 'vidrio', nombre: 'Vidrio Claro 6 mm', unidad: 'm²', precioSugerido: 380, rellenoKey: 'flot-claro__6' },
+    { id: 'ref-vid-f6', categoria: 'vidrio', nombre: 'Vidrio Filtrasol 6 mm', unidad: 'm²', precioSugerido: 520, rellenoKey: 'flot-filtrasol__6' },
+    { id: 'ref-vid-t6', categoria: 'vidrio', nombre: 'Vidrio Tintex Verde 6 mm', unidad: 'm²', precioSugerido: 540, rellenoKey: 'flot-tintex__6' },
+    { id: 'ref-vid-temp9', categoria: 'vidrio', nombre: 'Vidrio Templado Claro 9.5 mm', unidad: 'm²', precioSugerido: 1450, rellenoKey: 'temp-claro__9.5' },
     { id: 'ref-her-carr3', categoria: 'herrajes', nombre: 'Carretilla doble/tándem 3"', unidad: 'pza', precioSugerido: 85 },
     { id: 'ref-her-jal', categoria: 'herrajes', nombre: 'Jaladera / Seguro automático', unidad: 'pza', precioSugerido: 110 },
     { id: 'ref-her-chapa', categoria: 'herrajes', nombre: 'Cerradura de manija residencial', unidad: 'jgo', precioSugerido: 480 },
@@ -7315,17 +7470,21 @@ export function resolveExistenciaUnitPrice(
   // Vidrio: precio referencial por m²
   const lowerVid = item.titulo.toLowerCase();
   const rellenoPrices = ctx.rellenoPreciosM2 || {};
-  let fallbackM2 = 460;
+  let fallbackM2 = 380;
   if (lowerVid.includes('templado')) {
-    fallbackM2 = rellenoPrices['temp-claro__9.5'] ?? 1520;
+    fallbackM2 = rellenoPrices['temp-claro__9.5'] ?? 1450;
   } else if (lowerVid.includes('filtrasol')) {
-    fallbackM2 = rellenoPrices['flot-filtrasol__6'] ?? 750;
+    fallbackM2 = rellenoPrices['flot-filtrasol__6'] ?? 520;
   } else if (lowerVid.includes('tintex')) {
-    fallbackM2 = rellenoPrices['flot-tintex__6'] ?? 790;
-  } else if (lowerVid.includes('4 mm')) {
-    fallbackM2 = rellenoPrices['flot-claro__4'] ?? 310;
+    fallbackM2 = rellenoPrices['flot-tintex__6'] ?? 540;
+  } else if (lowerVid.includes('esmeril')) {
+    fallbackM2 = rellenoPrices['temp-esmerilado__6'] ?? 780;
+  } else if (lowerVid.includes('reflecta')) {
+    fallbackM2 = rellenoPrices['flot-reflecta-azul__6'] ?? 950;
+  } else if (lowerVid.includes('4 mm') || lowerVid.includes('4mm')) {
+    fallbackM2 = rellenoPrices['flot-claro__4'] ?? 270;
   } else {
-    fallbackM2 = rellenoPrices['flot-claro__6'] ?? 460;
+    fallbackM2 = rellenoPrices['flot-claro__6'] ?? 380;
   }
   return { price: round2(fallbackM2), unitLabel: 'm²' };
 }

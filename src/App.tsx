@@ -2337,6 +2337,8 @@ function AppContent() {
           taller.rellenoPreciosM2,
           params.vidrio
         ),
+        rellenoPreciosM2: taller.rellenoPreciosM2,
+        ajustesColorPerfilPct: taller.ajustesColorPerfilPct,
         modoPrecio,
         precioInput,
         cantidad: params.cantidad,
@@ -2363,6 +2365,7 @@ function AppContent() {
       taller.precioListaTramo,
       taller.utilidadManoObraPct,
       taller.rellenoPreciosM2,
+      taller.ajustesColorPerfilPct,
       taller.inventarioPreciosUnitarios,
       taller.herrajesPrecios,
       despiece,
@@ -4132,6 +4135,10 @@ function AppContent() {
           ...(prev.rellenoPreciosM2 || {}),
           ...(payload.taller?.rellenoPreciosM2 || {}),
         },
+        ajustesColorPerfilPct: {
+          ...(prev.ajustesColorPerfilPct || {}),
+          ...(payload.taller?.ajustesColorPerfilPct || {}),
+        },
       }));
     }
     if (Array.isArray(payload.formulas) && payload.formulas.length > 0) {
@@ -4911,6 +4918,8 @@ function AppContent() {
           vidrio,
           relleno,
           rellenoPrecioM2: getRellenoPrecioM2(relleno, taller.rellenoPreciosM2, vidrio),
+          rellenoPreciosM2: taller.rellenoPreciosM2,
+          ajustesColorPerfilPct: taller.ajustesColorPerfilPct,
           modoPrecio: 'perfiles',
           precioInput: piecePrecioInput,
           cantidad: qty,

@@ -16,13 +16,16 @@ import {
 import {
   AjusteDescuentosConfig,
   COLORES_CONFIG,
+  ColorPerfilAjusteId,
   computeSalesAnalytics,
   DEFAULT_AJUSTE_DESCUENTOS,
   DEFAULT_INVENTARIO_MIN_THRESHOLD,
   DEFAULT_OPTIMIZADOR_CONFIG,
   DEFAULT_REFERENCE_PRICES,
+  getAjusteColorPerfilPct,
   getAlertasStockBajoTaller,
   getHerrajeCatalogPrice,
+  getTallerVidrioTarifaM2,
   getToleranciasDefaultParaLinea,
   HERRAJES_INVENTARIO_CATALOGO,
   LINEAS_CONFIG,
@@ -35,6 +38,8 @@ import {
   resolveOptimizadorConfig,
   round1,
   sanitizeInventoryMinThreshold,
+  TALLER_COLOR_PERFIL_AJUSTE_ITEMS,
+  TALLER_VIDRIO_TARIFAS_ITEMS,
   ToleranciasCorte,
 } from '../utils/alumineroLogic';
 import {
@@ -1441,6 +1446,197 @@ export const TallerView: React.FC<Props> = ({
                       }
                       className={`w-[120px] min-h-[40px] px-2.5 text-right mono text-[14px] font-bold ${inputCls}`}
                     />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            id="card-taller-tarifas-vidrio"
+            className={`p-3.5 sm:p-4 flex flex-col gap-3 ${subCardCls}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="m-0 text-[15px] font-extrabold">
+                  Tarifas de Vidrio por m² ($ MXN)
+                </h3>
+                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Tarifa por m² de cristal sincronizada con el cotizador y el selector público (?cot=...).
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btn-taller-restablecer-vidrios"
+                onClick={() => {
+                  const next = { ...(taller.rellenoPreciosM2 || {}) };
+                  for (const item of TALLER_VIDRIO_TARIFAS_ITEMS) {
+                    for (const k of item.syncKeys) {
+                      delete next[k];
+                    }
+                  }
+                  onUpdateTaller({ rellenoPreciosM2: next });
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Restablecer
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {TALLER_VIDRIO_TARIFAS_ITEMS.map((item) => {
+                const val = getTallerVidrioTarifaM2(item, taller.rellenoPreciosM2);
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border ${
+                      isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-4 h-4 rounded-md border border-slate-400/70 shrink-0"
+                        style={{ backgroundColor: item.swatch }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <label
+                          htmlFor={`inp-taller-vidrio-${item.id}`}
+                          className="block text-[13px] font-bold truncate cursor-pointer"
+                        >
+                          {item.nombre}
+                        </label>
+                        <span className={`block text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {item.desc}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className={`text-[12px] font-bold mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>$</span>
+                      <input
+                        id={`inp-taller-vidrio-${item.id}`}
+                        type="number"
+                        min={0}
+                        step={10}
+                        aria-label={`Tarifa por m² de ${item.nombre}`}
+                        value={val}
+                        onChange={(e) => {
+                          const nextVal = Math.max(0, Number(e.target.value) || 0);
+                          const nextPrices = { ...(taller.rellenoPreciosM2 || {}) };
+                          for (const k of item.syncKeys) {
+                            nextPrices[k] = nextVal;
+                          }
+                          onUpdateTaller({ rellenoPreciosM2: nextPrices });
+                        }}
+                        className={`w-[96px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls}`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            id="card-taller-ajuste-color-perfil"
+            className={`p-3.5 sm:p-4 flex flex-col gap-3 ${subCardCls}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="m-0 text-[15px] font-extrabold">
+                  Ajuste por Color de Perfil (%)
+                </h3>
+                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Porcentaje adicional sobre el perfil sincronizado con el cotizador y el selector público (?cot=...).
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btn-taller-restablecer-colores"
+                onClick={() => {
+                  const nextAcabados = { ...(taller.preciosPorAcabado || {}) };
+                  for (const item of TALLER_COLOR_PERFIL_AJUSTE_ITEMS) {
+                    delete nextAcabados[item.id];
+                  }
+                  onUpdateTaller({
+                    ajustesColorPerfilPct: {},
+                    preciosPorAcabado: nextAcabados,
+                  });
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Restablecer
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {TALLER_COLOR_PERFIL_AJUSTE_ITEMS.map((item) => {
+                const pctVal = getAjusteColorPerfilPct(item.id, taller.ajustesColorPerfilPct);
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border ${
+                      isDark ? 'border-slate-800 bg-slate-950/40' : 'border-slate-200/80 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-4 h-4 rounded-md border border-slate-400/70 shrink-0"
+                        style={{ backgroundColor: item.swatch }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <label
+                          htmlFor={`inp-taller-color-pct-${item.id}`}
+                          className="block text-[13px] font-bold truncate cursor-pointer"
+                        >
+                          {item.nombre}
+                        </label>
+                        <span className={`block text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {item.desc}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        id={`inp-taller-color-pct-${item.id}`}
+                        type="number"
+                        min={0}
+                        max={200}
+                        step={1}
+                        aria-label={`Ajuste porcentual sobre perfil para ${item.nombre}`}
+                        value={pctVal}
+                        onChange={(e) => {
+                          const nextPct = Math.max(0, Math.min(200, Number(e.target.value) || 0));
+                          const colorKey: ColorPerfilAjusteId = item.id;
+                          const nextAjustes: Partial<Record<ColorPerfilAjusteId, number>> = {
+                            ...(taller.ajustesColorPerfilPct || {}),
+                            [colorKey]: nextPct,
+                          };
+                          const syncedTramo = Math.max(
+                            10,
+                            Math.round((taller.precioListaTramo || 920) * (1 + nextPct / 100))
+                          );
+                          onUpdateTaller({
+                            ajustesColorPerfilPct: nextAjustes,
+                            preciosPorAcabado: {
+                              ...(taller.preciosPorAcabado || {}),
+                              [colorKey]: syncedTramo,
+                            },
+                          });
+                        }}
+                        className={`w-[74px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls}`}
+                      />
+                      <span className={`text-[12px] font-bold mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>%</span>
+                    </div>
                   </div>
                 );
               })}

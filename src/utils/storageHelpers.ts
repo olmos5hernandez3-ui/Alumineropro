@@ -4,6 +4,7 @@ import {
   AperturaVentanaId,
   cloneHomeMenuLayout,
   ColorId,
+  ColorPerfilAjusteId,
   DEFAULT_HOME_MENU_LAYOUT,
   DEFAULT_INVENTARIO_MIN_THRESHOLD,
   HomeMenuLayout,
@@ -234,6 +235,7 @@ export interface TallerConfig {
   rellenoPreciosM2?: Record<string, number>;
   herrajesPrecios?: Record<string, number>;
   preciosPorAcabado?: Record<string, number>;
+  ajustesColorPerfilPct?: Partial<Record<ColorPerfilAjusteId, number>>;
   inventarioPreciosUnitarios?: Record<string, number>;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   toleranciasPorLinea?: Partial<Record<LineaId, ToleranciasCorte>>;
@@ -666,6 +668,7 @@ export const DEFAULT_TALLER: TallerConfig = {
   tarifasBase: {},
   rellenoPreciosM2: {},
   herrajesPrecios: {},
+  ajustesColorPerfilPct: {},
   ajusteDescuentos: {},
   toleranciasPorLinea: {},
   optimizador: {},
@@ -725,6 +728,9 @@ export function loadTaller(): TallerConfig {
       rellenoPreciosM2: normalizeNumberRecord(saved.rellenoPreciosM2),
       herrajesPrecios: normalizeNumberRecord(saved.herrajesPrecios),
       preciosPorAcabado: normalizeNumberRecord(saved.preciosPorAcabado),
+      ajustesColorPerfilPct: normalizeNumberRecord(saved.ajustesColorPerfilPct) as Partial<
+        Record<ColorPerfilAjusteId, number>
+      >,
       inventarioPreciosUnitarios: normalizeNumberRecord(saved.inventarioPreciosUnitarios),
       ajusteDescuentos: safeRecord(saved.ajusteDescuentos) as TallerConfig['ajusteDescuentos'],
       toleranciasPorLinea: safeRecord(saved.toleranciasPorLinea) as TallerConfig['toleranciasPorLinea'],
