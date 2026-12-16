@@ -15,6 +15,7 @@ import {
   generatePresupuestoInteractivoId,
   PresupuestoInteractivoDoc,
 } from './presupuestoInteractivo';
+import { buildAcabadosConfigFromTaller } from './presupuestoAcabadosLogic';
 import type {
   ContratoClienteInfo,
   CotizacionGuardada,
@@ -122,17 +123,33 @@ export function prepareCotizacionForResend(params: {
     generatePresupuestoInteractivoId(cotizacion.folio);
 
   const baseInteractive: PresupuestoInteractivoDoc = params.interactiveDoc
-    ? {
-        ...params.interactiveDoc,
-        id: exactQuoteId,
-        banco: params.interactiveDoc.banco || (String(taller.banco || '').trim() || undefined),
-        titularCuenta:
-          params.interactiveDoc.titularCuenta ||
-          (String(taller.titularCuenta || '').trim() || undefined),
-        clabeTarjeta:
-          params.interactiveDoc.clabeTarjeta ||
-          (String(taller.clabeTarjeta || '').trim() || undefined),
-      }
+    ? (() => {
+        const firstPartida = params.interactiveDoc.partidas?.[0];
+        const firstSwitchable =
+          params.interactiveDoc.partidas?.find((p) => p.admiteCambioApertura !== false) ||
+          firstPartida;
+        const freshAcabadosConfig = buildAcabadosConfigFromTaller({
+          taller,
+          colorBase: firstPartida?.colorInicial ?? params.interactiveDoc.acabadosConfig?.colorBase ?? 'natural',
+          vidrioBase: firstPartida?.vidrioInicial ?? params.interactiveDoc.acabadosConfig?.vidrioBase ?? 'claro6',
+          aperturaBase:
+            firstSwitchable?.aperturaInicial ??
+            params.interactiveDoc.acabadosConfig?.aperturaBase ??
+            'corrediza',
+        });
+        return {
+          ...params.interactiveDoc,
+          id: exactQuoteId,
+          acabadosConfig: freshAcabadosConfig,
+          banco: params.interactiveDoc.banco || (String(taller.banco || '').trim() || undefined),
+          titularCuenta:
+            params.interactiveDoc.titularCuenta ||
+            (String(taller.titularCuenta || '').trim() || undefined),
+          clabeTarjeta:
+            params.interactiveDoc.clabeTarjeta ||
+            (String(taller.clabeTarjeta || '').trim() || undefined),
+        };
+      })()
     : buildPresupuestoInteractivoFromCotizacionGuardada({
         cotizacion: { ...cotizacion, presupuestoInteractivoId: exactQuoteId },
         taller,

@@ -189,7 +189,92 @@ export const TallerView: React.FC<Props> = ({
   const [datosGuardadosFeedback, setDatosGuardadosFeedback] = useState<boolean>(false);
   const [ajusteMasivoOpen, setAjusteMasivoOpen] = useState(false);
   const [tarifasOpen, setTarifasOpen] = useState(false);
+  const [tarifasEditing, setTarifasEditing] = useState(false);
+  const [tarifasSavedBanner, setTarifasSavedBanner] = useState(false);
+  const [draftDescDistribuidorPct, setDraftDescDistribuidorPct] = useState<number>(
+    taller.descDistribuidorPct
+  );
+  const [draftPrecioListaTramo, setDraftPrecioListaTramo] = useState<number>(
+    taller.precioListaTramo
+  );
+  const [draftUtilidadManoObraPct, setDraftUtilidadManoObraPct] = useState<number>(
+    taller.utilidadManoObraPct ?? 35
+  );
+  const [draftTarifasBase, setDraftTarifasBase] = useState<Partial<Record<LineaId, number>>>(
+    () => ({ ...(taller.tarifasBase || {}) })
+  );
+  const [draftRellenoPreciosM2, setDraftRellenoPreciosM2] = useState<Record<string, number>>(
+    () => ({ ...(taller.rellenoPreciosM2 || {}) })
+  );
+  const [draftAjustesColorPerfilPct, setDraftAjustesColorPerfilPct] = useState<
+    Partial<Record<ColorPerfilAjusteId, number>>
+  >(() => ({ ...(taller.ajustesColorPerfilPct || {}) }));
+  const [draftPreciosPorAcabado, setDraftPreciosPorAcabado] = useState<Record<string, number>>(
+    () => ({ ...(taller.preciosPorAcabado || {}) })
+  );
+  const [draftHerrajesPrecios, setDraftHerrajesPrecios] = useState<Record<string, number>>(
+    () => ({ ...(taller.herrajesPrecios || {}) })
+  );
   const [descuentosOpen, setDescuentosOpen] = useState(false);
+
+  useEffect(() => {
+    if (tarifasEditing) return;
+    setDraftDescDistribuidorPct(taller.descDistribuidorPct);
+    setDraftPrecioListaTramo(taller.precioListaTramo);
+    setDraftUtilidadManoObraPct(taller.utilidadManoObraPct ?? 35);
+    setDraftTarifasBase({ ...(taller.tarifasBase || {}) });
+    setDraftRellenoPreciosM2({ ...(taller.rellenoPreciosM2 || {}) });
+    setDraftAjustesColorPerfilPct({ ...(taller.ajustesColorPerfilPct || {}) });
+    setDraftPreciosPorAcabado({ ...(taller.preciosPorAcabado || {}) });
+    setDraftHerrajesPrecios({ ...(taller.herrajesPrecios || {}) });
+  }, [tarifasEditing, taller]);
+
+  const handleStartEditTarifas = () => {
+    setDraftDescDistribuidorPct(taller.descDistribuidorPct);
+    setDraftPrecioListaTramo(taller.precioListaTramo);
+    setDraftUtilidadManoObraPct(taller.utilidadManoObraPct ?? 35);
+    setDraftTarifasBase({ ...(taller.tarifasBase || {}) });
+    setDraftRellenoPreciosM2({ ...(taller.rellenoPreciosM2 || {}) });
+    setDraftAjustesColorPerfilPct({ ...(taller.ajustesColorPerfilPct || {}) });
+    setDraftPreciosPorAcabado({ ...(taller.preciosPorAcabado || {}) });
+    setDraftHerrajesPrecios({ ...(taller.herrajesPrecios || {}) });
+    setTarifasSavedBanner(false);
+    setTarifasOpen(true);
+    setTarifasEditing(true);
+  };
+
+  const handleCancelEditTarifas = () => {
+    setDraftDescDistribuidorPct(taller.descDistribuidorPct);
+    setDraftPrecioListaTramo(taller.precioListaTramo);
+    setDraftUtilidadManoObraPct(taller.utilidadManoObraPct ?? 35);
+    setDraftTarifasBase({ ...(taller.tarifasBase || {}) });
+    setDraftRellenoPreciosM2({ ...(taller.rellenoPreciosM2 || {}) });
+    setDraftAjustesColorPerfilPct({ ...(taller.ajustesColorPerfilPct || {}) });
+    setDraftPreciosPorAcabado({ ...(taller.preciosPorAcabado || {}) });
+    setDraftHerrajesPrecios({ ...(taller.herrajesPrecios || {}) });
+    setTarifasEditing(false);
+  };
+
+  const handleSaveTarifas = () => {
+    onUpdateTaller({
+      descDistribuidorPct: Math.max(0, Math.min(80, Number(draftDescDistribuidorPct) || 0)),
+      precioListaTramo: Math.max(100, Number(draftPrecioListaTramo) || 100),
+      utilidadManoObraPct: Math.max(0, Math.min(200, Number(draftUtilidadManoObraPct) || 0)),
+      tarifasBase: { ...draftTarifasBase },
+      rellenoPreciosM2: { ...draftRellenoPreciosM2 },
+      ajustesColorPerfilPct: { ...draftAjustesColorPerfilPct },
+      preciosPorAcabado: { ...draftPreciosPorAcabado },
+      herrajesPrecios: { ...draftHerrajesPrecios },
+    });
+    setTarifasEditing(false);
+    setTarifasSavedBanner(true);
+    onShowToast('✅ Tarifas guardadas correctamente', true);
+    window.setTimeout(() => {
+      setTarifasSavedBanner(false);
+    }, 6000);
+  };
+
+  void onRestablecerTarifas;
   const [formulasOpen, setFormulasOpen] = useState(false);
   const [historialOpen, setHistorialOpen] = useState(false);
   const [publicidadOpen, setPublicidadOpen] = useState(false);
@@ -1303,18 +1388,123 @@ export const TallerView: React.FC<Props> = ({
       <CollapsibleAccordion
         id="acc-taller-tarifas"
         title="💲 Tarifas Base y Costos del Taller"
-        summary="Descuento del distribuidor, tarifas por m², herrajes, rellenos y acceso a bodega"
+        summary={
+          tarifasEditing
+            ? 'Modo edición activo · Modifica tus tarifas y presiona "💾 Guardar Tarifas"'
+            : '🔒 Modo lectura protegida · Descuento, tarifas por m², vidrio y color'
+        }
         open={tarifasOpen}
         onToggle={() => setTarifasOpen((v) => !v)}
+        headerLayout="stacked"
+        rightAction={
+          tarifasEditing ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                id="btn-taller-guardar-tarifas"
+                onClick={handleSaveTarifas}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-[12.5px] font-extrabold shadow-md shadow-emerald-900/25 cursor-pointer transition-all"
+              >
+                💾 Guardar Tarifas
+              </button>
+              <button
+                type="button"
+                id="btn-taller-cancelar-tarifas"
+                onClick={handleCancelEditTarifas}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[12.5px] font-bold cursor-pointer transition-all ${
+                  isDark
+                    ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                id="badge-tarifas-solo-lectura"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-300'
+                    : 'border-slate-300 bg-slate-100 text-slate-700'
+                }`}
+              >
+                🔒 Solo lectura
+              </span>
+              <button
+                type="button"
+                id="btn-taller-editar-tarifas"
+                onClick={handleStartEditTarifas}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[12.5px] font-extrabold cursor-pointer transition-all active:scale-[0.98] ${
+                  isDark
+                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                    : 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700 shadow-sm'
+                }`}
+              >
+                ✏️ Editar Tarifas
+              </button>
+            </div>
+          )
+        }
         tone={accordionTone}
         className="mb-4 shadow-xl"
       >
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4" data-tarifas-editing={tarifasEditing ? 'true' : 'false'}>
+          {tarifasSavedBanner && (
+            <div
+              id="banner-tarifas-guardadas"
+              role="status"
+              className={`px-3.5 py-2.5 rounded-xl border text-[13px] font-extrabold flex items-center justify-between gap-2 ${
+                isDark
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              <span>✅ Tarifas guardadas correctamente</span>
+            </div>
+          )}
+
+          {!tarifasEditing && (
+            <div
+              id="banner-tarifas-bloqueadas"
+              className={`px-3.5 py-2.5 rounded-xl border text-[12px] flex flex-wrap items-center justify-between gap-2 ${
+                isDark
+                  ? 'border-slate-700/80 bg-slate-900/70 text-slate-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              <span>
+                🔒 Campos protegidos en <strong>solo lectura</strong> para evitar cambios accidentales al deslizar.
+              </span>
+              <button
+                type="button"
+                onClick={handleStartEditTarifas}
+                className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-extrabold cursor-pointer ${
+                  isDark
+                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                    : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                }`}
+              >
+                ✏️ Editar Tarifas
+              </button>
+            </div>
+          )}
+
           <div className={`p-3.5 sm:p-4 ${subCardCls}`}>
-            <h3 className="m-0 text-[15.5px] font-extrabold">Descuento del Distribuidor y Costos</h3>
-            <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Calcula el costo real de material y tu ganancia aproximada
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-[15.5px] font-extrabold">Descuento del Distribuidor y Costos</h3>
+                <p className={`m-0 text-[12px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Calcula el costo real de material y tu ganancia aproximada
+                </p>
+              </div>
+              {!tarifasEditing && (
+                <span className="text-[12px] font-bold opacity-75 shrink-0" aria-hidden="true">
+                  🔒
+                </span>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
               <div>
                 <label
@@ -1330,13 +1520,14 @@ export const TallerView: React.FC<Props> = ({
                   type="number"
                   min={0}
                   max={80}
-                  value={taller.descDistribuidorPct}
+                  disabled={!tarifasEditing}
+                  value={draftDescDistribuidorPct}
                   onChange={(e) =>
-                    onUpdateTaller({
-                      descDistribuidorPct: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
-                    })
+                    setDraftDescDistribuidorPct(Math.max(0, Math.min(80, Number(e.target.value) || 0)))
                   }
-                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls}`}
+                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls} ${
+                    !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
               <div>
@@ -1353,13 +1544,14 @@ export const TallerView: React.FC<Props> = ({
                   type="number"
                   min={100}
                   step={50}
-                  value={taller.precioListaTramo}
+                  disabled={!tarifasEditing}
+                  value={draftPrecioListaTramo}
                   onChange={(e) =>
-                    onUpdateTaller({
-                      precioListaTramo: Math.max(100, Number(e.target.value) || 100),
-                    })
+                    setDraftPrecioListaTramo(Math.max(0, Number(e.target.value) || 0))
                   }
-                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls}`}
+                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls} ${
+                    !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
               <div>
@@ -1377,13 +1569,14 @@ export const TallerView: React.FC<Props> = ({
                   min={0}
                   max={200}
                   step={5}
-                  value={taller.utilidadManoObraPct ?? 35}
+                  disabled={!tarifasEditing}
+                  value={draftUtilidadManoObraPct}
                   onChange={(e) =>
-                    onUpdateTaller({
-                      utilidadManoObraPct: Math.max(0, Math.min(200, Number(e.target.value) || 0)),
-                    })
+                    setDraftUtilidadManoObraPct(Math.max(0, Math.min(200, Number(e.target.value) || 0)))
                   }
-                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls}`}
+                  className={`w-full min-h-[44px] px-3 mono text-[14px] font-semibold ${inputCls} ${
+                    !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
             </div>
@@ -1399,8 +1592,12 @@ export const TallerView: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                onClick={onRestablecerTarifas}
-                className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-bold cursor-pointer ${
+                id="btn-taller-restablecer-tarifas"
+                disabled={!tarifasEditing}
+                onClick={() => setDraftTarifasBase({})}
+                className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-bold ${
+                  !tarifasEditing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                } ${
                   isDark
                     ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
                     : 'border-slate-200 text-blue-600 bg-white'
@@ -1412,7 +1609,7 @@ export const TallerView: React.FC<Props> = ({
             <div className="flex flex-col gap-2.5">
               {Object.values(LINEAS_CONFIG).map((l) => {
                 const locked = l.pro && !proActive;
-                const val = taller.tarifasBase[l.id] ?? l.tarifaBaseDefault;
+                const val = draftTarifasBase[l.id] ?? l.tarifaBaseDefault;
                 return (
                   <div key={l.id} className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -1425,10 +1622,12 @@ export const TallerView: React.FC<Props> = ({
                       </span>
                     </div>
                     <input
+                      id={`inp-taller-tarifa-base-${l.id}`}
                       type="number"
                       min={0}
                       step={50}
                       value={val}
+                      disabled={!tarifasEditing}
                       readOnly={locked}
                       onFocus={(e) => {
                         if (locked) {
@@ -1436,15 +1635,16 @@ export const TallerView: React.FC<Props> = ({
                           onOpenPro();
                         }
                       }}
-                      onChange={(e) =>
-                        onUpdateTaller({
-                          tarifasBase: {
-                            ...taller.tarifasBase,
-                            [l.id]: Math.max(0, Number(e.target.value) || 0),
-                          },
-                        })
-                      }
-                      className={`w-[120px] min-h-[40px] px-2.5 text-right mono text-[14px] font-bold ${inputCls}`}
+                      onChange={(e) => {
+                        if (locked) return;
+                        setDraftTarifasBase((prev) => ({
+                          ...prev,
+                          [l.id]: Math.max(0, Number(e.target.value) || 0),
+                        }));
+                      }}
+                      className={`w-[120px] min-h-[40px] px-2.5 text-right mono text-[14px] font-bold ${inputCls} ${
+                        !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                      }`}
                     />
                   </div>
                 );
@@ -1468,16 +1668,21 @@ export const TallerView: React.FC<Props> = ({
               <button
                 type="button"
                 id="btn-taller-restablecer-vidrios"
+                disabled={!tarifasEditing}
                 onClick={() => {
-                  const next = { ...(taller.rellenoPreciosM2 || {}) };
-                  for (const item of TALLER_VIDRIO_TARIFAS_ITEMS) {
-                    for (const k of item.syncKeys) {
-                      delete next[k];
+                  setDraftRellenoPreciosM2((prev) => {
+                    const next = { ...prev };
+                    for (const item of TALLER_VIDRIO_TARIFAS_ITEMS) {
+                      for (const k of item.syncKeys) {
+                        delete next[k];
+                      }
                     }
-                  }
-                  onUpdateTaller({ rellenoPreciosM2: next });
+                    return next;
+                  });
                 }}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold inline-flex items-center gap-1 ${
+                  !tarifasEditing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                } ${
                   isDark
                     ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -1489,7 +1694,7 @@ export const TallerView: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {TALLER_VIDRIO_TARIFAS_ITEMS.map((item) => {
-                const val = getTallerVidrioTarifaM2(item, taller.rellenoPreciosM2);
+                const val = getTallerVidrioTarifaM2(item, draftRellenoPreciosM2);
                 return (
                   <div
                     key={item.id}
@@ -1522,17 +1727,22 @@ export const TallerView: React.FC<Props> = ({
                         type="number"
                         min={0}
                         step={10}
+                        disabled={!tarifasEditing}
                         aria-label={`Tarifa por m² de ${item.nombre}`}
                         value={val}
                         onChange={(e) => {
                           const nextVal = Math.max(0, Number(e.target.value) || 0);
-                          const nextPrices = { ...(taller.rellenoPreciosM2 || {}) };
-                          for (const k of item.syncKeys) {
-                            nextPrices[k] = nextVal;
-                          }
-                          onUpdateTaller({ rellenoPreciosM2: nextPrices });
+                          setDraftRellenoPreciosM2((prev) => {
+                            const nextPrices = { ...prev };
+                            for (const k of item.syncKeys) {
+                              nextPrices[k] = nextVal;
+                            }
+                            return nextPrices;
+                          });
                         }}
-                        className={`w-[96px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls}`}
+                        className={`w-[96px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls} ${
+                          !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                        }`}
                       />
                     </div>
                   </div>
@@ -1557,17 +1767,20 @@ export const TallerView: React.FC<Props> = ({
               <button
                 type="button"
                 id="btn-taller-restablecer-colores"
+                disabled={!tarifasEditing}
                 onClick={() => {
-                  const nextAcabados = { ...(taller.preciosPorAcabado || {}) };
-                  for (const item of TALLER_COLOR_PERFIL_AJUSTE_ITEMS) {
-                    delete nextAcabados[item.id];
-                  }
-                  onUpdateTaller({
-                    ajustesColorPerfilPct: {},
-                    preciosPorAcabado: nextAcabados,
+                  setDraftAjustesColorPerfilPct({});
+                  setDraftPreciosPorAcabado((prev) => {
+                    const nextAcabados = { ...prev };
+                    for (const item of TALLER_COLOR_PERFIL_AJUSTE_ITEMS) {
+                      delete nextAcabados[item.id];
+                    }
+                    return nextAcabados;
                   });
                 }}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11.5px] font-bold inline-flex items-center gap-1 ${
+                  !tarifasEditing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                } ${
                   isDark
                     ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -1579,7 +1792,7 @@ export const TallerView: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {TALLER_COLOR_PERFIL_AJUSTE_ITEMS.map((item) => {
-                const pctVal = getAjusteColorPerfilPct(item.id, taller.ajustesColorPerfilPct);
+                const pctVal = getAjusteColorPerfilPct(item.id, draftAjustesColorPerfilPct);
                 return (
                   <div
                     key={item.id}
@@ -1612,28 +1825,28 @@ export const TallerView: React.FC<Props> = ({
                         min={0}
                         max={200}
                         step={1}
+                        disabled={!tarifasEditing}
                         aria-label={`Ajuste porcentual sobre perfil para ${item.nombre}`}
                         value={pctVal}
                         onChange={(e) => {
                           const nextPct = Math.max(0, Math.min(200, Number(e.target.value) || 0));
                           const colorKey: ColorPerfilAjusteId = item.id;
-                          const nextAjustes: Partial<Record<ColorPerfilAjusteId, number>> = {
-                            ...(taller.ajustesColorPerfilPct || {}),
-                            [colorKey]: nextPct,
-                          };
                           const syncedTramo = Math.max(
                             10,
-                            Math.round((taller.precioListaTramo || 920) * (1 + nextPct / 100))
+                            Math.round((draftPrecioListaTramo || 920) * (1 + nextPct / 100))
                           );
-                          onUpdateTaller({
-                            ajustesColorPerfilPct: nextAjustes,
-                            preciosPorAcabado: {
-                              ...(taller.preciosPorAcabado || {}),
-                              [colorKey]: syncedTramo,
-                            },
-                          });
+                          setDraftAjustesColorPerfilPct((prev) => ({
+                            ...prev,
+                            [colorKey]: nextPct,
+                          }));
+                          setDraftPreciosPorAcabado((prev) => ({
+                            ...prev,
+                            [colorKey]: syncedTramo,
+                          }));
                         }}
-                        className={`w-[74px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls}`}
+                        className={`w-[74px] min-h-[38px] px-2 text-right mono text-[13.5px] font-bold ${inputCls} ${
+                          !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                        }`}
                       />
                       <span className={`text-[12px] font-bold mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>%</span>
                     </div>
@@ -1642,6 +1855,43 @@ export const TallerView: React.FC<Props> = ({
               })}
             </div>
           </div>
+
+          {tarifasEditing && (
+            <div
+              id="bar-taller-guardar-tarifas-bottom"
+              className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                isDark
+                  ? 'border-emerald-500/40 bg-emerald-950/30'
+                  : 'border-emerald-200 bg-emerald-50/70'
+              }`}
+            >
+              <span className={`text-[12px] font-bold ${isDark ? 'text-emerald-200' : 'text-emerald-900'}`}>
+                Aplica y guarda tus cambios en este dispositivo y en tu perfil en la nube.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="btn-taller-cancelar-tarifas-bottom"
+                  onClick={handleCancelEditTarifas}
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-[13px] font-bold cursor-pointer ${
+                    isDark
+                      ? 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  id="btn-taller-guardar-tarifas-bottom"
+                  onClick={handleSaveTarifas}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-[13px] font-extrabold shadow-md shadow-emerald-900/25 cursor-pointer transition-all"
+                >
+                  💾 Guardar Tarifas
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             id="card-taller-catalogo-herrajes"
@@ -1683,7 +1933,7 @@ export const TallerView: React.FC<Props> = ({
 
             <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto pr-1">
               {filteredHerrajesCatalog.map((item) => {
-                const priceVal = getHerrajeCatalogPrice(item, taller.herrajesPrecios);
+                const priceVal = getHerrajeCatalogPrice(item, draftHerrajesPrecios);
                 return (
                   <div
                     key={item.id}
@@ -1737,18 +1987,19 @@ export const TallerView: React.FC<Props> = ({
                         type="number"
                         min={0}
                         step={1}
+                        disabled={!tarifasEditing}
                         aria-label={`Precio de ${item.nombre}`}
                         value={priceVal}
                         onChange={(e) => {
                           const nextPrice = Math.max(0, Number(e.target.value) || 0);
-                          onUpdateTaller({
-                            herrajesPrecios: {
-                              ...(taller.herrajesPrecios || {}),
-                              [item.id]: nextPrice,
-                            },
-                          });
+                          setDraftHerrajesPrecios((prev) => ({
+                            ...prev,
+                            [item.id]: nextPrice,
+                          }));
                         }}
-                        className={`w-[88px] min-h-[36px] px-2 text-right mono text-[13px] font-bold ${inputCls}`}
+                        className={`w-[88px] min-h-[36px] px-2 text-right mono text-[13px] font-bold ${inputCls} ${
+                          !tarifasEditing ? 'opacity-70 cursor-not-allowed' : ''
+                        }`}
                       />
                       <span className={`text-[10.5px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                         /{item.unidad}

@@ -160,6 +160,8 @@ service cloud.firestore {
           'uid', 'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
           'clienteDefault', 'banco', 'titularCuenta', 'clabeTarjeta',
           'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
+          'descDistribuidorPct', 'precioListaTramo', 'utilidadManoObraPct',
+          'tarifasBase', 'rellenoPreciosM2', 'ajustesColorPerfilPct', 'preciosPorAcabado', 'herrajesPrecios',
           'termsAcceptedAt', 'createdAt', 'updatedAt'
         ])
         && isValidReqString(data, 'uid', 3, 128)
@@ -178,6 +180,14 @@ service cloud.firestore {
         && isValidOptString(data, 'preferredTheme', 16)
         && isValidOptString(data, 'preferredSkin', 24)
         && isValidOptString(data, 'preferredSkinVariant', 24)
+        && (!('descDistribuidorPct' in data) || data.descDistribuidorPct == null || (data.descDistribuidorPct is number && data.descDistribuidorPct >= 0 && data.descDistribuidorPct <= 80))
+        && (!('precioListaTramo' in data) || data.precioListaTramo == null || (data.precioListaTramo is number && data.precioListaTramo >= 0 && data.precioListaTramo <= 1000000))
+        && (!('utilidadManoObraPct' in data) || data.utilidadManoObraPct == null || (data.utilidadManoObraPct is number && data.utilidadManoObraPct >= 0 && data.utilidadManoObraPct <= 300))
+        && (!('tarifasBase' in data) || data.tarifasBase == null || (data.tarifasBase is map && data.tarifasBase.size() <= 40))
+        && (!('rellenoPreciosM2' in data) || data.rellenoPreciosM2 == null || (data.rellenoPreciosM2 is map && data.rellenoPreciosM2.size() <= 120))
+        && (!('ajustesColorPerfilPct' in data) || data.ajustesColorPerfilPct == null || (data.ajustesColorPerfilPct is map && data.ajustesColorPerfilPct.size() <= 20))
+        && (!('preciosPorAcabado' in data) || data.preciosPorAcabado == null || (data.preciosPorAcabado is map && data.preciosPorAcabado.size() <= 20))
+        && (!('herrajesPrecios' in data) || data.herrajesPrecios == null || (data.herrajesPrecios is map && data.herrajesPrecios.size() <= 160))
         && isValidOptionalTimestampMs(data, 'termsAcceptedAt')
         && isValidTimestampMs(data.createdAt)
         && isValidTimestampMs(data.updatedAt);
@@ -549,6 +559,8 @@ service cloud.firestore {
           'deviceId', 'nombre', 'responsable', 'tel', 'estado', 'municipio', 'ubicacion',
           'clienteDefault', 'banco', 'titularCuenta', 'clabeTarjeta',
           'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
+          'descDistribuidorPct', 'precioListaTramo', 'utilidadManoObraPct',
+          'tarifasBase', 'rellenoPreciosM2', 'ajustesColorPerfilPct', 'preciosPorAcabado', 'herrajesPrecios',
           'termsAcceptedAt', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isAdmin();

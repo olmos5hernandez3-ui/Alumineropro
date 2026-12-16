@@ -3470,6 +3470,26 @@ export async function incrementPromocionesEnviadasCount(): Promise<number> {
 
 // ==================== PERFIL DE MI TALLER EN FIRESTORE ====================
 
+function sanitizeTariffNumberMap(
+  raw: Record<string, number> | undefined,
+  maxKeys: number,
+  maxValue = 1000000
+): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= maxKeys) break;
+    const cleanKey = String(k || '').trim().slice(0, 64);
+    if (!cleanKey) continue;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= maxValue) {
+      out[cleanKey] = Math.round(v * 100) / 100;
+      count += 1;
+    }
+  }
+  return out;
+}
+
 export async function syncTallerProfileToCloud(params: {
   deviceId: string;
   nombre: string;
@@ -3482,6 +3502,14 @@ export async function syncTallerProfileToCloud(params: {
   titularCuenta?: string;
   clabeTarjeta?: string;
   clienteDefault?: string;
+  descDistribuidorPct?: number;
+  precioListaTramo?: number;
+  utilidadManoObraPct?: number;
+  tarifasBase?: Record<string, number>;
+  rellenoPreciosM2?: Record<string, number>;
+  ajustesColorPerfilPct?: Record<string, number>;
+  preciosPorAcabado?: Record<string, number>;
+  herrajesPrecios?: Record<string, number>;
   termsAcceptedAt?: number | null;
   preferredTheme?: ResolvedAppTheme;
   preferredSkin?: AppSkin;
@@ -3556,7 +3584,7 @@ export async function syncTallerProfileToCloud(params: {
     }
   }
 
-  // Sincronizar también /talleres/{uid} (incluyendo datos bancarios para anticipo)
+  // Sincronizar también /talleres/{uid} (incluyendo datos bancarios y tarifas vigentes del taller)
   const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
   if (!uid) return;
   try {
@@ -3567,6 +3595,12 @@ export async function syncTallerProfileToCloud(params: {
       typeof prevData?.createdAt === 'number' && Number.isFinite(prevData.createdAt)
         ? Math.round(prevData.createdAt)
         : now;
+    const cleanTarifasBase = sanitizeTariffNumberMap(params.tarifasBase, 40);
+    const cleanRellenoPreciosM2 = sanitizeTariffNumberMap(params.rellenoPreciosM2, 120);
+    const cleanAjustesColorPerfilPct = sanitizeTariffNumberMap(params.ajustesColorPerfilPct, 20, 300);
+    const cleanPreciosPorAcabado = sanitizeTariffNumberMap(params.preciosPorAcabado, 20);
+    const cleanHerrajesPrecios = sanitizeTariffNumberMap(params.herrajesPrecios, 160);
+
     const payload: Record<string, unknown> = {
       uid,
       deviceId: normId,
@@ -3583,6 +3617,20 @@ export async function syncTallerProfileToCloud(params: {
       preferredTheme: params.preferredTheme || 'dark',
       preferredSkin: params.preferredSkin || 'basica',
       preferredSkinVariant: params.preferredSkinVariant || 'default',
+      ...(typeof params.descDistribuidorPct === 'number' && Number.isFinite(params.descDistribuidorPct)
+        ? { descDistribuidorPct: Math.max(0, Math.min(80, Math.round(params.descDistribuidorPct * 100) / 100)) }
+        : {}),
+      ...(typeof params.precioListaTramo === 'number' && Number.isFinite(params.precioListaTramo)
+        ? { precioListaTramo: Math.max(0, Math.min(1000000, Math.round(params.precioListaTramo * 100) / 100)) }
+        : {}),
+      ...(typeof params.utilidadManoObraPct === 'number' && Number.isFinite(params.utilidadManoObraPct)
+        ? { utilidadManoObraPct: Math.max(0, Math.min(300, Math.round(params.utilidadManoObraPct * 100) / 100)) }
+        : {}),
+      ...(cleanTarifasBase !== undefined ? { tarifasBase: cleanTarifasBase } : {}),
+      ...(cleanRellenoPreciosM2 !== undefined ? { rellenoPreciosM2: cleanRellenoPreciosM2 } : {}),
+      ...(cleanAjustesColorPerfilPct !== undefined ? { ajustesColorPerfilPct: cleanAjustesColorPerfilPct } : {}),
+      ...(cleanPreciosPorAcabado !== undefined ? { preciosPorAcabado: cleanPreciosPorAcabado } : {}),
+      ...(cleanHerrajesPrecios !== undefined ? { herrajesPrecios: cleanHerrajesPrecios } : {}),
       termsAcceptedAt:
         typeof params.termsAcceptedAt === 'number' && Number.isFinite(params.termsAcceptedAt)
           ? Math.round(params.termsAcceptedAt)
@@ -3607,6 +3655,14 @@ export async function fetchTallerProfileFromCloud(): Promise<{
   banco?: string;
   titularCuenta?: string;
   clabeTarjeta?: string;
+  descDistribuidorPct?: number;
+  precioListaTramo?: number;
+  utilidadManoObraPct?: number;
+  tarifasBase?: Record<string, number>;
+  rellenoPreciosM2?: Record<string, number>;
+  ajustesColorPerfilPct?: Record<string, number>;
+  preciosPorAcabado?: Record<string, number>;
+  herrajesPrecios?: Record<string, number>;
 } | null> {
   const uid = auth.currentUser?.uid ? toSafeDocId(auth.currentUser.uid) : '';
   if (!uid || !isFirebaseSignedIn()) return null;
@@ -3624,6 +3680,14 @@ export async function fetchTallerProfileFromCloud(): Promise<{
       banco: typeof d.banco === 'string' ? d.banco : undefined,
       titularCuenta: typeof d.titularCuenta === 'string' ? d.titularCuenta : undefined,
       clabeTarjeta: typeof d.clabeTarjeta === 'string' ? d.clabeTarjeta : undefined,
+      descDistribuidorPct: typeof d.descDistribuidorPct === 'number' && Number.isFinite(d.descDistribuidorPct) ? d.descDistribuidorPct : undefined,
+      precioListaTramo: typeof d.precioListaTramo === 'number' && Number.isFinite(d.precioListaTramo) ? d.precioListaTramo : undefined,
+      utilidadManoObraPct: typeof d.utilidadManoObraPct === 'number' && Number.isFinite(d.utilidadManoObraPct) ? d.utilidadManoObraPct : undefined,
+      tarifasBase: sanitizeTariffNumberMap(d.tarifasBase as Record<string, number> | undefined, 40),
+      rellenoPreciosM2: sanitizeTariffNumberMap(d.rellenoPreciosM2 as Record<string, number> | undefined, 120),
+      ajustesColorPerfilPct: sanitizeTariffNumberMap(d.ajustesColorPerfilPct as Record<string, number> | undefined, 20, 300),
+      preciosPorAcabado: sanitizeTariffNumberMap(d.preciosPorAcabado as Record<string, number> | undefined, 20),
+      herrajesPrecios: sanitizeTariffNumberMap(d.herrajesPrecios as Record<string, number> | undefined, 160),
     };
   } catch {
     return null;
@@ -5176,6 +5240,19 @@ export async function publishPresupuestoInteractivoCloudDetailed(
     ...(typeof item.areaM2 === 'number' && Number.isFinite(item.areaM2)
       ? { areaM2: item.areaM2 }
       : {}),
+    ...(typeof item.areaVidrioM2 === 'number' && Number.isFinite(item.areaVidrioM2) && item.areaVidrioM2 > 0
+      ? { areaVidrioM2: item.areaVidrioM2 }
+      : {}),
+    ...(typeof item.rellenoPrecioBaseM2 === 'number' &&
+    Number.isFinite(item.rellenoPrecioBaseM2) &&
+    item.rellenoPrecioBaseM2 >= 0
+      ? { rellenoPrecioBaseM2: item.rellenoPrecioBaseM2 }
+      : {}),
+    ...(typeof item.tarifaLineaBaseM2 === 'number' &&
+    Number.isFinite(item.tarifaLineaBaseM2) &&
+    item.tarifaLineaBaseM2 > 0
+      ? { tarifaLineaBaseM2: item.tarifaLineaBaseM2 }
+      : {}),
     ...(typeof item.baseTotalLinea === 'number' && Number.isFinite(item.baseTotalLinea)
       ? { baseTotalLinea: item.baseTotalLinea }
       : {}),
@@ -5378,6 +5455,7 @@ export async function renewPresupuestoInteractivoVigenciaCloud(
     const patch: Record<string, unknown> = {
       vigenciaDias: cleanVigencia,
       updatedAt: now,
+      ...(quote.acabadosConfig ? { acabadosConfig: quote.acabadosConfig } : {}),
     };
     if (isAdmin && quote.fechaLabel) {
       patch.fechaLabel = String(quote.fechaLabel).slice(0, 32);

@@ -19,6 +19,10 @@ export interface PresupuestoAcabadosConfig {
   aperturaBase: ClienteAperturaId;
   coloresExtraM2: Record<ColorId, number>;
   coloresAjustePct?: Partial<Record<ColorPerfilAjusteId, number>>;
+  coloresExtraPorPct?: boolean;
+  tarifasBase?: Record<string, number>;
+  descDistribuidorPct?: number;
+  utilidadManoObraPct?: number;
   vidriosPrecioM2: Record<VidrioId, number>;
   vidriosAdicionalesPrecioM2?: {
     esmerilado6: number;
@@ -203,7 +207,9 @@ export function buildAcabadosConfigFromTaller(params: {
     | 'rellenoPreciosM2'
     | 'herrajesPrecios'
     | 'utilidadManoObraPct'
-  >;
+  > & {
+    descDistribuidorPct?: number;
+  };
   colorBase?: unknown;
   vidrioBase?: unknown;
   aperturaBase?: unknown;
@@ -213,6 +219,10 @@ export function buildAcabadosConfigFromTaller(params: {
     typeof taller.utilidadManoObraPct === 'number' && Number.isFinite(taller.utilidadManoObraPct)
       ? Math.max(0, Math.min(300, taller.utilidadManoObraPct))
       : 35;
+  const descDistribuidorPct =
+    typeof taller.descDistribuidorPct === 'number' && Number.isFinite(taller.descDistribuidorPct)
+      ? Math.max(0, Math.min(80, taller.descDistribuidorPct))
+      : undefined;
   const factorUtilidad = 1 + utilidadPct / 100;
 
   const rellenoPrices = taller.rellenoPreciosM2 || {};
@@ -242,13 +252,28 @@ export function buildAcabadosConfigFromTaller(params: {
     madera: getAjusteColorPerfilPct('madera', customAjustesPct),
   };
 
+  const sanitizedTarifasBase: Record<string, number> = {};
+  for (const [lineaKey, val] of Object.entries(taller.tarifasBase || {})) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      sanitizedTarifasBase[lineaKey] = round2(val);
+    }
+  }
+
   const refTarifaM2 =
     typeof taller.tarifasBase?.['3'] === 'number' && Number.isFinite(taller.tarifasBase['3']) && taller.tarifasBase['3'] > 0
       ? taller.tarifasBase['3']
       : LINEAS_CONFIG['3'].tarifaBaseDefault;
-  const refPerfilBaseM2 = Math.max(1000, refTarifaM2 - claro6M2);
+  const refPerfilBaseM2 = Math.max(0, refTarifaM2 - claro6M2);
 
   const customAcabados = taller.preciosPorAcabado || {};
+  const hasAnyExplicitPct = (['blanco', 'negro', 'bronce', 'madera'] as const).some(
+    (c) => typeof customAjustesPct[c] === 'number' && Number.isFinite(customAjustesPct[c])
+  );
+  const hasAnyCustomAcabadoOnly =
+    !hasAnyExplicitPct &&
+    (['blanco', 'negro', 'madera'] as const).some(
+      (c) => typeof customAcabados[c] === 'number' && Number.isFinite(customAcabados[c]) && (customAcabados[c] as number) > 0
+    );
   const naturalTramoPrice = getAcabadoCurrentPrice('natural', taller.precioListaTramo, customAcabados);
   const resolveColorExtraM2 = (colorId: ColorId): number => {
     const hasExplicitPct =
@@ -292,6 +317,10 @@ export function buildAcabadosConfigFromTaller(params: {
       madera: resolveColorExtraM2('madera'),
     },
     coloresAjustePct,
+    coloresExtraPorPct: !hasAnyCustomAcabadoOnly,
+    ...(Object.keys(sanitizedTarifasBase).length > 0 ? { tarifasBase: sanitizedTarifasBase } : {}),
+    ...(descDistribuidorPct !== undefined ? { descDistribuidorPct } : {}),
+    utilidadManoObraPct: utilidadPct,
     vidriosPrecioM2: {
       claro4: resolveVidrioM2('flot-claro__4', 270),
       claro6: claro6M2,

@@ -823,6 +823,39 @@ export function normalizeCloudBackupPayload(
 
 export function sanitizeTallerPartial(raw: unknown): Partial<TallerConfig> {
   const obj = safeRecord(raw);
+  const descDist =
+    typeof obj.descDistribuidorPct === 'number' && Number.isFinite(obj.descDistribuidorPct)
+      ? Math.max(0, Math.min(80, obj.descDistribuidorPct))
+      : undefined;
+  const precioTramo =
+    typeof obj.precioListaTramo === 'number' && Number.isFinite(obj.precioListaTramo)
+      ? Math.max(100, Math.min(1000000, obj.precioListaTramo))
+      : undefined;
+  const utilidadPct =
+    typeof obj.utilidadManoObraPct === 'number' && Number.isFinite(obj.utilidadManoObraPct)
+      ? Math.max(0, Math.min(300, obj.utilidadManoObraPct))
+      : undefined;
+  const tarifasBase =
+    obj.tarifasBase && typeof obj.tarifasBase === 'object' && !Array.isArray(obj.tarifasBase)
+      ? normalizeNumberRecord(obj.tarifasBase)
+      : undefined;
+  const rellenoPreciosM2 =
+    obj.rellenoPreciosM2 && typeof obj.rellenoPreciosM2 === 'object' && !Array.isArray(obj.rellenoPreciosM2)
+      ? normalizeNumberRecord(obj.rellenoPreciosM2)
+      : undefined;
+  const ajustesColorPerfilPct =
+    obj.ajustesColorPerfilPct && typeof obj.ajustesColorPerfilPct === 'object' && !Array.isArray(obj.ajustesColorPerfilPct)
+      ? normalizeNumberRecord(obj.ajustesColorPerfilPct)
+      : undefined;
+  const preciosPorAcabado =
+    obj.preciosPorAcabado && typeof obj.preciosPorAcabado === 'object' && !Array.isArray(obj.preciosPorAcabado)
+      ? normalizeNumberRecord(obj.preciosPorAcabado)
+      : undefined;
+  const herrajesPrecios =
+    obj.herrajesPrecios && typeof obj.herrajesPrecios === 'object' && !Array.isArray(obj.herrajesPrecios)
+      ? normalizeNumberRecord(obj.herrajesPrecios)
+      : undefined;
+
   return {
     ...(typeof obj.nombre === 'string' ? { nombre: obj.nombre } : {}),
     ...(typeof obj.responsable === 'string' ? { responsable: obj.responsable } : {}),
@@ -838,6 +871,14 @@ export function sanitizeTallerPartial(raw: unknown): Partial<TallerConfig> {
     ...(typeof obj.clabeTarjeta === 'string'
       ? { clabeTarjeta: obj.clabeTarjeta.trim().slice(0, 32) }
       : {}),
+    ...(descDist !== undefined ? { descDistribuidorPct: descDist } : {}),
+    ...(precioTramo !== undefined ? { precioListaTramo: precioTramo } : {}),
+    ...(utilidadPct !== undefined ? { utilidadManoObraPct: utilidadPct } : {}),
+    ...(tarifasBase ? { tarifasBase } : {}),
+    ...(rellenoPreciosM2 ? { rellenoPreciosM2 } : {}),
+    ...(ajustesColorPerfilPct ? { ajustesColorPerfilPct } : {}),
+    ...(preciosPorAcabado ? { preciosPorAcabado } : {}),
+    ...(herrajesPrecios ? { herrajesPrecios } : {}),
   };
 }
 

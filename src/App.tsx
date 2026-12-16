@@ -143,6 +143,7 @@ import {
   CotizacionGuardada,
   DEFAULT_CONTRATO_CLIENTE,
   DEFAULT_HOJA_CONDITIONS,
+  DEFAULT_TALLER,
   FormulaPersonalizada,
   getOrCreateDeviceId,
   getPerfilFotoUrl,
@@ -1998,7 +1999,55 @@ function AppContent() {
             prev.ubicacion ||
             formatEstadoMunicipio(nextEstado, nextMunicipio, remote.ubicacion) ||
             '';
+          const nextTarifasBase =
+            remote.tarifasBase && Object.keys(remote.tarifasBase).length > 0
+              ? { ...remote.tarifasBase, ...(prev.tarifasBase || {}) }
+              : prev.tarifasBase;
+          const nextRellenoPreciosM2 =
+            remote.rellenoPreciosM2 && Object.keys(remote.rellenoPreciosM2).length > 0
+              ? { ...remote.rellenoPreciosM2, ...(prev.rellenoPreciosM2 || {}) }
+              : prev.rellenoPreciosM2;
+          const nextAjustesColorPerfilPct =
+            remote.ajustesColorPerfilPct && Object.keys(remote.ajustesColorPerfilPct).length > 0
+              ? { ...remote.ajustesColorPerfilPct, ...(prev.ajustesColorPerfilPct || {}) }
+              : prev.ajustesColorPerfilPct;
+          const nextPreciosPorAcabado =
+            remote.preciosPorAcabado && Object.keys(remote.preciosPorAcabado).length > 0
+              ? { ...remote.preciosPorAcabado, ...(prev.preciosPorAcabado || {}) }
+              : prev.preciosPorAcabado;
+          const nextHerrajesPrecios =
+            remote.herrajesPrecios && Object.keys(remote.herrajesPrecios).length > 0
+              ? { ...remote.herrajesPrecios, ...(prev.herrajesPrecios || {}) }
+              : prev.herrajesPrecios;
+          const nextDescDistribuidorPct =
+            prev.descDistribuidorPct === DEFAULT_TALLER.descDistribuidorPct &&
+            typeof remote.descDistribuidorPct === 'number'
+              ? remote.descDistribuidorPct
+              : prev.descDistribuidorPct;
+          const nextPrecioListaTramo =
+            prev.precioListaTramo === DEFAULT_TALLER.precioListaTramo &&
+            typeof remote.precioListaTramo === 'number'
+              ? remote.precioListaTramo
+              : prev.precioListaTramo;
+          const nextUtilidadManoObraPct =
+            (prev.utilidadManoObraPct ?? DEFAULT_TALLER.utilidadManoObraPct) ===
+              DEFAULT_TALLER.utilidadManoObraPct &&
+            typeof remote.utilidadManoObraPct === 'number'
+              ? remote.utilidadManoObraPct
+              : prev.utilidadManoObraPct;
+
+          const tariffsChanged =
+            nextTarifasBase !== prev.tarifasBase ||
+            nextRellenoPreciosM2 !== prev.rellenoPreciosM2 ||
+            nextAjustesColorPerfilPct !== prev.ajustesColorPerfilPct ||
+            nextPreciosPorAcabado !== prev.preciosPorAcabado ||
+            nextHerrajesPrecios !== prev.herrajesPrecios ||
+            nextDescDistribuidorPct !== prev.descDistribuidorPct ||
+            nextPrecioListaTramo !== prev.precioListaTramo ||
+            nextUtilidadManoObraPct !== prev.utilidadManoObraPct;
+
           if (
+            !tariffsChanged &&
             nextBanco === (prev.banco || '') &&
             nextTitular === (prev.titularCuenta || '') &&
             nextClabe === (prev.clabeTarjeta || '') &&
@@ -2016,8 +2065,28 @@ function AppContent() {
             estado: nextEstado,
             municipio: nextMunicipio,
             ubicacion: nextUbicacion,
+            descDistribuidorPct: nextDescDistribuidorPct,
+            precioListaTramo: nextPrecioListaTramo,
+            utilidadManoObraPct: nextUtilidadManoObraPct,
+            tarifasBase: nextTarifasBase,
+            rellenoPreciosM2: nextRellenoPreciosM2,
+            ajustesColorPerfilPct: nextAjustesColorPerfilPct,
+            preciosPorAcabado: nextPreciosPorAcabado,
+            herrajesPrecios: nextHerrajesPrecios,
           };
         });
+        if (remote.tarifasBase && Object.keys(remote.tarifasBase).length > 0 && !editingPartidaId) {
+          setPrecioInput((currPrice) => {
+            const currentLineDefault = LINEAS_CONFIG[params.linea]?.tarifaBaseDefault;
+            const localOverride = taller.tarifasBase?.[params.linea];
+            if (localOverride !== undefined) return localOverride;
+            const remoteRate = remote.tarifasBase?.[params.linea];
+            if (typeof remoteRate === 'number' && remoteRate > 0 && currPrice === currentLineDefault) {
+              return remoteRate;
+            }
+            return currPrice;
+          });
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -2032,7 +2101,21 @@ function AppContent() {
 
   useEffect(() => {
     saveTaller(taller);
-    if (isTallerOnboardingComplete(taller) || taller.banco || taller.titularCuenta || taller.clabeTarjeta) {
+    const hasCustomTarifas =
+      Object.keys(taller.tarifasBase || {}).length > 0 ||
+      Object.keys(taller.rellenoPreciosM2 || {}).length > 0 ||
+      Object.keys(taller.ajustesColorPerfilPct || {}).length > 0 ||
+      taller.descDistribuidorPct !== DEFAULT_TALLER.descDistribuidorPct ||
+      taller.precioListaTramo !== DEFAULT_TALLER.precioListaTramo ||
+      (taller.utilidadManoObraPct ?? DEFAULT_TALLER.utilidadManoObraPct) !==
+        DEFAULT_TALLER.utilidadManoObraPct;
+    if (
+      isTallerOnboardingComplete(taller) ||
+      taller.banco ||
+      taller.titularCuenta ||
+      taller.clabeTarjeta ||
+      hasCustomTarifas
+    ) {
       void syncTallerProfileToCloud({
         deviceId,
         nombre: taller.nombre,
@@ -2045,6 +2128,14 @@ function AppContent() {
         titularCuenta: taller.titularCuenta || '',
         clabeTarjeta: taller.clabeTarjeta || '',
         clienteDefault: taller.clienteDefault || '',
+        descDistribuidorPct: taller.descDistribuidorPct,
+        precioListaTramo: taller.precioListaTramo,
+        utilidadManoObraPct: taller.utilidadManoObraPct ?? DEFAULT_TALLER.utilidadManoObraPct,
+        tarifasBase: taller.tarifasBase as Record<string, number>,
+        rellenoPreciosM2: taller.rellenoPreciosM2,
+        ajustesColorPerfilPct: taller.ajustesColorPerfilPct as Record<string, number>,
+        preciosPorAcabado: taller.preciosPorAcabado as Record<string, number>,
+        herrajesPrecios: taller.herrajesPrecios,
         termsAcceptedAt: taller.termsAcceptedAt ?? null,
         preferredTheme: resolvedTheme,
         preferredSkin: skin,
@@ -6186,6 +6277,7 @@ function AppContent() {
                   : patch;
               setTaller((prev) => {
                 const next = { ...prev, ...normalizedPatch };
+                saveTaller(next);
                 if (patch.toleranciasPorLinea && selectedFormulaId === 'std' && !editingPartidaId) {
                   setParams((curr) => ({
                     ...curr,
@@ -6197,6 +6289,11 @@ function AppContent() {
                 }
                 return next;
               });
+              if (patch.tarifasBase !== undefined && !editingPartidaId) {
+                const updatedLineRate =
+                  patch.tarifasBase[params.linea] ?? LINEAS_CONFIG[params.linea].tarifaBaseDefault;
+                setPrecioInput(updatedLineRate);
+              }
               if (nextDefaultAnticipo !== undefined) {
                 setHoja((prevHoja) => {
                   if (
@@ -6211,7 +6308,14 @@ function AppContent() {
               }
             }}
             onRestablecerTarifas={() => {
-              setTaller((prev) => ({ ...prev, tarifasBase: {} }));
+              setTaller((prev) => {
+                const next = { ...prev, tarifasBase: {} };
+                saveTaller(next);
+                return next;
+              });
+              if (!editingPartidaId) {
+                setPrecioInput(LINEAS_CONFIG[params.linea].tarifaBaseDefault);
+              }
               showToast('Tarifas restablecidas');
             }}
             onOpenPro={() => openGlobalModal('pro')}

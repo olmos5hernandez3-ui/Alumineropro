@@ -1,6 +1,7 @@
 import {
   COLORES_CONFIG,
   ColorId,
+  DEFAULT_VIDRIO_CLARO6_M2,
   getRellenoLabel,
   getRellenoPrecioM2,
   LINEAS_CONFIG,
@@ -42,6 +43,7 @@ export interface PresupuestoInteractivoPartida {
   areaM2?: number;
   areaVidrioM2?: number;
   rellenoPrecioBaseM2?: number;
+  tarifaLineaBaseM2?: number;
   baseTotalLinea?: number;
   colorInicial?: ColorId;
   vidrioInicial?: VidrioId;
@@ -277,6 +279,14 @@ export function buildPresupuestoInteractivoFromHoja(params: {
     const rellenoPrecioBaseM2 = p.relleno
       ? getRellenoPrecioM2(p.relleno, taller.rellenoPreciosM2, vidrioInicial)
       : undefined;
+    const tarifaLineaBaseM2 =
+      typeof p.precioInput === 'number' && Number.isFinite(p.precioInput) && p.precioInput > 0
+        ? Math.round(p.precioInput * 100) / 100
+        : typeof taller.tarifasBase?.[p.linea] === 'number' &&
+            Number.isFinite(taller.tarifasBase[p.linea]) &&
+            (taller.tarifasBase[p.linea] as number) > 0
+          ? Math.round((taller.tarifasBase[p.linea] as number) * 100) / 100
+          : LINEAS_CONFIG[p.linea]?.tarifaBaseDefault;
 
     return {
       id: String(p.id || `item-${idx + 1}`).slice(0, 64),
@@ -289,6 +299,9 @@ export function buildPresupuestoInteractivoFromHoja(params: {
       areaM2,
       areaVidrioM2,
       ...(typeof rellenoPrecioBaseM2 === 'number' ? { rellenoPrecioBaseM2 } : {}),
+      ...(typeof tarifaLineaBaseM2 === 'number' && Number.isFinite(tarifaLineaBaseM2) && tarifaLineaBaseM2 > 0
+        ? { tarifaLineaBaseM2 }
+        : {}),
       baseTotalLinea: totalLinea,
       colorInicial,
       vidrioInicial,
@@ -417,8 +430,40 @@ export function recalculatePresupuestoWithAcabados(
 
     const canSwitchApertura = canPartidaSwitchCorredizaProyeccion(item);
 
-    const deltaColor =
-      ((cfg.coloresExtraM2[selColor] ?? 0) - (cfg.coloresExtraM2[baseColor] ?? 0)) * areaM2 * qty;
+    const lineRateFromCfg =
+      item.lineaId && typeof cfg.tarifasBase?.[item.lineaId] === 'number' && cfg.tarifasBase[item.lineaId] > 0
+        ? cfg.tarifasBase[item.lineaId]
+        : undefined;
+    const resolvedLineRateM2 =
+      typeof item.tarifaLineaBaseM2 === 'number' &&
+      Number.isFinite(item.tarifaLineaBaseM2) &&
+      item.tarifaLineaBaseM2 > 0
+        ? item.tarifaLineaBaseM2
+        : lineRateFromCfg;
+
+    const usePerLinePct =
+      cfg.coloresExtraPorPct !== false &&
+      Boolean(cfg.coloresAjustePct) &&
+      typeof resolvedLineRateM2 === 'number' &&
+      resolvedLineRateM2 > 0;
+
+    let deltaColor = 0;
+    if (usePerLinePct && cfg.coloresAjustePct) {
+      const claro6Base =
+        typeof cfg.vidriosPrecioM2?.claro6 === 'number' && Number.isFinite(cfg.vidriosPrecioM2.claro6)
+          ? cfg.vidriosPrecioM2.claro6
+          : DEFAULT_VIDRIO_CLARO6_M2;
+      const esMosq = item.lineaId === 'mosq-fijo' || item.lineaId === 'mosq-corredizo';
+      const perfilBaseM2 = Math.max(0, resolvedLineRateM2 - (esMosq ? 0 : claro6Base));
+      const selPct = Number(cfg.coloresAjustePct[selColor] ?? 0);
+      const basePct = Number(cfg.coloresAjustePct[baseColor] ?? 0);
+      const selExtraM2 = Math.round(perfilBaseM2 * (selPct / 100) * 100) / 100;
+      const baseExtraM2 = Math.round(perfilBaseM2 * (basePct / 100) * 100) / 100;
+      deltaColor = (selExtraM2 - baseExtraM2) * areaM2 * qty;
+    } else {
+      deltaColor =
+        ((cfg.coloresExtraM2[selColor] ?? 0) - (cfg.coloresExtraM2[baseColor] ?? 0)) * areaM2 * qty;
+    }
     const baseVidrioPrecioM2 =
       typeof item.rellenoPrecioBaseM2 === 'number' &&
       Number.isFinite(item.rellenoPrecioBaseM2) &&

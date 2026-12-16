@@ -62,6 +62,7 @@ import {
   PresupuestoInteractivoDoc,
   saveLocalPresupuestoInteractivo,
 } from '../utils/presupuestoInteractivo';
+import { buildAcabadosConfigFromTaller } from '../utils/presupuestoAcabadosLogic';
 import {
   publishPresupuestoInteractivoCloud,
   updatePresupuestoInteractivoPermitirAcabadosCloud,
@@ -2133,9 +2134,22 @@ export const HojaCotizacionView: React.FC<Props> = ({
             setPermitirClienteAcabados(enabled);
             setInteractiveQuoteDoc((prev) => {
               if (!prev) return prev;
+              const firstPartida = prev.partidas?.[0];
+              const firstSwitchable =
+                prev.partidas?.find((p) => p.admiteCambioApertura !== false) || firstPartida;
+              const freshAcabadosConfig = buildAcabadosConfigFromTaller({
+                taller,
+                colorBase: firstPartida?.colorInicial ?? prev.acabadosConfig?.colorBase ?? 'natural',
+                vidrioBase: firstPartida?.vidrioInicial ?? prev.acabadosConfig?.vidrioBase ?? 'claro6',
+                aperturaBase:
+                  firstSwitchable?.aperturaInicial ??
+                  prev.acabadosConfig?.aperturaBase ??
+                  'corrediza',
+              });
               const next: PresupuestoInteractivoDoc = {
                 ...prev,
                 permitirCambioAcabados: enabled,
+                acabadosConfig: freshAcabadosConfig,
                 updatedAt: Date.now(),
               };
               saveLocalPresupuestoInteractivo(next);
