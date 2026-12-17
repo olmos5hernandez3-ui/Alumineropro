@@ -33,6 +33,7 @@ import {
   HojaState,
   issueNextCotizacionFolio,
   loadClientes,
+  loadCotizacionesGuardadas,
   loadGlobalCatalogCache,
   loadGlobalCatalogCacheAsync,
   ObraAprobadaApartado,
@@ -80,6 +81,7 @@ import { PdfHeaderPreview } from './PdfHeaderCustomizer';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { estimateHojaBaseCost } from '../utils/marginTrafficLight';
+import { TicketPagoModal } from './TicketPagoModal';
 
 const LazyPdfPreviewModal = lazy(() =>
   import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
@@ -223,6 +225,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [accWasteOpen, setAccWasteOpen] = useState(false);
   const [accCondicionesOpen, setAccCondicionesOpen] = useState(false);
   const [contratoOpen, setContratoOpen] = useState(false);
+  const [ticketPagoTarget, setTicketPagoTarget] = useState<CotizacionGuardada | null>(null);
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
   const [interactiveQuoteDoc, setInteractiveQuoteDoc] = useState<PresupuestoInteractivoDoc | null>(null);
   const [interactiveShareUrl, setInteractiveShareUrl] = useState<string>('');
@@ -1260,17 +1263,37 @@ export const HojaCotizacionView: React.FC<Props> = ({
                     Lista para convertir en Contrato formal y pasar a Taller.
                   </div>
                 </div>
-                <button
-                  type="button"
-                  id="btn-hoja-banner-generar-contrato"
-                  onClick={() => {
-                    setContratoOpen(true);
-                    onPushSubModal?.('contrato');
-                  }}
-                  className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12.5px] cursor-pointer shrink-0 shadow"
-                >
-                  📝 Generar Contrato
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    id="btn-hoja-banner-registrar-pago"
+                    onClick={() => {
+                      const found =
+                        loadCotizacionesGuardadas().find(
+                          (c) => c.folio === cotizacionAprobadaDirecta.folio
+                        ) || null;
+                      if (found) {
+                        setTicketPagoTarget(found);
+                      } else {
+                        onShowToast('No se encontró la cotización guardada para registrar pago');
+                      }
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[12.5px] cursor-pointer shadow whitespace-nowrap"
+                  >
+                    Registrar Pago / Generar Ticket
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-hoja-banner-generar-contrato"
+                    onClick={() => {
+                      setContratoOpen(true);
+                      onPushSubModal?.('contrato');
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[12.5px] cursor-pointer shadow whitespace-nowrap"
+                  >
+                    📝 Generar Contrato
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2206,6 +2229,14 @@ export const HojaCotizacionView: React.FC<Props> = ({
           onShowToast={onShowToast}
         />
       )}
+
+      <TicketPagoModal
+        open={ticketPagoTarget !== null}
+        cotizacion={ticketPagoTarget}
+        taller={taller}
+        onClose={() => setTicketPagoTarget(null)}
+        onShowToast={onShowToast}
+      />
     </section>
   );
 };

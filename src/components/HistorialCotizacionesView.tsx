@@ -49,6 +49,13 @@ import {
   VIDRIOS_CONFIG,
 } from '../utils/alumineroLogic';
 import type { DeduccionResumen } from '../utils/sobrantesWorkflow';
+import {
+  FINANZAS_UPDATED_EVENT,
+  getProyectoPaymentStatus,
+  loadPagosTaller,
+  PagoProyectoRecord,
+} from '../utils/finanzasLogic';
+import { TicketPagoModal } from './TicketPagoModal';
 
 interface Props {
   isOnline?: boolean;
@@ -110,6 +117,8 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     cotizacion: CotizacionGuardada;
     resumen?: DeduccionResumen | null;
   } | null>(null);
+  const [pagosTaller, setPagosTaller] = useState<PagoProyectoRecord[]>(() => loadPagosTaller());
+  const [ticketCotizacion, setTicketCotizacion] = useState<CotizacionGuardada | null>(null);
 
   useEffect(() => {
     const syncLocal = () => {
@@ -137,6 +146,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
           : loadCotizacionesGuardadas();
       setItems(merged);
       setPendingQueue(loadOfflineCotizacionesQueue());
+      setPagosTaller(loadPagosTaller());
       return merged;
     };
 
@@ -145,11 +155,13 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
     window.addEventListener('focus', syncLocal);
     window.addEventListener('storage', syncLocal);
     window.addEventListener('aluminero:cotizaciones-updated', syncLocal);
+    window.addEventListener(FINANZAS_UPDATED_EVENT, syncLocal);
     window.addEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     return () => {
       window.removeEventListener('focus', syncLocal);
       window.removeEventListener('storage', syncLocal);
       window.removeEventListener('aluminero:cotizaciones-updated', syncLocal);
+      window.removeEventListener(FINANZAS_UPDATED_EVENT, syncLocal);
       window.removeEventListener(OFFLINE_SYNC_QUEUE_EVENT, syncLocal);
     };
   }, []);
@@ -474,13 +486,21 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                 </div>
               )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn-banner-registrar-pago"
+              onClick={() => setTicketCotizacion(recienAprobada.cotizacion)}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-white font-extrabold text-[13px] cursor-pointer shadow whitespace-nowrap"
+            >
+              Registrar Pago / Generar Ticket
+            </button>
             {onGenerarContrato && (
               <button
                 type="button"
                 id="btn-banner-generar-contrato"
                 onClick={() => onGenerarContrato(recienAprobada.cotizacion)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[13px] cursor-pointer shadow"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[13px] cursor-pointer shadow whitespace-nowrap"
               >
                 📝 Generar Contrato
               </button>
@@ -722,6 +742,31 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
                         <strong className="mono text-blue-700 font-extrabold">
                           {formatMXN(c.total)}
                         </strong>
+                        {(() => {
+                          const pStatus = getProyectoPaymentStatus(c, pagosTaller);
+                          if (pStatus.pagadoHastaHoy <= 0 && c.estado !== 'aprobada') return null;
+                          return (
+                            <span className="ml-2 mono text-[11.5px]">
+                              {' · '}
+                              {pStatus.liquidado ? (
+                                <strong className="text-emerald-700">LIQUIDADO 100%</strong>
+                              ) : pStatus.pagadoHastaHoy > 0 ? (
+                                <span className="text-slate-700">
+                                  Pagado:{' '}
+                                  <strong className="text-emerald-700">
+                                    {formatMXN(pStatus.pagadoHastaHoy)}
+                                  </strong>{' '}
+                                  · Saldo:{' '}
+                                  <strong className="text-amber-700">
+                                    {formatMXN(pStatus.saldoPendiente)}
+                                  </strong>
+                                </span>
+                              ) : (
+                                <span className="text-amber-700">Sin anticipo registrado</span>
+                              )}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {c.acabadosSeleccionados && (
@@ -804,12 +849,20 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
 
                       {c.estado === 'aprobada' && (
                         <>
+                          <button
+                            type="button"
+                            data-action="registrar-pago-ticket"
+                            onClick={() => setTicketCotizacion(c)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-extrabold cursor-pointer shadow-sm whitespace-nowrap"
+                          >
+                            Registrar Pago / Generar Ticket
+                          </button>
                           {onGenerarContrato && (
                             <button
                               type="button"
                               data-action="generar-contrato"
                               onClick={() => onGenerarContrato(c)}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0B2545] hover:bg-blue-900 text-white text-[12px] font-extrabold cursor-pointer shadow-sm"
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0B2545] hover:bg-blue-900 text-white text-[12px] font-extrabold cursor-pointer shadow-sm whitespace-nowrap"
                             >
                               📝 Generar Contrato
                             </button>
@@ -1155,6 +1208,18 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
+                id="btn-cotizacion-registrar-pago"
+                onClick={() => {
+                  const target = selectedDetail;
+                  setSelectedDetailId(null);
+                  setTicketCotizacion(target);
+                }}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-md whitespace-nowrap"
+              >
+                Registrar Pago / Generar Ticket
+              </button>
+              <button
+                type="button"
                 id="btn-cotizacion-reenviar-wa"
                 onClick={() => setResendPanelOpen((prev) => !prev)}
                 className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-extrabold cursor-pointer shadow-md"
@@ -1201,6 +1266,16 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
         </div>,
           document.body
         )}
+
+      <TicketPagoModal
+        open={ticketCotizacion !== null}
+        cotizacion={ticketCotizacion}
+        availableCotizaciones={items}
+        taller={taller || DEFAULT_TALLER}
+        onClose={() => setTicketCotizacion(null)}
+        onPagoSaved={() => setPagosTaller(loadPagosTaller())}
+        onShowToast={onShowToast}
+      />
     </section>
   );
 };

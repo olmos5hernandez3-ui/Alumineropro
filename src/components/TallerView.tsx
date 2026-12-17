@@ -71,6 +71,7 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { MisLineasChecklist } from './MisLineasSelector';
 import { PdfHeaderCustomizer } from './PdfHeaderCustomizer';
 import { PublicidadTallerCard } from './PublicidadTallerCard';
+import { FinanzasTallerPanel } from './FinanzasTallerPanel';
 import { getWorkLineShortLabels, WorkLineId } from '../utils/misLineasLogic';
 
 interface Props {
@@ -182,6 +183,7 @@ export const TallerView: React.FC<Props> = ({
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [lastBulkUndo, setLastBulkUndo] = useState<BulkAdjustmentUndoSnapshot | null>(null);
   const [misLineasOpen, setMisLineasOpen] = useState(true);
+  const [activeTallerTab, setActiveTallerTab] = useState<'config' | 'finanzas'>('config');
   const [metricasOpen, setMetricasOpen] = useState(false);
   const [identidadOpen, setIdentidadOpen] = useState(true);
   const [bancosOpen, setBancosOpen] = useState(false);
@@ -554,17 +556,68 @@ export const TallerView: React.FC<Props> = ({
 
   return (
     <section id="view-taller" className="screen-animate pb-6">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+      <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
             Mi Taller y Precios
           </h1>
           <p className="m-0 text-[12.5px] text-slate-600 dark:text-slate-300">
-            Personaliza el encabezado de tus PDF, tarifas, métricas, descuentos y fórmulas de corte
+            Administra tus finanzas de caja, gastos extra, tarifas, encabezados PDF y fórmulas de corte
           </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Secciones de Mi Taller"
+          className={`grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto ${
+            isDark
+              ? 'bg-[#0b1322] border-slate-700'
+              : 'bg-slate-200/80 border-slate-300'
+          }`}
+        >
+          <button
+            type="button"
+            id="btn-taller-tab-config"
+            role="tab"
+            aria-selected={activeTallerTab === 'config'}
+            onClick={() => setActiveTallerTab('config')}
+            className={`min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-[12.5px] leading-tight font-extrabold cursor-pointer transition-colors text-center sm:whitespace-nowrap ${
+              activeTallerTab === 'config'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : isDark
+                  ? 'text-slate-300 hover:text-white'
+                  : 'text-slate-700 hover:text-slate-950'
+            }`}
+          >
+            Configuración y Precios
+          </button>
+          <button
+            type="button"
+            id="btn-taller-tab-finanzas"
+            role="tab"
+            aria-selected={activeTallerTab === 'finanzas'}
+            onClick={() => setActiveTallerTab('finanzas')}
+            className={`min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11.5px] sm:text-[12.5px] leading-tight font-extrabold cursor-pointer transition-colors text-center sm:whitespace-nowrap ${
+              activeTallerTab === 'finanzas'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : isDark
+                  ? 'text-slate-300 hover:text-white'
+                  : 'text-slate-700 hover:text-slate-950'
+            }`}
+          >
+            Finanzas del Taller / Caja y Ganancias
+          </button>
         </div>
       </div>
 
+      {activeTallerTab === 'finanzas' ? (
+        <FinanzasTallerPanel
+          taller={taller}
+          isDark={isDark}
+          onShowToast={onShowToast}
+        />
+      ) : (
+        <>
       {/* 0. Mis Líneas de Trabajo (Filtro rápido de taller) */}
       {onUpdateMisLineas && (
         <CollapsibleAccordion
@@ -2960,6 +3013,8 @@ export const TallerView: React.FC<Props> = ({
             />
           </div>
         </CollapsibleAccordion>
+      )}
+        </>
       )}
     </section>
   );

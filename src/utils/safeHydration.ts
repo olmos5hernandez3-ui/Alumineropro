@@ -817,6 +817,8 @@ export function normalizeCloudBackupPayload(
     ...(obj.homeMenuLayout !== undefined
       ? { homeMenuLayout: normalizeHomeMenuLayout(obj.homeMenuLayout ?? DEFAULT_HOME_MENU_LAYOUT) }
       : {}),
+    ...(Array.isArray(obj.pagosTaller) ? { pagosTaller: obj.pagosTaller } : {}),
+    ...(Array.isArray(obj.gastosTaller) ? { gastosTaller: obj.gastosTaller } : {}),
     updatedAt: toFiniteTimestamp(obj.updatedAt) ?? Date.now(),
   };
 }
@@ -906,6 +908,9 @@ export const PRESERVE_KEYS_ON_REPAIR = new Set([
   'aluminero_skin_variant_v1',
   'aluminero_home_menu_layout_v1',
   'aluminero-avatar-tips',
+  'aluminero_finanzas_pagos_v1',
+  'aluminero_finanzas_gastos_v1',
+  'aluminero_finanzas_recibo_seq_v1',
 ]);
 
 /**

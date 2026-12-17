@@ -129,6 +129,9 @@ export const KEYS = {
   REFERRAL_5D_BONUS: 'aluminero_referral_5d_bonus_v1',
   INVENTARIO_ALERTAS: 'aluminero_inv_alertas_v1',
   CORTESIAS_VITALICIAS: 'aluminero_cortesias_vitalicias_v1',
+  FINANZAS_PAGOS: 'aluminero_finanzas_pagos_v1',
+  FINANZAS_GASTOS: 'aluminero_finanzas_gastos_v1',
+  FINANZAS_RECIBO_SEQ: 'aluminero_recibo_seq_v1',
 };
 
 export const REFERRED_BY_ID_STORAGE_KEY = 'referred_by_id';
@@ -199,6 +202,8 @@ export interface CloudAccountBackupPayload {
   notas?: NotaObra[];
   formulas?: FormulaPersonalizada[];
   homeMenuLayout?: HomeMenuLayout;
+  pagosTaller?: unknown[];
+  gastosTaller?: unknown[];
   updatedAt: number;
 }
 
@@ -437,6 +442,8 @@ export interface AlumineroBackupPayload {
   sugerenciasWhatsapp?: string;
   trabajosAntesDespues?: TrabajoAntesDespuesItem[];
   recordatorios?: CotizacionReminder[];
+  pagosTaller?: unknown[];
+  gastosTaller?: unknown[];
 }
 
 export function makePerfilFotoKey(perfilId: PerfilCatalogoId, lineaId?: LineaId | 'all'): string {

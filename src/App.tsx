@@ -97,6 +97,15 @@ import {
   saveLocalPresupuestoInteractivo,
 } from './utils/presupuestoInteractivo';
 import {
+  loadGastosTaller,
+  loadPagosTaller,
+  notifyFinanzasUpdated,
+  saveGastosTaller,
+  savePagosTaller,
+  type GastoTallerRecord,
+  type PagoProyectoRecord,
+} from './utils/finanzasLogic';
+import {
   buildPartidasForModulacionFromCotizacion,
   buildPresupuestoInteractivoFromCotizacionGuardada,
 } from './utils/cotizacionToModulacion';
@@ -1345,6 +1354,8 @@ function AppContent() {
     notas,
     formulas,
     homeMenuLayout,
+    pagosTaller: loadPagosTaller(),
+    gastosTaller: loadGastosTaller(),
     updatedAt: Date.now(),
   });
 
@@ -4310,6 +4321,35 @@ function AppContent() {
       });
     }
 
+    let finanzasRestored = false;
+    if (Array.isArray(payload.pagosTaller) && payload.pagosTaller.length > 0) {
+      const existing = loadPagosTaller();
+      const byId = new Map<string, PagoProyectoRecord>(existing.map((p) => [p.id, p]));
+      for (const rawPago of payload.pagosTaller) {
+        const p = rawPago as Partial<PagoProyectoRecord> | null;
+        if (p && typeof p.id === 'string' && p.id && typeof p.monto === 'number') {
+          byId.set(p.id, p as PagoProyectoRecord);
+          finanzasRestored = true;
+        }
+      }
+      savePagosTaller(Array.from(byId.values()));
+    }
+    if (Array.isArray(payload.gastosTaller) && payload.gastosTaller.length > 0) {
+      const existing = loadGastosTaller();
+      const byId = new Map<string, GastoTallerRecord>(existing.map((g) => [g.id, g]));
+      for (const rawGasto of payload.gastosTaller) {
+        const g = rawGasto as Partial<GastoTallerRecord> | null;
+        if (g && typeof g.id === 'string' && g.id && typeof g.monto === 'number') {
+          byId.set(g.id, g as GastoTallerRecord);
+          finanzasRestored = true;
+        }
+      }
+      saveGastosTaller(Array.from(byId.values()));
+    }
+    if (finanzasRestored) {
+      notifyFinanzasUpdated();
+    }
+
     const notasRestored = payload.notas?.length || 0;
     showToast(
       `Respaldo importado: ${importedPhotosCount} fotos de perfiles y ${notasRestored} notas restauradas`,
@@ -5645,6 +5685,8 @@ function AppContent() {
     sugerenciasWhatsapp,
     trabajosAntesDespues,
     recordatorios: cotizacionReminders,
+    pagosTaller: loadPagosTaller(),
+    gastosTaller: loadGastosTaller(),
   };
 
   if (sessionEnded) {
@@ -8065,6 +8107,34 @@ function AppContent() {
                 }
                 if (safeBackup.homeMenuLayout) {
                   setHomeMenuLayout(saveHomeMenuLayout(normalizeHomeMenuLayout(safeBackup.homeMenuLayout)));
+                }
+                let cloudFinanzasUpdated = false;
+                if (Array.isArray(safeBackup.pagosTaller) && safeBackup.pagosTaller.length > 0) {
+                  const existing = loadPagosTaller();
+                  const byId = new Map<string, PagoProyectoRecord>(existing.map((p) => [p.id, p]));
+                  for (const rawPago of safeBackup.pagosTaller) {
+                    const p = rawPago as Partial<PagoProyectoRecord> | null;
+                    if (p && typeof p.id === 'string' && p.id && typeof p.monto === 'number') {
+                      byId.set(p.id, p as PagoProyectoRecord);
+                      cloudFinanzasUpdated = true;
+                    }
+                  }
+                  savePagosTaller(Array.from(byId.values()));
+                }
+                if (Array.isArray(safeBackup.gastosTaller) && safeBackup.gastosTaller.length > 0) {
+                  const existing = loadGastosTaller();
+                  const byId = new Map<string, GastoTallerRecord>(existing.map((g) => [g.id, g]));
+                  for (const rawGasto of safeBackup.gastosTaller) {
+                    const g = rawGasto as Partial<GastoTallerRecord> | null;
+                    if (g && typeof g.id === 'string' && g.id && typeof g.monto === 'number') {
+                      byId.set(g.id, g as GastoTallerRecord);
+                      cloudFinanzasUpdated = true;
+                    }
+                  }
+                  saveGastosTaller(Array.from(byId.values()));
+                }
+                if (cloudFinanzasUpdated) {
+                  notifyFinanzasUpdated();
                 }
               }
             } catch (backupErr) {
