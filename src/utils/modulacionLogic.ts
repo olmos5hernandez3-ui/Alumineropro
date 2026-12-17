@@ -74,6 +74,39 @@ export type ModulacionSeccionId =
   | 'hoja-movil-2'
   | 'mosquitero';
 
+export type PuertaBatienteVariante = 'puerta-nacional' | 'serie-3';
+export type PuertaBatienteMarcoClave = '8550' | '8570' | '5844';
+
+function resolvePuertaBatienteMarcoMeta(clave?: PuertaBatienteMarcoClave): {
+  clave: PuertaBatienteMarcoClave;
+  codigo: string;
+  perfilId: PerfilCatalogoId;
+  nombre: string;
+} {
+  if (clave === '8570') {
+    return {
+      clave: '8570',
+      codigo: '8570',
+      perfilId: 'alumer_8570',
+      nombre: 'Batiente (8570)',
+    };
+  }
+  if (clave === '5844') {
+    return {
+      clave: '5844',
+      codigo: '5844',
+      perfilId: 'alumer_5844',
+      nombre: 'Batiente (5844)',
+    };
+  }
+  return {
+    clave: '8550',
+    codigo: '8550',
+    perfilId: 'alumer_8550',
+    nombre: 'Batiente con venas (8550)',
+  };
+}
+
 export interface ModulacionSeccionMeta {
   id: ModulacionSeccionId;
   titulo: string;
@@ -159,8 +192,8 @@ export function getModulacionSeccionesMeta(
           esCorrediza?: boolean;
           esFija?: boolean;
         }
-  ): { isSlidingWindow: boolean; isFixedWindow: boolean } => {
-    if (!item) return { isSlidingWindow: false, isFixedWindow: false };
+  ): { isSlidingWindow: boolean; isFixedWindow: boolean; isDoorBatiente: boolean } => {
+    if (!item) return { isSlidingWindow: false, isFixedWindow: false, isDoorBatiente: false };
     const modeloId = typeof item === 'string' ? item : item.modeloId;
     const found = modeloId ? MODULACION_MODELOS.find((m) => m.id === modeloId) : undefined;
     const categoria =
@@ -176,18 +209,27 @@ export function getModulacionSeccionesMeta(
     return {
       isSlidingWindow: categoria === 'ventanas' && esCorrediza,
       isFixedWindow: categoria === 'ventanas' && esFija,
+      isDoorBatiente: modeloId === 'door-batiente',
     };
   };
 
   let useMarco = false;
+  let marcoTitulo = 'Marco';
   let marcoSubtitulo = 'Jamba superior, jambas laterales y riel perimetral del vano';
+  let isDoorBatienteOnly = false;
 
   if (Array.isArray(modeloOrContext)) {
     if (modeloOrContext.length > 0) {
       const resolvedList = modeloOrContext.map((entry) => resolveSingle(entry.modeloId));
       const allSlidingWindows = resolvedList.every((r) => r.isSlidingWindow);
       const allFrameOnlyWindows = resolvedList.every((r) => r.isSlidingWindow || r.isFixedWindow);
-      if (allSlidingWindows) {
+      const allDoorBatiente = resolvedList.every((r) => r.isDoorBatiente);
+      if (allDoorBatiente) {
+        useMarco = true;
+        isDoorBatienteOnly = true;
+        marcoTitulo = 'Marco / Contramarco';
+        marcoSubtitulo = 'Batiente perimetral en 3 piezas (1 cabezal + 2 laterales, sin riel inferior)';
+      } else if (allSlidingWindows) {
         useMarco = true;
         marcoSubtitulo = 'Jamba superior, jambas laterales y riel perimetral del vano';
       } else if (allFrameOnlyWindows) {
@@ -197,7 +239,12 @@ export function getModulacionSeccionesMeta(
     }
   } else if (modeloOrContext) {
     const r = resolveSingle(modeloOrContext);
-    if (r.isSlidingWindow) {
+    if (r.isDoorBatiente) {
+      useMarco = true;
+      isDoorBatienteOnly = true;
+      marcoTitulo = 'Marco / Contramarco';
+      marcoSubtitulo = 'Batiente perimetral en 3 piezas (1 cabezal + 2 laterales, sin riel inferior)';
+    } else if (r.isSlidingWindow) {
       useMarco = true;
       marcoSubtitulo = 'Jamba superior, jambas laterales y riel perimetral del vano';
     } else if (r.isFixedWindow) {
@@ -207,12 +254,21 @@ export function getModulacionSeccionesMeta(
   }
 
   return MODULACION_SECCIONES_META.map((sec) => {
-    if (sec.id !== 'contramarco' || !useMarco) return sec;
-    return {
-      ...sec,
-      titulo: 'Marco',
-      subtitulo: marcoSubtitulo,
-    };
+    if (sec.id === 'contramarco' && useMarco) {
+      return {
+        ...sec,
+        titulo: marcoTitulo,
+        subtitulo: marcoSubtitulo,
+      };
+    }
+    if (sec.id === 'hoja-movil' && isDoorBatienteOnly) {
+      return {
+        ...sec,
+        titulo: 'Hoja Móvil',
+        subtitulo: 'Perfiles reales de hoja para puerta batiente nacional',
+      };
+    }
+    return sec;
   });
 }
 
@@ -533,6 +589,9 @@ export interface ModulacionCalculoResult {
   hojas?: number;
   distribucionHojas?: string;
   configuracionHojas?: ConfiguracionHojasCorrediza;
+  puertaBatienteVariante?: PuertaBatienteVariante;
+  puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
+  conIntermedioPuerta?: boolean;
   perfiles: ModulacionPerfilCorteRow[];
   vidrios: CorteVidrio[];
   totalAluminioM: number;
@@ -552,7 +611,7 @@ const PROFILE_CODES: Record<string, string> = {
   alumer_9382c: '9082 C',
   alumer_7828: '7818',
   chambrana: 'CH-19',
-  batiente: 'BAT-76',
+  batiente: '8550',
   alumer_9135: 'ALM-9135',
   alumer_9112: 'ALM-9112',
   alumer_9136: 'ALM-9136',
@@ -562,15 +621,17 @@ const PROFILE_CODES: Record<string, string> = {
   alumer_9114: 'ALM-9114',
   alumer_7315: 'ALM-7315',
   alumer_9115: 'ALM-9115',
-  alumer_9207: 'ALM-9207',
-  alumer_9204: 'ALM-9204',
-  alumer_5844: 'ALM-5844',
+  alumer_9207: '9207',
+  alumer_9204: '9204',
+  alumer_9236: '9236',
+  alumer_5844: '5844',
+  alumer_8570: '8570',
   alumer_5060: 'ALM-5060',
-  alumer_9183: 'ALM-9183',
-  alumer_9187: 'ALM-9187',
-  alumer_8550: 'ALM-8550',
-  alumer_6370: 'ALM-6370',
-  alumer_9184: 'ALM-9184',
+  alumer_9183: '9183',
+  alumer_9187: '9187',
+  alumer_8550: '8550',
+  alumer_6370: '6370',
+  alumer_9184: '9184',
   alumer_12756: 'ALM-12756',
   alumer_11032: 'ALM-11032',
   alumer_11174: 'ALM-11174',
@@ -655,6 +716,12 @@ export interface ModulacionCorredizaOptions {
   /** Indica si la ventana lleva fijo superior o inferior (en cuyo caso se mantiene Cabezal 7836) */
   tieneFijoSupInf?: boolean;
   brandId?: string | null;
+  /** Puerta Batiente Nacional: armado estándar Serie Puerta Nacional o variante Serie 3" */
+  puertaBatienteVariante?: PuertaBatienteVariante;
+  /** Puerta Batiente Nacional: clave de perfil de marco Batiente (8550, 8570 o 5844) */
+  puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
+  /** Puerta Batiente Nacional: incluir travesaño Intermedio (9183) en hoja estándar */
+  conIntermedioPuerta?: boolean;
 }
 
 export function getPerfilesBaseModulacion(
@@ -670,6 +737,180 @@ export function getPerfilesBaseModulacion(
   const isGuillotina = modelo.id === 'win-guillotina';
   const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
   const isSerie4600MonumentalXX = serieId === 'serie-4600' && modelo.id === 'win-corrediza';
+
+  // Puerta Batiente Nacional (desvinculada por completo de perfiles corredizos de ventana 7836/7825/9957/7847/7848)
+  if (modelo.id === 'door-batiente') {
+    const marcoMeta = resolvePuertaBatienteMarcoMeta(options.puertaBatienteMarcoClave);
+    const variante: PuertaBatienteVariante =
+      options.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional';
+    const incluirIntermedio = options.conIntermedioPuerta !== false;
+
+    const puertaBase: PerfilBaseModulacion[] = [
+      {
+        id: 'batiente_marco_sup',
+        seccion: 'contramarco',
+        codigo: marcoMeta.codigo,
+        perfilId: marcoMeta.perfilId,
+        nombre: `${marcoMeta.nombre} — Cabezal Marco`,
+        rol: 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
+        orientacion: 'horizontal',
+        cantidad: 1,
+        cantidadLabel: 'x1 horizontal',
+        calcRule: 'contramarco',
+      },
+      {
+        id: 'batiente_marco_lat',
+        seccion: 'contramarco',
+        codigo: marcoMeta.codigo,
+        perfilId: marcoMeta.perfilId,
+        nombre: `${marcoMeta.nombre} — Laterales Marco`,
+        rol: '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        calcRule: 'jamba',
+      },
+    ];
+
+    if (variante === 'serie-3') {
+      puertaBase.push(
+        {
+          id: 'puerta_s3_cerco_9236',
+          seccion: 'hoja-movil',
+          codigo: '9236',
+          perfilId: 'alumer_9236',
+          nombre: 'Cerco Chapa Serie 3" (9236)',
+          rol: 'Verticales laterales de hoja batiente Serie 3" (bisagras y chapa)',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'puerta_s3_cabezal_zoclo_7842',
+          seccion: 'hoja-movil',
+          codigo: '7842',
+          perfilId: 'zoclo2v',
+          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
+          rol: 'Horizontales superior (cabezal) e inferior (zoclo) de hoja puerta Serie 3"',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        }
+      );
+    } else {
+      puertaBase.push(
+        {
+          id: 'puerta_cerco_9204',
+          seccion: 'hoja-movil',
+          codigo: '9204',
+          perfilId: 'alumer_9204',
+          nombre: 'Cerco Chapa (9204)',
+          rol: '2 piezas verticales de hoja móvil Serie Puerta Nacional (bisagras y chapa)',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'puerta_cabezal_9207',
+          seccion: 'hoja-movil',
+          codigo: '9207',
+          perfilId: 'alumer_9207',
+          nombre: 'Cabezal (9207)',
+          rol: '1 pieza horizontal superior de la hoja móvil Serie Puerta Nacional',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'zoclo',
+        },
+        {
+          id: 'puerta_zoclo_9187',
+          seccion: 'hoja-movil',
+          codigo: '9187',
+          perfilId: 'alumer_9187',
+          nombre: 'Zoclo (9187)',
+          rol: '1 pieza horizontal inferior (pateador) de hoja Serie Puerta Nacional',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          calcRule: 'zoclo',
+        },
+        ...(incluirIntermedio
+          ? [
+              {
+                id: 'puerta_intermedio_9183',
+                seccion: 'hoja-movil' as const,
+                codigo: '9183',
+                perfilId: 'alumer_9183' as const,
+                nombre: 'Intermedio (9183)',
+                rol: '1 pieza horizontal central de refuerzo y división de hoja',
+                orientacion: 'horizontal' as const,
+                cantidad: 1,
+                cantidadLabel: 'x1 horizontal',
+                calcRule: 'traslape' as const,
+              },
+            ]
+          : []),
+        {
+          id: 'puerta_junquillo_v_6370',
+          seccion: 'hoja-movil',
+          codigo: '6370',
+          perfilId: 'alumer_6370',
+          nombre: 'Junquillo Vertical (6370)',
+          rol: 'Junquillo perimetral vertical para sujeción de vidrio o duela',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'cerco',
+        },
+        {
+          id: 'puerta_junquillo_h_6370',
+          seccion: 'hoja-movil',
+          codigo: '6370',
+          perfilId: 'alumer_6370',
+          nombre: 'Junquillo Horizontal (6370)',
+          rol: 'Junquillo perimetral horizontal para sujeción de vidrio o duela',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'zoclo',
+        }
+      );
+    }
+
+    if (conMosquitero) {
+      puertaBase.push(
+        {
+          id: 'mosq_h',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Horizontales)',
+          rol: 'Cabezal y zoclo de la hoja de malla mosquitera',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          calcRule: 'mosq_h',
+        },
+        {
+          id: 'mosq_v',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Verticales)',
+          rol: 'Laterales verticales de la hoja de malla mosquitera',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          calcRule: 'mosq_v',
+        }
+      );
+    }
+    return puertaBase;
+  }
+
   if (isSerie4600MonumentalXX) {
     const s4600Base: PerfilBaseModulacion[] = [
       {
@@ -1621,6 +1862,9 @@ export function calcularModulacionCortes(input: {
   usarZocloArribaAbajo?: boolean;
   tieneFijoSupInf?: boolean;
   brandId?: string | null;
+  puertaBatienteVariante?: PuertaBatienteVariante;
+  puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
+  conIntermedioPuerta?: boolean;
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   reglasDescuento?: DiscountRuleRecord[];
 }): ModulacionCalculoResult {
@@ -2007,6 +2251,231 @@ export function calcularModulacionCortes(input: {
         }
       );
     }
+  } else if (modelo.id === 'door-batiente') {
+    const marcoMeta = resolvePuertaBatienteMarcoMeta(input.puertaBatienteMarcoClave);
+    const variante: PuertaBatienteVariante =
+      input.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional';
+    const incluirIntermedio = input.conIntermedioPuerta !== false;
+    const marcoH = round2(Math.max(10, ancho));
+    const marcoV = round1(Math.max(10, alto - aj.puertaJambaAlto));
+    const hojaV = round1(Math.max(10, alto - aj.puertaLargueroAlto));
+    const hojaH = round1(Math.max(10, ancho - aj.puerta1HojaHorizAncho));
+    const junqV = round1(Math.max(10, hojaV - 13.1));
+    const junqH = hojaH;
+
+    perfiles = [
+      {
+        id: 'batiente_marco_sup',
+        seccion: 'contramarco',
+        codigo: marcoMeta.codigo,
+        perfilId: marcoMeta.perfilId,
+        nombre: `${marcoMeta.nombre} — Cabezal Marco`,
+        rol: 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
+        orientacion: 'horizontal',
+        cantidad: 1,
+        cantidadLabel: 'x1 horizontal',
+        formulaTexto: 'Ancho exacto (0.0 cm)',
+        medidaCm: marcoH,
+        medidaM: round2(marcoH / 100),
+        totalMetros: round2(marcoH / 100),
+        angulo: '90°',
+      },
+      {
+        id: 'batiente_marco_lat',
+        seccion: 'contramarco',
+        codigo: marcoMeta.codigo,
+        perfilId: marcoMeta.perfilId,
+        nombre: `${marcoMeta.nombre} — Laterales Marco`,
+        rol: '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
+        orientacion: 'vertical',
+        cantidad: 2,
+        cantidadLabel: 'x2 verticales',
+        formulaTexto: `Alto - ${aj.puertaJambaAlto.toFixed(1)} cm`,
+        medidaCm: marcoV,
+        medidaM: round2(marcoV / 100),
+        totalMetros: round2((marcoV * 2) / 100),
+        angulo: '90°',
+      },
+    ];
+
+    if (variante === 'serie-3') {
+      perfiles.push(
+        {
+          id: 'puerta_s3_cerco_9236',
+          seccion: 'hoja-movil',
+          codigo: '9236',
+          perfilId: 'alumer_9236',
+          nombre: 'Cerco Chapa Serie 3" (9236)',
+          rol: 'Verticales laterales de hoja batiente Serie 3" (bisagras y chapa)',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: `Alto - ${aj.puertaLargueroAlto.toFixed(1)} cm`,
+          medidaCm: hojaV,
+          medidaM: round2(hojaV / 100),
+          totalMetros: round2((hojaV * 2) / 100),
+          angulo: '90°',
+        },
+        {
+          id: 'puerta_s3_cabezal_zoclo_7842',
+          seccion: 'hoja-movil',
+          codigo: '7842',
+          perfilId: 'zoclo2v',
+          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
+          rol: 'Horizontales superior (cabezal) e inferior (zoclo) de hoja puerta Serie 3"',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          formulaTexto: `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+          medidaCm: hojaH,
+          medidaM: round2(hojaH / 100),
+          totalMetros: round2((hojaH * 2) / 100),
+          angulo: '90°',
+        }
+      );
+    } else {
+      perfiles.push(
+        {
+          id: 'puerta_cerco_9204',
+          seccion: 'hoja-movil',
+          codigo: '9204',
+          perfilId: 'alumer_9204',
+          nombre: 'Cerco Chapa (9204)',
+          rol: '2 piezas verticales de hoja móvil Serie Puerta Nacional (bisagras y chapa)',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: `Alto - ${aj.puertaLargueroAlto.toFixed(1)} cm`,
+          medidaCm: hojaV,
+          medidaM: round2(hojaV / 100),
+          totalMetros: round2((hojaV * 2) / 100),
+          angulo: '90°',
+        },
+        {
+          id: 'puerta_cabezal_9207',
+          seccion: 'hoja-movil',
+          codigo: '9207',
+          perfilId: 'alumer_9207',
+          nombre: 'Cabezal (9207)',
+          rol: '1 pieza horizontal superior de la hoja móvil Serie Puerta Nacional',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          formulaTexto: `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+          medidaCm: hojaH,
+          medidaM: round2(hojaH / 100),
+          totalMetros: round2(hojaH / 100),
+          angulo: '90°',
+        },
+        {
+          id: 'puerta_zoclo_9187',
+          seccion: 'hoja-movil',
+          codigo: '9187',
+          perfilId: 'alumer_9187',
+          nombre: 'Zoclo (9187)',
+          rol: '1 pieza horizontal inferior (pateador) de hoja Serie Puerta Nacional',
+          orientacion: 'horizontal',
+          cantidad: 1,
+          cantidadLabel: 'x1 horizontal',
+          formulaTexto: `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+          medidaCm: hojaH,
+          medidaM: round2(hojaH / 100),
+          totalMetros: round2(hojaH / 100),
+          angulo: '90°',
+        },
+        ...(incluirIntermedio
+          ? [
+              {
+                id: 'puerta_intermedio_9183',
+                seccion: 'hoja-movil' as const,
+                codigo: '9183',
+                perfilId: 'alumer_9183' as const,
+                nombre: 'Intermedio (9183)',
+                rol: '1 pieza horizontal central de refuerzo y división de hoja',
+                orientacion: 'horizontal' as const,
+                cantidad: 1,
+                cantidadLabel: 'x1 horizontal',
+                formulaTexto: `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+                medidaCm: hojaH,
+                medidaM: round2(hojaH / 100),
+                totalMetros: round2(hojaH / 100),
+                angulo: '90°' as const,
+              },
+            ]
+          : []),
+        {
+          id: 'puerta_junquillo_v_6370',
+          seccion: 'hoja-movil',
+          codigo: '6370',
+          perfilId: 'alumer_6370',
+          nombre: 'Junquillo Vertical (6370)',
+          rol: 'Junquillo perimetral vertical para sujeción de vidrio o duela',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: 'Alto hoja - 13.1 cm',
+          medidaCm: junqV,
+          medidaM: round2(junqV / 100),
+          totalMetros: round2((junqV * 2) / 100),
+          angulo: '45°',
+        },
+        {
+          id: 'puerta_junquillo_h_6370',
+          seccion: 'hoja-movil',
+          codigo: '6370',
+          perfilId: 'alumer_6370',
+          nombre: 'Junquillo Horizontal (6370)',
+          rol: 'Junquillo perimetral horizontal para sujeción de vidrio o duela',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          formulaTexto: `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+          medidaCm: junqH,
+          medidaM: round2(junqH / 100),
+          totalMetros: round2((junqH * 2) / 100),
+          angulo: '45°',
+        }
+      );
+    }
+
+    if (input.conMosquitero) {
+      const mh = round1(Math.max(10, ancho - 4.5));
+      const mv = round1(Math.max(10, alto - 4.5));
+      perfiles.push(
+        {
+          id: 'mosq_h',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Horizontales)',
+          rol: 'Cabezal y zoclo de la hoja de malla mosquitera',
+          orientacion: 'horizontal',
+          cantidad: 2,
+          cantidadLabel: 'x2 horizontales',
+          formulaTexto: 'Ancho - 4.5 cm',
+          medidaCm: mh,
+          medidaM: round2(mh / 100),
+          totalMetros: round2((mh * 2) / 100),
+          angulo: '90°',
+        },
+        {
+          id: 'mosq_v',
+          seccion: 'mosquitero',
+          codigo: PROFILE_CODES.mosq_marco,
+          perfilId: 'mosq_marco',
+          nombre: 'Marco Mosquitero (Verticales)',
+          rol: 'Laterales verticales de la hoja de malla mosquitera',
+          orientacion: 'vertical',
+          cantidad: 2,
+          cantidadLabel: 'x2 verticales',
+          formulaTexto: 'Alto - 4.5 cm',
+          medidaCm: mv,
+          medidaM: round2(mv / 100),
+          totalMetros: round2((mv * 2) / 100),
+          angulo: '90°',
+        }
+      );
+    }
   } else {
     perfiles = getPerfilesBaseModulacion(
       modelo.id,
@@ -2241,6 +2710,14 @@ export function calcularModulacionCortes(input: {
     hojas: resolvedHojas,
     distribucionHojas: resolvedDistribucionHojas,
     configuracionHojas: effectiveConfigHojas,
+    ...(modelo.id === 'door-batiente'
+      ? {
+          puertaBatienteVariante:
+            input.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional',
+          puertaBatienteMarcoClave: input.puertaBatienteMarcoClave || '8550',
+          conIntermedioPuerta: input.conIntermedioPuerta !== false,
+        }
+      : {}),
     perfiles: perfilesRecalculados,
     vidrios,
     totalAluminioM,
@@ -2727,6 +3204,10 @@ export function optimizarPartidasTramos1D(
           (c.perfilId === 'cabezal' && !isCabezalHoja) ||
           c.perfilId === 'jamba' ||
           c.perfilId === 'riel' ||
+          c.perfilId === 'batiente' ||
+          c.perfilId === 'alumer_8550' ||
+          c.perfilId === 'alumer_8570' ||
+          c.perfilId === 'alumer_5844' ||
           c.perfilId === 'alumer_7828' ||
           c.perfilId === 's4600_marco_4601'
             ? 'contramarco'
@@ -2895,8 +3376,17 @@ export function buildPartidaFromModulacion(
       : {}),
     apertura: aperturaMap[calc.modelo.id],
     sentidoPuerta: options?.sentidoPuerta || 'izq',
-    puertaIntermedio: calc.modelo.categoria === 'puertas',
+    puertaIntermedio:
+      calc.modelo.id === 'door-batiente'
+        ? calc.conIntermedioPuerta !== false
+        : calc.modelo.categoria === 'puertas',
     puertaEconomica: calc.sublinea.id === 'economica-hermetica',
+    ...(calc.modelo.id === 'door-batiente'
+      ? {
+          puertaBatienteVariante: calc.puertaBatienteVariante || 'puerta-nacional',
+          puertaBatienteMarcoClave: calc.puertaBatienteMarcoClave || '8550',
+        }
+      : {}),
     invertido: false,
     cantidad: qty,
     modoPrecio: useRealProfilesMode ? 'perfiles' : 'm2',

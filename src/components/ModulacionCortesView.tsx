@@ -38,6 +38,8 @@ import {
   ModulacionSublineaId,
   optimizarPartidasTramos1D,
   optimizarTramos1D,
+  PuertaBatienteMarcoClave,
+  PuertaBatienteVariante,
   resolveHerramientasTallerPartidas,
   resolveModulacionConfigHojas,
 } from '../utils/modulacionLogic';
@@ -305,6 +307,11 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
   const [intermedioL3Mode, setIntermedioL3Mode] = useState<'none' | '9082' | '9082c'>('none');
   const [zocloL3Reforzado, setZocloL3Reforzado] = useState<boolean>(false);
   const [usarZocloArribaAbajoL3, setUsarZocloArribaAbajoL3] = useState<boolean>(true);
+  const [puertaBatienteVariante, setPuertaBatienteVariante] =
+    useState<PuertaBatienteVariante>('puerta-nacional');
+  const [puertaBatienteMarcoClave, setPuertaBatienteMarcoClave] =
+    useState<PuertaBatienteMarcoClave>('8550');
+  const [puertaBatienteIntermedio, setPuertaBatienteIntermedio] = useState<boolean>(true);
 
   const [unidad, setUnidad] = useState<'cm' | 'm'>('cm');
   const [anchoInput, setAnchoInput] = useState<string>('120');
@@ -814,6 +821,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
         zocloReforzado: zocloL3Reforzado,
         usarZocloArribaAbajo: usarZocloArribaAbajoL3,
         brandId: preferredBrandId,
+        puertaBatienteVariante,
+        puertaBatienteMarcoClave,
+        conIntermedioPuerta: puertaBatienteIntermedio,
       }),
     [
       modeloId,
@@ -826,6 +836,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       zocloL3Reforzado,
       usarZocloArribaAbajoL3,
       preferredBrandId,
+      puertaBatienteVariante,
+      puertaBatienteMarcoClave,
+      puertaBatienteIntermedio,
     ]
   );
 
@@ -861,6 +874,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
       intermedioCorto: intermedioL3Mode === '9082c',
       zocloReforzado: zocloL3Reforzado,
       usarZocloArribaAbajo: usarZocloArribaAbajoL3,
+      puertaBatienteVariante,
+      puertaBatienteMarcoClave,
+      conIntermedioPuerta: puertaBatienteIntermedio,
     });
     return {
       ...base,
@@ -884,6 +900,9 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
     distribucionHojas,
     intermedioL3Mode,
     zocloL3Reforzado,
+    puertaBatienteVariante,
+    puertaBatienteMarcoClave,
+    puertaBatienteIntermedio,
   ]);
 
   const paso4MeasureById = useMemo(() => {
@@ -2337,6 +2356,101 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
             </div>
           )}
 
+          {modeloId === 'door-batiente' && (
+            <div
+              id="mod-puerta-batiente-config-bar"
+              className="rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 sm:p-3 flex flex-wrap items-center gap-2.5 sm:gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                  Armado de hoja:
+                </span>
+                <button
+                  type="button"
+                  id="btn-mod-puerta-var-nacional"
+                  aria-pressed={puertaBatienteVariante === 'puerta-nacional'}
+                  onClick={() => {
+                    setPuertaBatienteVariante('puerta-nacional');
+                    setCortadosMap({});
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    puertaBatienteVariante === 'puerta-nacional'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  Estándar Serie Puerta (9204/9207/9187)
+                </button>
+                <button
+                  type="button"
+                  id="btn-mod-puerta-var-serie3"
+                  aria-pressed={puertaBatienteVariante === 'serie-3'}
+                  onClick={() => {
+                    setPuertaBatienteVariante('serie-3');
+                    setCortadosMap({});
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                    puertaBatienteVariante === 'serie-3'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                  }`}
+                >
+                  Variante Serie 3" (9236 / 7842)
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-900 mr-1">
+                  Marco Batiente (3 pzas):
+                </span>
+                {(
+                  [
+                    ['8550', '8550 con venas'],
+                    ['8570', '8570 Batiente'],
+                    ['5844', '5844 Batiente'],
+                  ] as const
+                ).map(([clave, lbl]) => (
+                  <button
+                    key={clave}
+                    type="button"
+                    id={`btn-mod-puerta-marco-${clave}`}
+                    aria-pressed={puertaBatienteMarcoClave === clave}
+                    onClick={() => {
+                      setPuertaBatienteMarcoClave(clave);
+                      setCortadosMap({});
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border cursor-pointer transition-colors ${
+                      puertaBatienteMarcoClave === clave
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              {puertaBatienteVariante === 'puerta-nacional' && (
+                <label
+                  htmlFor="chk-mod-puerta-intermedio-9183"
+                  className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-blue-200 bg-white cursor-pointer text-[11.5px] font-extrabold text-blue-950"
+                >
+                  <input
+                    id="chk-mod-puerta-intermedio-9183"
+                    type="checkbox"
+                    checked={puertaBatienteIntermedio}
+                    onChange={(e) => {
+                      setPuertaBatienteIntermedio(e.target.checked);
+                      setCortadosMap({});
+                    }}
+                    className="w-4 h-4 accent-blue-600 cursor-pointer"
+                  />
+                  <span>Incluir Intermedio (9183)</span>
+                </label>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-col gap-3 sm:gap-4">
             {seccionesMetaPaso4.map((sec) => {
               const items = perfilesPaso4.filter((item) => item.seccion === sec.id);
@@ -2588,6 +2702,71 @@ export const ModulacionCortesView: React.FC<ModulacionCortesViewProps> = ({
               </>
             );
           })()}
+
+          {modeloId === 'door-batiente' && (
+            <div
+              id="mod-paso5-puerta-batiente-bar"
+              className="rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-extrabold text-blue-950">Puerta Batiente Nacional:</span>
+                <button
+                  type="button"
+                  id="btn-paso5-puerta-var-nacional"
+                  aria-pressed={puertaBatienteVariante === 'puerta-nacional'}
+                  onClick={() => {
+                    setPuertaBatienteVariante('puerta-nacional');
+                    setCortadosMap({});
+                  }}
+                  className={`px-2 py-1 rounded-lg font-extrabold border cursor-pointer ${
+                    puertaBatienteVariante === 'puerta-nacional'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  Serie Puerta (9204/9207/9187/6370)
+                </button>
+                <button
+                  type="button"
+                  id="btn-paso5-puerta-var-serie3"
+                  aria-pressed={puertaBatienteVariante === 'serie-3'}
+                  onClick={() => {
+                    setPuertaBatienteVariante('serie-3');
+                    setCortadosMap({});
+                  }}
+                  className={`px-2 py-1 rounded-lg font-extrabold border cursor-pointer ${
+                    puertaBatienteVariante === 'serie-3'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  Variante Serie 3" (9236/7842)
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-slate-600">Marco (3 pzas):</span>
+                {(['8550', '8570', '5844'] as const).map((clave) => (
+                  <button
+                    key={clave}
+                    type="button"
+                    id={`btn-paso5-puerta-marco-${clave}`}
+                    aria-pressed={puertaBatienteMarcoClave === clave}
+                    onClick={() => {
+                      setPuertaBatienteMarcoClave(clave);
+                      setCortadosMap({});
+                    }}
+                    className={`px-2 py-0.5 rounded-md mono font-extrabold border cursor-pointer ${
+                      puertaBatienteMarcoClave === clave
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    {clave}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div
             role="tablist"

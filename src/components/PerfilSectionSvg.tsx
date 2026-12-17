@@ -83,9 +83,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 1B. CABEZAL PP PUERTA BATIENTE (9207) */}
+      {/* 1B. CABEZAL PP PUERTA BATIENTE (9207 — 42.85 × 52.37 mm) */}
       {perfilId === 'alumer_9207' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="cabezal-9207"
+        >
           {/* Cuerpo hueco rectangular con canal receptor superior y tope batiente lateral */}
           <path
             d="M28,16 H35 V34 H72 V16 H79 V44 H96 V53 H79 V96 H28 Z"
@@ -240,9 +246,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 4B. CERCO CURVO PUERTA BATIENTE (9204) */}
+      {/* 4B. CERCO CHAPA PUERTA BATIENTE NACIONAL (9204 — 44.45 × 53.87 mm) */}
       {perfilId === 'alumer_9204' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="cerco-chapa-9204"
+        >
           {/* Perfil curvo en cara exterior derecha, canal vidrio izquierdo y cámara de cerradura */}
           <path
             d="M22,26 H38 V36 H29 V84 H38 V94 H22 Z"
@@ -263,6 +275,39 @@ export const PerfilSectionSvg: React.FC<Props> = ({
             strokeWidth={innerW}
           />
           <path d="M29,42 H33 M29,78 H33" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 4C. CERCO CHAPA ANCHO SERIE 3" PARA PUERTA BATIENTE (9236 — 54.79 × 27.23 mm) */}
+      {perfilId === 'alumer_9236' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="cerco-chapa-9236"
+        >
+          {/* Canal de vidrio izquierdo + cuerpo ancho reforzado con caja amplia para cerradura de puerta Serie 3" */}
+          <path
+            d="M14,30 H34 V38 H22 V82 H34 V90 H14 Z"
+            strokeWidth={outerW}
+          />
+          <path
+            d="M34,24 H104 V96 H34 Z"
+            strokeWidth={outerW}
+          />
+          {/* Cámara estructural principal con doble vena de armado para tornillo */}
+          <path
+            d="M40,31 H72 V89 H40 V65 H45 A3.8,3.8 0 1 0 45,55 H40 Z"
+            strokeWidth={innerW}
+          />
+          {/* Compartimento ancho derecho reforzado para caja de chapa residencial */}
+          <path
+            d="M78,31 H98 V50 H92 V70 H98 V89 H78 Z"
+            strokeWidth={innerW}
+          />
+          {/* Ranura T de felpa en borde exterior + dientes de vinil en canal de vidrio */}
+          <path d="M104,54 H100 V66 H104 M22,44 H26 M22,76 H26" strokeWidth={innerW} />
         </g>
       )}
 
@@ -412,9 +457,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 6E. INTERMEDIO PP (9183), REMATE PP (9184), ESQUINERO (9115) */}
+      {/* 6E. INTERMEDIO PP (9183 — 42.85 × 42.85 mm), REMATE PP (9184), ESQUINERO (9115) */}
       {perfilId === 'alumer_9183' && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="intermedio-9183"
+        >
           <path
             d="M32,18 H40 V35 H80 V18 H88 V102 H80 V85 H40 V102 H32 Z"
             strokeWidth={outerW}
@@ -439,9 +490,15 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 7. CHAMBRANA / JUNQUILLOS / TAPAS / ÁNGULO */}
+      {/* 7. CHAMBRANA / JUNQUILLOS (6370 — 14.61 × 17.45 mm) / TAPAS / ÁNGULO */}
       {(perfilId === 'chambrana' || perfilId === 'alumer_9112' || perfilId === 'alumer_6370') && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg={perfilId === 'alumer_6370' ? 'junquillo-6370' : 'junquillo-clip'}
+        >
           {/* Junquillo clip con cara exterior biselada, cámara hueca y patas de presión */}
           <path
             d="M28,88 V30 C28,25 32,22 38,22 H52 V56 H92 V74 H82 V88 H74 V74 H48 V88 Z"
@@ -482,13 +539,63 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 8. BATIENTES DE PUERTA */}
+      {/* 8A. BATIENTE CON VENAS SERIE PUERTA NACIONAL (8550 — 42.42 × 25.40 mm) */}
+      {perfilId === 'alumer_8550' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="batiente-venas-8550"
+        >
+          {/* Base perimetral con aleta batiente escalonada y doble vena interna de tornillo */}
+          <path
+            d="M16,32 H104 V62 H74 V92 H42 V62 H16 Z"
+            strokeWidth={outerW}
+          />
+          {/* Cámara superior horizontal con 2 venas semicirculares para tornillo de armado */}
+          <path
+            d="M23,39 H97 V55 H75 A3.5,3.5 0 1 0 68,55 H48 A3.5,3.5 0 1 0 41,55 H23 Z"
+            strokeWidth={innerW}
+          />
+          {/* Cámara vertical del tope batiente + ranura de empaque amortiguador */}
+          <rect x="49" y="62" width="18" height="23" rx="1.2" strokeWidth={innerW} />
+          <path d="M74,69 H69 V77 H74 M42,69 H47 V77 H42" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 8B. BATIENTE REFORZADO ALTO PERALTE (8570 — 42.42 × 37.50 mm) */}
+      {perfilId === 'alumer_8570' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="batiente-8570"
+        >
+          {/* Batiente profundo de alto peralte con doble cámara estructural y tope saliente */}
+          <path
+            d="M18,22 H102 V56 H76 V98 H40 V56 H18 Z"
+            strokeWidth={outerW}
+          />
+          <rect x="25" y="29" width="70" height="20" rx="1.2" strokeWidth={innerW} />
+          <rect x="47" y="56" width="22" height="35" rx="1.2" strokeWidth={innerW} />
+          <path d="M76,68 H71 V78 H76 M40,68 H45 V78 H40" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 8C. BATIENTE ESTÁNDAR 2" (5844 — 50.80 × 20.65 mm) Y OTROS BATIENTES */}
       {(perfilId === 'batiente' ||
         perfilId === 'alumer_5844' ||
         perfilId === 'alumer_5060' ||
-        perfilId === 'alumer_8550' ||
         perfilId === 'alumer_12756') && (
-        <g fill="none" stroke={ink} strokeLinejoin="round" strokeLinecap="round">
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg={perfilId === 'alumer_5844' ? 'batiente-5844' : 'batiente-puerta'}
+        >
           {/* Perfil batiente con cuerpo hueco, tope saliente para hoja y canal de felpa/empaque */}
           <path
             d="M16,32 H104 V46 H74 V92 H42 V62 H34 V46 H16 Z"

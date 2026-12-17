@@ -163,10 +163,10 @@ export const EXTRUSIONES_METALICAS_NACIONAL_ITEMS: OfficialCatalogItem[] = [
     ['7843', 'Cerco Ventana', 'cerco', dim('1.316"', '[33.43 mm]', '1.062"', '[26.97 mm]'), 'Cerco lateral ventana corrediza Serie 3"'],
     ['7848', 'Traslape Puerta', 'traslape', dim('2.035"', '[51.69 mm]', '1.375"', '[34.93 mm]'), 'Traslape reforzado puerta corrediza Serie 3"'],
     ['7847', 'Cerco Chapa', 'cerco', dim('2.035"', '[51.69 mm]', '1.072"', '[27.23 mm]'), 'Cerco chapa vertical puerta corrediza Serie 3"'],
-    ['9236', 'Cerco Chapa Ancho', 'cerco', dim('2.157"', '[54.79 mm]', '1.072"', '[27.23 mm]'), 'Cerco chapa ancho para cerradura reforzada Serie 3"'],
+    ['9236', 'Cerco Chapa (Serie 3")', 'cerco', dim('2.157"', '[54.79 mm]', '1.072"', '[27.23 mm]'), 'Cerco chapa ancho para hoja de Puerta Batiente armada con Serie 3" y puerta corrediza 3"'],
     ['7835', 'Zoclo Ventana', 'zoclo', dim('1.000"', '[25.40 mm]', '2.346"', '[59.59 mm]'), 'Zoclo horizontal ventana corrediza Serie 3"'],
     ['7836', 'Cabezal', 'zoclo', dim('1.000"', '[25.40 mm]', '1.422"', '[36.12 mm]'), 'Cabezal horizontal superior de hoja Serie 3"'],
-    ['7842', 'Zoclo Puerta', 'zoclo', dim('1.000"', '[25.40 mm]', '3.000"', '[76.20 mm]'), 'Zoclo inferior reforzado puerta corrediza Serie 3"'],
+    ['7842', 'Zoclo Puerta (Serie 3")', 'zoclo', dim('1.000"', '[25.40 mm]', '3.000"', '[76.20 mm]'), 'Cabezal y zoclo inferior reforzado de hoja para Puerta Batiente armada con Serie 3" y puerta corrediza 3"'],
     ['9081', 'Intermedio Corto', 'union', dim('1.230"', '[31.24 mm]', '0.945"', '[24.00 mm]'), 'Travesaño intermedio corto Serie 3"'],
     ['9082', 'Intermedio', 'union', dim('1.415"', '[35.94 mm]', '1.000"', '[25.40 mm]'), 'Travesaño intermedio estándar Serie 3"'],
     ['7850', 'Cerco OXXO', 'union', dim('1.236"', '[31.39 mm]', '2.410"', '[61.21 mm]'), 'Encuentro central cerco OXXO 4 hojas Serie 3"'],
@@ -193,24 +193,27 @@ export const EXTRUSIONES_METALICAS_NACIONAL_ITEMS: OfficialCatalogItem[] = [
   // 9. BATIENTES (LÍNEA NACIONAL)
   // -------------------------------------------------------------------------
   ...buildExtMetNacional('Batientes (Línea Nacional)', [
-    ['5844', 'Batiente', 'marco-batiente', dim('2.000"', '[50.80 mm]', '0.813"', '[20.65 mm]'), 'Batiente estándar 2" con canal de felpa/vinil'],
+    ['8550', 'Batiente con venas', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.000"', '[25.40 mm]'), 'Marco / contramarco batiente estructural con venas para Puerta Batiente Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior)'],
+    ['8570', 'Batiente', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.476"', '[37.50 mm]'), 'Opción de batiente reforzado de alto peralte para marco de Puerta Batiente Nacional'],
+    ['5844', 'Batiente', 'marco-batiente', dim('2.000"', '[50.80 mm]', '0.813"', '[20.65 mm]'), 'Opción de batiente estándar 2" con canal de felpa/vinil para Puerta Batiente Nacional'],
     ['7102', 'Batiente', 'marco-batiente', dim('0.870"', '[22.10 mm]', '1.000"', '[25.40 mm]'), 'Batiente compacto de remate 1"'],
-    ['8550', 'Batiente con Venas', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.000"', '[25.40 mm]'), 'Batiente estructural con venas de tornillo'],
     ['11032', 'Batiente', 'marco-batiente', dim('0.750"', '[19.05 mm]', '0.500"', '[12.70 mm]'), 'Batiente ligero angosto de tope'],
     ['8560', 'Batiente Largo', 'marco-batiente', dim('1.331"', '[33.81 mm]', '1.260"', '[32.00 mm]'), 'Batiente largo con doble canal de sellado'],
-    ['8570', 'Batiente', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.476"', '[37.50 mm]'), 'Batiente reforzado alto peralte'],
   ]),
 
   // -------------------------------------------------------------------------
   // 10. SERIE PUERTA (LÍNEA NACIONAL)
   // -------------------------------------------------------------------------
   ...buildExtMetNacional('Serie Puerta (Línea Nacional)', [
-    ['9204', 'Cerco Chapa', 'cerco', dim('1.750"', '[44.45 mm]', '2.121"', '[53.87 mm]'), 'Cerco chapa vertical Serie Puerta 1 3/4"'],
-    ['9187', 'Zoclo', 'zoclo', dim('1.687"', '[42.85 mm]', '3.125"', '[79.38 mm]'), 'Zoclo inferior reforzado Serie Puerta 1 3/4"'],
-    ['9207', 'Cabezal', 'zoclo', dim('1.687"', '[42.85 mm]', '2.062"', '[52.37 mm]'), 'Cabezal horizontal superior Serie Puerta 1 3/4"'],
-    ['6370', 'Junquillo', 'junquillo', dim('0.575"', '[14.61 mm]', '0.687"', '[17.45 mm]'), 'Junquillo de acristalamiento Serie Puerta'],
-    ['9183', 'Intermedio', 'union', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Peinazo / divisor intermedio Serie Puerta'],
-    ['9184', 'Remate', 'marco-batiente', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Perfil remate perimetral Serie Puerta'],
+    ['8550', 'Batiente con venas', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.000"', '[25.40 mm]'), 'Marco / contramarco batiente principal con venas Serie Puerta Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior)'],
+    ['8570', 'Batiente', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.476"', '[37.50 mm]'), 'Opción de marco batiente reforzado alto peralte Serie Puerta Nacional'],
+    ['5844', 'Batiente', 'marco-batiente', dim('2.000"', '[50.80 mm]', '0.813"', '[20.65 mm]'), 'Opción de marco batiente estándar 2" Serie Puerta Nacional'],
+    ['9204', 'Cerco Chapa', 'cerco', dim('1.750"', '[44.45 mm]', '2.121"', '[53.87 mm]'), 'Cerco chapa vertical de hoja Serie Puerta Nacional (2 piezas verticales)'],
+    ['9207', 'Cabezal', 'zoclo', dim('1.687"', '[42.85 mm]', '2.062"', '[52.37 mm]'), 'Cabezal horizontal superior de hoja Serie Puerta Nacional (1 pieza superior)'],
+    ['9187', 'Zoclo', 'zoclo', dim('1.687"', '[42.85 mm]', '3.125"', '[79.38 mm]'), 'Zoclo inferior reforzado de hoja Serie Puerta Nacional (1 pieza inferior)'],
+    ['9183', 'Intermedio', 'union', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Intermedio / travesaño horizontal central Serie Puerta Nacional'],
+    ['6370', 'Junquillo', 'junquillo', dim('0.575"', '[14.61 mm]', '0.687"', '[17.45 mm]'), 'Junquillo perimetral de acristalamiento / duela Serie Puerta Nacional'],
+    ['9184', 'Remate', 'marco-batiente', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Perfil remate perimetral Serie Puerta Nacional'],
   ]),
 
   // -------------------------------------------------------------------------

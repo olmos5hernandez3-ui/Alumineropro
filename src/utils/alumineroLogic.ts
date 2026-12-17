@@ -92,15 +92,17 @@ export type PerfilCatalogoId =
   | 'alumer_9114'
   | 'alumer_7315'
   | 'alumer_9115'
-  // Puerta Batiente (Alumer)
-  | 'alumer_9207'
-  | 'alumer_9204'
+  // Puerta Batiente (Serie Puerta Nacional y variante Serie 3")
+  | 'alumer_8550'
+  | 'alumer_8570'
   | 'alumer_5844'
   | 'alumer_5060'
-  | 'alumer_9183'
+  | 'alumer_9204'
+  | 'alumer_9207'
   | 'alumer_9187'
-  | 'alumer_8550'
+  | 'alumer_9183'
   | 'alumer_6370'
+  | 'alumer_9236'
   | 'alumer_9184'
   | 'alumer_12756'
   | 'alumer_11032'
@@ -504,8 +506,8 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
   'puerta-2': {
     id: 'puerta-2',
     categoria: 'puertas',
-    nombre: 'Puerta Línea 2" Pesada',
-    desc: 'Canal Liso + Batiente · Cerco Chapa',
+    nombre: 'Puerta Batiente Nacional (Serie 3" / 2")',
+    desc: 'Batiente 8550 · Cerco 9204/9236 · Zoclo 9187/7842',
     pro: true,
     tarifaBaseDefault: 3350,
     toleranciasDefault: { marcoH: 5.0, hojaV: 3.2, hojaH: 5.6, vidAncho: 8.5, vidAlto: 23.0 },
@@ -513,8 +515,8 @@ export const LINEAS_CONFIG: Record<LineaId, LineaConfig> = {
   'puerta-abatible': {
     id: 'puerta-abatible',
     categoria: 'puertas',
-    nombre: 'Puerta Batiente (Alumer)',
-    desc: 'Cabezal PP 9207 · Cerco 9204 · Zoclo 9187',
+    nombre: 'Puerta Batiente Nacional',
+    desc: 'Batiente 8550 · Cerco 9204 · Cabezal 9207 · Zoclo 9187',
     pro: true,
     tarifaBaseDefault: 3900,
     toleranciasDefault: { marcoH: 6.4, hojaV: 3.5, hojaH: 7.2, vidAncho: 10.0, vidAlto: 25.0 },
@@ -1358,102 +1360,133 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     notasTaller: 'Conecta fijos en L o esquinas estructurales de fachada.',
   },
 
-  // ================= PUERTA BATIENTE (ALUMER) =================
+  // ================= SERIE PUERTA NACIONAL (PUERTA BATIENTE) =================
   {
-    id: 'alumer_9207',
+    id: 'alumer_8550',
     familia: 'batiente',
-    nombre: 'Cabezal PP (9207)',
-    codigoRef: 'Alumer 9207 · Puerta Batiente',
-    uso: 'Cabezal horizontal superior de hoja en puerta batiente PP',
-    dimensiones: '42.42 × 51.82 mm · Tramo 6.10 m',
-    pesoAprox: '1.12 kg/m',
-    notasTaller: 'Compatible con cerco curvo 9204 y junquillo PP 6370.',
+    nombre: 'Batiente con venas (8550)',
+    codigoRef: '8550 · Serie Puerta Nacional',
+    uso: 'Marco / contramarco batiente estructural con venas para Puerta Batiente Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior)',
+    dimensiones: '42.42 × 25.40 mm · Tramo 6.10 m',
+    pesoAprox: '0.98 kg/m',
+    notasTaller: 'Perfil batiente principal de marco/contramarco para puerta batiente nacional (reemplaza la jamba de ventana). Fijación directa a muro sin riel inferior.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
-    id: 'alumer_9204',
+    id: 'alumer_8570',
     familia: 'batiente',
-    nombre: 'Cerco Curvo (9204)',
-    codigoRef: 'Alumer 9204 · Puerta Batiente',
-    uso: 'Larguero vertical curvo de hoja para cerradura y bisagras',
-    dimensiones: '43.99 × 53.18 mm · Tramo 6.10 m',
-    pesoAprox: '1.26 kg/m',
-    notasTaller: 'Permite alojar cerraduras de barra o manija residencial.',
+    nombre: 'Batiente (8570)',
+    codigoRef: '8570 · Serie Puerta Nacional',
+    uso: 'Opción de marco batiente reforzado de alto peralte para Puerta Batiente Nacional',
+    dimensiones: '42.42 × 37.50 mm · Tramo 6.10 m',
+    pesoAprox: '1.14 kg/m',
+    notasTaller: 'Alternativa de batiente de mayor peralte para puertas pesadas o vanos con acabado robusto.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
     id: 'alumer_5844',
     familia: 'batiente',
-    nombre: 'Batiente Lujo PP (5844)',
-    codigoRef: 'Alumer 5844 · Puerta Batiente',
-    uso: 'Perfil marco batiente de lujo con tope para puerta abatible',
-    dimensiones: '50.80 × 20.70 mm · Tramo 6.10 m',
+    nombre: 'Batiente (5844)',
+    codigoRef: '5844 · Serie Puerta Nacional',
+    uso: 'Opción de marco batiente estándar 2" con tope y canal de felpa/vinil para puerta abatible',
+    dimensiones: '50.80 × 20.65 mm · Tramo 6.10 m',
     pesoAprox: '0.94 kg/m',
-    notasTaller: 'Recibe felpa o empaque amortiguador en el cierre.',
+    notasTaller: 'Alternativa de marco batiente 2" con canal para felpa o empaque amortiguador en el cierre.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
-    id: 'alumer_5060',
+    id: 'alumer_9204',
     familia: 'batiente',
-    nombre: 'Batiente Superior Mini (5060)',
-    codigoRef: 'Alumer 5060 · Puerta Batiente',
-    uso: 'Batiente compacto para remates superiores y marcos ligeros',
-    dimensiones: '50.80 × 31.75 mm · Tramo 6.10 m',
-    pesoAprox: '0.88 kg/m',
-    notasTaller: 'Útil cuando el vano tiene poca holgura superior.',
+    nombre: 'Cerco Chapa (9204)',
+    codigoRef: '9204 · Serie Puerta Nacional',
+    uso: 'Larguero vertical de hoja para cerradura y bisagras Serie Puerta Nacional (2 piezas verticales)',
+    dimensiones: '44.45 × 53.87 mm · Tramo 6.10 m',
+    pesoAprox: '1.26 kg/m',
+    notasTaller: 'Permite alojar cerraduras de barra o manija residencial en Puerta Batiente Nacional.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
+  },
+  {
+    id: 'alumer_9207',
+    familia: 'batiente',
+    nombre: 'Cabezal (9207)',
+    codigoRef: '9207 · Serie Puerta Nacional',
+    uso: 'Cabezal horizontal superior de hoja Serie Puerta Nacional (1 pieza superior)',
+    dimensiones: '42.85 × 52.37 mm · Tramo 6.10 m',
+    pesoAprox: '1.12 kg/m',
+    notasTaller: 'Compatible con Cerco Chapa 9204, Zoclo 9187 y Junquillo 6370.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
+  },
+  {
+    id: 'alumer_9187',
+    familia: 'batiente',
+    nombre: 'Zoclo (9187)',
+    codigoRef: '9187 · Serie Puerta Nacional',
+    uso: 'Zoclo inferior reforzado de gran peralte de hoja Serie Puerta Nacional (1 pieza inferior)',
+    dimensiones: '42.85 × 79.38 mm · Tramo 6.10 m',
+    pesoAprox: '1.54 kg/m',
+    notasTaller: 'Protege la base de la puerta contra golpes y humedad.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
     id: 'alumer_9183',
     familia: 'batiente',
     nombre: 'Intermedio (9183)',
-    codigoRef: 'Alumer 9183 · Puerta Batiente',
-    uso: 'Peinazo o travesaño intermedio estructural de puerta PP',
-    dimensiones: '42.42 × 42.42 mm · Tramo 6.10 m',
+    codigoRef: '9183 · Serie Puerta Nacional',
+    uso: 'Travesaño horizontal central / divisor estructural de hoja Serie Puerta Nacional',
+    dimensiones: '42.85 × 42.85 mm · Tramo 6.10 m',
     pesoAprox: '1.05 kg/m',
-    notasTaller: 'Divide vidrio superior y duela/panel inferior.',
-  },
-  {
-    id: 'alumer_9187',
-    familia: 'batiente',
-    nombre: 'Zoclo PP (9187)',
-    codigoRef: 'Alumer 9187 · Puerta Batiente',
-    uso: 'Zoclo inferior reforzado de gran peralte para puerta batiente',
-    dimensiones: '42.42 × 78.99 mm · Tramo 6.10 m',
-    pesoAprox: '1.54 kg/m',
-    notasTaller: 'Protege la base de la puerta contra golpes y humedad.',
-  },
-  {
-    id: 'alumer_8550',
-    familia: 'batiente',
-    nombre: 'Batiente 2 Venas (8550)',
-    codigoRef: 'Alumer 8550 · Puerta Batiente',
-    uso: 'Marco batiente con doble vena de rigidez para puertas pesadas',
-    dimensiones: '42.39 × 25.41 mm · Tramo 6.10 m',
-    pesoAprox: '0.98 kg/m',
-    notasTaller: 'Fijación directa a muro o premarco con taquete.',
+    notasTaller: 'Divide vidrio superior y duela/panel inferior en Puerta Batiente Nacional.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
     id: 'alumer_6370',
     familia: 'batiente',
-    nombre: 'Junquillo PP (6370)',
-    codigoRef: 'Alumer 6370 · Puerta Batiente',
-    uso: 'Junquillo interior de acristalamiento para puerta PP',
-    dimensiones: '14.07 × 17.07 mm · Tramo 6.10 m',
+    nombre: 'Junquillo (6370)',
+    codigoRef: '6370 · Serie Puerta Nacional',
+    uso: 'Junquillo perimetral de acristalamiento / duela Serie Puerta Nacional',
+    dimensiones: '14.61 × 17.45 mm · Tramo 6.10 m',
     pesoAprox: '0.28 kg/m',
-    notasTaller: 'Sujeta cristal de 6 mm o duela con empaque de cuña.',
+    notasTaller: 'Sujeta cristal de 6 mm o duela con empaque de cuña en todo el perímetro.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
+  },
+  {
+    id: 'alumer_9236',
+    familia: 'batiente',
+    nombre: 'Cerco Chapa Serie 3" (9236)',
+    codigoRef: '9236 · Serie 3" / Puerta Batiente',
+    uso: 'Cerco chapa vertical ancho para hoja de Puerta Batiente armada con Serie 3" (2 piezas verticales)',
+    dimensiones: '54.79 × 27.23 mm · Tramo 6.10 m',
+    pesoAprox: '1.10 kg/m',
+    notasTaller: 'Variante Serie 3" combinada con marco Batiente 8550 y Cabezal/Zoclo 7842.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
+  },
+  {
+    id: 'alumer_5060',
+    familia: 'batiente',
+    nombre: 'Batiente Superior Mini (5060)',
+    codigoRef: '5060 · Puerta Batiente',
+    uso: 'Batiente compacto auxiliar para remates superiores y marcos ligeros',
+    dimensiones: '50.80 × 31.75 mm · Tramo 6.10 m',
+    pesoAprox: '0.88 kg/m',
+    notasTaller: 'Útil cuando el vano tiene poca holgura superior.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
     id: 'alumer_9184',
     familia: 'batiente',
     nombre: 'Remate PP (9184)',
-    codigoRef: 'Alumer 9184 · Puerta Batiente',
-    uso: 'Perfil de remate cuadrado para encuentros y marcos PP',
-    dimensiones: '42.87 × 42.87 mm · Tramo 6.10 m',
+    codigoRef: '9184 · Serie Puerta Nacional',
+    uso: 'Perfil de remate cuadrado para encuentros y marcos de puerta doble',
+    dimensiones: '42.85 × 42.85 mm · Tramo 6.10 m',
     pesoAprox: '1.02 kg/m',
     notasTaller: 'Sirve como poste de encuentro en puertas dobles abatibles.',
+    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
     id: 'alumer_12756',
     familia: 'batiente',
     nombre: 'Batiente Eurovent (12756)',
-    codigoRef: 'Alumer 12756 · Puerta Batiente',
+    codigoRef: '12756 · Puerta Batiente',
     uso: 'Batiente reforzado serie Eurovent con canal europeo',
     dimensiones: '56.54 × 25.40 mm · Tramo 6.10 m',
     pesoAprox: '1.16 kg/m',
@@ -1463,7 +1496,7 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     id: 'alumer_11032',
     familia: 'batiente',
     nombre: 'Ángulo Batiente (11032)',
-    codigoRef: 'Alumer 11032 · Puerta Batiente',
+    codigoRef: '11032 · Puerta Batiente',
     uso: 'Ángulo tope auxiliar para cierre y sellado de batiente',
     dimensiones: '19.05 × 12.70 mm · Tramo 6.10 m',
     pesoAprox: '0.32 kg/m',
@@ -2112,6 +2145,8 @@ export interface TrabajoParams {
   puertaEconomica: boolean;
   puertaDobleHoja?: boolean;
   puertaRellenoModo?: PuertaRellenoModo;
+  puertaBatienteVariante?: 'puerta-nacional' | 'serie-3';
+  puertaBatienteMarcoClave?: '8550' | '8570' | '5844';
   duelaAnchoUtilCm?: number;
   dobleCorrediza?: boolean;
   conMosquitero?: boolean;
@@ -2219,6 +2254,8 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     puertaEconomica,
     puertaDobleHoja,
     puertaRellenoModo,
+    puertaBatienteVariante = 'puerta-nacional',
+    puertaBatienteMarcoClave = '8550',
     duelaAnchoUtilCm,
     dobleCorrediza = false,
     cancelEstilo = 'semilujo',
@@ -3067,27 +3104,80 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       (relleno?.categoria === 'duela' ? 'ciega_duela' : 'vidrio');
     const duelaAncho = Number(duelaAnchoUtilCm) > 0 ? Number(duelaAnchoUtilCm) : adj.duelaAnchoUtilCm;
 
-    if (linea === 'puerta-abatible') {
+    const marcoMeta =
+      puertaBatienteMarcoClave === '8570'
+        ? { perfilId: 'alumer_8570' as PerfilCatalogoId, codigo: '8570', label: 'Batiente (8570)' }
+        : puertaBatienteMarcoClave === '5844'
+          ? { perfilId: 'alumer_5844' as PerfilCatalogoId, codigo: '5844', label: 'Batiente (5844)' }
+          : { perfilId: 'alumer_8550' as PerfilCatalogoId, codigo: '8550', label: 'Batiente con venas (8550)' };
+
+    // Marco / Contramarco de Puerta Batiente Nacional: SIEMPRE 3 piezas de Batiente (1 cabezal + 2 laterales, SIN riel inferior ni jambas corredizas)
+    perfiles.push(
+      {
+        perfilId: marcoMeta.perfilId,
+        codigo: marcoMeta.codigo,
+        nombre: `${marcoMeta.label} · Cabezal Marco`,
+        funcion: 'Marco batiente superior a medida de vano (1 pza · sin riel inferior)',
+        pzas: 1 * qty,
+        angulo: '90°',
+        medidaCm: marcoH,
+      },
+      {
+        perfilId: marcoMeta.perfilId,
+        codigo: marcoMeta.codigo,
+        nombre: `${marcoMeta.label} · Laterales Marco`,
+        funcion: `Laterales verticales de marco batiente (Alto - ${adj.puertaJambaAlto.toFixed(1)} cm · 2 pzas)`,
+        pzas: 2 * qty,
+        angulo: '90°',
+        medidaCm: marcoV,
+      }
+    );
+
+    const usarVarianteSerie3 = puertaBatienteVariante === 'serie-3';
+    if (usarVarianteSerie3) {
+      // Variante opcional: Puerta Batiente armada con Serie 3" (Marco 8550 + Cerco 9236 + Cabezal/Zoclo 7842)
       perfiles.push(
         {
-          perfilId: 'alumer_5844',
-          nombre: 'Batiente Lujo PP Vert. / Jambas (5844)',
-          funcion: `Jambas laterales marco (Alto - ${adj.puertaJambaAlto.toFixed(1)} cm)`,
-          pzas: 2 * qty,
+          perfilId: 'alumer_9236',
+          codigo: '9236',
+          nombre: 'Cerco Chapa Serie 3" (9236)',
+          funcion: `Largueros verticales ${esDobleHoja ? '2 hojas (4 pzas)' : '1 hoja (2 pzas)'} · Alto - ${adj.puertaLargueroAlto.toFixed(1)} cm`,
+          pzas: 2 * numHojasPuerta * qty,
           angulo: '90°',
-          medidaCm: marcoV,
+          medidaCm: hojaV,
         },
         {
-          perfilId: 'alumer_5060',
-          nombre: 'Cabezal Marco Superior (5060)',
-          funcion: 'Marco superior a medida de vano (Ancho)',
-          pzas: 1 * qty,
+          perfilId: 'zoclo2v',
+          codigo: '7842',
+          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
+          funcion: esDobleHoja
+            ? `Cabezal + Zoclo ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2)`
+            : `Cabezal superior + Zoclo inferior de hoja (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm)`,
+          pzas: 2 * numHojasPuerta * qty,
           angulo: '90°',
-          medidaCm: marcoH,
-        },
+          medidaCm: hojaH,
+        }
+      );
+      if (puertaIntermedio || rellenoEfectivo === 'mixta_duela') {
+        perfiles.push({
+          perfilId: 'alumer_9382',
+          codigo: '9082',
+          nombre: 'Intermedio Serie 3" (9082)',
+          funcion: `División horizontal central (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
+          pzas: numHojasPuerta * qty,
+          angulo: '90°',
+          medidaCm: hojaH,
+        });
+      }
+    } else {
+      // Estándar Serie Puerta Nacional: 9204 Cerco Chapa, 9207 Cabezal, 9187 Zoclo, 9183 Intermedio, 6370 Junquillo
+      const junqV = round1(Math.max(10, hojaV - 13.1));
+      const junqH = round1(Math.max(10, hojaH));
+      perfiles.push(
         {
           perfilId: 'alumer_9204',
-          nombre: 'Cerco Curvo / Largueros (9204)',
+          codigo: '9204',
+          nombre: 'Cerco Chapa (9204)',
           funcion: `Largueros verticales ${esDobleHoja ? '2 hojas (4 pzas)' : '1 hoja (2 pzas)'} · Alto - ${adj.puertaLargueroAlto.toFixed(1)} cm`,
           pzas: 2 * numHojasPuerta * qty,
           angulo: '90°',
@@ -3095,18 +3185,20 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         },
         {
           perfilId: 'alumer_9207',
-          nombre: 'Cabezal Hoja PP (9207)',
+          codigo: '9207',
+          nombre: 'Cabezal (9207)',
           funcion: esDobleHoja
-            ? `Horizontal sup. ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2)`
-            : `Horizontal sup. hoja (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm)`,
+            ? `Horizontal superior ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2)`
+            : `Horizontal superior de hoja (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm)`,
           pzas: numHojasPuerta * qty,
           angulo: '90°',
           medidaCm: hojaH,
         },
         {
           perfilId: puertaEconomica ? 'zoclo1v' : 'alumer_9187',
-          nombre: puertaEconomica ? 'Zoclo 1 Vena (7835-1V)' : 'Zoclo Puerta PP (9187)',
-          funcion: `Horizontal inferior (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
+          codigo: puertaEconomica ? '7835-1V' : '9187',
+          nombre: puertaEconomica ? 'Zoclo 1 Vena (7835-1V)' : 'Zoclo (9187)',
+          funcion: `Horizontal inferior reforzado (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
           pzas: numHojasPuerta * qty,
           angulo: '90°',
           medidaCm: hojaH,
@@ -3115,76 +3207,34 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       if (puertaIntermedio || rellenoEfectivo === 'mixta_duela') {
         perfiles.push({
           perfilId: 'alumer_9183',
-          nombre: 'Peinazo / Intermedio PP (9183)',
-          funcion: `División intermedia (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
+          codigo: '9183',
+          nombre: 'Intermedio (9183)',
+          funcion: `Travesaño horizontal central (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
           pzas: numHojasPuerta * qty,
           angulo: '90°',
           medidaCm: hojaH,
         });
       }
-      perfiles.push({
-        perfilId: 'alumer_6370',
-        nombre: 'Junquillo PP (6370)',
-        funcion: 'Sujeción interior de vidrio / duela',
-        pzas: 4 * numHojasPuerta * qty,
-        angulo: '45°',
-        medidaCm: round1(Math.max(10, (hojaV + hojaH) / 2 - 12)),
-      });
-    } else {
       perfiles.push(
         {
-          perfilId: 'jamba',
-          nombre: 'Canal Liso 2" / Jambas (7825)',
-          funcion: `Jambas laterales marco (Alto - ${adj.puertaJambaAlto.toFixed(1)} cm)`,
-          pzas: 2 * qty,
-          angulo: '90°',
-          medidaCm: marcoV,
-        },
-        {
-          perfilId: 'batiente',
-          nombre: 'Batiente / Cabezal Marco Sup. (BAT-76)',
-          funcion: 'Marco superior a medida de vano (Ancho)',
-          pzas: 1 * qty,
-          angulo: '90°',
-          medidaCm: marcoH,
-        },
-        {
-          perfilId: 'cerco',
-          nombre: 'Cerco Chapa / Largueros (7847)',
-          funcion: `Largueros verticales ${esDobleHoja ? '2 hojas (4 pzas)' : '1 hoja (2 pzas)'} · Alto - ${adj.puertaLargueroAlto.toFixed(1)} cm`,
+          perfilId: 'alumer_6370',
+          codigo: '6370',
+          nombre: 'Junquillo Vertical (6370)',
+          funcion: 'Junquillo perimetral vertical para vidrio / duela',
           pzas: 2 * numHojasPuerta * qty,
-          angulo: '90°',
-          medidaCm: hojaV,
+          angulo: '45°',
+          medidaCm: junqV,
         },
         {
-          perfilId: 'cabecero',
-          nombre: 'Cabezal de Hoja (7835)',
-          funcion: esDobleHoja
-            ? `Horizontal sup. ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2)`
-            : `Horizontal sup. hoja (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm)`,
-          pzas: numHojasPuerta * qty,
-          angulo: '90°',
-          medidaCm: hojaH,
-        },
-        {
-          perfilId: puertaEconomica ? 'zoclo1v' : 'zoclo2v',
-          nombre: puertaEconomica ? 'Zoclo 1V (7835-1V)' : 'Zoclo Puerta 2 Venas (7842)',
-          funcion: `Horizontal inferior (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
-          pzas: numHojasPuerta * qty,
-          angulo: '90°',
-          medidaCm: hojaH,
+          perfilId: 'alumer_6370',
+          codigo: '6370',
+          nombre: 'Junquillo Horizontal (6370)',
+          funcion: 'Junquillo perimetral horizontal para vidrio / duela',
+          pzas: 2 * numHojasPuerta * qty,
+          angulo: '45°',
+          medidaCm: junqH,
         }
       );
-      if (puertaIntermedio || rellenoEfectivo === 'mixta_duela') {
-        perfiles.push({
-          perfilId: 'alumer_9382',
-          nombre: 'Peinazo Intermedio (9082)',
-          funcion: `División central (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
-          pzas: numHojasPuerta * qty,
-          angulo: '90°',
-          medidaCm: hojaH,
-        });
-      }
     }
 
     // Cálculo de vidrio y/o duela en puertas (con validación >= 5 cm para nunca dar valores negativos)
@@ -4959,6 +5009,8 @@ export interface PartidaObra {
   sentidoPuerta: 'izq' | 'der';
   puertaIntermedio: boolean;
   puertaEconomica: boolean;
+  puertaBatienteVariante?: 'puerta-nacional' | 'serie-3';
+  puertaBatienteMarcoClave?: '8550' | '8570' | '5844';
   cancelEstilo?: CancelEstiloId;
   invertido: boolean;
   cantidad: number;

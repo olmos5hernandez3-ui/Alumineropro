@@ -35,6 +35,9 @@ export const VISIT_LOGGED_SESSION_KEY = 'aluminero_estado_visit_logged_v1';
 export const DETECTED_ESTADO_SESSION_KEY = 'aluminero_detected_estado_v1';
 export const DETECTED_ESTADO_LOCAL_KEY = 'aluminero_last_detected_estado_v1';
 export const LOCAL_ESTADO_VISITS_STORAGE_KEY = 'aluminero_visitas_estado_local_v1';
+export const LOCAL_TEST_ADMIN_VISITS_STORAGE_KEY = 'aluminero_visitas_prueba_admin_local_v1';
+export const ADMIN_EXCLUDED_DEVICE_STORAGE_KEY = 'aluminero_admin_excluded_device_v1';
+export const TRAFFIC_ONLY_REAL_FILTER_STORAGE_KEY = 'aluminero_admin_only_real_traffic_v1';
 
 export const IPWHO_ENDPOINT = 'https://ipwho.is/';
 export const IPWHO_TIMEOUT_MS = 2500;
@@ -54,6 +57,8 @@ export interface EstadoTrafficRow {
   percentage: number;
   relativeBarPct: number;
   ultimaVisita: number;
+  visitasReales?: number;
+  visitasPruebaAdmin?: number;
 }
 
 export interface EstadoTrafficSummary {
@@ -61,6 +66,17 @@ export interface EstadoTrafficSummary {
   totalVisitas: number;
   totalEstados: number;
   topEstado: EstadoTrafficRow | null;
+}
+
+export interface EstadoTrafficFilteredSummary extends EstadoTrafficSummary {
+  totalVisitasReales: number;
+  totalVisitasPruebaAdmin: number;
+  onlyRealTraffic: boolean;
+}
+
+export interface VisitSourceClassification {
+  kind: 'real' | 'prueba_admin';
+  reason: 'produccion' | 'entorno_prueba' | 'bot_crawler' | 'dispositivo_admin';
 }
 
 export interface DetectedVisitorEstadoResult {
@@ -333,6 +349,211 @@ export function recordLocalEstadoVisit(
   return existing;
 }
 
+export function loadLocalTestAdminVisits(): EstadoVisitRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_TEST_ADMIN_VISITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is EstadoVisitRecord => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        estadoId: toEstadoVisitDocId(String(item.estadoId || item.estado || '')),
+        estado: String(item.estado || '').trim(),
+        visitas: Math.max(0, Math.floor(Number(item.visitas) || 0)),
+        ultimaVisita: Math.max(0, Math.floor(Number(item.ultimaVisita) || 0)),
+      }))
+      .filter((item) => Boolean(item.estado) && item.visitas > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function recordLocalTestAdminVisit(
+  estado: string,
+  nowMs: number = Date.now()
+): EstadoVisitRecord[] {
+  if (typeof window === 'undefined') return [];
+  const cleanEstado = String(estado || '').trim() || 'No identificado';
+  const estadoId = toEstadoVisitDocId(cleanEstado);
+  const existing = loadLocalTestAdminVisits();
+  const idx = existing.findIndex((item) => item.estadoId === estadoId);
+  if (idx >= 0) {
+    existing[idx] = {
+      ...existing[idx],
+      estado: cleanEstado,
+      visitas: existing[idx].visitas + 1,
+      ultimaVisita: nowMs,
+    };
+  } else {
+    existing.push({
+      estadoId,
+      estado: cleanEstado,
+      visitas: 1,
+      ultimaVisita: nowMs,
+    });
+  }
+  try {
+    window.localStorage.setItem(LOCAL_TEST_ADMIN_VISITS_STORAGE_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage quota errors
+  }
+  return existing;
+}
+
+export function hasExplicitAdminDevicePreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_EXCLUDED_DEVICE_STORAGE_KEY);
+    return raw === 'true' || raw === 'false';
+  } catch {
+    return false;
+  }
+}
+
+export function isAdminDeviceExcluded(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(ADMIN_EXCLUDED_DEVICE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setAdminDeviceExcluded(excluded: boolean): boolean {
+  const next = Boolean(excluded);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(ADMIN_EXCLUDED_DEVICE_STORAGE_KEY, next ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
+
+export function loadOnlyRealTrafficFilterPref(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(TRAFFIC_ONLY_REAL_FILTER_STORAGE_KEY);
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveOnlyRealTrafficFilterPref(onlyReal: boolean): boolean {
+  const next = Boolean(onlyReal);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(TRAFFIC_ONLY_REAL_FILTER_STORAGE_KEY, next ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
+
+export function buildEstadoTrafficSummaryWithFilter(
+  realRecords: EstadoVisitRecord[],
+  testAdminRecords: EstadoVisitRecord[],
+  onlyRealTraffic: boolean
+): EstadoTrafficFilteredSummary {
+  const realSummary = buildEstadoTrafficRanking(realRecords);
+  const testAdminSummary = buildEstadoTrafficRanking(testAdminRecords);
+
+  if (onlyRealTraffic) {
+    return {
+      rows: realSummary.rows.map((r) => ({
+        ...r,
+        visitasReales: r.visitas,
+        visitasPruebaAdmin: 0,
+      })),
+      totalVisitas: realSummary.totalVisitas,
+      totalEstados: realSummary.totalEstados,
+      topEstado: realSummary.topEstado,
+      totalVisitasReales: realSummary.totalVisitas,
+      totalVisitasPruebaAdmin: testAdminSummary.totalVisitas,
+      onlyRealTraffic: true,
+    };
+  }
+
+  const combined = new Map<
+    string,
+    {
+      estadoId: string;
+      estado: string;
+      visitasReales: number;
+      visitasPruebaAdmin: number;
+      ultimaVisita: number;
+    }
+  >();
+
+  for (const r of realSummary.rows) {
+    combined.set(r.estadoId, {
+      estadoId: r.estadoId,
+      estado: r.estado,
+      visitasReales: r.visitas,
+      visitasPruebaAdmin: 0,
+      ultimaVisita: r.ultimaVisita,
+    });
+  }
+
+  for (const t of testAdminSummary.rows) {
+    const prev = combined.get(t.estadoId);
+    if (!prev) {
+      combined.set(t.estadoId, {
+        estadoId: t.estadoId,
+        estado: t.estado,
+        visitasReales: 0,
+        visitasPruebaAdmin: t.visitas,
+        ultimaVisita: t.ultimaVisita,
+      });
+    } else {
+      combined.set(t.estadoId, {
+        ...prev,
+        visitasPruebaAdmin: prev.visitasPruebaAdmin + t.visitas,
+        ultimaVisita: Math.max(prev.ultimaVisita, t.ultimaVisita),
+      });
+    }
+  }
+
+  const sorted = Array.from(combined.values()).sort((a, b) => {
+    const totalA = a.visitasReales + a.visitasPruebaAdmin;
+    const totalB = b.visitasReales + b.visitasPruebaAdmin;
+    return totalB - totalA || b.ultimaVisita - a.ultimaVisita || a.estado.localeCompare(b.estado, 'es');
+  });
+
+  const totalVisitas = sorted.reduce((acc, r) => acc + r.visitasReales + r.visitasPruebaAdmin, 0);
+  const maxVisitas = sorted[0] ? sorted[0].visitasReales + sorted[0].visitasPruebaAdmin : 0;
+
+  const rows: EstadoTrafficRow[] = sorted.map((r) => {
+    const visitas = r.visitasReales + r.visitasPruebaAdmin;
+    return {
+      estadoId: r.estadoId,
+      estado: r.estado,
+      visitas,
+      percentage: totalVisitas > 0 ? Math.round((visitas / totalVisitas) * 1000) / 10 : 0,
+      relativeBarPct: maxVisitas > 0 ? Math.max(4, Math.round((visitas / maxVisitas) * 100)) : 0,
+      ultimaVisita: r.ultimaVisita,
+      visitasReales: r.visitasReales,
+      visitasPruebaAdmin: r.visitasPruebaAdmin,
+    };
+  });
+
+  return {
+    rows,
+    totalVisitas,
+    totalEstados: rows.length,
+    topEstado: rows[0] || null,
+    totalVisitasReales: realSummary.totalVisitas,
+    totalVisitasPruebaAdmin: testAdminSummary.totalVisitas,
+    onlyRealTraffic: false,
+  };
+}
+
 export function getCachedDetectedEstado(): EstadoMexico | '' {
   if (typeof window === 'undefined') return '';
   try {
@@ -426,6 +647,12 @@ const NON_PRODUCTION_HOST_FRAGMENTS = [
   'localhost',
   '127.0.0.1',
   '0.0.0.0',
+  '::1',
+  '.local',
+  'google.com',
+  'googleusercontent.com',
+  'web.app',
+  'firebaseapp.com',
   'ai.studio',
   'aistudio',
   'webcontainer',
@@ -435,7 +662,10 @@ const NON_PRODUCTION_HOST_FRAGMENTS = [
   'preview',
 ];
 
-export function isProductionVisitOrigin(hostname?: string | null): boolean {
+const BOT_CRAWLER_USER_AGENT_RE =
+  /bot\b|crawler|spider|slurp|mediapartners|headlesschrome|lighthouse|pagespeed|puppeteer|playwright|phantomjs|selenium|curl\/|wget\/|python-requests|facebookexternalhit|whatsapp|telegrambot|twitterbot|linkedinbot|discordbot|bingpreview|googlebot|yandexbot|baiduspider|duckduckbot|ahrefsbot|semrushbot|applebot|uptime|pingdom|gtmetrix/i;
+
+export function isTestOrPreviewHostname(hostname?: string | null): boolean {
   const rawHost =
     typeof hostname === 'string'
       ? hostname
@@ -443,11 +673,52 @@ export function isProductionVisitOrigin(hostname?: string | null): boolean {
         ? window.location.hostname
         : '';
   const clean = String(rawHost || '').trim().toLowerCase();
-  if (!clean) return false;
+  if (!clean) return true;
   if (NON_PRODUCTION_HOST_FRAGMENTS.some((frag) => clean.includes(frag))) {
-    return false;
+    return true;
   }
-  return PRODUCTION_VISIT_HOSTNAMES.has(clean);
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(clean)) {
+    return true;
+  }
+  return !PRODUCTION_VISIT_HOSTNAMES.has(clean);
+}
+
+export function isBotOrCrawlerUserAgent(userAgent?: string | null): boolean {
+  const ua =
+    typeof userAgent === 'string'
+      ? userAgent
+      : typeof navigator !== 'undefined'
+        ? navigator.userAgent || ''
+        : '';
+  const clean = String(ua || '').trim();
+  if (!clean) return false;
+  return BOT_CRAWLER_USER_AGENT_RE.test(clean);
+}
+
+export function isProductionVisitOrigin(hostname?: string | null): boolean {
+  return !isTestOrPreviewHostname(hostname);
+}
+
+export function classifyVisitSource(input?: {
+  hostname?: string | null;
+  userAgent?: string | null;
+  isAdminDevice?: boolean;
+  isAdminAuth?: boolean;
+}): VisitSourceClassification {
+  const adminDevice =
+    typeof input?.isAdminDevice === 'boolean' ? input.isAdminDevice : isAdminDeviceExcluded();
+  const adminAuth =
+    typeof input?.isAdminAuth === 'boolean' ? input.isAdminAuth : isFirebaseAdminUser();
+  if (adminDevice || adminAuth) {
+    return { kind: 'prueba_admin', reason: 'dispositivo_admin' };
+  }
+  if (isBotOrCrawlerUserAgent(input?.userAgent)) {
+    return { kind: 'prueba_admin', reason: 'bot_crawler' };
+  }
+  if (isTestOrPreviewHostname(input?.hostname)) {
+    return { kind: 'prueba_admin', reason: 'entorno_prueba' };
+  }
+  return { kind: 'real', reason: 'produccion' };
 }
 
 let inFlightTrackPromise: Promise<DetectedVisitorEstadoResult> | null = null;
@@ -457,7 +728,12 @@ export async function trackSilentEstadoVisitOnce(): Promise<DetectedVisitorEstad
     return { estado: 'No identificado', estadoMexico: '', source: 'fallback' };
   }
 
-  const isProdOrigin = isProductionVisitOrigin(window.location?.hostname);
+  const visitClass = classifyVisitSource({
+    hostname: window.location?.hostname,
+    userAgent: window.navigator?.userAgent,
+    isAdminDevice: isAdminDeviceExcluded(),
+    isAdminAuth: isFirebaseAdminUser(),
+  });
 
   // If already logged in this session, return cached detected state without incrementing again
   try {
@@ -487,13 +763,15 @@ export async function trackSilentEstadoVisitOnce(): Promise<DetectedVisitorEstad
       // ignore sessionStorage error
     }
 
-    // Solo contar visitas reales en producción (`alumineropro.pages.dev`).
-    // Ignorar `localhost`, `ai.studio`, `webcontainer` y entornos de vista previa.
-    if (!isProdOrigin) {
+    const nowMs = Date.now();
+
+    // Excluir automáticamente entornos de prueba (localhost, 127.0.0.1, google.com/googleusercontent.com/web.app),
+    // bots/crawlers y el dispositivo marcado como Administrador: registrar aparte como Prueba/Admin sin inflar tráfico real.
+    if (visitClass.kind !== 'real') {
+      recordLocalTestAdminVisit(detected.estado, nowMs);
       return detected;
     }
 
-    const nowMs = Date.now();
     const estadoId = toEstadoVisitDocId(detected.estado);
 
     // Mirror locally immediately so Admin panel reflects visits even offline or pre-Google sign-in

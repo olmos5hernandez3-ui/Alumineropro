@@ -65,8 +65,14 @@ import { CollapsibleAccordion } from './CollapsibleAccordion';
 import { AdminProveedoresTab } from './AdminProveedoresTab';
 import { AdminCortesiaProSection } from './AdminCortesiaProSection';
 import {
-  buildEstadoTrafficRanking,
+  buildEstadoTrafficSummaryWithFilter,
   fetchVisitasPorEstadoCloud,
+  hasExplicitAdminDevicePreference,
+  isAdminDeviceExcluded,
+  loadLocalTestAdminVisits,
+  loadOnlyRealTrafficFilterPref,
+  saveOnlyRealTrafficFilterPref,
+  setAdminDeviceExcluded,
   type EstadoVisitRecord,
 } from '../utils/estadoVisitTracker';
 
@@ -1588,8 +1594,28 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   // Tráfico Real por Estado (Visitantes Automáticos desde Firestore `visitas_por_estado` + espejo local)
   const [estadoVisitsRecords, setEstadoVisitsRecords] = useState<EstadoVisitRecord[]>([]);
+  const [testAdminVisitsRecords, setTestAdminVisitsRecords] = useState<EstadoVisitRecord[]>(() =>
+    loadLocalTestAdminVisits()
+  );
   const [estadoVisitsSource, setEstadoVisitsSource] = useState<'cloud' | 'local'>('local');
   const [estadoVisitsLoading, setEstadoVisitsLoading] = useState<boolean>(false);
+  const [onlyRealTraffic, setOnlyRealTraffic] = useState<boolean>(() =>
+    loadOnlyRealTrafficFilterPref()
+  );
+  const [adminDeviceExcluded, setAdminDeviceExcludedState] = useState<boolean>(() => {
+    if (!hasExplicitAdminDevicePreference()) {
+      return setAdminDeviceExcluded(true);
+    }
+    return isAdminDeviceExcluded();
+  });
+
+  const handleToggleOnlyRealTraffic = useCallback(() => {
+    setOnlyRealTraffic((prev) => saveOnlyRealTrafficFilterPref(!prev));
+  }, []);
+
+  const handleToggleAdminDeviceExcluded = useCallback(() => {
+    setAdminDeviceExcludedState((prev) => setAdminDeviceExcluded(!prev));
+  }, []);
 
   const loadEstadoVisitsTraffic = useCallback(async (forceRefresh: boolean = false) => {
     setEstadoVisitsLoading(true);
@@ -1597,6 +1623,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const res = await fetchVisitasPorEstadoCloud(forceRefresh);
       setEstadoVisitsRecords(res.records);
       setEstadoVisitsSource(res.source);
+      setTestAdminVisitsRecords(loadLocalTestAdminVisits());
     } finally {
       setEstadoVisitsLoading(false);
     }
@@ -1608,8 +1635,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, [activeTab, loadEstadoVisitsTraffic]);
 
   const estadoTrafficSummary = useMemo(
-    () => buildEstadoTrafficRanking(estadoVisitsRecords),
-    [estadoVisitsRecords]
+    () =>
+      buildEstadoTrafficSummaryWithFilter(
+        estadoVisitsRecords,
+        testAdminVisitsRecords,
+        onlyRealTraffic
+      ),
+    [estadoVisitsRecords, testAdminVisitsRecords, onlyRealTraffic]
   );
 
   // Filtered audit users
@@ -3577,9 +3609,100 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </button>
             </div>
 
+            {/* Controles rápidos: Filtro de tráfico real + exclusión del dispositivo Administrador */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+              <button
+                type="button"
+                role="switch"
+                id="btn-toggle-solo-trafico-real"
+                aria-checked={onlyRealTraffic}
+                onClick={handleToggleOnlyRealTraffic}
+                className={`inline-flex items-center gap-2 min-h-[38px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors ${
+                  onlyRealTraffic
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    onlyRealTraffic ? 'bg-emerald-500' : 'bg-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                      onlyRealTraffic ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span>Solo tráfico real (Excluir pruebas y admin)</span>
+              </button>
+
+              <button
+                type="button"
+                id="btn-toggle-admin-device-exclude"
+                aria-pressed={adminDeviceExcluded}
+                onClick={handleToggleAdminDeviceExcluded}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border text-[11.5px] font-extrabold cursor-pointer transition-colors ${
+                  adminDeviceExcluded
+                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400/50 hover:text-amber-200'
+                }`}
+              >
+                <span>
+                  {adminDeviceExcluded
+                    ? '✓ Este dispositivo está marcado como Admin (No cuenta mis visitas)'
+                    : 'Marcar este dispositivo como Admin / No contar mis visitas'}
+                </span>
+              </button>
+            </div>
+
+            {/* Resumen limpio: Visitas Reales vs. Visitas de Prueba/Admin */}
+            <div
+              id="admin-trafico-resumen-reales-vs-prueba"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+            >
+              <div className="px-3.5 py-2.5 rounded-xl border border-emerald-500/35 bg-emerald-950/35 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-300/90">
+                    Visitas Reales
+                  </span>
+                  <span className="block text-[11px] text-slate-400 truncate">
+                    Prospectos en producción (sin localhost, previews ni bots)
+                  </span>
+                </div>
+                <strong
+                  id="admin-trafico-count-reales"
+                  className="mono text-[22px] font-black text-emerald-300 leading-none shrink-0"
+                >
+                  {estadoTrafficSummary.totalVisitasReales}
+                </strong>
+              </div>
+              <div className="px-3.5 py-2.5 rounded-xl border border-amber-500/35 bg-amber-950/25 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-amber-300/90">
+                    Visitas de Prueba / Admin
+                  </span>
+                  <span className="block text-[11px] text-slate-400 truncate">
+                    {onlyRealTraffic
+                      ? 'Excluidas del ranking (localhost, previews, bots y Admin)'
+                      : 'Mostradas temporalmente en el ranking combinado'}
+                  </span>
+                </div>
+                <strong
+                  id="admin-trafico-count-prueba-admin"
+                  className="mono text-[22px] font-black text-amber-300 leading-none shrink-0"
+                >
+                  {estadoTrafficSummary.totalVisitasPruebaAdmin}
+                </strong>
+              </div>
+            </div>
+
             {estadoTrafficSummary.rows.length === 0 ? (
               <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/70 text-[12px] text-slate-400">
-                Aún no hay visitas automáticas registradas por estado. Cada visitante nuevo sumará automáticamente al entrar a la app.
+                {onlyRealTraffic && estadoTrafficSummary.totalVisitasPruebaAdmin > 0
+                  ? 'Aún no hay visitas reales de prospectos en producción. Las visitas de prueba/admin locales están excluidas automáticamente.'
+                  : 'Aún no hay visitas automáticas registradas por estado. Cada visitante nuevo sumará automáticamente al entrar a la app.'}
               </div>
             ) : (
               <div className="flex flex-col gap-2">
@@ -3595,6 +3718,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           {idx + 1}
                         </span>
                         <span className="font-extrabold text-white truncate">{row.estado}</span>
+                        {!onlyRealTraffic && (row.visitasPruebaAdmin || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold mono shrink-0">
+                            {row.visitasReales || 0} reales · {row.visitasPruebaAdmin} prueba/admin
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0 text-[11.5px]">
                         <span className="font-black text-emerald-300 mono">

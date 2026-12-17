@@ -767,35 +767,103 @@ export function cloudPerfilDocToUnifiedItem(
   );
 
   const safeDocId = String(doc.docId || clave || nombre).trim();
+  const canonClave = canonicalizeProfileClaveForDedup(clave);
   const isShared7818 =
     brandId === EXTRUSIONES_CANONICAL_BRAND_ID &&
-    canonicalizeProfileClaveForDedup(clave) === '7818';
+    canonClave === '7818';
+
+  // Corrección Serie Puerta Nacional: si el marco/contramarco venía clasificado por error como "Jamba",
+  // reclasificarlo como Batiente usando la clave 8550 (Batiente con venas) y enlazar SVG técnico exacto.
+  const serieHay = normalizeCatalogSearchText(`${linea} ${serie}`);
+  const nombreNorm = normalizeCatalogSearchText(nombre);
+  const isSeriePuertaNacional =
+    serieHay.includes('serie puerta') ||
+    serieHay.includes('puerta nacional') ||
+    serieHay.includes('puerta batiente') ||
+    (serieHay.includes('puerta') && !serieHay.includes('corrediza') && !serieHay.includes('california') && !serieHay.includes('1400') && !serieHay.includes('3800') && !serieHay.includes('4000') && !serieHay.includes('6000'));
+  const isMisclassifiedJambaInPuerta =
+    isSeriePuertaNacional &&
+    (nombreNorm.includes('jamba') || nombreNorm.includes('contramarco')) &&
+    !nombreNorm.includes('batiente');
+
+  let finalClave = clave || safeDocId;
+  let finalNombre = nombre || `Perfil ${clave}`;
+  let finalArchetype = inferProfileArchetypeFromName(finalNombre, serie);
+  let finalSubfamilia = subfamilia;
+  let mappedWorkshopPerfilId: PerfilCatalogoId | undefined = undefined;
+  let extraNotas: string | undefined = isShared7818
+    ? 'Compatible con Corrediza Serie 2" y Serie 3"'
+    : undefined;
+
+  if (isMisclassifiedJambaInPuerta || canonClave === '8550') {
+    finalClave = '8550';
+    finalNombre = 'Batiente con venas';
+    finalArchetype = 'marco-batiente';
+    finalSubfamilia = 'Puertas y Duelas';
+    mappedWorkshopPerfilId = 'alumer_8550';
+    extraNotas = 'Marco / contramarco batiente de Serie Puerta Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior).';
+  } else if (canonClave === '8570') {
+    finalNombre = nombreNorm.includes('batiente') ? nombre : 'Batiente';
+    finalArchetype = 'marco-batiente';
+    finalSubfamilia = 'Puertas y Duelas';
+    mappedWorkshopPerfilId = 'alumer_8570';
+  } else if (canonClave === '5844') {
+    finalNombre = nombreNorm.includes('batiente') ? nombre : 'Batiente';
+    finalArchetype = 'marco-batiente';
+    finalSubfamilia = 'Puertas y Duelas';
+    mappedWorkshopPerfilId = 'alumer_5844';
+  } else if (canonClave === '9204') {
+    mappedWorkshopPerfilId = 'alumer_9204';
+    finalSubfamilia = 'Puertas y Duelas';
+  } else if (canonClave === '9207') {
+    mappedWorkshopPerfilId = 'alumer_9207';
+    finalSubfamilia = 'Puertas y Duelas';
+  } else if (canonClave === '9187') {
+    mappedWorkshopPerfilId = 'alumer_9187';
+    finalSubfamilia = 'Puertas y Duelas';
+  } else if (canonClave === '9183') {
+    mappedWorkshopPerfilId = 'alumer_9183';
+    finalSubfamilia = 'Puertas y Duelas';
+  } else if (canonClave === '6370') {
+    mappedWorkshopPerfilId = 'alumer_6370';
+    if (isSeriePuertaNacional) finalSubfamilia = 'Puertas y Duelas';
+  } else if (canonClave === '9236') {
+    mappedWorkshopPerfilId = 'alumer_9236';
+  } else if (canonClave === '7842') {
+    mappedWorkshopPerfilId = 'zoclo2v';
+  }
+
   return {
     id: `cloud_perfil_${safeDocId}`,
     brandId,
     brandLabel,
     mainCategory,
-    subfamilia,
+    subfamilia: finalSubfamilia,
     linea,
     serie: serie || undefined,
     subcategoria: serie || 'Perfil de Aluminio',
-    clave: clave || safeDocId,
-    nombre: nombre || `Perfil ${clave}`,
-    uso: usoParts.join(' · '),
+    clave: finalClave,
+    nombre: finalNombre,
+    uso: isMisclassifiedJambaInPuerta
+      ? 'Marco / contramarco batiente estructural con venas para Puerta Batiente Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior)'
+      : usoParts.join(' · '),
     largoUnidad: '6.10 m',
     tipo: 'perfil',
-    svgArchetype: inferProfileArchetypeFromName(nombre, serie),
+    svgArchetype: finalArchetype,
     dimensions,
-    recorteUrl: isValidImageUrl(doc.recorteUrl) ? doc.recorteUrl : undefined,
-    imageUrl: isValidImageUrl(doc.imageUrl) ? doc.imageUrl : undefined,
-    imagenDataUrl: isValidImageUrl(doc.imagenDataUrl)
-      ? doc.imagenDataUrl
-      : isValidImageUrl(doc.recorteUrl)
-        ? doc.recorteUrl
-        : isValidImageUrl(doc.imageUrl)
-          ? doc.imageUrl
-          : undefined,
-    ...(isShared7818 ? { notasTaller: 'Compatible con Corrediza Serie 2" y Serie 3"' } : {}),
+    ...(mappedWorkshopPerfilId ? { workshopPerfilId: mappedWorkshopPerfilId } : {}),
+    recorteUrl: !isMisclassifiedJambaInPuerta && isValidImageUrl(doc.recorteUrl) ? doc.recorteUrl : undefined,
+    imageUrl: !isMisclassifiedJambaInPuerta && isValidImageUrl(doc.imageUrl) ? doc.imageUrl : undefined,
+    imagenDataUrl: isMisclassifiedJambaInPuerta
+      ? undefined
+      : isValidImageUrl(doc.imagenDataUrl)
+        ? doc.imagenDataUrl
+        : isValidImageUrl(doc.recorteUrl)
+          ? doc.recorteUrl
+          : isValidImageUrl(doc.imageUrl)
+            ? doc.imageUrl
+            : undefined,
+    ...(extraNotas ? { notasTaller: extraNotas } : {}),
     isCloud: true,
     cloudDocId: safeDocId,
   };
@@ -1329,6 +1397,7 @@ export function buildUnifiedCatalogItems(
 
 type RequestedProfileRole =
   | 'jamba'
+  | 'batiente'
   | 'riel'
   | 'zoclo'
   | 'cerco'
@@ -1348,6 +1417,15 @@ function inferRequestedProfileRole(
   const nameNorm = normalizeCatalogSearchText(perfilNombre || '');
   const combined = `${idNorm} ${nameNorm}`.trim();
 
+  if (
+    idNorm === 'batiente' ||
+    idNorm === 'alumer_8550' ||
+    idNorm === 'alumer_8570' ||
+    idNorm === 'alumer_5844' ||
+    nameNorm.includes('batiente')
+  ) {
+    return 'batiente';
+  }
   if (
     idNorm === 'jamba' ||
     ((nameNorm.includes('jamba') || nameNorm.includes('chambrana')) && !nameNorm.includes('zoclo'))
@@ -1376,7 +1454,7 @@ function inferRequestedProfileRole(
   ) {
     return 'zoclo';
   }
-  if (idNorm === 'cerco' || idNorm === 'alumer_9204' || nameNorm.includes('cerco')) {
+  if (idNorm === 'cerco' || idNorm === 'alumer_9204' || idNorm === 'alumer_9236' || nameNorm.includes('cerco')) {
     return 'cerco';
   }
   if (idNorm === 'traslape' || nameNorm.includes('traslape')) {
@@ -1388,7 +1466,7 @@ function inferRequestedProfileRole(
   if (idNorm === 'chambrana' || idNorm === 'alumer_9112' || idNorm === 'alumer_6370' || nameNorm.includes('junquillo')) {
     return 'junquillo';
   }
-  if (idNorm === 'cabezal' || nameNorm.includes('cabezal')) {
+  if (idNorm === 'cabezal' || idNorm === 'alumer_9207' || nameNorm.includes('cabezal')) {
     if (nameNorm.includes('contramarco') || nameNorm.includes('marco')) {
       return 'cabezal_marco';
     }
@@ -1404,6 +1482,24 @@ function isCloudDocCompatibleWithRole(
   if (!role) return true;
   const n = doc.nombreNorm;
   if (!n) return true;
+
+  if (role === 'batiente') {
+    const mentionsBatiente = n.includes('batiente');
+    if (
+      !mentionsBatiente &&
+      (n.includes('jamba') ||
+        n.includes('riel') ||
+        n.includes('zoclo') ||
+        n.includes('soclo') ||
+        n.includes('cerco') ||
+        n.includes('traslape') ||
+        n.includes('junquillo') ||
+        n.includes('cabezal'))
+    ) {
+      return false;
+    }
+    return true;
+  }
 
   if (role === 'jamba') {
     const mentionsJamba = n.includes('jamba') || n.includes('chambrana');

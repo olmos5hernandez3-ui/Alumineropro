@@ -1285,6 +1285,63 @@ export const TrabajoView: React.FC<Props> = ({
                           2 Hojas (Doble)
                         </button>
                       </div>
+                      <div className="flex flex-col gap-1.5 rounded-xl border border-blue-200/80 bg-blue-50/50 p-2">
+                        <span className="text-[11px] font-extrabold text-blue-900">
+                          Armado Puerta Batiente (Marco 3 pzas · sin riel inferior)
+                        </span>
+                        <div className="grid grid-cols-2 gap-1 bg-white p-1 rounded-lg border border-slate-200">
+                          <button
+                            type="button"
+                            id="btn-puerta-var-nacional"
+                            aria-pressed={(params.puertaBatienteVariante || 'puerta-nacional') === 'puerta-nacional'}
+                            onClick={() => onChangeParams({ puertaBatienteVariante: 'puerta-nacional' })}
+                            className={`min-h-[32px] px-1.5 rounded-md text-[11px] font-extrabold cursor-pointer ${
+                              (params.puertaBatienteVariante || 'puerta-nacional') === 'puerta-nacional'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            Serie Puerta (9204/9207/9187)
+                          </button>
+                          <button
+                            type="button"
+                            id="btn-puerta-var-serie3"
+                            aria-pressed={params.puertaBatienteVariante === 'serie-3'}
+                            onClick={() => onChangeParams({ puertaBatienteVariante: 'serie-3' })}
+                            className={`min-h-[32px] px-1.5 rounded-md text-[11px] font-extrabold cursor-pointer ${
+                              params.puertaBatienteVariante === 'serie-3'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            Variante Serie 3" (9236/7842)
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200">
+                          {(
+                            [
+                              ['8550', '8550 c/venas'],
+                              ['8570', '8570 Batiente'],
+                              ['5844', '5844 Batiente'],
+                            ] as const
+                          ).map(([clave, lbl]) => (
+                            <button
+                              key={clave}
+                              type="button"
+                              id={`btn-puerta-marco-${clave}`}
+                              aria-pressed={(params.puertaBatienteMarcoClave || '8550') === clave}
+                              onClick={() => onChangeParams({ puertaBatienteMarcoClave: clave })}
+                              className={`min-h-[30px] px-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                                (params.puertaBatienteMarcoClave || '8550') === clave
+                                  ? 'bg-slate-800 text-white shadow-sm'
+                                  : 'text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
                         {(
                           [
