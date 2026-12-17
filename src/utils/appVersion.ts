@@ -4,8 +4,8 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION = '1.0.89';
-export const APP_VERSION_SHORT = 'v89';
+export const APP_VERSION = '1.0.90';
+export const APP_VERSION_SHORT = 'v90';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
@@ -16,6 +16,13 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.90',
+    shortLabel: 'v90',
+    title: 'Tickets Visuales por WhatsApp, Botones Activos 50%/60% y Pie de Página Limpio',
+    summary:
+      'Resaltado azul activo en los botones rápidos de anticipo (50% y 60%), envío directo de la imagen PNG del ticket visual por WhatsApp (Web Share API con respaldo automático en escritorio) y formato limpio de versión en el pie de página.',
+  },
   {
     version: '1.0.89',
     shortLabel: 'v89',

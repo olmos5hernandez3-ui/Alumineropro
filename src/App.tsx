@@ -4,7 +4,6 @@ import {
   AdminMessageItem,
   analyzeFrequentHistorialMaterials,
   APP_VERSION,
-  APP_VERSION_SHORT,
   applyReferral5DaysBonusToLicense,
   buildColleaguePromoWhatsappUrl,
   buildWelcome3DaysTrialLicense,
@@ -7056,7 +7055,7 @@ function AppContent() {
         id="app-main-footer"
         className="print:hidden w-full max-w-[1120px] mx-auto px-4 pb-6 pt-2 text-center text-[11px] font-semibold text-slate-400/80 select-none"
       >
-        Aluminero Pro • v{APP_VERSION} ({APP_VERSION_SHORT})
+        Aluminero Pro • v{APP_VERSION}
       </footer>
 
       <SideDrawer

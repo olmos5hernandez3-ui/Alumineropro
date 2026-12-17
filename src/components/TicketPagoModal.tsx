@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { buildWhatsAppDirectUrl, round2 } from '../utils/alumineroLogic';
+import { round2 } from '../utils/alumineroLogic';
 import { CotizacionGuardada, formatMXN, TallerConfig } from '../utils/storageHelpers';
 import {
   buildReciboPagoWhatsappText,
@@ -31,6 +31,12 @@ import {
   validatePagoDraft,
 } from '../utils/finanzasLogic';
 import { buildPdfReciboPagoFile } from '../utils/reciboPdfExport';
+import {
+  buildPngReciboPagoFile,
+  getActiveAnticipoQuickPct,
+  QuickAnticipoPct,
+  shareTicketVisualViaWhatsApp,
+} from '../utils/reciboPngExport';
 import { SignaturePadModal } from './SignaturePadModal';
 
 interface TicketPagoModalProps {
@@ -88,6 +94,8 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
   const [activeSavedPago, setActiveSavedPago] = useState<PagoProyectoRecord | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
+  const [sendingWhatsapp, setSendingWhatsapp] = useState<boolean>(false);
+  const [preferredQuickPct, setPreferredQuickPct] = useState<QuickAnticipoPct | null>(null);
   const waAnchorRef = useRef<HTMLAnchorElement | null>(null);
 
   const cotizacionList = useMemo(() => {
@@ -157,6 +165,9 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
           : 'liquidacion';
 
     setTipo(defaultTipo);
+    setPreferredQuickPct(
+      defaultTipo === 'anticipo' && (sugg.pct === 50 || sugg.pct === 60) ? sugg.pct : null
+    );
     setMontoStr(
       defaultTipo === 'anticipo'
         ? String(sugg.montoSugerido || '')
@@ -185,10 +196,15 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
     setFormError(null);
     if (!activeCotizacion) return;
     if (nextTipo === 'anticipo') {
+      setPreferredQuickPct(
+        suggestedAnticipo.pct === 50 || suggestedAnticipo.pct === 60 ? suggestedAnticipo.pct : null
+      );
       setMontoStr(String(suggestedAnticipo.montoSugerido || ''));
     } else if (nextTipo === 'liquidacion') {
+      setPreferredQuickPct(null);
       setMontoStr(String(paymentStatus.saldoPendiente));
     } else {
+      setPreferredQuickPct(null);
       const halfRemaining = round2(paymentStatus.saldoPendiente / 2);
       setMontoStr(halfRemaining > 0 ? String(halfRemaining) : '');
     }
@@ -284,16 +300,73 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
     }
   };
 
-  const handleSendWhatsapp = (targetPago?: PagoProyectoRecord) => {
+  const activeQuickPct = useMemo(
+    () =>
+      tipo === 'anticipo' && activeCotizacion
+        ? getActiveAnticipoQuickPct({
+            montoStr,
+            totalProyecto: activeCotizacion.total,
+            saldoPendiente: paymentStatus.saldoPendiente,
+            preferredPct: preferredQuickPct,
+          })
+        : null,
+    [tipo, activeCotizacion, montoStr, paymentStatus.saldoPendiente, preferredQuickPct]
+  );
+
+  const handleSendWhatsapp = async (targetPago?: PagoProyectoRecord) => {
     const pago = targetPago || ensurePagoSaved();
     if (!pago) return;
-    const text = buildReciboPagoWhatsappText({ pago, taller });
-    const waUrl = buildWhatsAppDirectUrl(pago.clienteTelefono || clienteTelefono || '', text);
-    if (waAnchorRef.current) {
-      waAnchorRef.current.href = waUrl;
-      waAnchorRef.current.click();
+    setSendingWhatsapp(true);
+    try {
+      const text = buildReciboPagoWhatsappText({ pago, taller });
+      const historyForProject = loadPagosTaller().filter(
+        (p) => p.cotizacionId === pago.cotizacionId
+      );
+
+      let visualAsset: { blob: Blob; file: File; filename: string };
+      try {
+        visualAsset = await buildPngReciboPagoFile({
+          pago,
+          taller,
+          historialPagosProyecto: historyForProject,
+        });
+      } catch {
+        visualAsset = await buildPdfReciboPagoFile({
+          pago,
+          taller,
+          historialPagosProyecto: historyForProject,
+        });
+      }
+
+      const outcome = await shareTicketVisualViaWhatsApp({
+        file: visualAsset.file,
+        blob: visualAsset.blob,
+        filename: visualAsset.filename,
+        title: `Comprobante ${pago.folio} — ${pago.clienteNombre}`,
+        text,
+        phone: pago.clienteTelefono || clienteTelefono || '',
+        onDownload: triggerBlobDownload,
+        onOpenWhatsApp: (waUrl) => {
+          if (waAnchorRef.current) {
+            waAnchorRef.current.href = waUrl;
+            waAnchorRef.current.click();
+          }
+        },
+      });
+
+      if (outcome.mode === 'native-share') {
+        onShowToast(`Ticket visual ${pago.folio} compartido correctamente`, true);
+      } else if (outcome.mode === 'desktop-fallback') {
+        onShowToast(
+          `Ticket ${visualAsset.filename} descargado y WhatsApp listo para adjuntarlo`,
+          true
+        );
+      }
+    } catch {
+      onShowToast('No se pudo generar la imagen del ticket para WhatsApp. Intenta de nuevo.');
+    } finally {
+      setSendingWhatsapp(false);
     }
-    onShowToast(`Resumen de ${pago.folio} listo para enviar por WhatsApp`, true);
   };
 
   const handleNewPaymentReset = () => {
@@ -532,6 +605,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                     value={montoStr}
                     onChange={(e) => {
                       setMontoStr(e.target.value);
+                      setPreferredQuickPct(null);
                       setActiveSavedPago(null);
                       setFormError(null);
                     }}
@@ -540,23 +614,31 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                   />
                   {tipo === 'anticipo' && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {[50, 60].map((pct) => {
+                      {([50, 60] as const).map((pct) => {
                         const val = Math.min(
                           paymentStatus.saldoPendiente,
                           round2(activeCotizacion.total * (pct / 100))
                         );
+                        const isActive = activeQuickPct === pct;
                         return (
                           <button
                             key={pct}
+                            id={`btn-ticket-quick-pct-${pct}`}
                             type="button"
+                            aria-pressed={isActive}
+                            data-active={isActive ? 'true' : 'false'}
                             onClick={() => {
+                              setPreferredQuickPct(pct);
                               setMontoStr(String(val));
                               setActiveSavedPago(null);
+                              setFormError(null);
                             }}
-                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                              isDark
-                                ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                                : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                              isActive
+                                ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700 shadow-sm'
+                                : isDark
+                                  ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                  : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700'
                             }`}
                           >
                             {pct}% ({formatMXN(val)})
@@ -667,7 +749,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                   <span className="text-[12px] font-extrabold">
                     Firmas Digitales en Pantalla (Opcional)
                   </span>
-                  <span className={`text-[11px] ${mutedCls}`}>Se insertan en el PDF</span>
+                  <span className={`text-[11px] ${mutedCls}`}>Se insertan en el ticket y PDF</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="flex flex-col gap-1.5">
@@ -807,11 +889,12 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                 <button
                   type="button"
                   id="btn-ticket-enviar-whatsapp"
-                  onClick={() => handleSendWhatsapp()}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-extrabold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                  disabled={sendingWhatsapp}
+                  onClick={() => void handleSendWhatsapp()}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-extrabold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 transition-colors"
                 >
                   <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Enviar por WhatsApp</span>
+                  <span>{sendingWhatsapp ? 'Preparando ticket...' : 'Enviar por WhatsApp'}</span>
                 </button>
               </div>
             </div>
