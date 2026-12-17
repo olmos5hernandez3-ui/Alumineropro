@@ -4,6 +4,108 @@ import type {
   OfficialSvgArchetype,
 } from './officialCatalog2026';
 
+export interface PuertaBatienteSerie3PerfilSpec {
+  clave: '8550' | '9236' | '7842' | '9082';
+  perfilId: 'alumer_8550' | 'alumer_9236' | 'zoclo2v' | 'alumer_9382';
+  nombre: string;
+  nombreCorto: string;
+  svgArchetype: OfficialSvgArchetype;
+  largoTramo: string;
+  dimensionesIn: string;
+  dimensionesMm: string;
+  dimensionesResumen: string;
+  dimensions: OfficialProfileDimensions;
+  funcion: string;
+  notasTecnicas: string;
+}
+
+/**
+ * Fuente única de verdad para "Línea y Serie → Puerta Batiente Nacional Serie 3"" (Extrusiones Metálicas).
+ * Utiliza exclusivamente estos 4 perfiles oficiales (tramo estándar de 6.10 m), sin perfiles corredizos.
+ */
+export const PUERTA_BATIENTE_SERIE_3_SERIE_LABEL = 'Puerta Batiente Nacional Serie 3"';
+
+export const PUERTA_BATIENTE_SERIE_3_PERFILES: readonly PuertaBatienteSerie3PerfilSpec[] = [
+  {
+    clave: '8550',
+    perfilId: 'alumer_8550',
+    nombre: 'BATIENTE CON VENAS',
+    nombreCorto: 'Batiente con venas',
+    svgArchetype: 'marco-batiente',
+    largoTramo: '6.10 m',
+    dimensionesIn: '1.670" × 1.000"',
+    dimensionesMm: '42.42 × 25.40 mm',
+    dimensionesResumen: '1.670" (42.42 mm) base × 1.000" (25.40 mm) altura',
+    dimensions: {
+      anchoIn: '1.670"',
+      anchoMm: '[42.42 mm]',
+      altoIn: '1.000"',
+      altoMm: '[25.40 mm]',
+    },
+    funcion: 'Marco fijo en 3 piezas: 2 jambas + 1 cabezal, sin riel inferior.',
+    notasTecnicas: 'Base plana con dos venas circulares internas orientadas hacia abajo y escalón vertical de tope derecho.',
+  },
+  {
+    clave: '9236',
+    perfilId: 'alumer_9236',
+    nombre: 'CERCO CHAPA',
+    nombreCorto: 'Cerco Chapa',
+    svgArchetype: 'cerco',
+    largoTramo: '6.10 m',
+    dimensionesIn: '2.157" × 1.072"',
+    dimensionesMm: '54.79 × 27.23 mm',
+    dimensionesResumen: '2.157" (54.79 mm) ancho × 1.072" (27.23 mm) espesor',
+    dimensions: {
+      anchoIn: '2.157"',
+      anchoMm: '[54.79 mm]',
+      altoIn: '1.072"',
+      altoMm: '[27.23 mm]',
+    },
+    funcion: 'Largueros laterales verticales de la hoja (bisagras y chapa).',
+    notasTecnicas: 'Cuerpo tubular rectangular cerrado a la derecha y canal abierto a la izquierda con dos cejas enfrentadas.',
+  },
+  {
+    clave: '7842',
+    perfilId: 'zoclo2v',
+    nombre: 'ZOCLO PUERTA',
+    nombreCorto: 'Zoclo Puerta',
+    svgArchetype: 'zoclo',
+    largoTramo: '6.10 m',
+    dimensionesIn: '3.000" × 1.000"',
+    dimensionesMm: '76.20 × 25.40 mm',
+    dimensionesResumen: '3.000" (76.20 mm) peralte × 1.000" (25.40 mm) espesor',
+    dimensions: {
+      anchoIn: '1.000"',
+      anchoMm: '[25.40 mm]',
+      altoIn: '3.000"',
+      altoMm: '[76.20 mm]',
+    },
+    funcion: 'Travesaños horizontales de la hoja: cabezal superior y zoclo inferior.',
+    notasTecnicas: 'Perfil alto tipo "H" alargada con faldón inferior abierto, dos venas circulares centrales y canal superior con cejas enfrentadas.',
+  },
+  {
+    clave: '9082',
+    perfilId: 'alumer_9382',
+    nombre: 'INTERMEDIO',
+    nombreCorto: 'Intermedio',
+    svgArchetype: 'union',
+    largoTramo: '6.10 m',
+    dimensionesIn: '1.415" × 1.000"',
+    dimensionesMm: '35.94 × 25.40 mm',
+    dimensionesResumen: '1.415" (35.94 mm) peralte × 1.000" (25.40 mm) espesor',
+    dimensions: {
+      anchoIn: '1.000"',
+      anchoMm: '[25.40 mm]',
+      altoIn: '1.415"',
+      altoMm: '[35.94 mm]',
+    },
+    funcion: 'Divisor intermedio para puertas seccionadas con vidrio, duela o plástico.',
+    notasTecnicas: 'Perfil simétrico tipo "H" con canal doble (superior e inferior) con cejas enfrentadas y una vena circular central en el alma.',
+  },
+] as const;
+
+export const PUERTA_BATIENTE_SERIE_3_CLAVES = new Set<string>(['8550', '9236', '7842', '9082']);
+
 type ExtMetCompactRow = [
   clave: string,
   nombre: string,
@@ -214,6 +316,16 @@ export const EXTRUSIONES_METALICAS_NACIONAL_ITEMS: OfficialCatalogItem[] = [
     ['9183', 'Intermedio', 'union', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Intermedio / travesaño horizontal central Serie Puerta Nacional'],
     ['6370', 'Junquillo', 'junquillo', dim('0.575"', '[14.61 mm]', '0.687"', '[17.45 mm]'), 'Junquillo perimetral de acristalamiento / duela Serie Puerta Nacional'],
     ['9184', 'Remate', 'marco-batiente', dim('1.687"', '[42.85 mm]', '1.687"', '[42.85 mm]'), 'Perfil remate perimetral Serie Puerta Nacional'],
+  ]),
+
+  // -------------------------------------------------------------------------
+  // 10B. PUERTA BATIENTE NACIONAL SERIE 3" (4 PERFILES OFICIALES EXCLUSIVOS)
+  // -------------------------------------------------------------------------
+  ...buildExtMetNacional(PUERTA_BATIENTE_SERIE_3_SERIE_LABEL, [
+    ['8550', 'Batiente con venas', 'marco-batiente', dim('1.670"', '[42.42 mm]', '1.000"', '[25.40 mm]'), 'Marco fijo en 3 piezas: 2 jambas + 1 cabezal, sin riel inferior · Puerta Batiente Nacional Serie 3"'],
+    ['9236', 'Cerco Chapa', 'cerco', dim('2.157"', '[54.79 mm]', '1.072"', '[27.23 mm]'), 'Largueros laterales verticales de la hoja (bisagras y chapa) · Puerta Batiente Nacional Serie 3"'],
+    ['7842', 'Zoclo Puerta', 'zoclo', dim('1.000"', '[25.40 mm]', '3.000"', '[76.20 mm]'), 'Travesaños horizontales de la hoja: cabezal superior y zoclo inferior · Puerta Batiente Nacional Serie 3"'],
+    ['9082', 'Intermedio', 'union', dim('1.000"', '[25.40 mm]', '1.415"', '[35.94 mm]'), 'Divisor intermedio para puertas seccionadas con vidrio, duela o plástico · Puerta Batiente Nacional Serie 3"'],
   ]),
 
   // -------------------------------------------------------------------------

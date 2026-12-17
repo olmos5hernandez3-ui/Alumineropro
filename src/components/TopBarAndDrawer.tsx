@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   APP_VERSION,
+  APP_VERSION_SHORT,
   formatLicenseCountdownBadge,
   GOOGLE_CLOUD_PERSUASIVE_TIP,
   GOOGLE_CONNECT_BENEFIT_SUBTITLE,
@@ -230,14 +231,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             <AlumineroProMetallicLogo size={32} className="block w-[24px] h-[24px] sm:w-[34px] sm:h-[34px]" />
           </div>
           {currentView === 'menu' && (
-            <span
-              id="title-ap"
-              className={`block min-w-0 truncate p-0 font-extrabold text-[13px] sm:text-[18px] tracking-tight text-left select-none ${
-                isDark ? 'text-slate-50 drop-shadow-[0_1px_6px_rgba(56,189,248,0.28)]' : 'text-slate-900'
-              }`}
-            >
-              Aluminero Pro
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                id="title-ap"
+                className={`block min-w-0 truncate p-0 font-extrabold text-[13px] sm:text-[18px] tracking-tight text-left select-none ${
+                  isDark ? 'text-slate-50 drop-shadow-[0_1px_6px_rgba(56,189,248,0.28)]' : 'text-slate-900'
+                }`}
+              >
+                Aluminero Pro
+              </span>
+              <span
+                id="topbar-version-badge"
+                title={`Versión ${APP_VERSION} (${APP_VERSION_SHORT})`}
+                className={`hidden min-[380px]:inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-black mono shrink-0 select-none ${
+                  isDark
+                    ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
+                    : 'border-slate-300 bg-slate-100 text-slate-700'
+                }`}
+              >
+                {APP_VERSION_SHORT}
+              </span>
+            </div>
           )}
         </div>
 
@@ -2181,7 +2195,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
             id="drawer-app-version"
             className={`pt-1 text-center text-[11px] font-bold mono ${subTextClass}`}
           >
-            Aluminero Pro • v{APP_VERSION}
+            Aluminero Pro • v{APP_VERSION} ({APP_VERSION_SHORT})
           </div>
         </div>
       </div>

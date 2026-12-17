@@ -42,6 +42,8 @@ import {
 } from '../utils/storageHelpers';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { OfficialProfileSvg } from './OfficialProfileSvg';
+import { PuertaBatienteSerie3SpecCard } from './PuertaBatienteSerie3SpecCard';
+import { PUERTA_BATIENTE_SERIE_3_SERIE_LABEL } from '../utils/extrusionesNacionalData';
 import { PhotoPickerButtons } from './PhotoPickerButtons';
 import {
   DEFAULT_CATALOG_VIGENCIA_LABEL,
@@ -1402,8 +1404,30 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
 
   const resolvedSubfamilia = useMemo(() => {
     if (activeSubfamilia === 'all') return 'all';
+    if (
+      activeCategory === 'perfiles' &&
+      activeSubfamilia === PUERTA_BATIENTE_SERIE_3_SERIE_LABEL &&
+      (resolvedBrandId === 'all' || resolvedBrandId === 'extrusiones-metalicas')
+    ) {
+      return PUERTA_BATIENTE_SERIE_3_SERIE_LABEL;
+    }
     return availableSubfamilias.some((s) => s.id === activeSubfamilia) ? activeSubfamilia : 'all';
-  }, [activeSubfamilia, availableSubfamilias]);
+  }, [activeCategory, activeSubfamilia, availableSubfamilias, resolvedBrandId]);
+
+  const isGlobalSearchActive = debouncedGlobalQuery.trim().length > 0;
+
+  const isPuertaBatienteSerie3CatalogSelected =
+    activeCategory === 'perfiles' &&
+    !isGlobalSearchActive &&
+    resolvedSubfamilia === PUERTA_BATIENTE_SERIE_3_SERIE_LABEL;
+
+  const isPuertaBatienteSerie3CatalogSearched = useMemo(() => {
+    const q = debouncedGlobalQuery.trim().toLowerCase();
+    return (
+      q.includes('puerta batiente nacional serie 3') ||
+      (q.includes('puerta batiente') && q.includes('serie 3'))
+    );
+  }, [debouncedGlobalQuery]);
 
   const [sortMode, setSortMode] = useState<CatalogSortMode>('mas_usados');
 
@@ -1430,7 +1454,6 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     [filteredItems, visibleLimit]
   );
 
-  const isGlobalSearchActive = debouncedGlobalQuery.trim().length > 0;
   const activeBrandMeta = availableBrands.find((b) => b.id === resolvedBrandId) || null;
   const activeBrandPdfLinks =
     resolvedBrandId !== 'all' ? officialPdfByBrand[resolvedBrandId] || [] : [];
@@ -1863,6 +1886,26 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
               >
                 Todas
               </button>
+              {activeCategory === 'perfiles' &&
+                (resolvedBrandId === 'all' || resolvedBrandId === 'extrusiones-metalicas') &&
+                !availableSubfamilias.some(
+                  (c) => c.id === PUERTA_BATIENTE_SERIE_3_SERIE_LABEL
+                ) && (
+                  <button
+                    type="button"
+                    id="btn-cat-step3-puerta-batiente-serie-3"
+                    data-subfamilia-chip={PUERTA_BATIENTE_SERIE_3_SERIE_LABEL}
+                    aria-pressed={resolvedSubfamilia === PUERTA_BATIENTE_SERIE_3_SERIE_LABEL}
+                    onClick={() => handleSelectSubfamilia(PUERTA_BATIENTE_SERIE_3_SERIE_LABEL)}
+                    className={`min-h-[34px] px-3 rounded-lg border text-[12px] font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                      resolvedSubfamilia === PUERTA_BATIENTE_SERIE_3_SERIE_LABEL
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-blue-50 border-blue-300 text-blue-900 hover:bg-blue-100'
+                    }`}
+                  >
+                    {PUERTA_BATIENTE_SERIE_3_SERIE_LABEL} · 4
+                  </button>
+                )}
               {availableSubfamilias.map((chip) => {
                 const isSelected = resolvedSubfamilia === chip.id;
                 return (
@@ -1886,7 +1929,16 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
           </div>
         )}
 
+        {/* FICHA TÉCNICA EXCLUSIVA: PUERTA BATIENTE NACIONAL SERIE 3" (4 PERFILES OFICIALES) */}
+        {(isPuertaBatienteSerie3CatalogSelected || isPuertaBatienteSerie3CatalogSearched) && (
+          <PuertaBatienteSerie3SpecCard
+            tone="light"
+            idPrefix="catalog-puerta-s3-ficha"
+          />
+        )}
+
         {/* RESULTADOS UNIFICADOS */}
+        {!isPuertaBatienteSerie3CatalogSelected && (
         <div className="pt-2 border-t border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-[13px] font-extrabold text-slate-800 tabular-nums">
@@ -2000,6 +2052,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
             </>
           )}
         </div>
+        )}
       </div>
 
       {/* MODAL DETALLE DE PIEZA / FICHA TÉCNICA */}

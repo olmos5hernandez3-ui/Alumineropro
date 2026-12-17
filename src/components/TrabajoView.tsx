@@ -59,6 +59,7 @@ import { BlueprintSvg } from './BlueprintSvg';
 import { MisLineasQuickBar } from './MisLineasSelector';
 import { PanelRellenoSelector } from './PanelRellenoSelector';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
+import { PuertaBatienteSerie3SpecCard } from './PuertaBatienteSerie3SpecCard';
 import {
   filterAndSortLineas,
   getMatchedLineaIds,
@@ -868,11 +869,32 @@ export const TrabajoView: React.FC<Props> = ({
         })}
       </div>
 
+      {/* Ficha técnica exclusiva: Puerta Batiente Nacional Serie 3" (8550, 9236, 7842, 9082) */}
+      {(params.linea === 'puerta-abatible' || params.linea === 'puerta-2') &&
+        params.puertaBatienteVariante === 'serie-3' && (
+          <div className="mb-4">
+            <PuertaBatienteSerie3SpecCard
+              tone="dark"
+              compact
+              includeIntermedioActive={Boolean(
+                params.puertaIntermedio || params.puertaRellenoModo === 'mixta_duela'
+              )}
+              divisionOrientacion={params.puertaDivisionOrientacion || 'horizontal'}
+              idPrefix="trabajo-puerta-s3-ficha"
+            />
+          </div>
+        )}
+
       {/* Vista previa visual compacta de Perfiles principales y Herrajes compatibles por Marca + Línea */}
       <div className="mb-4">
         <BrandCatalogPreviewStrip
           brandId={selectedBrandId}
-          lineaOrLabel={params.linea}
+          lineaOrLabel={
+            (params.linea === 'puerta-abatible' || params.linea === 'puerta-2') &&
+            params.puertaBatienteVariante === 'serie-3'
+              ? 'puerta-batiente-serie-3'
+              : params.linea
+          }
           tipoPieza={
             esPuerta
               ? 'Puerta'
@@ -1307,40 +1329,81 @@ export const TrabajoView: React.FC<Props> = ({
                             type="button"
                             id="btn-puerta-var-serie3"
                             aria-pressed={params.puertaBatienteVariante === 'serie-3'}
-                            onClick={() => onChangeParams({ puertaBatienteVariante: 'serie-3' })}
+                            onClick={() =>
+                              onChangeParams({
+                                puertaBatienteVariante: 'serie-3',
+                                puertaBatienteMarcoClave: '8550',
+                              })
+                            }
                             className={`min-h-[32px] px-1.5 rounded-md text-[11px] font-extrabold cursor-pointer ${
                               params.puertaBatienteVariante === 'serie-3'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-slate-600 hover:bg-slate-100'
                             }`}
                           >
-                            Variante Serie 3" (9236/7842)
+                            Serie 3" (8550/9236/7842/9082)
                           </button>
                         </div>
-                        <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200">
-                          {(
-                            [
-                              ['8550', '8550 c/venas'],
-                              ['8570', '8570 Batiente'],
-                              ['5844', '5844 Batiente'],
-                            ] as const
-                          ).map(([clave, lbl]) => (
-                            <button
-                              key={clave}
-                              type="button"
-                              id={`btn-puerta-marco-${clave}`}
-                              aria-pressed={(params.puertaBatienteMarcoClave || '8550') === clave}
-                              onClick={() => onChangeParams({ puertaBatienteMarcoClave: clave })}
-                              className={`min-h-[30px] px-1 rounded-md text-[11px] font-bold cursor-pointer ${
-                                (params.puertaBatienteMarcoClave || '8550') === clave
-                                  ? 'bg-slate-800 text-white shadow-sm'
-                                  : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              {lbl}
-                            </button>
-                          ))}
-                        </div>
+                        {params.puertaBatienteVariante === 'serie-3' ? (
+                          <div className="flex flex-col gap-1.5">
+                            <div className="rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-blue-950">
+                              Marco fijo oficial: <span className="mono font-black">8550</span> Batiente con venas (3 pzas · 1.670" × 1.000")
+                            </div>
+                            {(params.puertaIntermedio || params.puertaRellenoModo === 'mixta_duela') && (
+                              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-bold text-emerald-950">
+                                <span>Divisor Intermedio 9082:</span>
+                                <div className="flex items-center gap-1">
+                                  {(
+                                    [
+                                      ['horizontal', 'Horizontal'],
+                                      ['vertical', 'Vertical'],
+                                    ] as const
+                                  ).map(([orient, lbl]) => (
+                                    <button
+                                      key={orient}
+                                      type="button"
+                                      id={`btn-puerta-s3-div-${orient}`}
+                                      aria-pressed={(params.puertaDivisionOrientacion || 'horizontal') === orient}
+                                      onClick={() => onChangeParams({ puertaDivisionOrientacion: orient })}
+                                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold cursor-pointer ${
+                                        (params.puertaDivisionOrientacion || 'horizontal') === orient
+                                          ? 'bg-emerald-700 text-white'
+                                          : 'bg-white border border-emerald-300 text-emerald-900'
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-lg border border-slate-200">
+                            {(
+                              [
+                                ['8550', '8550 c/venas'],
+                                ['8570', '8570 Batiente'],
+                                ['5844', '5844 Batiente'],
+                              ] as const
+                            ).map(([clave, lbl]) => (
+                              <button
+                                key={clave}
+                                type="button"
+                                id={`btn-puerta-marco-${clave}`}
+                                aria-pressed={(params.puertaBatienteMarcoClave || '8550') === clave}
+                                onClick={() => onChangeParams({ puertaBatienteMarcoClave: clave })}
+                                className={`min-h-[30px] px-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                                  (params.puertaBatienteMarcoClave || '8550') === clave
+                                    ? 'bg-slate-800 text-white shadow-sm'
+                                    : 'text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
                         {(

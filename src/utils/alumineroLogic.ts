@@ -194,8 +194,13 @@ export const PLANS: PlanDefinicion[] = [
   },
 ];
 
-import { APP_VERSION, APP_VERSION_LABEL } from './appVersion';
-export { APP_VERSION, APP_VERSION_LABEL };
+import {
+  APP_VERSION,
+  APP_VERSION_HISTORY,
+  APP_VERSION_LABEL,
+  APP_VERSION_SHORT,
+} from './appVersion';
+export { APP_VERSION, APP_VERSION_HISTORY, APP_VERSION_LABEL, APP_VERSION_SHORT };
 
 export const TRAMO_STD_CM = 610;
 export const TRAMO_STD_M = 6.1;
@@ -1200,22 +1205,22 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
   {
     id: 'zoclo2v',
     familia: 'corrediza3',
-    nombre: 'Zoclo 2 Venas (7842)',
-    codigoRef: '7842 · Corrediza 3"',
-    uso: 'Horizontal inferior reforzado de 2 venas para hojas grandes o puerta corrediza 3"',
-    dimensiones: '25.40 × 76.20 mm · Tramo 6.10 m',
+    nombre: 'Zoclo Puerta (7842)',
+    codigoRef: '7842 · Puerta Batiente Nacional Serie 3" / Corrediza 3"',
+    uso: 'Travesaños horizontales de hoja (cabezal superior y zoclo inferior) en Puerta Batiente Nacional Serie 3" y puerta corrediza 3"',
+    dimensiones: '3.000" (76.20 mm) × 1.000" (25.40 mm) · Tramo 6.10 m',
     pesoAprox: '1.32 kg/m',
-    notasTaller: 'Doble vena para fijación reforzada en ventanales altos y puertas corredizas.',
+    notasTaller: 'Perfil alto tipo H alargada con faldón inferior abierto, dos venas circulares centrales y canal superior con cejas enfrentadas.',
   },
   {
     id: 'alumer_9382',
     familia: 'corrediza3',
     nombre: 'Intermedio (9082)',
-    codigoRef: '9082 · Corrediza 3"',
-    uso: 'Divisor horizontal intermedio para hojas con división en Línea 3"',
-    dimensiones: '35.94 × 25.40 mm · Tramo 6.10 m',
+    codigoRef: '9082 · Puerta Batiente Nacional Serie 3" / Corrediza 3"',
+    uso: 'Divisor intermedio oficial para puertas seccionadas (vidrio, duela o plástico) en Puerta Batiente Nacional Serie 3" y hojas 3"',
+    dimensiones: '1.415" (35.94 mm) × 1.000" (25.40 mm) · Tramo 6.10 m',
     pesoAprox: '0.86 kg/m',
-    notasTaller: 'Permite dividir vidrios altos en hojas corredizas y fijas para mayor rigidez.',
+    notasTaller: 'Perfil simétrico tipo H con canal doble (superior e inferior) con cejas enfrentadas y una vena circular central en el alma.',
   },
   {
     id: 'alumer_9382c',
@@ -1365,11 +1370,11 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
     id: 'alumer_8550',
     familia: 'batiente',
     nombre: 'Batiente con venas (8550)',
-    codigoRef: '8550 · Serie Puerta Nacional',
-    uso: 'Marco / contramarco batiente estructural con venas para Puerta Batiente Nacional (3 piezas: 1 cabezal + 2 laterales, sin riel inferior)',
-    dimensiones: '42.42 × 25.40 mm · Tramo 6.10 m',
+    codigoRef: '8550 · Serie Puerta Nacional / Serie 3"',
+    uso: 'Marco fijo en 3 piezas: 2 jambas + 1 cabezal, sin riel inferior (Puerta Batiente Nacional y Serie 3")',
+    dimensiones: '1.670" (42.42 mm) × 1.000" (25.40 mm) · Tramo 6.10 m',
     pesoAprox: '0.98 kg/m',
-    notasTaller: 'Perfil batiente principal de marco/contramarco para puerta batiente nacional (reemplaza la jamba de ventana). Fijación directa a muro sin riel inferior.',
+    notasTaller: 'Base plana con dos venas circulares internas orientadas hacia abajo y escalón vertical de tope derecho. Fijación directa a muro sin riel inferior.',
     sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
   },
   {
@@ -1452,13 +1457,13 @@ export const CATALOGO_PERFILES: PerfilCatalogoItem[] = [
   {
     id: 'alumer_9236',
     familia: 'batiente',
-    nombre: 'Cerco Chapa Serie 3" (9236)',
-    codigoRef: '9236 · Serie 3" / Puerta Batiente',
-    uso: 'Cerco chapa vertical ancho para hoja de Puerta Batiente armada con Serie 3" (2 piezas verticales)',
-    dimensiones: '54.79 × 27.23 mm · Tramo 6.10 m',
+    nombre: 'Cerco Chapa (9236)',
+    codigoRef: '9236 · Puerta Batiente Nacional Serie 3"',
+    uso: 'Largueros laterales verticales de la hoja (bisagras y chapa) para Puerta Batiente Nacional Serie 3"',
+    dimensiones: '2.157" (54.79 mm) × 1.072" (27.23 mm) · Tramo 6.10 m',
     pesoAprox: '1.10 kg/m',
-    notasTaller: 'Variante Serie 3" combinada con marco Batiente 8550 y Cabezal/Zoclo 7842.',
-    sistemaCatalogo: 'Serie Puerta (Línea Nacional)',
+    notasTaller: 'Cuerpo tubular rectangular cerrado a la derecha y canal abierto izquierdo con dos cejas enfrentadas. Combinado con 8550, 7842 y 9082.',
+    sistemaCatalogo: 'Puerta Batiente Nacional Serie 3"',
   },
   {
     id: 'alumer_5060',
@@ -2147,6 +2152,7 @@ export interface TrabajoParams {
   puertaRellenoModo?: PuertaRellenoModo;
   puertaBatienteVariante?: 'puerta-nacional' | 'serie-3';
   puertaBatienteMarcoClave?: '8550' | '8570' | '5844';
+  puertaDivisionOrientacion?: 'horizontal' | 'vertical';
   duelaAnchoUtilCm?: number;
   dobleCorrediza?: boolean;
   conMosquitero?: boolean;
@@ -2256,6 +2262,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
     puertaRellenoModo,
     puertaBatienteVariante = 'puerta-nacional',
     puertaBatienteMarcoClave = '8550',
+    puertaDivisionOrientacion = 'horizontal',
     duelaAnchoUtilCm,
     dobleCorrediza = false,
     cancelEstilo = 'semilujo',
@@ -3104,8 +3111,11 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       (relleno?.categoria === 'duela' ? 'ciega_duela' : 'vidrio');
     const duelaAncho = Number(duelaAnchoUtilCm) > 0 ? Number(duelaAnchoUtilCm) : adj.duelaAnchoUtilCm;
 
-    const marcoMeta =
-      puertaBatienteMarcoClave === '8570'
+    const usarVarianteSerie3 = puertaBatienteVariante === 'serie-3';
+    // Puerta Batiente Nacional Serie 3": utiliza EXCLUSIVAMENTE 8550 (marco fijo 3 pzas) + 9236 + 7842 + 9082
+    const marcoMeta = usarVarianteSerie3
+      ? { perfilId: 'alumer_8550' as PerfilCatalogoId, codigo: '8550', label: 'Batiente con venas (8550)' }
+      : puertaBatienteMarcoClave === '8570'
         ? { perfilId: 'alumer_8570' as PerfilCatalogoId, codigo: '8570', label: 'Batiente (8570)' }
         : puertaBatienteMarcoClave === '5844'
           ? { perfilId: 'alumer_5844' as PerfilCatalogoId, codigo: '5844', label: 'Batiente (5844)' }
@@ -3117,7 +3127,7 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         perfilId: marcoMeta.perfilId,
         codigo: marcoMeta.codigo,
         nombre: `${marcoMeta.label} · Cabezal Marco`,
-        funcion: 'Marco batiente superior a medida de vano (1 pza · sin riel inferior)',
+        funcion: 'Marco fijo superior a medida de vano (1 pza · sin riel inferior · 1.670" × 1.000")',
         pzas: 1 * qty,
         angulo: '90°',
         medidaCm: marcoH,
@@ -3125,23 +3135,22 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
       {
         perfilId: marcoMeta.perfilId,
         codigo: marcoMeta.codigo,
-        nombre: `${marcoMeta.label} · Laterales Marco`,
-        funcion: `Laterales verticales de marco batiente (Alto - ${adj.puertaJambaAlto.toFixed(1)} cm · 2 pzas)`,
+        nombre: `${marcoMeta.label} · Jambas Laterales`,
+        funcion: `2 jambas laterales verticales de marco fijo (Alto - ${adj.puertaJambaAlto.toFixed(1)} cm · sin riel inferior)`,
         pzas: 2 * qty,
         angulo: '90°',
         medidaCm: marcoV,
       }
     );
 
-    const usarVarianteSerie3 = puertaBatienteVariante === 'serie-3';
     if (usarVarianteSerie3) {
-      // Variante opcional: Puerta Batiente armada con Serie 3" (Marco 8550 + Cerco 9236 + Cabezal/Zoclo 7842)
+      // Puerta Batiente Nacional Serie 3" (Exclusivamente 4 perfiles oficiales Extrusiones Metálicas: 8550, 9236, 7842 y 9082)
       perfiles.push(
         {
           perfilId: 'alumer_9236',
           codigo: '9236',
-          nombre: 'Cerco Chapa Serie 3" (9236)',
-          funcion: `Largueros verticales ${esDobleHoja ? '2 hojas (4 pzas)' : '1 hoja (2 pzas)'} · Alto - ${adj.puertaLargueroAlto.toFixed(1)} cm`,
+          nombre: 'Cerco Chapa (9236)',
+          funcion: `Largueros laterales verticales ${esDobleHoja ? '2 hojas (4 pzas)' : '1 hoja (2 pzas · bisagras y chapa)'} · 2.157" × 1.072"`,
           pzas: 2 * numHojasPuerta * qty,
           angulo: '90°',
           medidaCm: hojaV,
@@ -3149,24 +3158,30 @@ export function calcularDespiece(params: TrabajoParams): DespieceCalculado {
         {
           perfilId: 'zoclo2v',
           codigo: '7842',
-          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
+          nombre: 'Zoclo Puerta · Cabezal y Zoclo (7842)',
           funcion: esDobleHoja
-            ? `Cabezal + Zoclo ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2)`
-            : `Cabezal superior + Zoclo inferior de hoja (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm)`,
+            ? `Cabezal superior + Zoclo inferior ×2 hojas ((Ancho - ${adj.puerta2HojasHorizAncho.toFixed(1)}) / 2) · 3.000" × 1.000"`
+            : `Travesaños horizontales: cabezal superior y zoclo inferior (Ancho - ${adj.puerta1HojaHorizAncho.toFixed(1)} cm) · 3.000" × 1.000"`,
           pzas: 2 * numHojasPuerta * qty,
           angulo: '90°',
           medidaCm: hojaH,
         }
       );
       if (puertaIntermedio || rellenoEfectivo === 'mixta_duela') {
+        const esDivVertical = puertaDivisionOrientacion === 'vertical' && rellenoEfectivo !== 'mixta_duela';
+        const medidaIntermedio9082 = esDivVertical
+          ? round1(Math.max(10, hojaV - 15.2))
+          : hojaH;
         perfiles.push({
           perfilId: 'alumer_9382',
           codigo: '9082',
-          nombre: 'Intermedio Serie 3" (9082)',
-          funcion: `División horizontal central (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''})`,
+          nombre: 'Intermedio (9082)',
+          funcion: esDivVertical
+            ? `Divisor vertical intermedio para puerta seccionada (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''} · 1.415" × 1.000")`
+            : `Divisor horizontal intermedio para puerta seccionada vidrio/duela/plástico (${numHojasPuerta} hoja${numHojasPuerta > 1 ? 's' : ''} · 1.415" × 1.000")`,
           pzas: numHojasPuerta * qty,
           angulo: '90°',
-          medidaCm: hojaH,
+          medidaCm: medidaIntermedio9082,
         });
       }
     } else {
@@ -5011,6 +5026,7 @@ export interface PartidaObra {
   puertaEconomica: boolean;
   puertaBatienteVariante?: 'puerta-nacional' | 'serie-3';
   puertaBatienteMarcoClave?: '8550' | '8570' | '5844';
+  puertaDivisionOrientacion?: 'horizontal' | 'vertical';
   cancelEstilo?: CancelEstiloId;
   invertido: boolean;
   cantidad: number;

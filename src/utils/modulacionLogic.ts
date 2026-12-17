@@ -592,6 +592,7 @@ export interface ModulacionCalculoResult {
   puertaBatienteVariante?: PuertaBatienteVariante;
   puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
   conIntermedioPuerta?: boolean;
+  puertaDivisionOrientacion?: 'horizontal' | 'vertical';
   perfiles: ModulacionPerfilCorteRow[];
   vidrios: CorteVidrio[];
   totalAluminioM: number;
@@ -720,8 +721,10 @@ export interface ModulacionCorredizaOptions {
   puertaBatienteVariante?: PuertaBatienteVariante;
   /** Puerta Batiente Nacional: clave de perfil de marco Batiente (8550, 8570 o 5844) */
   puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
-  /** Puerta Batiente Nacional: incluir travesaño Intermedio (9183) en hoja estándar */
+  /** Puerta Batiente Nacional: incluir divisor Intermedio (9183 en Estándar, 9082 en Serie 3") */
   conIntermedioPuerta?: boolean;
+  /** Puerta Batiente Nacional Serie 3": orientación del divisor Intermedio 9082 (horizontal o vertical) */
+  puertaDivisionOrientacion?: 'horizontal' | 'vertical';
 }
 
 export function getPerfilesBaseModulacion(
@@ -738,12 +741,17 @@ export function getPerfilesBaseModulacion(
   const isVentanaCorrediza = !isDoor && modelo.esCorrediza;
   const isSerie4600MonumentalXX = serieId === 'serie-4600' && modelo.id === 'win-corrediza';
 
-  // Puerta Batiente Nacional (desvinculada por completo de perfiles corredizos de ventana 7836/7825/9957/7847/7848)
+  // Puerta Batiente Nacional (desvinculada por completo de perfiles corredizos de ventana 7835/7836/7843/7844/9081/7825/9957/7847/7848)
   if (modelo.id === 'door-batiente') {
-    const marcoMeta = resolvePuertaBatienteMarcoMeta(options.puertaBatienteMarcoClave);
     const variante: PuertaBatienteVariante =
       options.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional';
+    const marcoMeta =
+      variante === 'serie-3'
+        ? resolvePuertaBatienteMarcoMeta('8550')
+        : resolvePuertaBatienteMarcoMeta(options.puertaBatienteMarcoClave);
     const incluirIntermedio = options.conIntermedioPuerta !== false;
+    const divOrient: 'horizontal' | 'vertical' =
+      options.puertaDivisionOrientacion === 'vertical' ? 'vertical' : 'horizontal';
 
     const puertaBase: PerfilBaseModulacion[] = [
       {
@@ -752,7 +760,10 @@ export function getPerfilesBaseModulacion(
         codigo: marcoMeta.codigo,
         perfilId: marcoMeta.perfilId,
         nombre: `${marcoMeta.nombre} — Cabezal Marco`,
-        rol: 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
+        rol:
+          variante === 'serie-3'
+            ? 'Marco fijo superior en 3 piezas (1 cabezal + 2 jambas, sin riel inferior · 1.670" × 1.000")'
+            : 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
         orientacion: 'horizontal',
         cantidad: 1,
         cantidadLabel: 'x1 horizontal',
@@ -763,8 +774,11 @@ export function getPerfilesBaseModulacion(
         seccion: 'contramarco',
         codigo: marcoMeta.codigo,
         perfilId: marcoMeta.perfilId,
-        nombre: `${marcoMeta.nombre} — Laterales Marco`,
-        rol: '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
+        nombre: `${marcoMeta.nombre} — Jambas Laterales`,
+        rol:
+          variante === 'serie-3'
+            ? '2 jambas laterales verticales del marco fijo sin riel inferior (1.670" × 1.000")'
+            : '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
         orientacion: 'vertical',
         cantidad: 2,
         cantidadLabel: 'x2 verticales',
@@ -779,8 +793,8 @@ export function getPerfilesBaseModulacion(
           seccion: 'hoja-movil',
           codigo: '9236',
           perfilId: 'alumer_9236',
-          nombre: 'Cerco Chapa Serie 3" (9236)',
-          rol: 'Verticales laterales de hoja batiente Serie 3" (bisagras y chapa)',
+          nombre: 'Cerco Chapa (9236)',
+          rol: 'Largueros laterales verticales de la hoja: bisagras y chapa (2.157" × 1.072")',
           orientacion: 'vertical',
           cantidad: 2,
           cantidadLabel: 'x2 verticales',
@@ -791,14 +805,31 @@ export function getPerfilesBaseModulacion(
           seccion: 'hoja-movil',
           codigo: '7842',
           perfilId: 'zoclo2v',
-          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
-          rol: 'Horizontales superior (cabezal) e inferior (zoclo) de hoja puerta Serie 3"',
+          nombre: 'Zoclo Puerta · Cabezal y Zoclo (7842)',
+          rol: 'Travesaños horizontales de la hoja: cabezal superior y zoclo inferior (3.000" × 1.000")',
           orientacion: 'horizontal',
           cantidad: 2,
           cantidadLabel: 'x2 horizontales',
           calcRule: 'zoclo',
         }
       );
+      if (incluirIntermedio) {
+        puertaBase.push({
+          id: 'puerta_s3_intermedio_9082',
+          seccion: 'hoja-movil',
+          codigo: '9082',
+          perfilId: 'alumer_9382',
+          nombre: 'Intermedio (9082)',
+          rol:
+            divOrient === 'vertical'
+              ? 'Divisor vertical intermedio para puerta seccionada con vidrio, duela o plástico (1.415" × 1.000")'
+              : 'Divisor horizontal intermedio para puerta seccionada con vidrio, duela o plástico (1.415" × 1.000")',
+          orientacion: divOrient,
+          cantidad: 1,
+          cantidadLabel: divOrient === 'vertical' ? 'x1 vertical' : 'x1 horizontal',
+          calcRule: 'traslape',
+        });
+      }
     } else {
       puertaBase.push(
         {
@@ -1865,6 +1896,7 @@ export function calcularModulacionCortes(input: {
   puertaBatienteVariante?: PuertaBatienteVariante;
   puertaBatienteMarcoClave?: PuertaBatienteMarcoClave;
   conIntermedioPuerta?: boolean;
+  puertaDivisionOrientacion?: 'horizontal' | 'vertical';
   ajusteDescuentos?: Partial<AjusteDescuentosConfig>;
   reglasDescuento?: DiscountRuleRecord[];
 }): ModulacionCalculoResult {
@@ -2252,14 +2284,20 @@ export function calcularModulacionCortes(input: {
       );
     }
   } else if (modelo.id === 'door-batiente') {
-    const marcoMeta = resolvePuertaBatienteMarcoMeta(input.puertaBatienteMarcoClave);
     const variante: PuertaBatienteVariante =
       input.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional';
+    const marcoMeta =
+      variante === 'serie-3'
+        ? resolvePuertaBatienteMarcoMeta('8550')
+        : resolvePuertaBatienteMarcoMeta(input.puertaBatienteMarcoClave);
     const incluirIntermedio = input.conIntermedioPuerta !== false;
+    const divOrient: 'horizontal' | 'vertical' =
+      input.puertaDivisionOrientacion === 'vertical' ? 'vertical' : 'horizontal';
     const marcoH = round2(Math.max(10, ancho));
     const marcoV = round1(Math.max(10, alto - aj.puertaJambaAlto));
     const hojaV = round1(Math.max(10, alto - aj.puertaLargueroAlto));
     const hojaH = round1(Math.max(10, ancho - aj.puerta1HojaHorizAncho));
+    const intermedio9082V = round1(Math.max(10, hojaV - 15.2));
     const junqV = round1(Math.max(10, hojaV - 13.1));
     const junqH = hojaH;
 
@@ -2270,7 +2308,10 @@ export function calcularModulacionCortes(input: {
         codigo: marcoMeta.codigo,
         perfilId: marcoMeta.perfilId,
         nombre: `${marcoMeta.nombre} — Cabezal Marco`,
-        rol: 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
+        rol:
+          variante === 'serie-3'
+            ? 'Marco fijo superior en 3 piezas (1 cabezal + 2 jambas, sin riel inferior · 1.670" × 1.000")'
+            : 'Cabezal superior del marco batiente (3 piezas en total, sin riel inferior)',
         orientacion: 'horizontal',
         cantidad: 1,
         cantidadLabel: 'x1 horizontal',
@@ -2285,8 +2326,11 @@ export function calcularModulacionCortes(input: {
         seccion: 'contramarco',
         codigo: marcoMeta.codigo,
         perfilId: marcoMeta.perfilId,
-        nombre: `${marcoMeta.nombre} — Laterales Marco`,
-        rol: '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
+        nombre: `${marcoMeta.nombre} — Jambas Laterales`,
+        rol:
+          variante === 'serie-3'
+            ? '2 jambas laterales verticales del marco fijo sin riel inferior (1.670" × 1.000")'
+            : '2 batientes laterales verticales para bisagras y cierre (sin riel inferior)',
         orientacion: 'vertical',
         cantidad: 2,
         cantidadLabel: 'x2 verticales',
@@ -2305,8 +2349,8 @@ export function calcularModulacionCortes(input: {
           seccion: 'hoja-movil',
           codigo: '9236',
           perfilId: 'alumer_9236',
-          nombre: 'Cerco Chapa Serie 3" (9236)',
-          rol: 'Verticales laterales de hoja batiente Serie 3" (bisagras y chapa)',
+          nombre: 'Cerco Chapa (9236)',
+          rol: 'Largueros laterales verticales de la hoja: bisagras y chapa (2.157" × 1.072")',
           orientacion: 'vertical',
           cantidad: 2,
           cantidadLabel: 'x2 verticales',
@@ -2321,8 +2365,8 @@ export function calcularModulacionCortes(input: {
           seccion: 'hoja-movil',
           codigo: '7842',
           perfilId: 'zoclo2v',
-          nombre: 'Zoclo Puerta Serie 3" · Cabezal y Zoclo (7842)',
-          rol: 'Horizontales superior (cabezal) e inferior (zoclo) de hoja puerta Serie 3"',
+          nombre: 'Zoclo Puerta · Cabezal y Zoclo (7842)',
+          rol: 'Travesaños horizontales de la hoja: cabezal superior y zoclo inferior (3.000" × 1.000")',
           orientacion: 'horizontal',
           cantidad: 2,
           cantidadLabel: 'x2 horizontales',
@@ -2333,6 +2377,31 @@ export function calcularModulacionCortes(input: {
           angulo: '90°',
         }
       );
+      if (incluirIntermedio) {
+        const med9082 = divOrient === 'vertical' ? intermedio9082V : hojaH;
+        perfiles.push({
+          id: 'puerta_s3_intermedio_9082',
+          seccion: 'hoja-movil',
+          codigo: '9082',
+          perfilId: 'alumer_9382',
+          nombre: 'Intermedio (9082)',
+          rol:
+            divOrient === 'vertical'
+              ? 'Divisor vertical intermedio para puerta seccionada con vidrio, duela o plástico (1.415" × 1.000")'
+              : 'Divisor horizontal intermedio para puerta seccionada con vidrio, duela o plástico (1.415" × 1.000")',
+          orientacion: divOrient,
+          cantidad: 1,
+          cantidadLabel: divOrient === 'vertical' ? 'x1 vertical' : 'x1 horizontal',
+          formulaTexto:
+            divOrient === 'vertical'
+              ? 'Alto hoja - 15.2 cm (entre cabezal y zoclo 7842)'
+              : `Ancho - ${aj.puerta1HojaHorizAncho.toFixed(1)} cm`,
+          medidaCm: med9082,
+          medidaM: round2(med9082 / 100),
+          totalMetros: round2(med9082 / 100),
+          angulo: '90°',
+        });
+      }
     } else {
       perfiles.push(
         {
@@ -2714,8 +2783,13 @@ export function calcularModulacionCortes(input: {
       ? {
           puertaBatienteVariante:
             input.puertaBatienteVariante === 'serie-3' ? 'serie-3' : 'puerta-nacional',
-          puertaBatienteMarcoClave: input.puertaBatienteMarcoClave || '8550',
+          puertaBatienteMarcoClave:
+            input.puertaBatienteVariante === 'serie-3'
+              ? '8550'
+              : input.puertaBatienteMarcoClave || '8550',
           conIntermedioPuerta: input.conIntermedioPuerta !== false,
+          puertaDivisionOrientacion:
+            input.puertaDivisionOrientacion === 'vertical' ? 'vertical' : 'horizontal',
         }
       : {}),
     perfiles: perfilesRecalculados,
@@ -3384,7 +3458,11 @@ export function buildPartidaFromModulacion(
     ...(calc.modelo.id === 'door-batiente'
       ? {
           puertaBatienteVariante: calc.puertaBatienteVariante || 'puerta-nacional',
-          puertaBatienteMarcoClave: calc.puertaBatienteMarcoClave || '8550',
+          puertaBatienteMarcoClave:
+            calc.puertaBatienteVariante === 'serie-3'
+              ? '8550'
+              : calc.puertaBatienteMarcoClave || '8550',
+          puertaDivisionOrientacion: calc.puertaDivisionOrientacion || 'horizontal',
         }
       : {}),
     invertido: false,

@@ -278,7 +278,7 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 4C. CERCO CHAPA ANCHO SERIE 3" PARA PUERTA BATIENTE (9236 — 54.79 × 27.23 mm) */}
+      {/* 4C. CERCO CHAPA SERIE 3" PARA PUERTA BATIENTE (9236 — 2.157" [54.79 mm] × 1.072" [27.23 mm]) */}
       {perfilId === 'alumer_9236' && (
         <g
           fill="none"
@@ -287,27 +287,20 @@ export const PerfilSectionSvg: React.FC<Props> = ({
           strokeLinecap="round"
           data-profile-svg="cerco-chapa-9236"
         >
-          {/* Canal de vidrio izquierdo + cuerpo ancho reforzado con caja amplia para cerradura de puerta Serie 3" */}
+          {/* Canal abierto en el lado izquierdo con dos cejas enfrentadas para vidrio, duela o panel */}
           <path
-            d="M14,30 H34 V38 H22 V82 H34 V90 H14 Z"
+            d="M36,36 H14 V46 H20 V42 H36 M36,84 H14 V74 H20 V78 H36"
             strokeWidth={outerW}
           />
+          {/* Cuerpo tubular rectangular cerrado en el lado derecho (2.157" × 1.072") */}
           <path
-            d="M34,24 H104 V96 H34 Z"
+            d="M36,36 H106 V84 H36 Z"
             strokeWidth={outerW}
           />
-          {/* Cámara estructural principal con doble vena de armado para tornillo */}
-          <path
-            d="M40,31 H72 V89 H40 V65 H45 A3.8,3.8 0 1 0 45,55 H40 Z"
-            strokeWidth={innerW}
-          />
-          {/* Compartimento ancho derecho reforzado para caja de chapa residencial */}
-          <path
-            d="M78,31 H98 V50 H92 V70 H98 V89 H78 Z"
-            strokeWidth={innerW}
-          />
-          {/* Ranura T de felpa en borde exterior + dientes de vinil en canal de vidrio */}
-          <path d="M104,54 H100 V66 H104 M22,44 H26 M22,76 H26" strokeWidth={innerW} />
+          {/* Cámara rectangular interior cerrada */}
+          <rect x="43" y="43" width="56" height="34" rx="1.2" strokeWidth={innerW} />
+          {/* Dientes interiores sutiles de alojamiento de vinil en el canal izquierdo */}
+          <path d="M24,42 V45 M24,78 V75" strokeWidth={innerW} />
         </g>
       )}
 
@@ -339,26 +332,48 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 5B. INTERMEDIOS CORREDIZA (9082, 9082 C) */}
-      {(perfilId === 'alumer_9382' || perfilId === 'alumer_9382c') && (
+      {/* 5B. INTERMEDIO SERIE 3" (9082 — 1.415" [35.94 mm] × 1.000" [25.40 mm]) */}
+      {perfilId === 'alumer_9382' && (
         <g
           fill="none"
           stroke={ink}
           strokeLinejoin="round"
           strokeLinecap="round"
-          data-profile-svg={perfilId === 'alumer_9382c' ? 'intermedio-9082c' : 'intermedio-9082'}
+          data-profile-svg="intermedio-9082"
         >
-          {/* Perfil en H con canales U superior e inferior para vidrio y cámara central con vena */}
+          {/* Perfil simétrico tipo "H" con canal doble (superior e inferior) y cejas enfrentadas */}
           <path
-            d="M32,16 H40 V35 H80 V16 H88 V104 H80 V85 H40 V104 H32 Z"
+            d="M35,22 H46 V28 H42 V44 H78 V28 H74 V22 H85 V98 H74 V92 H78 V76 H42 V92 H46 V98 H35 Z"
             strokeWidth={outerW}
           />
-          {/* Cámara interna central con doble vena semicircular */}
+          {/* Alma central con una vena circular central de atornillado */}
+          <line x1="42" y1="60" x2="54.2" y2="60" strokeWidth={innerW} />
+          <line x1="65.8" y1="60" x2="78" y2="60" strokeWidth={innerW} />
+          <circle cx="60" cy="60" r="5.6" strokeWidth={innerW} />
+          <circle cx="60" cy="60" r="2.6" strokeWidth={0.95} />
+          {/* Cejas interiores de retención de vinil en ambos canales */}
+          <path d="M42,33 H45 M78,33 H75 M42,87 H45 M78,87 H75" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 5B-2. INTERMEDIO CORTO CORREDIZA (9082 C) */}
+      {perfilId === 'alumer_9382c' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="intermedio-9082c"
+        >
+          <path
+            d="M32,18 H40 V35 H80 V18 H88 V102 H80 V85 H40 V102 H32 Z"
+            strokeWidth={outerW}
+          />
           <path
             d="M40,42 H80 V56 H75 A4,4 0 1 0 75,64 H80 V78 H40 V64 H45 A4,4 0 1 0 45,56 H40 Z"
             strokeWidth={innerW}
           />
-          <path d="M40,22 H44 M80,22 H76 M40,98 H44 M80,98 H76" strokeWidth={innerW} />
+          <path d="M40,24 H44 M80,24 H76 M40,96 H44 M80,96 H76" strokeWidth={innerW} />
         </g>
       )}
 
@@ -405,21 +420,49 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 6C. ZOCLO 2 VENAS / ZOCLO PP PUERTA (7842, 9187) */}
-      {(perfilId === 'zoclo2v' || perfilId === 'alumer_9187') && (
+      {/* 6C-1. ZOCLO PUERTA SERIE 3" (7842 — 3.000" [76.20 mm] × 1.000" [25.40 mm]) */}
+      {perfilId === 'zoclo2v' && (
         <g
           fill="none"
           stroke={ink}
           strokeLinejoin="round"
           strokeLinecap="round"
-          data-profile-svg={perfilId === 'zoclo2v' ? 'zoclo-2v-7842' : 'zoclo-pp-9187'}
+          data-profile-svg="zoclo-2v-7842"
         >
-          {/* Cuerpo robusto alto + canal U superior vidrio + 2 venas semicirculares internas en 3 cámaras */}
+          {/* Perfil alto tipo "H" alargada con canal superior de dos cejas enfrentadas y faldón inferior abierto */}
+          <path
+            d="M40,10 H50 V16 H46 V31 H74 V16 H70 V10 H80 V110 H74 V82 H46 V110 H40 Z"
+            strokeWidth={outerW}
+          />
+          {/* Dos venas circulares internas de fijación al centro */}
+          <line x1="46" y1="46" x2="55.2" y2="46" strokeWidth={innerW} />
+          <line x1="64.8" y1="46" x2="74" y2="46" strokeWidth={innerW} />
+          <circle cx="60" cy="46" r="4.8" strokeWidth={innerW} />
+          <circle cx="60" cy="46" r="2.2" strokeWidth={0.95} />
+
+          <line x1="46" y1="67" x2="55.2" y2="67" strokeWidth={innerW} />
+          <line x1="64.8" y1="67" x2="74" y2="67" strokeWidth={innerW} />
+          <circle cx="60" cy="67" r="4.8" strokeWidth={innerW} />
+          <circle cx="60" cy="67" r="2.2" strokeWidth={0.95} />
+
+          {/* Dientes sutiles en el canal superior para vinil / panel */}
+          <path d="M46,22 H49 M74,22 H71" strokeWidth={innerW} />
+        </g>
+      )}
+
+      {/* 6C-2. ZOCLO PP SERIE PUERTA NACIONAL ESTÁNDAR (9187) */}
+      {perfilId === 'alumer_9187' && (
+        <g
+          fill="none"
+          stroke={ink}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          data-profile-svg="zoclo-pp-9187"
+        >
           <path
             d="M28,12 H36 V31 H84 V12 H92 V106 H84 V99 H36 V106 H28 Z"
             strokeWidth={outerW}
           />
-          {/* 3 cámaras huecas con dos venas semicirculares en las divisiones */}
           <path
             d="M35,37 H85 V50 H79 A3.8,3.8 0 1 0 79,57.6 H85 V58 H35 V57.6 H41 A3.8,3.8 0 1 0 41,50 H35 Z"
             strokeWidth={innerW}
@@ -539,7 +582,7 @@ export const PerfilSectionSvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* 8A. BATIENTE CON VENAS SERIE PUERTA NACIONAL (8550 — 42.42 × 25.40 mm) */}
+      {/* 8A. BATIENTE CON VENAS (8550 — 1.670" [42.42 mm] base × 1.000" [25.40 mm] altura) */}
       {perfilId === 'alumer_8550' && (
         <g
           fill="none"
@@ -548,19 +591,21 @@ export const PerfilSectionSvg: React.FC<Props> = ({
           strokeLinecap="round"
           data-profile-svg="batiente-venas-8550"
         >
-          {/* Base perimetral con aleta batiente escalonada y doble vena interna de tornillo */}
+          {/* Base plana horizontal con escalón / ceja vertical de tope en el lado derecho */}
           <path
-            d="M16,32 H104 V62 H74 V92 H42 V62 H16 Z"
+            d="M14,66 H82 V34 H106 V88 H14 Z"
             strokeWidth={outerW}
           />
-          {/* Cámara superior horizontal con 2 venas semicirculares para tornillo de armado */}
+          {/* Cámara interior con dos venas circulares internas (canales de tornillo) orientadas hacia abajo */}
           <path
-            d="M23,39 H97 V55 H75 A3.5,3.5 0 1 0 68,55 H48 A3.5,3.5 0 1 0 41,55 H23 Z"
+            d="M21,72 H88 V41 H99 V81 H72 V76 A4.2,4.2 0 1 0 63.6,76 V81 H45 V76 A4.2,4.2 0 1 0 36.6,76 V81 H21 Z"
             strokeWidth={innerW}
           />
-          {/* Cámara vertical del tope batiente + ranura de empaque amortiguador */}
-          <rect x="49" y="62" width="18" height="23" rx="1.2" strokeWidth={innerW} />
-          <path d="M74,69 H69 V77 H74 M42,69 H47 V77 H42" strokeWidth={innerW} />
+          {/* Canales circulares de tornillo orientados hacia la base inferior */}
+          <path d="M38.2,81 V88 M43.4,81 V88" strokeWidth={innerW} />
+          <path d="M65.2,81 V88 M70.4,81 V88" strokeWidth={innerW} />
+          {/* Ranura de felpa / empaque en el escalón vertical de tope derecho */}
+          <path d="M82,46 H86 V54 H82" strokeWidth={innerW} />
         </g>
       )}
 

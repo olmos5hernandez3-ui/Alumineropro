@@ -470,6 +470,7 @@ export function extractLineMatchSignature(lineaOrLabel?: string | null): {
     | 'euroalum-3800'
     | 'espanola-europea'
     | 'puerta-batiente'
+    | 'puerta-batiente-serie-3'
     | 'cancel-bano'
     | 'mosquitero'
     | 'any';
@@ -528,6 +529,16 @@ export function extractLineMatchSignature(lineaOrLabel?: string | null): {
       bucket: 'mosquitero',
       tokens: ['mosquitero', 'mosq'],
       displayLabel: 'Mosquitero',
+    };
+  }
+  if (
+    norm === 'puerta-batiente-serie-3' ||
+    (norm.includes('puerta') && norm.includes('batiente') && (norm.includes('serie 3') || norm.includes('3"')))
+  ) {
+    return {
+      bucket: 'puerta-batiente-serie-3',
+      tokens: ['8550', '9236', '7842', '9082'],
+      displayLabel: 'Puerta Batiente Nacional Serie 3"',
     };
   }
   if (
@@ -778,6 +789,7 @@ function herrajeMatchesLineAndTipo(
     tipoNorm.includes('abatible') ||
     tipoNorm.includes('proyeccion') ||
     sig.bucket === 'puerta-batiente' ||
+    sig.bucket === 'puerta-batiente-serie-3' ||
     sig.bucket === 'serie-1400';
 
   if (isCorrediza) {
@@ -853,8 +865,46 @@ export function filterBrandLinePreviewItems(params: {
     score: number;
   }> = [];
 
+  const isPuertaBatienteSerie3 = sig.bucket === 'puerta-batiente-serie-3';
+  const PUERTA_S3_ORDER: Record<string, number> = {
+    '8550': 400,
+    '9236': 300,
+    '7842': 200,
+    '9082': 100,
+  };
+
   for (const item of params.items) {
     if (item.mainCategory !== 'perfiles' && item.tipo !== 'perfil') continue;
+
+    if (isPuertaBatienteSerie3) {
+      const claveClean = canonicalizeProfileClaveForDedup(item.clave || '');
+      const orderScore = PUERTA_S3_ORDER[claveClean];
+      if (!orderScore) continue;
+      const itemSubNorm = normalizeCatalogSearchText(item.subfamilia || item.subcategoria || '');
+      const exactSerie3Bonus = itemSubNorm.includes('puerta batiente nacional serie 3') ? 500 : 0;
+      const exactBrand = isBrandMatch(item);
+      if (!exactBrand && exactSerie3Bonus === 0) continue;
+      const img = resolveCatalogItemImageSrc(item);
+      perfilCandidates.push({
+        entry: {
+          item,
+          kind: 'perfil',
+          roleLabel:
+            claveClean === '8550'
+              ? 'Marco / Riel'
+              : claveClean === '9236'
+                ? 'Cerco'
+                : claveClean === '7842'
+                  ? 'Zoclo'
+                  : 'Hoja / Marco',
+          imageSrc: img,
+          exactBrandMatch: exactBrand || exactSerie3Bonus > 0,
+        },
+        score: exactSerie3Bonus + orderScore + (exactBrand ? 50 : 0),
+      });
+      continue;
+    }
+
     const exactBrand = isBrandMatch(item);
     if (!exactBrand) continue;
 

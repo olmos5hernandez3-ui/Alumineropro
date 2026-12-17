@@ -4,5 +4,30 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION = '1.0.88';
+export const APP_VERSION = '1.0.89';
+export const APP_VERSION_SHORT = 'v89';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
+
+export interface AppVersionReleaseEntry {
+  version: string;
+  shortLabel: string;
+  title: string;
+  summary: string;
+}
+
+export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.89',
+    shortLabel: 'v89',
+    title: 'Puerta Batiente Nacional Serie 3" (8550, 9236, 7842 y 9082)',
+    summary:
+      'Configuración exclusiva de 4 perfiles oficiales de Extrusiones Metálicas con dimensiones reales (pulgadas y mm), secciones SVG exactas e integración automática de Intermedio 9082 en puertas seccionadas.',
+  },
+  {
+    version: '1.0.88',
+    shortLabel: 'v88',
+    title: 'Puerta Batiente Nacional Estándar, Tarifas Protegidas y Filtro de Tráfico Real',
+    summary:
+      'Corrección de perfiles de Puerta Batiente Nacional (8550 + 9204/9207/9187/9183/6370), edición protegida de tarifas y filtro de tráfico real en el Panel de Administrador.',
+  },
+];

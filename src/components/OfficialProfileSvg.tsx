@@ -122,11 +122,93 @@ export const OfficialProfileSvg: React.FC<Props> = ({
   );
   const hasDiaDims = Boolean(dimensions?.diametroIn && dimensions?.diametroMm);
   const hasDims = hasRectDims || hasDiaDims;
-  const bounds = getArchetypeBounds(archetype);
+  const cleanClave = String(clave || '').trim().replace(/^0+/, '');
+  const bounds: ShapeBounds =
+    cleanClave === '8550'
+      ? { x1: 14, x2: 106, y1: 28, y2: 82 }
+      : cleanClave === '9236'
+        ? { x1: 14, x2: 106, y1: 30, y2: 78 }
+        : cleanClave === '7842'
+          ? { x1: 40, x2: 80, y1: 10, y2: 96 }
+          : cleanClave === '9082'
+            ? { x1: 35, x2: 85, y1: 18, y2: 88 }
+            : getArchetypeBounds(archetype);
 
   const safePatternId = `cad-grid-${archetype}-${clave.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const renderShape = () => {
+    if (cleanClave === '8550') {
+      return (
+        <g data-profile-svg="batiente-venas-8550">
+          {/* 8550 Batiente con venas: base plana 1.670" × 1.000", 2 venas circulares hacia abajo, escalón vertical de tope a la derecha */}
+          <path
+            d="M14 60 H82 V28 H106 V82 H14 Z M21 66 V75 H36 V70 A4.2 4.2 0 1 1 44.4 70 V75 H64 V70 A4.2 4.2 0 1 1 72.4 70 V75 H99 V35 H88 V66 Z"
+            fill={fillAlum}
+            fillRule="evenodd"
+            stroke={stroke}
+            strokeWidth={sw}
+            strokeLinejoin="miter"
+          />
+          <path d="M37.8 75 V82 M42.6 75 V82 M65.8 75 V82 M70.6 75 V82" stroke={stroke} strokeWidth={sw} />
+          <path d="M82 40 H86 V48 H82" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+        </g>
+      );
+    }
+    if (cleanClave === '9236') {
+      return (
+        <g data-profile-svg="cerco-chapa-9236">
+          {/* 9236 Cerco Chapa: cuerpo tubular rectangular cerrado a la derecha + canal abierto izquierdo con 2 cejas enfrentadas */}
+          <path
+            d="M14 30 H106 V78 H14 V68 H20 V72 H36 V36 H20 V40 H14 Z M43 37 V71 H99 V37 Z"
+            fill={fillAlum}
+            fillRule="evenodd"
+            stroke={stroke}
+            strokeWidth={sw}
+            strokeLinejoin="miter"
+          />
+          <line x1="36" y1="30" x2="36" y2="78" stroke={stroke} strokeWidth={sw} />
+        </g>
+      );
+    }
+    if (cleanClave === '7842') {
+      return (
+        <g data-profile-svg="zoclo-2v-7842">
+          {/* 7842 Zoclo Puerta: H alargada 3.000" × 1.000", canal superior con 2 cejas enfrentadas, 2 venas centrales y faldón inferior abierto */}
+          <path
+            d="M40 10 H50 V16 H46 V28 H74 V16 H70 V10 H80 V96 H74 V72 H46 V96 H40 Z"
+            fill={fillAlum}
+            stroke={stroke}
+            strokeWidth={sw}
+            strokeLinejoin="miter"
+          />
+          <rect x="46" y="34" width="28" height="32" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+          <line x1="46" y1="43" x2="55.5" y2="43" stroke={stroke} strokeWidth={sw} />
+          <line x1="64.5" y1="43" x2="74" y2="43" stroke={stroke} strokeWidth={sw} />
+          <circle cx="60" cy="43" r="4.5" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+          <line x1="46" y1="58" x2="55.5" y2="58" stroke={stroke} strokeWidth={sw} />
+          <line x1="64.5" y1="58" x2="74" y2="58" stroke={stroke} strokeWidth={sw} />
+          <circle cx="60" cy="58" r="4.5" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+        </g>
+      );
+    }
+    if (cleanClave === '9082') {
+      return (
+        <g data-profile-svg="intermedio-9082">
+          {/* 9082 Intermedio: H simétrica 1.415" × 1.000", canal doble sup/inf con cejas enfrentadas y 1 vena circular central en el alma */}
+          <path
+            d="M35 18 H46 V24 H42 V38 H78 V24 H74 V18 H85 V88 H74 V82 H78 V68 H42 V82 H46 V88 H35 Z"
+            fill={fillAlum}
+            stroke={stroke}
+            strokeWidth={sw}
+            strokeLinejoin="miter"
+          />
+          <rect x="42" y="42" width="36" height="22" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+          <line x1="42" y1="53" x2="54.5" y2="53" stroke={stroke} strokeWidth={sw} />
+          <line x1="65.5" y1="53" x2="78" y2="53" stroke={stroke} strokeWidth={sw} />
+          <circle cx="60" cy="53" r="5.2" fill={fillDetail} stroke={stroke} strokeWidth={sw} />
+        </g>
+      );
+    }
     switch (archetype) {
       case 'bolsa':
         return (
