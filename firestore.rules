@@ -201,7 +201,7 @@ service cloud.firestore {
           'blocked', 'blockedAt', 'promo_colega_usada', 'fecha_activacion_colega',
           'termsAcceptedAt', 'preferredTheme', 'preferredSkin', 'preferredSkinVariant',
           'firstSeenAt', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
-          'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'isTest'
+          'cotizacionesUsadas', 'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'isTest'
         ])
         && isValidReqString(data, 'deviceId', 3, 64)
         && data.deviceId == deviceId
@@ -242,6 +242,7 @@ service cloud.firestore {
         && isValidOptionalTimestampMs(data, 'ultimaConexion')
         && data.totalSessions is int && data.totalSessions >= 0 && data.totalSessions <= 1000000
         && data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 100000000
+        && (!('cotizacionesUsadas' in data) || (data.cotizacionesUsadas is int && data.cotizacionesUsadas >= 0 && data.cotizacionesUsadas <= 100000))
         && data.activeDays is list && data.activeDays.size() <= 60
         && (data.activeDays.size() == 0 || data.activeDays[0] is string)
         && isValidServerOrMsTimestamp(data.updatedAt)
@@ -593,7 +594,7 @@ service cloud.firestore {
           'ownerUid', 'cliente', 'tallerNombre', 'nombreTaller', 'tallerResponsable', 'tallerWhatsapp',
           'estado', 'municipio', 'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
           'preferredSkinVariant', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
-          'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'plan'
+          'cotizacionesUsadas', 'activeDays', 'updatedAt', 'linkedEmail', 'activeSessionToken', 'homeMenuLayout', 'plan'
         ])
         && incoming().proActive == existing().proActive
         && incoming().planCode == existing().planCode;
@@ -609,7 +610,7 @@ service cloud.firestore {
           'cliente', 'tallerNombre', 'nombreTaller', 'tallerResponsable', 'tallerWhatsapp',
           'estado', 'municipio', 'ubicacion', 'deviceLabel', 'termsAcceptedAt', 'preferredTheme', 'preferredSkin',
           'preferredSkinVariant', 'lastSeenAt', 'ultimaConexion', 'totalSessions', 'totalMinutes',
-          'activeDays', 'updatedAt', 'plan'
+          'cotizacionesUsadas', 'activeDays', 'updatedAt', 'plan'
         ]);
       allow delete: if isValidId(deviceId) && isAdmin();
     }

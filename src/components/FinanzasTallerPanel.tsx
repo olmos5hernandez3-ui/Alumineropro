@@ -11,7 +11,6 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { buildWhatsAppDirectUrl } from '../utils/alumineroLogic';
 import {
   CotizacionGuardada,
   formatMXN,
@@ -19,7 +18,6 @@ import {
   TallerConfig,
 } from '../utils/storageHelpers';
 import {
-  buildReciboPagoWhatsappText,
   CATEGORIA_GASTO_LABELS,
   CategoriaGastoTaller,
   computeFinanzasResumen,
@@ -41,6 +39,11 @@ import {
   validateGastoDraft,
 } from '../utils/finanzasLogic';
 import { buildPdfReciboPagoFile } from '../utils/reciboPdfExport';
+import {
+  buildPngReciboPagoFile,
+  buildTicketWhatsappShortMessage,
+  shareTicketVisualViaWhatsApp,
+} from '../utils/reciboPngExport';
 import { TicketPagoModal } from './TicketPagoModal';
 
 interface FinanzasTallerPanelProps {
@@ -234,14 +237,57 @@ export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
     }
   };
 
-  const handleResendPagoWhatsapp = (pago: PagoProyectoRecord) => {
-    const text = buildReciboPagoWhatsappText({ pago, taller });
-    const url = buildWhatsAppDirectUrl(pago.clienteTelefono || '', text);
-    if (waAnchorRef.current) {
-      waAnchorRef.current.href = url;
-      waAnchorRef.current.click();
+  const handleResendPagoWhatsapp = async (pago: PagoProyectoRecord) => {
+    try {
+      const history = pagos.filter((p) => p.cotizacionId === pago.cotizacionId);
+      let visualAsset: { blob: Blob; file: File; filename: string };
+      try {
+        visualAsset = await buildPngReciboPagoFile({
+          pago,
+          taller,
+          historialPagosProyecto: history,
+        });
+      } catch {
+        visualAsset = await buildPdfReciboPagoFile({
+          pago,
+          taller,
+          historialPagosProyecto: history,
+        });
+      }
+
+      const desktopShortMessage = buildTicketWhatsappShortMessage({
+        clienteNombre: pago.clienteNombre,
+        folio: pago.folio,
+      });
+
+      const outcome = await shareTicketVisualViaWhatsApp({
+        file: visualAsset.file,
+        blob: visualAsset.blob,
+        filename: visualAsset.filename,
+        folio: pago.folio,
+        clienteNombre: pago.clienteNombre,
+        desktopText: desktopShortMessage,
+        phone: pago.clienteTelefono || '',
+        onDownload: triggerBlobDownload,
+        onOpenWhatsApp: (waUrl) => {
+          if (waAnchorRef.current) {
+            waAnchorRef.current.href = waUrl;
+            waAnchorRef.current.click();
+          }
+        },
+      });
+
+      if (outcome.mode === 'native-share') {
+        onShowToast(`Ticket visual ${pago.folio} compartido correctamente`, true);
+      } else if (outcome.mode === 'desktop-fallback') {
+        onShowToast(
+          `Ticket ${visualAsset.filename} descargado y WhatsApp listo para adjuntarlo`,
+          true
+        );
+      }
+    } catch {
+      onShowToast('No se pudo generar la imagen del ticket para WhatsApp. Intenta de nuevo.');
     }
-    onShowToast(`Comprobante ${pago.folio} listo para WhatsApp`, true);
   };
 
   const cardSurface = isDark
@@ -1098,7 +1144,7 @@ export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleResendPagoWhatsapp(p)}
+                          onClick={() => void handleResendPagoWhatsapp(p)}
                           aria-label={`Enviar recibo ${p.folio} por WhatsApp`}
                           title={`Enviar ${p.folio} por WhatsApp`}
                           className="min-w-[32px] min-h-[32px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center cursor-pointer"

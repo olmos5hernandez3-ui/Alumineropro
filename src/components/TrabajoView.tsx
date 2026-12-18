@@ -86,6 +86,11 @@ import {
 import { AlertTriangle } from 'lucide-react';
 import { evaluatePreventiveDimensionWarning } from '../utils/dimensionLimitsLogic';
 import { fetchGlobalCatalogSnapshot } from '../utils/catalogCloudService';
+import {
+  evaluateFreeQuoteGate,
+  formatFreeQuotesIndicator,
+  QUICK_EXAMPLE_DEMO_BADGE,
+} from '../utils/freeQuoteLimitLogic';
 
 interface Props {
   categoria: CategoriaTrabajo;
@@ -134,6 +139,12 @@ interface Props {
   misLineas?: WorkLineId[];
   onOpenMisLineasModal?: () => void;
   onRequireRegistration?: (label: string, onAllowed: () => void) => void;
+  hasUnlimitedQuotes?: boolean;
+  freeQuotesUsed?: number;
+  onOpenFreeQuoteLimitModal?: () => void;
+  isDemoExample?: boolean;
+  demoAutoOpenTramosToken?: number;
+  onExitDemoExample?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -209,6 +220,12 @@ export const TrabajoView: React.FC<Props> = ({
   misLineas = [],
   onOpenMisLineasModal,
   onRequireRegistration,
+  hasUnlimitedQuotes,
+  freeQuotesUsed = 0,
+  onOpenFreeQuoteLimitModal,
+  isDemoExample = false,
+  demoAutoOpenTramosToken = 0,
+  onExitDemoExample,
   onShowToast,
 }) => {
   const [localWorkTab, setLocalWorkTab] = useState<'descuentos' | 'cotizacion'>('descuentos');
@@ -224,6 +241,14 @@ export const TrabajoView: React.FC<Props> = ({
   const [simPlaying, setSimPlaying] = useState(false);
   const [simProgress, setSimProgress] = useState(0);
   const [verTodasLasLineas, setVerTodasLasLineas] = useState(false);
+
+  const effectiveHasUnlimitedQuotes = hasUnlimitedQuotes ?? proActive;
+
+  useEffect(() => {
+    if (demoAutoOpenTramosToken > 0) {
+      setAccTrabajoTramosOpen(true);
+    }
+  }, [demoAutoOpenTramosToken]);
 
   const misLineasSignature = misLineas.join(',');
   useEffect(() => {
@@ -745,6 +770,55 @@ export const TrabajoView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* Etiqueta de Ejemplo de demostración (1 clic sin descontar cotizaciones) */}
+      {isDemoExample && (
+        <div
+          id="trabajo-demo-example-banner"
+          role="status"
+          className="mb-3 rounded-xl border border-sky-400/70 bg-sky-50 dark:bg-sky-950/65 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span
+              id="trabajo-demo-example-badge"
+              className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-sky-600 text-white text-[11px] font-extrabold whitespace-nowrap"
+            >
+              ⚡ {QUICK_EXAMPLE_DEMO_BADGE}
+            </span>
+            <span className="text-[12px] font-bold text-sky-950 dark:text-sky-100">
+              Ventana corrediza 2.00 × 1.50 m prellenada con despiece, cortes de barra 6.10 m y vista previa (no descuenta cotizaciones).
+            </span>
+          </div>
+          {onExitDemoExample && (
+            <button
+              type="button"
+              id="btn-exit-demo-example"
+              onClick={onExitDemoExample}
+              className="px-2.5 py-1 rounded-lg border border-sky-400/60 bg-white dark:bg-slate-900 text-sky-800 dark:text-sky-200 text-[11px] font-extrabold cursor-pointer"
+            >
+              Cerrar etiqueta
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Indicador discreto de cotizaciones en Modo Gratuito */}
+      {!effectiveHasUnlimitedQuotes && (
+        <div className="mb-3 flex items-center justify-start">
+          <span
+            id="trabajo-free-quotes-indicator"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
+          </span>
+        </div>
+      )}
 
       {/* Barra rápida de Mis Líneas de Trabajo */}
       {onOpenMisLineasModal && (
@@ -2803,8 +2877,17 @@ export const TrabajoView: React.FC<Props> = ({
               type="button"
               id="btn-agregar-obra"
               onClick={() => {
-                if (!proActive) {
-                  onOpenPro();
+                const gate = evaluateFreeQuoteGate({
+                  hasUnlimitedAccess: effectiveHasUnlimitedQuotes,
+                  usedCount: freeQuotesUsed,
+                  isUpdatingExisting: Boolean(editingPartidaId),
+                });
+                if (!gate.allowed) {
+                  if (onOpenFreeQuoteLimitModal) {
+                    onOpenFreeQuoteLimitModal();
+                  } else {
+                    onOpenPro();
+                  }
                   return;
                 }
                 onAgregarObra();
@@ -2813,9 +2896,7 @@ export const TrabajoView: React.FC<Props> = ({
             >
               {editingPartidaId
                 ? '✓ Guardar Cambios en Hoja de Cotización'
-                : proActive
-                  ? '+ Agregar a Hoja de Cotización'
-                  : '+ Agregar a Hoja de Cotización 🔒 PRO'}
+                : '+ Agregar a Hoja de Cotización'}
             </button>
 
             <hr className="border-t border-slate-100 my-4" />

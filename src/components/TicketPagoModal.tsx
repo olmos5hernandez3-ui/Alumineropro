@@ -13,7 +13,6 @@ import {
 import { round2 } from '../utils/alumineroLogic';
 import { CotizacionGuardada, formatMXN, TallerConfig } from '../utils/storageHelpers';
 import {
-  buildReciboPagoWhatsappText,
   FINANZAS_UPDATED_EVENT,
   formatDateTimeEsMx,
   formatLocalDateYmd,
@@ -33,6 +32,7 @@ import {
 import { buildPdfReciboPagoFile } from '../utils/reciboPdfExport';
 import {
   buildPngReciboPagoFile,
+  buildTicketWhatsappShortMessage,
   getActiveAnticipoQuickPct,
   QuickAnticipoPct,
   shareTicketVisualViaWhatsApp,
@@ -318,7 +318,6 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
     if (!pago) return;
     setSendingWhatsapp(true);
     try {
-      const text = buildReciboPagoWhatsappText({ pago, taller });
       const historyForProject = loadPagosTaller().filter(
         (p) => p.cotizacionId === pago.cotizacionId
       );
@@ -338,12 +337,18 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
         });
       }
 
+      const desktopShortMessage = buildTicketWhatsappShortMessage({
+        clienteNombre: pago.clienteNombre || clienteNombre,
+        folio: pago.folio,
+      });
+
       const outcome = await shareTicketVisualViaWhatsApp({
         file: visualAsset.file,
         blob: visualAsset.blob,
         filename: visualAsset.filename,
-        title: `Comprobante ${pago.folio} — ${pago.clienteNombre}`,
-        text,
+        folio: pago.folio,
+        clienteNombre: pago.clienteNombre || clienteNombre,
+        desktopText: desktopShortMessage,
         phone: pago.clienteTelefono || clienteTelefono || '',
         onDownload: triggerBlobDownload,
         onOpenWhatsApp: (waUrl) => {

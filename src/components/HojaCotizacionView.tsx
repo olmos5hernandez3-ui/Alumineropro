@@ -82,6 +82,10 @@ import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { estimateHojaBaseCost } from '../utils/marginTrafficLight';
 import { TicketPagoModal } from './TicketPagoModal';
+import {
+  evaluateFreeQuoteGate,
+  formatFreeQuotesIndicator,
+} from '../utils/freeQuoteLimitLogic';
 
 const LazyPdfPreviewModal = lazy(() =>
   import('./PdfPreviewModal').then((m) => ({ default: m.PdfPreviewModal }))
@@ -163,6 +167,9 @@ interface Props {
   onOpenProModal?: () => void;
   isAdmin?: boolean;
   onRequireRegistration?: (label: string, onAllowed: () => void) => void;
+  hasUnlimitedQuotes?: boolean;
+  freeQuotesUsed?: number;
+  onOpenFreeQuoteLimitModal?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -209,8 +216,27 @@ export const HojaCotizacionView: React.FC<Props> = ({
   onOpenProModal,
   isAdmin = false,
   onRequireRegistration,
+  hasUnlimitedQuotes,
+  freeQuotesUsed = 0,
+  onOpenFreeQuoteLimitModal,
   onShowToast,
 }) => {
+  const effectiveHasUnlimitedQuotes = hasUnlimitedQuotes ?? Boolean(proActive || hasFullAccess);
+  const canCreateNewQuoteOrPrompt = () => {
+    const gate = evaluateFreeQuoteGate({
+      hasUnlimitedAccess: effectiveHasUnlimitedQuotes,
+      usedCount: freeQuotesUsed,
+    });
+    if (!gate.allowed) {
+      if (onOpenFreeQuoteLimitModal) {
+        onOpenFreeQuoteLimitModal();
+      } else {
+        onOpenProModal?.();
+      }
+      return false;
+    }
+    return true;
+  };
   const [costSavingLoading, setCostSavingLoading] = useState(false);
   const [costSavingError, setCostSavingError] = useState<string | null>(null);
   const [cotizacionAprobadaDirecta, setCotizacionAprobadaDirecta] = useState<{
@@ -280,6 +306,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
       onShowToast('Agrega piezas antes de ver o generar el PDF');
       return;
     }
+    if (!canCreateNewQuoteOrPrompt()) return;
     if (onRequireRegistration) {
       onRequireRegistration('Descargar PDF de presupuesto', openPdfPreviewDirect);
       return;
@@ -374,6 +401,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
       onShowToast('Agrega al menos una partida para enviar la Cotización Interactiva');
       return;
     }
+    if (!canCreateNewQuoteOrPrompt()) return;
     if (onRequireRegistration) {
       onRequireRegistration('Enviar Cotización Interactiva', openInteractiveQuoteDirect);
       return;
@@ -684,6 +712,23 @@ export const HojaCotizacionView: React.FC<Props> = ({
           + Agregar pieza
         </button>
       </div>
+
+      {!effectiveHasUnlimitedQuotes && (
+        <div className="mb-3 flex items-center justify-start">
+          <span
+            id="hoja-free-quotes-indicator"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
+          </span>
+        </div>
+      )}
 
       <CollapsibleAccordion
         id="acc-hoja-cliente"
@@ -1306,6 +1351,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
                     onShowToast('Agrega al menos una partida para guardar la cotización');
                     return;
                   }
+                  if (!canCreateNewQuoteOrPrompt()) return;
                   const runSave = () => {
                     const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
                     if (clienteNombre !== 'Cliente General') {
@@ -1372,6 +1418,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
                     onShowToast('Agrega al menos una partida para aprobar la cotización');
                     return;
                   }
+                  if (!canCreateNewQuoteOrPrompt()) return;
                   const runApprove = () => {
                     const clienteNombre = (hoja.proyecto || contratoCliente.nombre || '').trim() || 'Cliente General';
                     const issuedFolio = issueNextCotizacionFolio();

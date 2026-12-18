@@ -202,8 +202,9 @@ import {
 import {
   buildUnifiedAdminDevicesDirectory,
   clearAdminLocalTelemetry,
+  computeAdminExecutiveRetentionSummary,
   countLocalTelemetryHits,
-  filterUnifiedAdminDevices,
+  deduplicateWorkshopsByPhone,
   formatDeviceLastSeenLabel,
   identifySafeTestCleanupPlan,
   isExplicitOrPatternTestDevice,
@@ -237,6 +238,7 @@ export interface AdminDashboardViewProps {
   cloudConnected: boolean;
   cloudRefreshing: boolean;
   cloudLastSyncAt: number | null;
+  selfCotizacionesUsadas?: number;
   formulas: FormulaPersonalizada[];
   backupData: AlumineroBackupPayload;
   onExit: () => void;
@@ -278,9 +280,8 @@ export interface AdminDashboardViewProps {
 const ADMIN_COUNTERS_RESET_KEY = 'aluminero_admin_counters_reset_at_v2';
 
 type AdminTabId = 'dashboard' | 'graficas' | 'claves' | 'referidos' | 'precios' | 'mensajes' | 'herramientas' | 'videos' | 'proveedores' | 'importador';
-type PlanFilterId = 'todos' | 'gratis' | 'colega3d' | '30d' | '90d' | '365d' | 'bloqueados';
+type PlanFilterId = 'todos' | 'gratis' | 'colega3d' | 'pro' | 'tope3' | 'bloqueados';
 type ChartGranularity = 'week' | 'month';
-type RegisteredDevicesFilterId = 'todos' | 'gratis' | 'prueba3d' | 'pro';
 
 function getIsoWeekLabel(ts: number): { sortKey: string; label: string } {
   const d = new Date(ts);
@@ -324,6 +325,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   cloudConnected,
   cloudRefreshing,
   cloudLastSyncAt,
+  selfCotizacionesUsadas = 0,
   formulas,
   backupData,
   onExit,
@@ -396,9 +398,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<PlanFilterId>('todos');
   const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
-  const [registeredDevicesSearch, setRegisteredDevicesSearch] = useState('');
-  const [registeredDevicesStatusFilter, setRegisteredDevicesStatusFilter] =
-    useState<RegisteredDevicesFilterId>('todos');
   const [localDeviceRegistry, setLocalDeviceRegistry] = useState<CloudDeviceRecord[]>(() =>
     purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept
   );
@@ -407,10 +406,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
-  const [accEnLineaAhoraOpen, setAccEnLineaAhoraOpen] = useState(true);
-  const [accAudiencia7dOpen, setAccAudiencia7dOpen] = useState(false);
-  const [accCloudUsuariosOpen, setAccCloudUsuariosOpen] = useState(false);
-  const [accAuditoriaUsuariosOpen, setAccAuditoriaUsuariosOpen] = useState(false);
+  const [accAudiencia7dOpen, setAccAudiencia7dOpen] = useState(true);
   const [accHerramientasRespaldoOpen, setAccHerramientasRespaldoOpen] = useState(false);
   const [accGaleriaAntesDespuesOpen, setAccGaleriaAntesDespuesOpen] = useState(false);
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
@@ -1352,6 +1348,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         selfTallerUbicacion: backupData.taller?.ubicacion,
         selfClienteDefault: backupData.taller?.clienteDefault,
         selfLicencia: licencia,
+        selfCotizacionesUsadas,
         revokedDevicesMap,
         revokedKeys,
         countersResetAt,
@@ -1366,6 +1363,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       deviceId,
       backupData.taller,
       licencia,
+      selfCotizacionesUsadas,
       revokedDevicesMap,
       revokedKeys,
       countersResetAt,
@@ -1376,10 +1374,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const auditUsers = unifiedDirectory.devices;
   const kpis = unifiedDirectory.kpis;
 
+  // Directorio maestro deduplicado visualmente por teléfono válido (10 dígitos) + UID/ID
+  const masterDirectory = useMemo(() => deduplicateWorkshopsByPhone(auditUsers), [auditUsers]);
+  const executiveSummary = useMemo(
+    () => computeAdminExecutiveRetentionSummary(masterDirectory, 3),
+    [masterDirectory]
+  );
+
   // Actividad reciente calculada sobre el padrón completo deduplicado (histórico + nube en vivo)
   const activityMetricsSource = useMemo<CloudDeviceRecord[]>(() => {
-    if (auditUsers.length > 0) {
-      return auditUsers.map((u) => ({
+    if (masterDirectory.length > 0) {
+      return masterDirectory.map((u) => ({
         deviceId: u.deviceId,
         cliente: u.clienteRaw,
         deviceLabel: u.deviceLabel,
@@ -1388,7 +1393,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         ultimaConexion: u.lastSeenAt,
         totalSessions: 1,
         totalMinutes: 1,
-        activeDays: [],
+        activeDays: u.activeDays || [],
         proActive: u.hasActivePro,
         planCode: u.planCode,
         planLabel: u.planLabel,
@@ -1398,7 +1403,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       }));
     }
     return activeCloudDevices;
-  }, [auditUsers, activeCloudDevices]);
+  }, [masterDirectory, activeCloudDevices]);
 
   const activeDevicesMetrics = useMemo(
     () => computeActiveDevicesMetrics(activityMetricsSource, nowTick),
@@ -1408,15 +1413,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const audience7dMetrics = useMemo(
     () => computeAdminAudience7dAndTopSections(activityMetricsSource, loadLocalSectionAnalytics(), nowTick),
     [activityMetricsSource, nowTick, activeTab, telemetryRefreshTick]
-  );
-
-  const filteredRegisteredDevices = useMemo(
-    () =>
-      filterUnifiedAdminDevices(auditUsers, {
-        query: registeredDevicesSearch,
-        statusFilter: registeredDevicesStatusFilter,
-      }),
-    [auditUsers, registeredDevicesSearch, registeredDevicesStatusFilter]
   );
 
   // Chart 1 & 2: Plan distribution (Bars + Donut)
@@ -1533,27 +1529,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       .slice(-10);
   }, [adminKeys, auditUsers, chartGranularity, countersResetAt]);
 
-  // Conteo directo en tiempo real desde Firestore `devices` usando getDocsFromServer (snapshot.size)
-  const cloudRealtimeCounts = useMemo(() => {
-    const now = nowTick;
-    let gratis = 0;
-    let pro = 0;
-    for (const dev of activeCloudDevices) {
-      const isProDev = Boolean(
-        !dev.blocked &&
-          !dev.revoked &&
-          dev.planCode !== 'BLOCKED' &&
-          dev.planCode !== 'REVOKED' &&
-          !isUnassignedAutoTrialDevice(dev) &&
-          (dev.plan === 'pro' || (dev.proActive && (dev.expiresAt === null || dev.expiresAt > now)))
-      );
-      if (isProDev) pro += 1;
-      else gratis += 1;
-    }
-    const total = serverDevicesCount !== null ? serverDevicesCount : activeCloudDevices.length;
-    return { total, gratis, pro };
-  }, [activeCloudDevices, serverDevicesCount, nowTick]);
-
   // Gráficas Recharts: Cotizaciones generadas por mes y Materiales más utilizados
   const savedQuotesForCharts = useMemo(
     () => loadCotizacionesGuardadas(),
@@ -1580,16 +1555,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [backupData.historial]
   );
 
-  // Auditoría normalizada al 100% de Usuarios por Estado (32 Estados de México + "Sin estado asignado")
+  // Auditoría normalizada al 100% de Talleres por Estado sobre el Directorio Maestro deduplicado
   const workshopsByEstado = useMemo(
     () =>
       buildUsersByEstadoAudit(
-        auditUsers.map((u) => ({
+        masterDirectory.map((u) => ({
           estado: u.estado,
           ubicacion: u.ubicacion,
         }))
       ),
-    [auditUsers]
+    [masterDirectory]
   );
 
   // Tráfico Real por Estado (Visitantes Automáticos desde Firestore `visitas_por_estado` + espejo local)
@@ -1630,7 +1605,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (activeTab !== 'graficas') return;
+    if (activeTab !== 'dashboard' && activeTab !== 'graficas') return;
     void loadEstadoVisitsTraffic(false);
   }, [activeTab, loadEstadoVisitsTraffic]);
 
@@ -1644,15 +1619,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [estadoVisitsRecords, testAdminVisitsRecords, onlyRealTraffic]
   );
 
-  // Filtered audit users
+  // Directorio Maestro filtrado (única lista consolidada y deduplicada por teléfono/UID)
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return auditUsers.filter((u) => {
+    return masterDirectory.filter((u) => {
       if (planFilter === 'gratis' && u.tier !== 'gratis') return false;
       if (planFilter === 'colega3d' && u.tier !== 'colega3d') return false;
-      if (planFilter === '30d' && u.tier !== '30d') return false;
-      if (planFilter === '90d' && u.tier !== '90d') return false;
-      if (planFilter === '365d' && u.tier !== '365d') return false;
+      if (planFilter === 'pro' && (!u.hasActivePro || u.tier === 'colega3d')) return false;
+      if (planFilter === 'tope3' && (u.hasActivePro || (Number(u.cotizacionesUsadas) || 0) < 3)) return false;
       if (planFilter === 'bloqueados' && u.tier !== 'bloqueado') return false;
 
       const resolvedUserEstado =
@@ -1668,8 +1642,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       if (!q) return true;
       return (
         u.deviceId.toLowerCase().includes(q) ||
+        (u.mergedDeviceIds || []).some((id) => id.toLowerCase().includes(q)) ||
+        u.tallerNombre.toLowerCase().includes(q) ||
         u.clienteDisplay.toLowerCase().includes(q) ||
         u.clienteRaw.toLowerCase().includes(q) ||
+        u.telefonoDisplay.toLowerCase().includes(q) ||
+        (u.phoneDigits10 || '').includes(q.replace(/\D/g, '') || '__no__') ||
         u.linkedEmail.toLowerCase().includes(q) ||
         u.planLabel.toLowerCase().includes(q) ||
         resolvedUserEstado.toLowerCase().includes(q) ||
@@ -1677,7 +1655,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         u.municipio.toLowerCase().includes(q)
       );
     });
-  }, [auditUsers, searchQuery, planFilter, estadoFilter]);
+  }, [masterDirectory, searchQuery, planFilter, estadoFilter]);
 
   const handleCopyId = async (id: string) => {
     try {
@@ -2785,792 +2763,721 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       </div>
 
-      {/* ==================== PÁGINA 1: RESUMEN KPI Y AUDITORÍA DETALLADA DE USUARIOS ==================== */}
+      {/* ==================== PÁGINA 1: PANEL UNIFICADO EN 3 SECCIONES ==================== */}
       {activeTab === 'dashboard' && (
         <div className="flex flex-col gap-6">
-          {/* 1. Acordeón de Analítica en Tiempo Real: EN LÍNEA AHORA */}
-          <CollapsibleAccordion
-            id="acc-admin-en-linea-ahora"
-            title="🟢 EN LÍNEA AHORA"
-            summary={`${activeDevicesMetrics.enLineaAhora} en línea · ${activeDevicesMetrics.totalConectados} conectados · 15 min: ${activeDevicesMetrics.activos15m} · Hoy 24h: ${activeDevicesMetrics.activos24h}`}
-            open={accEnLineaAhoraOpen}
-            onToggle={() => setAccEnLineaAhoraOpen((v) => !v)}
-            tone="dark"
-            className="border-emerald-500/60"
+          {/* ==================== SECCIÓN 1: RESUMEN EJECUTIVO (4 TARJETAS) ==================== */}
+          <section
+            id="admin-resumen-ejecutivo"
+            aria-label="Resumen Ejecutivo"
+            className="flex flex-col gap-3"
           >
-            <div
-              id="kpi-card-activos-ahora"
-              className="rounded-xl border border-emerald-500/45 bg-slate-950/70 p-3.5 sm:p-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
+                  Resumen Ejecutivo
+                </h2>
+              </div>
+              {historicalSyncMeta && historicalSyncMeta.collectionsWithData.length > 0 && (
+                <span className="text-[11px] font-semibold text-emerald-300/90">
+                  Fuentes: {historicalSyncMeta.collectionsWithData.join(', ')}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+              {/* Tarjeta 1: En Línea Ahora */}
+              <div
+                id="kpi-card-activos-ahora"
+                className="rounded-2xl border border-emerald-500/50 bg-slate-900/95 p-4 shadow-md flex flex-col justify-between gap-2"
+              >
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-                    </span>
-                    <span className="text-[12px] font-extrabold uppercase tracking-wider text-emerald-300">
-                      EN LÍNEA AHORA
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-[10.5px] font-extrabold mono">
-                      Total conectados: {activeDevicesMetrics.totalConectados}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                      </span>
+                      <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-emerald-300">
+                        En Línea Ahora
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[10px] font-extrabold mono">
+                      Conectados: {activeDevicesMetrics.totalConectados}
                     </span>
                   </div>
-                  <div className="mt-2 flex items-baseline gap-2.5">
+                  <div className="mt-2 flex items-baseline gap-2">
                     <span
                       id="kpi-val-en-linea-ahora"
-                      className="mono text-[34px] font-black text-white leading-none"
+                      className="mono text-[30px] font-black text-white leading-none"
                     >
                       {activeDevicesMetrics.enLineaAhora}
                     </span>
-                    <span className="text-[12px] text-emerald-200/90 font-semibold">
-                      equipos en línea (últimos 5 min)
+                    <span className="text-[11px] text-emerald-200/85 font-semibold">
+                      últimos 5 min
                     </span>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 w-full sm:w-auto">
-                  <div className="rounded-xl bg-slate-900/90 border border-emerald-500/40 px-3 py-2 text-center">
-                    <div className="text-[10.5px] font-bold text-slate-400">15 min</div>
-                    <div
-                      id="kpi-val-activos-ahora"
-                      className="mono text-[18px] font-extrabold text-emerald-300 mt-0.5"
-                    >
+                <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-800/90 text-center">
+                  <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-1 py-1">
+                    <div className="text-[9.5px] font-bold text-slate-400">15m</div>
+                    <div id="kpi-val-activos-ahora" className="mono text-[12px] font-extrabold text-emerald-300">
                       {activeDevicesMetrics.activos15m}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
-                    <div className="text-[10.5px] font-bold text-slate-400">Hoy (24 h)</div>
-                    <div className="mono text-[18px] font-extrabold text-teal-300 mt-0.5">
+                  <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-1 py-1">
+                    <div className="text-[9.5px] font-bold text-slate-400">24h</div>
+                    <div className="mono text-[12px] font-extrabold text-teal-300">
                       {activeDevicesMetrics.activos24h}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
-                    <div className="text-[10.5px] font-bold text-slate-400">7 días</div>
-                    <div className="mono text-[18px] font-extrabold text-sky-300 mt-0.5">
+                  <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-1 py-1">
+                    <div className="text-[9.5px] font-bold text-slate-400">7d</div>
+                    <div className="mono text-[12px] font-extrabold text-sky-300">
                       {activeDevicesMetrics.activos7d}
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-center">
-                    <div className="text-[10.5px] font-bold text-slate-400">30 días</div>
-                    <div className="mono text-[18px] font-extrabold text-amber-300 mt-0.5">
+                  <div className="rounded-lg bg-slate-950/80 border border-slate-800 px-1 py-1">
+                    <div className="text-[9.5px] font-bold text-slate-400">30d</div>
+                    <div className="mono text-[12px] font-extrabold text-amber-300">
                       {activeDevicesMetrics.activos30d}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Mini-gráfica de 24 barras (1 por hora, derecha = hora actual, altura mín 6%) */}
-              <div className="mt-4 pt-3 border-t border-slate-800">
-                <div
-                  id="kpi-activos-hourly-chart"
-                  className="h-14 flex items-end gap-[3px]"
-                  aria-label="Última conexión por hora en las últimas 24 horas"
-                >
-                  {activeDevicesMetrics.hourly24.map((bucket) => (
-                    <div
-                      key={bucket.hourIndex}
-                      title={`${bucket.hourLabel}: ${bucket.count} equipo(s)`}
-                      className="flex-1 h-full flex items-end"
-                    >
-                      <div
-                        style={{ height: `${bucket.heightPct}%` }}
-                        className={`w-full rounded-t-[3px] transition-all ${
-                          bucket.count > 0
-                            ? bucket.hourIndex === 23
-                              ? 'bg-emerald-400'
-                              : 'bg-emerald-500/80'
-                            : 'bg-slate-700/70'
-                        }`}
-                      />
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-1.5 text-[10.5px] font-semibold text-slate-400 text-right">
-                  Última conexión por hora · últimas 24 h (izq. más antiguo)
-                </div>
-              </div>
-            </div>
-          </CollapsibleAccordion>
-
-          {/* 1.5 Acordeón de Analítica: AUDIENCIA POR HORA · 7 DÍAS / APARTADOS MÁS VISITADOS */}
-          <CollapsibleAccordion
-            id="acc-admin-audiencia-apartados"
-            title="📊 AUDIENCIA POR HORA · 7 DÍAS / APARTADOS MÁS VISITADOS"
-            summary={`Hora pico: ${audience7dMetrics.peakHourLabel} · ${audience7dMetrics.totalHits7d} registro(s) 7d · ${audience7dMetrics.topSections.length} apartado(s)`}
-            open={accAudiencia7dOpen}
-            onToggle={() => setAccAudiencia7dOpen((v) => !v)}
-            tone="dark"
-            className="border-sky-500/45"
-          >
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Audiencia por hora · últimos 7 días */}
-              <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div>
-                    <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-sky-300">
-                      AUDIENCIA POR HORA · 7 DÍAS
-                    </h3>
-                    <p className="m-0 mt-0.5 text-[11px] text-slate-400">
-                      Actividad acumulada por franja horaria (00:00 – 23:00)
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10.5px] font-extrabold mono shrink-0">
-                    Pico: {audience7dMetrics.peakHourLabel} ({audience7dMetrics.peakHourCount})
-                  </span>
-                </div>
-
-                <div
-                  id="admin-audiencia-7d-chart"
-                  className="h-24 flex items-end gap-[3px]"
-                  aria-label="Audiencia por hora en los últimos 7 días"
-                >
-                  {audience7dMetrics.hourly7d.map((bucket) => {
-                    const isPeak =
-                      audience7dMetrics.peakHourCount > 0 &&
-                      bucket.count === audience7dMetrics.peakHourCount;
-                    return (
-                      <div
-                        key={bucket.hourIndex}
-                        title={`${bucket.hourLabel}: ${bucket.count} actividad(es) en 7 días`}
-                        className="flex-1 h-full flex items-end"
-                      >
-                        <div
-                          style={{ height: `${bucket.heightPct}%` }}
-                          className={`w-full rounded-t-[3px] transition-all ${
-                            isPeak
-                              ? 'bg-amber-400'
-                              : bucket.count > 0
-                                ? 'bg-sky-500/85'
-                                : 'bg-slate-700/60'
-                          }`}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="mt-1.5 flex items-center justify-between text-[10px] font-bold text-slate-400 mono">
-                  <span>00h</span>
-                  <span>06h</span>
-                  <span>12h</span>
-                  <span>18h</span>
-                  <span>23h</span>
-                </div>
-              </div>
-
-              {/* Apartados más visitados */}
-              <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div>
-                    <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-amber-300">
-                      APARTADOS MÁS VISITADOS
-                    </h3>
-                    <p className="m-0 mt-0.5 text-[11px] text-slate-400">
-                      Ranking de módulos con mayor uso registrado
-                    </p>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10.5px] font-extrabold mono shrink-0">
-                    {audience7dMetrics.totalSectionVisits} visita(s)
-                  </span>
-                </div>
-
-                {audience7dMetrics.topSections.length === 0 ? (
-                  <p className="m-0 py-6 text-center text-[11.5px] text-slate-400 border border-dashed border-slate-700 rounded-xl">
-                    Aún no hay visitas a apartados registradas. Se acumularán automáticamente conforme los talleres naveguen en la app.
-                  </p>
-                ) : (
-                  <div id="admin-apartados-visitados-list" className="flex flex-col gap-2">
-                    {audience7dMetrics.topSections.map((sec, idx) => (
-                      <div key={sec.id} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                          <span className="font-bold text-slate-200 truncate">
-                            <span className="mono text-slate-400 mr-1.5">#{idx + 1}</span>
-                            {sec.label}
-                          </span>
-                          <span className="mono font-extrabold text-sky-300 shrink-0">
-                            {sec.visits}{' '}
-                            <span className="text-slate-400 font-semibold">({sec.pct}%)</span>
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                          <div
-                            style={{ width: `${Math.max(4, sec.pct)}%` }}
-                            className={`h-full rounded-full ${
-                              idx === 0
-                                ? 'bg-amber-400'
-                                : idx === 1
-                                  ? 'bg-sky-400'
-                                  : 'bg-emerald-500/80'
-                            }`}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </CollapsibleAccordion>
-
-          {/* 2. Tarjetas KPI principales (fuente única deduplicada) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            <div
-              id="kpi-card-usuarios-nube"
-              className="rounded-2xl border border-sky-500/45 bg-slate-900/95 p-4 shadow-md"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-bold uppercase tracking-wider text-sky-300">
-                  Total Registrados
-                </span>
-                <Users className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
-              </div>
+              {/* Tarjeta 2: Talleres Registrados (deduplicados por teléfono/UID) */}
               <div
-                id="kpi-val-usuarios-nube"
-                className="mt-2 mono text-[28px] font-extrabold text-white leading-none"
+                id="kpi-card-usuarios-nube"
+                className="rounded-2xl border border-sky-500/45 bg-slate-900/95 p-4 shadow-md flex flex-col justify-between gap-2"
               >
-                {kpis.totalUsers}
-              </div>
-              <p className="m-0 mt-1 text-[11px] text-slate-400">
-                Histórico deduplicado (IDs / UIDs / correos)
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
-                <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600 text-slate-200 mono">
-                  Gratis: {kpis.gratis}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 mono">
-                  PRO: {kpis.totalProIncluyendoPrueba}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[10.5px] text-slate-400 mono">
-                Actividad reciente · 24h: {activeDevicesMetrics.activos24h} · 7d: {activeDevicesMetrics.activos7d} · 30d: {activeDevicesMetrics.activos30d}
-              </div>
-              {historicalSyncMeta && historicalSyncMeta.collectionsWithData.length > 0 && (
-                <div className="mt-1 text-[10px] text-emerald-300/90 font-semibold truncate">
-                  Fuentes: {historicalSyncMeta.collectionsWithData.join(', ')}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-sky-300">
+                      Talleres Registrados
+                    </span>
+                    <Users className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+                  </div>
+                  <div
+                    id="kpi-val-usuarios-nube"
+                    className="mt-2 mono text-[30px] font-black text-white leading-none"
+                  >
+                    {executiveSummary.totalWorkshops}
+                  </div>
+                  <p className="m-0 mt-1 text-[11px] text-slate-400">
+                    Deduplicados por teléfono y UID
+                  </p>
                 </div>
-              )}
-              {countersResetAt > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/90 text-[11px] font-bold">
+                  <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600 text-slate-200 mono">
+                    Gratis: {executiveSummary.freeCount}
+                  </span>
+                  {executiveSummary.blockedCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-red-500/15 border border-red-400/35 text-red-200 mono">
+                      Bloq: {executiveSummary.blockedCount}
+                    </span>
+                  )}
+                  {countersResetAt > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          window.localStorage.setItem(ADMIN_COUNTERS_RESET_KEY, '0');
+                        } catch {
+                          // ignore
+                        }
+                        setCountersResetAt(0);
+                        onShowToast('Mostrando todos los usuarios históricos en la nube', true);
+                      }}
+                      className="text-[10.5px] font-bold text-sky-300 hover:underline bg-transparent border-0 p-0 cursor-pointer ml-auto"
+                    >
+                      Ver historial completo
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Tarjeta 3: Planes PRO / Colega Activos */}
+              <div
+                id="kpi-card-planes-pro-activos"
+                className="rounded-2xl border border-amber-500/45 bg-slate-900/95 p-4 shadow-md flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-amber-300">
+                      Planes PRO / Colega Activos
+                    </span>
+                    <Crown className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                  </div>
+                  <div
+                    id="kpi-val-planes-pro-activos"
+                    className="mt-2 mono text-[30px] font-black text-amber-300 leading-none"
+                  >
+                    {executiveSummary.activeProAndColegaTotal}
+                  </div>
+                  <p className="m-0 mt-1 text-[11px] text-slate-300">
+                    PRO pagados: <strong className="mono text-amber-200">{executiveSummary.activeProPaidCount}</strong> · Colega 3d:{' '}
+                    <strong className="mono text-emerald-300">{executiveSummary.activeColegaCount}</strong>
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-800/90 text-[10.5px] font-bold">
+                  <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/40 text-blue-200 mono">
+                    30d: {kpis.pro30}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-violet-200 mono">
+                    90d: {kpis.pro90}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 mono">
+                    1 Año: {kpis.pro365}
+                  </span>
+                </div>
+              </div>
+
+              {/* Tarjeta 4: Retención (1 visita vs. Recurrentes 2+ días + tope de 3 cotizaciones) */}
+              <div
+                id="kpi-card-retencion"
+                className="rounded-2xl border border-violet-500/45 bg-slate-900/95 p-4 shadow-md flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-violet-300">
+                      Retención
+                    </span>
+                    <TrendingUp className="w-4 h-4 text-violet-400 shrink-0" aria-hidden="true" />
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-2.5">
+                    <span
+                      id="kpi-val-retencion-recurrentes"
+                      className="mono text-[30px] font-black text-violet-200 leading-none"
+                    >
+                      {executiveSummary.recurrentCount}
+                    </span>
+                    <span className="text-[11px] font-semibold text-violet-200/85">
+                      recurrentes (2+ días)
+                    </span>
+                  </div>
+                  <p className="m-0 mt-1 text-[11px] text-slate-300">
+                    1 visita: <strong id="kpi-val-retencion-una-visita" className="mono text-slate-100">{executiveSummary.singleVisitCount}</strong>{' '}
+                    · Recurrentes: <strong className="mono text-violet-300">{executiveSummary.recurrentCount}</strong>
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-slate-800/90 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    id="btn-kpi-filter-tope3"
+                    onClick={() => setPlanFilter((prev) => (prev === 'tope3' ? 'todos' : 'tope3'))}
+                    className={`w-full text-left px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors flex items-center justify-between gap-2 ${
+                      planFilter === 'tope3'
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                        : 'border-amber-500/40 bg-amber-950/35 hover:bg-amber-900/40 text-amber-200'
+                    }`}
+                  >
+                    <span>Tope 3/3 cotizaciones</span>
+                    <span id="kpi-val-tope-3-cotizaciones" className="mono font-black">
+                      {executiveSummary.freeCapReachedCount}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* ==================== SECCIÓN 2: DIRECTORIO MAESTRO DE TALLERES (UNA SOLA LISTA) ==================== */}
+          <section
+            id="admin-directorio-maestro-talleres"
+            aria-label="Directorio Maestro de Talleres"
+            className="p-4 sm:p-5 rounded-2xl border border-slate-700/85 bg-slate-900/95 shadow-lg flex flex-col gap-4"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
+                    2
+                  </span>
+                  <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
+                    Directorio Maestro de Talleres
+                  </h2>
+                  <span
+                    id="admin-directorio-count-badge"
+                    className="px-2 py-0.5 rounded-md border border-sky-400/40 bg-sky-500/15 text-sky-200 text-[11px] font-extrabold mono"
+                  >
+                    {filteredUsers.length} de {masterDirectory.length}
+                  </span>
+                </div>
+                <span className="text-[11.5px] text-slate-400">
+                  Lista única deduplicada por teléfono y UID · Contacto directo WhatsApp, cotizaciones usadas, retención y acciones PRO.
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <button
                   type="button"
+                  id="btn-admin-cleanup-test-devices"
+                  disabled={cleanupTestDevicesBusy}
                   onClick={() => {
                     try {
-                      window.localStorage.setItem(ADMIN_COUNTERS_RESET_KEY, '0');
+                      window.scrollTo(0, 0);
                     } catch {
                       // ignore
                     }
-                    setCountersResetAt(0);
-                    onShowToast('Mostrando todos los usuarios históricos en la nube', true);
+                    setConfirmCleanupTestDevicesOpen(true);
                   }}
-                  className="mt-1.5 text-[10.5px] font-bold text-sky-300 hover:underline bg-transparent border-0 p-0 cursor-pointer"
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[12px] inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
                 >
-                  Mostrar historial completo
-                </button>
-              )}
-            </div>
-
-            <div id="kpi-card-version-gratuita" className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-4 shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-400">
-                  Versión Gratuita
-                </span>
-                <UserCheck className="w-4 h-4 text-slate-300 shrink-0" aria-hidden="true" />
-              </div>
-              <div id="kpi-val-version-gratuita" className="mt-2 mono text-[28px] font-extrabold text-slate-100 leading-none">
-                {kpis.gratis}
-              </div>
-              <p className="m-0 mt-1.5 text-[11.5px] text-slate-400">
-                Equipos únicos sin plan PRO ni prueba activa{kpis.bloqueados > 0 ? ` · ${kpis.bloqueados} bloqueado(s)` : ''}
-              </p>
-            </div>
-
-            <div id="kpi-card-prueba-colega" className="rounded-2xl border border-emerald-500/35 bg-slate-900/95 p-4 shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-bold uppercase tracking-wider text-emerald-300">
-                  Prueba Colega (3 días)
-                </span>
-                <Gift className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-              </div>
-              <div id="kpi-val-prueba-colega" className="mt-2 mono text-[28px] font-extrabold text-emerald-300 leading-none">
-                {kpis.colega3d}
-              </div>
-              <p className="m-0 mt-1.5 text-[11.5px] text-slate-300">
-                Activos hoy · <strong className="mono text-emerald-200">{kpis.colegaUsadaTotal}</strong> ID(s) ya la usaron
-              </p>
-            </div>
-
-            <div id="kpi-card-planes-pro-activos" className="rounded-2xl border border-amber-500/40 bg-slate-900/95 p-4 shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-bold uppercase tracking-wider text-amber-300">
-                  Planes PRO Activos
-                </span>
-                <Crown className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-              </div>
-              <div id="kpi-val-planes-pro-activos" className="mt-2 mono text-[28px] font-extrabold text-amber-300 leading-none">
-                {kpis.totalProPaid}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
-                <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/40 text-blue-200 mono">
-                  30d: {kpis.pro30}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-violet-200 mono">
-                  90d: {kpis.pro90}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 mono">
-                  1 Año: {kpis.pro365}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* 2.2 Lista Detallada de Equipos / IDs Registrados (visible debajo de las 4 tarjetas) */}
-          <div
-            id="admin-registered-devices-panel"
-            className="rounded-2xl border border-slate-700/90 bg-slate-900/95 p-4 shadow-lg space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="min-w-0">
-                <h2 className="m-0 text-[15.5px] font-extrabold text-white flex items-center gap-2">
-                  <span>📋 Equipos / IDs Registrados</span>
-                  <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 mono text-[12px]">
-                    {auditUsers.length}
+                  <Eraser className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {cleanupTestDevicesBusy ? 'Limpiando...' : 'Limpiar equipos de prueba'}
                   </span>
-                </h2>
-                <p className="m-0 mt-0.5 text-[11.5px] text-slate-400">
-                  Padrón histórico consolidado ordenado por última actividad · Acciones directas de 3 días PRO o revocación por equipo
-                </p>
+                </button>
+
+                <select
+                  id="sel-admin-estado-filter"
+                  aria-label="Filtrar talleres por Estado de México"
+                  value={estadoFilter}
+                  onChange={(e) => setEstadoFilter(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-700 bg-slate-950 text-white text-[12px] font-bold"
+                >
+                  <option value={TODO_MEXICO_FILTER}>
+                    Todo México ({workshopsByEstado.totalUsers})
+                  </option>
+                  {ESTADOS_MEXICO.map((st) => {
+                    const c = workshopsByEstado.countsMap[st] || 0;
+                    return (
+                      <option key={st} value={st}>
+                        {st} ({c})
+                      </option>
+                    );
+                  })}
+                  <option value={SIN_ESTADO_FILTER}>
+                    {SIN_ESTADO_LABEL} ({workshopsByEstado.unassignedCount})
+                  </option>
+                </select>
+
+                <div className="relative w-full sm:w-[250px]">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    id="inp-admin-audit-search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar taller, ID, tel, estado..."
+                    className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-700 bg-slate-950 text-white placeholder-slate-400 text-[12.5px] focus:outline-none focus:border-sky-400"
+                  />
+                </div>
               </div>
-              <button
-                type="button"
-                id="btn-admin-cleanup-test-devices-top"
-                disabled={cleanupTestDevicesBusy}
-                onClick={() => setConfirmCleanupTestDevicesOpen(true)}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[12px] cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+            </div>
+
+            {devicesPermissionNotice && (
+              <div
+                id="admin-auditoria-permission-notice"
+                role="status"
+                className="rounded-xl border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11.5px] font-semibold text-amber-100 leading-snug"
               >
-                <span>🧹 Limpiar datos de prueba</span>
-              </button>
-            </div>
-
-            {/* Buscador + Filtros rápidos */}
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                id="inp-admin-registered-devices-search"
-                type="search"
-                value={registeredDevicesSearch}
-                onChange={(e) => setRegisteredDevicesSearch(e.target.value)}
-                placeholder="Buscar por ID (ALM-XXXX), correo o nombre del taller..."
-                className="flex-1 min-h-[40px] rounded-xl border border-slate-700 bg-slate-950/90 px-3 text-[12.5px] text-white placeholder-slate-500 font-semibold"
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { id: 'todos', label: 'Todos', count: auditUsers.length },
-                    { id: 'gratis', label: 'Gratis', count: kpis.gratis },
-                    { id: 'prueba3d', label: 'Prueba 3 días', count: kpis.colega3d },
-                    { id: 'pro', label: 'PRO', count: kpis.totalProPaid + kpis.pruebasGratis },
-                  ] as const
-                ).map((tab) => {
-                  const active = registeredDevicesStatusFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      id={`btn-admin-devices-filter-${tab.id}`}
-                      onClick={() => setRegisteredDevicesStatusFilter(tab.id)}
-                      className={`min-h-[38px] px-3 py-1 rounded-xl border text-[11.5px] font-extrabold cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-sky-600 border-sky-400 text-white'
-                          : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      {tab.label} ({tab.count})
-                    </button>
-                  );
-                })}
+                {devicesPermissionNotice}
               </div>
+            )}
+
+            {/* Filtros rápidos de plan y tope */}
+            <div className="flex flex-wrap gap-1.5 pb-3 border-b border-slate-800">
+              {(
+                [
+                  { id: 'todos', label: `Todos (${executiveSummary.totalWorkshops})` },
+                  { id: 'gratis', label: `Gratis (${executiveSummary.freeCount})` },
+                  { id: 'colega3d', label: `Colega 3d (${executiveSummary.activeColegaCount})` },
+                  { id: 'pro', label: `PRO (${executiveSummary.activeProPaidCount})` },
+                  { id: 'tope3', label: `Tope 3/3 (${executiveSummary.freeCapReachedCount})` },
+                  { id: 'bloqueados', label: `Bloqueados (${executiveSummary.blockedCount})` },
+                ] as const
+              ).map((f) => {
+                const active = planFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    id={`btn-admin-filter-${f.id}`}
+                    onClick={() => setPlanFilter(f.id)}
+                    className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11.5px] font-extrabold cursor-pointer transition-colors ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/25 text-white'
+                        : 'border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Lista detallada de equipos */}
-            {filteredRegisteredDevices.length === 0 ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-center text-[12.5px] text-slate-400">
-                No se encontraron equipos con ese criterio de búsqueda o filtro.
+            {/* Lista consolidada de talleres */}
+            {filteredUsers.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 text-[13px] rounded-xl border border-dashed border-slate-800 bg-slate-950/50">
+                No se encontraron talleres que coincidan con el filtro seleccionado.
               </div>
             ) : (
-              <div className="flex flex-col gap-2 max-h-[440px] overflow-y-auto pr-1">
-                {filteredRegisteredDevices.map((row) => {
-                  const isBusy = busyDeviceId === row.deviceId;
-                  const statusBadge =
-                    row.simpleStatus === 'prueba3d'
-                      ? {
-                          text: `Prueba 3 días · vence en ${row.trialHoursRemaining ?? 72} h`,
-                          cls: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
-                        }
-                      : row.simpleStatus === 'pro'
-                        ? {
-                            text: `PRO Activo${row.planLabel ? ` · ${row.planLabel}` : ''}`,
-                            cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200',
-                          }
-                        : row.simpleStatus === 'bloqueado'
-                          ? {
-                              text: 'Bloqueado',
-                              cls: 'bg-rose-500/20 border-rose-400/50 text-rose-200',
-                            }
-                          : {
-                              text: 'Gratis',
-                              cls: 'bg-slate-700/70 border-slate-500/60 text-slate-200',
-                            };
+              <div id="admin-directorio-maestro-list" className="flex flex-col gap-2.5">
+                {filteredUsers.map((user) => {
+                  const badge = tierBadgeMeta(user.tier, user.planLabel);
+                  const isRowOpen = expandedUserDevId === user.deviceId;
+                  const isPlanPickerOpen = expandedActionDevId === user.deviceId;
+                  const isBusy = busyDeviceId === user.deviceId;
+                  const displayName = user.tallerNombre || user.nombreSolo || 'Sin nombre de taller';
+                  const estadoLabel = user.estado || SIN_ESTADO_LABEL;
+                  const freeQuotesCount = Math.max(0, Number(user.cotizacionesUsadas) || 0);
+                  const isAtFreeLimit = !user.hasActivePro && freeQuotesCount >= 3;
+
                   return (
                     <div
-                      key={row.deviceId}
-                      data-registered-device-id={row.deviceId}
-                      data-device-status={row.simpleStatus}
-                      className="rounded-xl border border-slate-700/80 bg-slate-950/80 p-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5"
+                      key={user.deviceId}
+                      data-admin-user-row={user.deviceId}
+                      data-expanded={isRowOpen ? 'true' : 'false'}
+                      className={`rounded-xl border transition-colors ${
+                        isRowOpen
+                          ? 'border-sky-500/55 bg-slate-950/95'
+                          : 'border-slate-700/80 bg-slate-950/75 hover:border-slate-600'
+                      }`}
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyId(row.deviceId)}
-                            title="Copiar ID del equipo"
-                            className="mono px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-200 font-extrabold text-[12px] cursor-pointer"
-                          >
-                            {copiedId === row.deviceId ? '✓ Copiado' : row.deviceId}
-                          </button>
-                          <strong className="text-[13px] font-extrabold text-white truncate max-w-[260px]">
-                            {row.tallerNombre || row.nombreSolo}
-                          </strong>
-                          {row.isSelf && (
-                            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold">
-                              Este equipo
-                            </span>
-                          )}
-                          {row.isTest && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-extrabold">
-                              Prueba
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <span
-                            data-testid="device-status-badge"
-                            className={`px-2 py-0.5 rounded-md border font-extrabold ${statusBadge.cls}`}
-                          >
-                            {statusBadge.text}
-                          </span>
-                          <span className="text-slate-400 mono">
-                            Última actividad: {formatDeviceLastSeenLabel(row.lastSeenAt)}
-                          </span>
-                          {row.linkedEmail && (
-                            <span className="text-sky-300/90 mono truncate max-w-[220px]">
-                              {row.linkedEmail}
-                            </span>
-                          )}
+                      <div className="p-3 sm:p-3.5 flex flex-col gap-2.5">
+                        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                          <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong className="text-[14px] text-white font-extrabold truncate max-w-full">
+                                {displayName}
+                              </strong>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyId(user.deviceId)}
+                                title="Copiar ID de dispositivo"
+                                className="mono text-[11.5px] font-extrabold text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 px-2 py-0.5 rounded-md inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <span>{user.deviceId}</span>
+                                <Copy className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                {copiedId === user.deviceId && (
+                                  <span className="text-[10px] text-emerald-300 font-sans">✓</span>
+                                )}
+                              </button>
+                              <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold whitespace-nowrap ${badge.cls}`}>
+                                {badge.text}
+                              </span>
+                              {user.isSelf && (
+                                <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[10px] font-extrabold">
+                                  Este equipo
+                                </span>
+                              )}
+                              {(user.duplicateCount || 1) > 1 && (
+                                <span
+                                  title={`IDs consolidados por mismo teléfono: ${(user.mergedDeviceIds || []).join(', ')}`}
+                                  className="px-2 py-0.5 rounded-md bg-violet-500/15 border border-violet-400/35 text-violet-200 text-[10px] font-bold mono"
+                                >
+                                  {user.duplicateCount} equipos unificados
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px]">
+                              <span className="inline-flex items-center gap-1 text-slate-300 font-semibold">
+                                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                                <span>{estadoLabel}</span>
+                              </span>
+
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="mono text-slate-200 font-semibold">
+                                  {user.telefonoDisplay}
+                                </span>
+                                {user.whatsappUrl && (
+                                  <a
+                                    href={user.whatsappUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-action="whatsapp-workshop"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/50 bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-200 text-[10.5px] font-extrabold no-underline transition-colors"
+                                  >
+                                    <MessageSquare className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span>WhatsApp</span>
+                                  </a>
+                                )}
+                              </span>
+
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold mono ${
+                                  user.hasActivePro
+                                    ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                                    : isAtFreeLimit
+                                      ? 'border-red-400/50 bg-red-500/15 text-red-200'
+                                      : 'border-slate-700 bg-slate-900 text-slate-200'
+                                }`}
+                              >
+                                {user.hasActivePro
+                                  ? `Cotizaciones: ${freeQuotesCount} (Ilimitadas)`
+                                  : `Cotizaciones: ${Math.min(3, freeQuotesCount)} / 3`}
+                              </span>
+
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${
+                                  user.isRecurrent
+                                    ? 'border-violet-400/45 bg-violet-500/15 text-violet-200'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300'
+                                }`}
+                              >
+                                {user.retentionLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              data-action="grant-3d-pro"
+                              disabled={isBusy}
+                              onClick={() => void handleDirectGrant3DaysPro(user)}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-400/50 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-extrabold text-[11.5px] inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                            >
+                              <Gift className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Dar 3 días PRO</span>
+                            </button>
+
+                            {user.hasActivePro && !user.isProtectedAdmin && (
+                              <button
+                                type="button"
+                                data-action="revoke-pro"
+                                disabled={isBusy}
+                                onClick={() => void handleDirectRevokeDevice(user)}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[11.5px] cursor-pointer transition-colors disabled:opacity-50"
+                              >
+                                Revocar PRO
+                              </button>
+                            )}
+
+                            {!user.isProtectedAdmin && !user.isSelf && (
+                              <button
+                                type="button"
+                                data-action="delete-audit-user"
+                                disabled={isBusy}
+                                title={`Eliminar registro de ${displayName}`}
+                                aria-label={`Eliminar registro de ${displayName}`}
+                                onClick={() =>
+                                  setPendingAction({
+                                    type: 'deleteUserPermanent',
+                                    deviceId: user.deviceId,
+                                    uid: user.ownerUid,
+                                    linkedEmail: user.linkedEmail,
+                                    cliente: displayName,
+                                    rec: user.deleteRecord,
+                                  })
+                                }
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-500/45 bg-red-950/60 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white font-extrabold text-[11.5px] inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Eliminar registro</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              id={`btn-admin-user-row-${user.deviceId}`}
+                              aria-expanded={isRowOpen}
+                              aria-label={`Ver detalles de ${displayName}`}
+                              onClick={() =>
+                                setExpandedUserDevId((prev) =>
+                                  prev === user.deviceId ? null : user.deviceId
+                                )
+                              }
+                              className="min-h-[34px] min-w-[34px] px-2 py-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 inline-flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <ChevronDown
+                                className={`w-4 h-4 transition-transform duration-200 ${
+                                  isRowOpen ? 'rotate-180 text-sky-300' : ''
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          data-action="grant-3d"
-                          disabled={isBusy}
-                          onClick={() => void handleDirectGrant3DaysPro(row)}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold text-[11.5px] cursor-pointer whitespace-nowrap"
-                        >
-                          🎁 Dar 3 días PRO
-                        </button>
-                        <button
-                          type="button"
-                          data-action="revoke"
-                          disabled={isBusy || row.simpleStatus === 'gratis'}
-                          onClick={() => void handleDirectRevokeDevice(row)}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-rose-500/60 bg-rose-950/60 hover:bg-rose-900/70 disabled:opacity-40 text-rose-100 font-extrabold text-[11.5px] cursor-pointer whitespace-nowrap"
-                        >
-                          🚫 Revocar PRO / Prueba
-                        </button>
-                        {!row.isProtectedAdmin && !row.isSelf && (
-                          <button
-                            type="button"
-                            data-action="delete-user"
-                            disabled={isBusy}
-                            title={`Eliminar permanentemente a ${row.tallerNombre || row.nombreSolo}`}
-                            aria-label={`Eliminar permanentemente a ${row.tallerNombre || row.nombreSolo}`}
-                            onClick={() =>
-                              setPendingAction({
-                                type: 'deleteUserPermanent',
-                                deviceId: row.deviceId,
-                                uid: row.ownerUid,
-                                linkedEmail: row.linkedEmail,
-                                cliente: row.tallerNombre || row.nombreSolo || row.deviceId,
-                                rec: row.deleteRecord,
-                              })
-                            }
-                            className="min-h-[36px] min-w-[36px] px-2.5 py-1.5 rounded-xl border border-red-500/55 bg-red-950/65 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white font-extrabold text-[11.5px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span className="hidden sm:inline">Eliminar</span>
-                          </button>
-                        )}
-                      </div>
+                      {isRowOpen && (
+                        <div className="px-3.5 pb-4 pt-3 border-t border-slate-800/90 flex flex-col gap-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {user.linkedEmail && (
+                                <span className="text-sky-300/90 break-all">{user.linkedEmail}</span>
+                              )}
+                              <span className="text-slate-400">{user.deviceLabel}</span>
+                              <span className="text-slate-400 mono">
+                                Última conexión: {formatDeviceLastSeenLabel(user.lastSeenAt)}
+                              </span>
+                            </div>
+
+                            {user.promoColegaUsed ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-400/45 bg-amber-500/15 text-amber-200 text-[11px] font-bold">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                                Promo Colega 3d: Consumida
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 text-[11px] font-semibold">
+                                Promo Colega 3d: Disponible
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[12px]">
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                                Activación Plan Actual
+                              </span>
+                              <strong className="mono text-slate-100 font-bold text-[11.5px]">
+                                {formatDateTimeExact(user.activatedAt)}
+                              </strong>
+                            </div>
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                                Vencimiento Plan Actual
+                              </span>
+                              <strong className="mono text-slate-100 font-bold text-[11.5px]">
+                                {user.hasActivePro
+                                  ? user.expiresAt === null
+                                    ? 'Vitalicia'
+                                    : formatDateTimeExact(user.expiresAt)
+                                  : 'Sin plan PRO activo'}
+                              </strong>
+                            </div>
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                                Fecha Promo Colega 3d
+                              </span>
+                              <strong className="mono text-amber-200 font-bold text-[11.5px]">
+                                {user.promoColegaUsed
+                                  ? formatDateTimeExact(user.fechaActivacionColega)
+                                  : 'No utilizada'}
+                              </strong>
+                            </div>
+                          </div>
+
+                          {user.historyKeys.length > 0 && (
+                            <div className="rounded-lg bg-slate-900/60 border border-slate-800/80 px-3 py-2">
+                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1.5">
+                                Historial de Promociones ({user.historyKeys.length})
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {user.historyKeys.slice(0, 6).map((hk) => (
+                                  <span
+                                    key={hk.id}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                                      hk.revoked
+                                        ? 'border-red-500/35 bg-red-500/10 text-red-300 line-through'
+                                        : 'border-slate-700 bg-slate-800 text-slate-200'
+                                    }`}
+                                  >
+                                    <span>{hk.planLabel}</span>
+                                    <span className="mono text-slate-400 text-[10px]">
+                                      · {formatDateTimeExact(hk.createdAt)}
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setExpandedActionDevId((prev) =>
+                                  prev === user.deviceId ? null : user.deviceId
+                                )
+                              }
+                              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[12px] cursor-pointer transition-colors disabled:opacity-60"
+                            >
+                              {isPlanPickerOpen ? 'Ocultar planes' : 'Cambiar Plan (30d / 90d / 1 Año)'}
+                            </button>
+
+                            {user.promoColegaUsed && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setPendingAction({
+                                    type: 'resetColega',
+                                    deviceId: user.deviceId,
+                                    cliente: user.clienteDisplay,
+                                  })
+                                }
+                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-bold text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                Restablecer Promo Colega
+                              </button>
+                            )}
+
+                            {!user.isBlocked && !user.isSelf && !user.isProtectedAdmin && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  setPendingAction({
+                                    type: 'blockFree',
+                                    deviceId: user.deviceId,
+                                    cliente: user.clienteDisplay,
+                                    keyCode: user.keyCode || undefined,
+                                  })
+                                }
+                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-500/45 bg-red-500/15 hover:bg-red-500/25 text-red-200 font-bold text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                                Denegar / Bloquear
+                              </button>
+                            )}
+                          </div>
+
+                          {isPlanPickerOpen && (
+                            <div className="mt-1 p-3 rounded-xl border border-blue-500/40 bg-slate-900 flex flex-col gap-2">
+                              <span className="text-[11.5px] font-bold text-blue-200">
+                                Selecciona el plan a asignar inmediatamente en la nube para{' '}
+                                <strong className="mono text-white">{user.deviceId}</strong>:
+                              </span>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                {QUICK_PLAN_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleQuickAssignPlan(user, opt)}
+                                    className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-600 bg-slate-800 hover:bg-blue-600 hover:border-blue-400 text-white font-extrabold text-[12px] cursor-pointer transition-colors disabled:opacity-50"
+                                  >
+                                    {isBusy ? 'Aplicando...' : opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Acceso rápido hacia la página dedicada de Gráficas y Analíticas */}
-          <div className="rounded-2xl border border-blue-500/35 bg-gradient-to-r from-slate-900 via-blue-950/50 to-slate-900 p-4 sm:p-5 shadow-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/40 flex items-center justify-center text-blue-300 shrink-0">
-                <BarChart3 className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <strong className="block text-[14.5px] font-extrabold text-white">
-                  Página dedicada de Gráficas y Analíticas
-                </strong>
-                <span className="block text-[12px] text-slate-300">
-                  Visualiza distribución por plan (barras y pastel), tendencias semanales/mensuales y auditoría de Promo Colega en pantalla amplia
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              id="btn-open-admin-graficas"
-              onClick={() => setActiveTab('graficas')}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-[12.5px] inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer transition-colors shadow-md"
-            >
-              <span>Abrir Gráficas</span>
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {/* 2.5 Registro de Usuarios en la Nube (`usuarios`) e Historial de Sesiones */}
-          <CollapsibleAccordion
-            id="admin-cloud-usuarios-section"
-            title={`☁️ Usuarios Registrados en la Nube e Historial de Sesiones (${serverUsuariosList ? serverUsuariosList.length : 0})`}
-            summary={`Consulta directa al servidor Firebase (colección usuarios) · ${serverRecentSessions.length} sesiones recientes`}
-            open={accCloudUsuariosOpen}
-            onToggle={() => setAccCloudUsuariosOpen((v) => !v)}
-            tone="dark"
-            className="border-sky-500/40"
+          {/* ==================== SECCIÓN 3: TRÁFICO REAL POR ESTADO + AUDIENCIA POR HORA ==================== */}
+          <div
+            id="admin-trafico-y-audiencia"
+            className="flex flex-col gap-4"
           >
-            <div className="space-y-3.5">
-              {devicesPermissionNotice && (
-                <div
-                  id="admin-devices-permission-notice"
-                  role="status"
-                  className="rounded-xl border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11.5px] font-semibold text-amber-100 flex items-center justify-between gap-2"
-                >
-                  <span className="leading-snug">{devicesPermissionNotice}</span>
-                  <button
-                    type="button"
-                    onClick={() => setDevicesPermissionNotice(null)}
-                    className="px-2 py-0.5 rounded-lg bg-amber-900/50 hover:bg-amber-800/60 text-amber-100 text-[10.5px] font-bold cursor-pointer shrink-0"
-                  >
-                    Ocultar
-                  </button>
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  id="btn-cloud-subtab-usuarios"
-                  onClick={() => setCloudUsuariosSubTab('usuarios')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors ${
-                    cloudUsuariosSubTab === 'usuarios'
-                      ? 'bg-sky-600 border-sky-400 text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                  }`}
-                >
-                  Usuarios ({serverUsuariosList ? serverUsuariosList.length : 0})
-                </button>
-                <button
-                  type="button"
-                  id="btn-cloud-subtab-sesiones"
-                  onClick={() => setCloudUsuariosSubTab('sesiones')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                    cloudUsuariosSubTab === 'sesiones'
-                      ? 'bg-emerald-600 border-emerald-400 text-white'
-                      : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Historial de Sesiones ({serverRecentSessions.length})</span>
-                </button>
-              </div>
-
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                id="inp-admin-cloud-usuarios-search"
-                value={cloudUsuariosSearch}
-                onChange={(e) => setCloudUsuariosSearch(e.target.value)}
-                placeholder="Buscar por nombre, correo, UID o dispositivo..."
-                className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-700 bg-slate-950/80 text-white text-[12.5px] font-medium placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
-              />
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
+                3
+              </span>
+              <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
+                Tráfico Real por Estado + Audiencia por Hora
+              </h2>
             </div>
-
-            {cloudUsuariosSubTab === 'usuarios' ? (
-              serverUsuariosList === null ? (
-                <div className="p-4 rounded-xl border border-slate-700/80 bg-slate-950/60 text-[12.5px] text-slate-300 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <span>
-                    Conecta tu cuenta Google de Administrador y presiona <strong>Actualizar Nube</strong> para cargar los usuarios reales registrados en Firebase.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void fetchDevicesFromServerDirect({ silent: false })}
-                    disabled={serverSyncBusy}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-[12px] cursor-pointer shrink-0 disabled:opacity-60"
-                  >
-                    {serverSyncBusy ? 'Sincronizando nube...' : 'Cargar ahora'}
-                  </button>
-                </div>
-              ) : (() => {
-                const q = cloudUsuariosSearch.trim().toLowerCase();
-                const filtered = serverUsuariosList.filter((u) => {
-                  if (!q) return true;
-                  return (
-                    u.nombreCompleto.toLowerCase().includes(q) ||
-                    u.correo.toLowerCase().includes(q) ||
-                    u.uid.toLowerCase().includes(q) ||
-                    u.dispositivo.toLowerCase().includes(q)
-                  );
-                });
-                if (filtered.length === 0) {
-                  return (
-                    <div className="p-4 rounded-xl border border-slate-700/80 bg-slate-950/60 text-[12.5px] text-slate-300 text-center">
-                      No se encontraron usuarios registrados con ese criterio.
-                    </div>
-                  );
-                }
-                return (
-                  <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                    {filtered.map((u) => (
-                      <div
-                        key={u.uid}
-                        className="p-3 rounded-xl border border-slate-700/80 bg-slate-950/75 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <strong className="text-[13.5px] font-extrabold text-white truncate">
-                              {u.nombreCompleto}
-                            </strong>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold uppercase ${
-                                u.authProvider === 'google'
-                                  ? 'bg-sky-500/20 border border-sky-400/40 text-sky-200'
-                                  : 'bg-slate-800 border border-slate-600 text-slate-200'
-                              }`}
-                            >
-                              {u.authProvider === 'google' ? 'Google' : 'Manual'}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[10.5px] font-bold mono">
-                              {u.totalSesiones} {u.totalSesiones === 1 ? 'sesión' : 'sesiones'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-300">
-                            {u.correo && (
-                              <span className="inline-flex items-center gap-1 break-all">
-                                <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-                                {u.correo}
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-1">
-                              <Smartphone className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-                              {u.navegador ? `${u.dispositivo} · ${u.navegador}` : u.dispositivo}
-                            </span>
-                            <span className="mono text-[11px] text-slate-400">UID: {u.uid}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                          <div className="text-[11px] text-slate-300 sm:text-right space-y-0.5 mono">
-                            <div>Registro: {formatDateTimeExact(u.fechaRegistroMs)}</div>
-                            <div className="text-emerald-300 font-bold">
-                              Última: {formatDateTimeExact(u.ultimaConexionMs)}
-                            </div>
-                          </div>
-                          {!isProtectedAdminAccount({
-                            deviceId: u.deviceId || u.uid,
-                            linkedEmail: u.correo,
-                            uid: u.uid,
-                            selfDeviceId: deviceId,
-                            selfUid: firebaseUser?.uid || null,
-                          }) && (
-                            <button
-                              type="button"
-                              data-action="delete-cloud-usuario"
-                              disabled={busyDeviceId === (normalizeDeviceIdInput(u.deviceId || '') || u.uid)}
-                              title={`Eliminar usuario ${u.nombreCompleto || u.correo || u.uid}`}
-                              aria-label={`Eliminar usuario ${u.nombreCompleto || u.correo || u.uid}`}
-                              onClick={() =>
-                                setPendingAction({
-                                  type: 'deleteUserPermanent',
-                                  deviceId: u.deviceId || undefined,
-                                  uid: u.uid,
-                                  linkedEmail: u.correo || undefined,
-                                  cliente: u.nombreCompleto || u.correo || u.uid,
-                                })
-                              }
-                              className="min-h-[36px] min-w-[36px] px-2.5 py-1.5 rounded-xl border border-red-500/55 bg-red-950/65 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()
-            ) : (
-              (() => {
-                const q = cloudUsuariosSearch.trim().toLowerCase();
-                const filteredSessions = serverRecentSessions.filter((s) => {
-                  if (!q) return true;
-                  return (
-                    s.nombreCompleto.toLowerCase().includes(q) ||
-                    s.correo.toLowerCase().includes(q) ||
-                    s.dispositivo.toLowerCase().includes(q) ||
-                    s.fecha.toLowerCase().includes(q)
-                  );
-                });
-                if (filteredSessions.length === 0) {
-                  return (
-                    <div className="p-4 rounded-xl border border-slate-700/80 bg-slate-950/60 text-[12.5px] text-slate-300 text-center">
-                      Aún no hay sesiones cargadas. Presiona <strong>Actualizar Nube</strong> para ver el historial reciente.
-                    </div>
-                  );
-                }
-                return (
-                  <div className="space-y-1.5 max-h-[360px] overflow-y-auto pr-1">
-                    {filteredSessions.map((s, idx) => (
-                      <div
-                        key={`${s.uid}-${s.timestamp}-${idx}`}
-                        className="px-3 py-2 rounded-xl border border-slate-700/70 bg-slate-950/75 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-[12px]"
-                      >
-                        <div className="min-w-0 flex flex-wrap items-center gap-2">
-                          <strong className="text-white font-bold truncate">{s.nombreCompleto}</strong>
-                          {s.correo && (
-                            <span className="text-slate-400 text-[11px] truncate">{s.correo}</span>
-                          )}
-                          <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-200 text-[10.5px] font-semibold">
-                            {s.dispositivo}
-                          </span>
-                        </div>
-                        <div className="mono text-[11px] font-bold text-emerald-300 shrink-0">
-                          {s.fecha} · {s.hora}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()
-            )}
-            </div>
-          </CollapsibleAccordion>
 
           {/* 2.5. Tráfico Real por Estado (Visitantes Automáticos) — siempre visible */}
           <section
@@ -3750,574 +3657,125 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             )}
           </section>
 
-          {/* 3. Sección Inferior: Relación y Auditoría Detallada de Usuarios */}
-          <CollapsibleAccordion
-            id="acc-admin-auditoria-usuarios"
-            title={`📊 Relación y Auditoría de Usuarios (${filteredUsers.length})`}
-            summary="Control de promociones activadas, bloqueo de uso único de Promo Colega y gestión directa de planes"
-            open={accAuditoriaUsuariosOpen}
-            onToggle={() => setAccAuditoriaUsuariosOpen((v) => !v)}
-            tone="dark"
-          >
-            {devicesPermissionNotice && (
-              <div
-                id="admin-auditoria-permission-notice"
-                role="status"
-                className="mb-3 rounded-xl border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11.5px] font-semibold text-amber-100 leading-snug"
-              >
-                {devicesPermissionNotice}
-              </div>
-            )}
-            <div className="flex flex-col md:flex-row md:items-center md:justify-end gap-3 mb-4">
-              {/* Buscador rápido + Limpiar equipos de prueba */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
-                <button
-                  type="button"
-                  id="btn-admin-cleanup-test-devices"
-                  disabled={cleanupTestDevicesBusy}
-                  onClick={() => {
-                    try {
-                      window.scrollTo(0, 0);
-                    } catch {
-                      // ignore
-                    }
-                    setConfirmCleanupTestDevicesOpen(true);
-                  }}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-extrabold text-[12px] inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  <Eraser className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {cleanupTestDevicesBusy ? 'Limpiando...' : 'Limpiar equipos de prueba'}
-                  </span>
-                </button>
-                <div className="relative w-full md:w-[290px]">
-                  <Search
-                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    id="inp-admin-audit-search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar por ID, nombre o correo..."
-                    className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-slate-700 bg-slate-950 text-white placeholder-slate-400 text-[13px] focus:outline-none focus:border-sky-400"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Filtros por tipo de plan */}
-            <div className="flex flex-wrap gap-1.5 mb-3 pb-3 border-b border-slate-800">
-              {(
-                [
-                  { id: 'todos', label: `Todos (${kpis.totalUsers})` },
-                  { id: 'gratis', label: `Gratis (${kpis.gratis})` },
-                  { id: 'colega3d', label: `Colega 3d (${kpis.colega3d})` },
-                  { id: '30d', label: `30d (${kpis.pro30})` },
-                  { id: '90d', label: `90d (${kpis.pro90})` },
-                  { id: '365d', label: `1 Año (${kpis.pro365})` },
-                  { id: 'bloqueados', label: `Bloqueados (${kpis.bloqueados})` },
-                ] as const
-              ).map((f) => {
-                const active = planFilter === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    id={`btn-admin-filter-${f.id}`}
-                    onClick={() => setPlanFilter(f.id)}
-                    className={`min-h-[36px] px-3 py-1 rounded-xl border text-[12px] font-extrabold cursor-pointer transition-colors ${
-                      active
-                        ? 'border-sky-400 bg-sky-500/25 text-white'
-                        : 'border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Auditoría y desglose 100% normalizado de Usuarios por Estado (32 Estados de México + Sin estado asignado) */}
-            <div
-              id="admin-talleres-por-estado"
-              className="mb-4 p-3.5 rounded-xl border border-slate-700/80 bg-slate-950/75 flex flex-col gap-3"
+            {/* Audiencia por Hora · 7 Días / Apartados más visitados — intacto */}
+            <CollapsibleAccordion
+              id="acc-admin-audiencia-apartados"
+              title="📊 AUDIENCIA POR HORA · 7 DÍAS / APARTADOS MÁS VISITADOS"
+              summary={`Hora pico: ${audience7dMetrics.peakHourLabel} · ${audience7dMetrics.totalHits7d} registro(s) 7d · ${audience7dMetrics.topSections.length} apartado(s)`}
+              open={accAudiencia7dOpen}
+              onToggle={() => setAccAudiencia7dOpen((v) => !v)}
+              tone="dark"
+              className="border-sky-500/45"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-extrabold text-sky-200">
-                    <MapPin className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
-                    <span>
-                      Usuarios por Estado ({workshopsByEstado.byEstado.length} estados con actividad)
-                    </span>
-                    <span
-                      id="admin-estado-audit-summary"
-                      className="px-2 py-0.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[10.5px] font-bold mono"
-                    >
-                      {workshopsByEstado.assignedCount} con estado + {workshopsByEstado.unassignedCount}{' '}
-                      sin estado = {workshopsByEstado.totalUsers} (100%)
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Audiencia por hora · últimos 7 días */}
+                <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-sky-300">
+                        AUDIENCIA POR HORA · 7 DÍAS
+                      </h3>
+                      <p className="m-0 mt-0.5 text-[11px] text-slate-400">
+                        Actividad acumulada por franja horaria (00:00 – 23:00)
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/40 text-sky-200 text-[10.5px] font-extrabold mono shrink-0">
+                      Pico: {audience7dMetrics.peakHourLabel} ({audience7dMetrics.peakHourCount})
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">
-                    Variantes normalizadas (CDMX/Ciudad de México, Edomex/Estado de México, acentos y mayúsculas) · Ningún usuario queda oculto
-                  </span>
-                </div>
-                <select
-                  id="sel-admin-estado-filter"
-                  aria-label="Filtrar usuarios por Estado de México"
-                  value={estadoFilter}
-                  onChange={(e) => setEstadoFilter(e.target.value)}
-                  className="min-h-[36px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-white text-[12px] font-bold"
-                >
-                  <option value={TODO_MEXICO_FILTER}>
-                    Todo México ({workshopsByEstado.totalUsers})
-                  </option>
-                  {ESTADOS_MEXICO.map((st) => {
-                    const c = workshopsByEstado.countsMap[st] || 0;
-                    return (
-                      <option key={st} value={st}>
-                        {st} ({c})
-                      </option>
-                    );
-                  })}
-                  <option value={SIN_ESTADO_FILTER}>
-                    {SIN_ESTADO_LABEL} ({workshopsByEstado.unassignedCount})
-                  </option>
-                </select>
-              </div>
 
-              {/* Accesos rápidos de filtro incluyendo explícitamente "Sin estado asignado" */}
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEstadoFilter(TODO_MEXICO_FILTER)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
-                    estadoFilter === TODO_MEXICO_FILTER
-                      ? 'border-sky-400 bg-sky-500/25 text-white'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  Todo México · <span className="mono">{workshopsByEstado.totalUsers}</span>
-                </button>
-                {workshopsByEstado.byEstado.map((item) => {
-                  const active = estadoFilter === item.estado;
-                  return (
-                    <button
-                      key={item.estado}
-                      type="button"
-                      onClick={() =>
-                        setEstadoFilter(active ? TODO_MEXICO_FILTER : item.estado)
-                      }
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
-                        active
-                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
-                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-                      }`}
-                    >
-                      {item.estado} · <span className="mono text-sky-300">{item.count}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  id="btn-admin-filter-sin-estado"
-                  onClick={() =>
-                    setEstadoFilter(
-                      estadoFilter === SIN_ESTADO_FILTER ? TODO_MEXICO_FILTER : SIN_ESTADO_FILTER
-                    )
-                  }
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
-                    estadoFilter === SIN_ESTADO_FILTER
-                      ? 'border-amber-400 bg-amber-500/30 text-amber-100'
-                      : workshopsByEstado.unassignedCount > 0
-                        ? 'border-amber-500/45 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50'
-                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {SIN_ESTADO_LABEL} ·{' '}
-                  <span className="mono">{workshopsByEstado.unassignedCount}</span>
-                </button>
-              </div>
-
-              {/* Tabla de auditoría completa por estado (Suma = 100% del total registrado) */}
-              {workshopsByEstado.totalUsers > 0 && (
-                <div
-                  id="admin-usuarios-por-estado-table"
-                  className="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden"
-                >
-                  <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-800/80">
-                    {workshopsByEstado.rows.map((row) => {
-                      const active = estadoFilter === row.key;
-                      const barWidth =
-                        workshopsByEstado.totalUsers > 0
-                          ? Math.max(row.count > 0 ? 3 : 0, Math.round((row.count / workshopsByEstado.totalUsers) * 100))
-                          : 0;
+                  <div
+                    id="admin-audiencia-7d-chart"
+                    className="h-24 flex items-end gap-[3px]"
+                    aria-label="Audiencia por hora en los últimos 7 días"
+                  >
+                    {audience7dMetrics.hourly7d.map((bucket) => {
+                      const isPeak =
+                        audience7dMetrics.peakHourCount > 0 &&
+                        bucket.count === audience7dMetrics.peakHourCount;
                       return (
-                        <button
-                          key={row.key}
-                          type="button"
-                          onClick={() =>
-                            setEstadoFilter(active ? TODO_MEXICO_FILTER : row.key)
-                          }
-                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer border-0 ${
-                            active
-                              ? 'bg-sky-500/20'
-                              : row.isUnassigned
-                                ? 'bg-amber-950/20 hover:bg-amber-950/35'
-                                : 'bg-transparent hover:bg-slate-800/60'
-                          }`}
+                        <div
+                          key={bucket.hourIndex}
+                          title={`${bucket.hourLabel}: ${bucket.count} actividad(es) en 7 días`}
+                          className="flex-1 h-full flex items-end"
                         >
-                          <div className="min-w-0 flex-1 flex flex-col gap-1">
-                            <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold">
-                              <span
-                                className={`truncate ${
-                                  row.isUnassigned ? 'text-amber-200 font-extrabold' : 'text-slate-100'
-                                }`}
-                              >
-                                {row.label}
-                              </span>
-                              <span className="mono text-[11.5px] font-extrabold text-white shrink-0">
-                                {row.count}{' '}
-                                <span className="text-slate-400 font-semibold">
-                                  ({row.percentage}%)
-                                </span>
-                              </span>
-                            </div>
-                            <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  row.isUnassigned ? 'bg-amber-400' : 'bg-sky-400'
-                                }`}
-                                style={{ width: `${barWidth}%` }}
-                              />
-                            </div>
-                          </div>
-                        </button>
+                          <div
+                            style={{ height: `${bucket.heightPct}%` }}
+                            className={`w-full rounded-t-[3px] transition-all ${
+                              isPeak
+                                ? 'bg-amber-400'
+                                : bucket.count > 0
+                                  ? 'bg-sky-500/85'
+                                  : 'bg-slate-700/60'
+                            }`}
+                          />
+                        </div>
                       );
                     })}
                   </div>
-                  <div className="px-3 py-2 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between text-[11px] font-extrabold text-slate-300">
-                    <span>Total auditado (Estados + {SIN_ESTADO_LABEL})</span>
-                    <span className="mono text-emerald-300">
-                      {workshopsByEstado.rows.reduce((sum, r) => sum + r.count, 0)} /{' '}
-                      {workshopsByEstado.totalUsers} (100%)
-                    </span>
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] font-bold text-slate-400 mono">
+                    <span>00h</span>
+                    <span>06h</span>
+                    <span>12h</span>
+                    <span>18h</span>
+                    <span>23h</span>
                   </div>
                 </div>
-              )}
-            </div>
 
-            {/* Lista compacta desplegable (acordeón) por usuario */}
-            {filteredUsers.length === 0 ? (
-              <div className="py-10 text-center text-slate-400 text-[13px]">
-                No se encontraron usuarios que coincidan con el filtro seleccionado.
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {filteredUsers.map((user) => {
-                  const badge = tierBadgeMeta(user.tier, user.planLabel);
-                  const isRowOpen = expandedUserDevId === user.deviceId;
-                  const isPlanPickerOpen = expandedActionDevId === user.deviceId;
-                  const isBusy = busyDeviceId === user.deviceId;
-
-                  return (
-                    <div
-                      key={user.deviceId}
-                      data-admin-user-row={user.deviceId}
-                      data-expanded={isRowOpen ? 'true' : 'false'}
-                      className={`rounded-xl border transition-colors ${
-                        isRowOpen
-                          ? 'border-sky-500/50 bg-slate-950/95'
-                          : 'border-slate-700/80 bg-slate-950/75 hover:border-slate-600'
-                      }`}
-                    >
-                      {/* Fila colapsada compacta: ID, Nombre, Teléfono, Tipo de promoción y botón individual de borrar */}
-                      <div className="flex items-center gap-1.5 pr-2">
-                        <button
-                          type="button"
-                          id={`btn-admin-user-row-${user.deviceId}`}
-                          aria-expanded={isRowOpen}
-                          onClick={() =>
-                            setExpandedUserDevId((prev) =>
-                              prev === user.deviceId ? null : user.deviceId
-                            )
-                          }
-                          className="flex-1 min-w-0 px-3.5 py-3 text-left flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 cursor-pointer bg-transparent border-0"
-                        >
-                          <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-12 gap-1.5 sm:gap-2.5 items-center">
-                            <div className="sm:col-span-3 flex items-center gap-1.5 min-w-0">
-                              <span className="mono text-[12.5px] font-extrabold text-sky-300 bg-sky-500/15 border border-sky-400/35 px-2 py-0.5 rounded-md truncate">
-                                {user.deviceId}
-                              </span>
-                            </div>
-                            <div className="sm:col-span-4 min-w-0">
-                              <strong className="block text-[13.5px] text-white font-extrabold truncate">
-                                {user.nombreSolo}
-                              </strong>
-                            </div>
-                            <div className="sm:col-span-3 min-w-0">
-                              <span className="mono text-[12px] text-slate-300 font-semibold truncate block">
-                                {user.telefonoDisplay}
-                              </span>
-                            </div>
-                            <div className="sm:col-span-2 flex items-center sm:justify-end">
-                              <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold whitespace-nowrap ${badge.cls}`}>
-                                {badge.text}
-                              </span>
-                            </div>
-                          </div>
-
-                          <ChevronDown
-                            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
-                              isRowOpen ? 'rotate-180 text-sky-300' : ''
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </button>
-                        {!user.isProtectedAdmin && !user.isSelf && (
-                          <button
-                            type="button"
-                            data-action="delete-audit-user"
-                            disabled={isBusy}
-                            title={`Eliminar permanentemente a ${user.tallerNombre || user.nombreSolo}`}
-                            aria-label={`Eliminar permanentemente a ${user.tallerNombre || user.nombreSolo}`}
-                            onClick={() =>
-                              setPendingAction({
-                                type: 'deleteUserPermanent',
-                                deviceId: user.deviceId,
-                                uid: user.ownerUid,
-                                linkedEmail: user.linkedEmail,
-                                cliente: user.tallerNombre || user.nombreSolo || user.deviceId,
-                                rec: user.deleteRecord,
-                              })
-                            }
-                            className="min-h-[34px] min-w-[34px] p-1.5 rounded-lg border border-red-500/45 bg-red-950/60 hover:bg-red-600 hover:border-red-400 disabled:opacity-40 text-red-200 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Detalles desplegables al hacer clic en la fila */}
-                      {isRowOpen && (
-                        <div className="px-3.5 pb-4 pt-3 border-t border-slate-800/90 flex flex-col gap-3">
-                          {/* Metadatos rápidos + Copiar ID + Promo Colega */}
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyId(user.deviceId)}
-                                className="min-h-[30px] px-2.5 py-0.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Copy className="w-3 h-3" aria-hidden="true" />
-                                {copiedId === user.deviceId ? 'Copiado' : 'Copiar ID'}
-                              </button>
-                              {user.isSelf && (
-                                <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[10.5px] font-extrabold">
-                                  Este equipo
-                                </span>
-                              )}
-                              {user.linkedEmail && (
-                                <span className="text-sky-300/90 break-all">{user.linkedEmail}</span>
-                              )}
-                              <span className="text-slate-400">{user.deviceLabel}</span>
-                            </div>
-
-                            {user.promoColegaUsed ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-400/45 bg-amber-500/15 text-amber-200 text-[11px] font-bold">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
-                                Promo Colega 3d: Consumida
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 text-[11px] font-semibold">
-                                Promo Colega 3d: Disponible
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Fechas exactas */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[12px]">
-                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
-                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
-                                Activación Plan Actual
-                              </span>
-                              <strong className="mono text-slate-100 font-bold text-[11.5px]">
-                                {formatDateTimeExact(user.activatedAt)}
-                              </strong>
-                            </div>
-                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
-                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
-                                Vencimiento Plan Actual
-                              </span>
-                              <strong className="mono text-slate-100 font-bold text-[11.5px]">
-                                {user.hasActivePro
-                                  ? user.expiresAt === null
-                                    ? 'Vitalicia'
-                                    : formatDateTimeExact(user.expiresAt)
-                                  : 'Sin plan PRO activo'}
-                              </strong>
-                            </div>
-                            <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
-                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400">
-                                Fecha Promo Colega 3d
-                              </span>
-                              <strong className="mono text-amber-200 font-bold text-[11.5px]">
-                                {user.promoColegaUsed
-                                  ? formatDateTimeExact(user.fechaActivacionColega)
-                                  : 'No utilizada'}
-                              </strong>
-                            </div>
-                          </div>
-
-                          {/* Historial de promociones activadas */}
-                          {user.historyKeys.length > 0 && (
-                            <div className="rounded-lg bg-slate-900/60 border border-slate-800/80 px-3 py-2">
-                              <span className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1.5">
-                                Historial de Promociones ({user.historyKeys.length})
-                              </span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {user.historyKeys.slice(0, 6).map((hk) => (
-                                  <span
-                                    key={hk.id}
-                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
-                                      hk.revoked
-                                        ? 'border-red-500/35 bg-red-500/10 text-red-300 line-through'
-                                        : 'border-slate-700 bg-slate-800 text-slate-200'
-                                    }`}
-                                  >
-                                    <span>{hk.planLabel}</span>
-                                    <span className="mono text-slate-400 text-[10px]">
-                                      · {formatDateTimeExact(hk.createdAt)}
-                                    </span>
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Acciones: Cambiar Plan, Revocar / Denegar, Eliminar */}
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                setExpandedActionDevId((prev) =>
-                                  prev === user.deviceId ? null : user.deviceId
-                                )
-                              }
-                              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[12px] cursor-pointer transition-colors disabled:opacity-60"
-                            >
-                              {isPlanPickerOpen ? 'Ocultar planes' : 'Cambiar Plan'}
-                            </button>
-
-                            {user.hasActivePro && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  setPendingAction({
-                                    type: 'revokePromo',
-                                    deviceId: user.deviceId,
-                                    cliente: user.clienteDisplay,
-                                    keyCode: user.keyCode || undefined,
-                                  })
-                                }
-                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-bold text-[12px] cursor-pointer transition-colors"
-                              >
-                                Revocar a Gratis
-                              </button>
-                            )}
-
-                            {user.promoColegaUsed && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  setPendingAction({
-                                    type: 'resetColega',
-                                    deviceId: user.deviceId,
-                                    cliente: user.clienteDisplay,
-                                  })
-                                }
-                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-bold text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                Restablecer Promo Colega
-                              </button>
-                            )}
-
-                            {!user.isBlocked && !user.isSelf && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  setPendingAction({
-                                    type: 'blockFree',
-                                    deviceId: user.deviceId,
-                                    cliente: user.clienteDisplay,
-                                    keyCode: user.keyCode || undefined,
-                                  })
-                                }
-                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-500/45 bg-red-500/15 hover:bg-red-500/25 text-red-200 font-bold text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                              >
-                                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                                Denegar / Bloquear
-                              </button>
-                            )}
-
-                            {!user.isProtectedAdmin && !user.isSelf && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  setPendingAction({
-                                    type: 'deleteUserPermanent',
-                                    deviceId: user.deviceId,
-                                    uid: user.ownerUid,
-                                    linkedEmail: user.linkedEmail,
-                                    cliente: user.tallerNombre || user.nombreSolo || user.deviceId,
-                                    rec: user.deleteRecord,
-                                  })
-                                }
-                                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-red-500/45 bg-red-950/50 hover:bg-red-600 hover:border-red-400 text-red-200 hover:text-white font-bold text-[12px] inline-flex items-center gap-1 cursor-pointer transition-colors ml-auto"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                Eliminar
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Selector rápido inline de plan */}
-                          {isPlanPickerOpen && (
-                            <div className="mt-1 p-3 rounded-xl border border-blue-500/40 bg-slate-900 flex flex-col gap-2">
-                              <span className="text-[11.5px] font-bold text-blue-200">
-                                Selecciona el plan a asignar inmediatamente en la nube para{' '}
-                                <strong className="mono text-white">{user.deviceId}</strong>:
-                              </span>
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                {QUICK_PLAN_OPTIONS.map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => void handleQuickAssignPlan(user, opt)}
-                                    className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-600 bg-slate-800 hover:bg-blue-600 hover:border-blue-400 text-white font-extrabold text-[12px] cursor-pointer transition-colors disabled:opacity-50"
-                                  >
-                                    {isBusy ? 'Aplicando...' : opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                {/* Apartados más visitados */}
+                <div className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h3 className="m-0 text-[13px] font-extrabold uppercase tracking-wider text-amber-300">
+                        APARTADOS MÁS VISITADOS
+                      </h3>
+                      <p className="m-0 mt-0.5 text-[11px] text-slate-400">
+                        Ranking de módulos con mayor uso registrado
+                      </p>
                     </div>
-                  );
-                })}
+                    <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10.5px] font-extrabold mono shrink-0">
+                      {audience7dMetrics.totalSectionVisits} visita(s)
+                    </span>
+                  </div>
+
+                  {audience7dMetrics.topSections.length === 0 ? (
+                    <p className="m-0 py-6 text-center text-[11.5px] text-slate-400 border border-dashed border-slate-700 rounded-xl">
+                      Aún no hay visitas a apartados registradas. Se acumularán automáticamente conforme los talleres naveguen en la app.
+                    </p>
+                  ) : (
+                    <div id="admin-apartados-visitados-list" className="flex flex-col gap-2">
+                      {audience7dMetrics.topSections.map((sec, idx) => (
+                        <div key={sec.id} className="flex flex-col gap-1">
+                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="font-bold text-slate-200 truncate">
+                              <span className="mono text-slate-400 mr-1.5">#{idx + 1}</span>
+                              {sec.label}
+                            </span>
+                            <span className="mono font-extrabold text-sky-300 shrink-0">
+                              {sec.visits}{' '}
+                              <span className="text-slate-400 font-semibold">({sec.pct}%)</span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              style={{ width: `${Math.max(4, sec.pct)}%` }}
+                              className={`h-full rounded-full ${
+                                idx === 0
+                                  ? 'bg-amber-400'
+                                  : idx === 1
+                                    ? 'bg-sky-400'
+                                    : 'bg-emerald-500/80'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-          </CollapsibleAccordion>
+            </CollapsibleAccordion>
+          </div>
         </div>
       )}
 

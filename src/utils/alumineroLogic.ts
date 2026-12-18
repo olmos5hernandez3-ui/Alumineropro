@@ -5552,6 +5552,7 @@ export interface CloudDeviceRecord {
   preferredTheme?: 'dark' | 'light';
   preferredSkin?: 'basica' | 'navidena' | 'ejecutiva' | 'industrial';
   preferredSkinVariant?: string;
+  cotizacionesUsadas?: number;
   isTest?: boolean;
 }
 

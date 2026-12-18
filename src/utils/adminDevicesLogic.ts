@@ -70,6 +70,15 @@ export interface UnifiedAdminDeviceRow {
   trialHoursRemaining: number | null;
   firstSeenAt: number;
   lastSeenAt: number;
+  activeDays?: string[];
+  activeDaysCount?: number;
+  isRecurrent?: boolean;
+  retentionLabel?: string;
+  cotizacionesUsadas?: number;
+  phoneDigits10?: string;
+  whatsappUrl?: string | null;
+  mergedDeviceIds?: string[];
+  duplicateCount?: number;
   historyKeys: AdminKeyRecord[];
   deleteRecord: AdminKeyRecord;
 }
@@ -486,6 +495,77 @@ export function hasValidWorkshopPhone(
   return true;
 }
 
+export function normalizeMxPhone10(
+  telefono?: string | null,
+  clienteFallback?: string | null
+): string {
+  const directDigits = String(telefono || '').replace(/\D/g, '');
+  let candidate = directDigits;
+  if (candidate.length < 10 && clienteFallback) {
+    const match = String(clienteFallback).match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
+    if (match) {
+      candidate = match[1].replace(/\D/g, '');
+    }
+  }
+  if (!candidate) return '';
+  if (candidate.length === 12 && candidate.startsWith('52')) {
+    candidate = candidate.slice(2);
+  } else if (candidate.length === 13 && candidate.startsWith('521')) {
+    candidate = candidate.slice(3);
+  } else if (candidate.length > 10) {
+    candidate = candidate.slice(-10);
+  }
+  if (candidate.length !== 10) return '';
+  if (isFakePhoneSequence(candidate)) return '';
+  return candidate;
+}
+
+export function buildMxWhatsappUrl(
+  telefono?: string | null,
+  message?: string
+): string | null {
+  const digits10 = normalizeMxPhone10(telefono);
+  if (!digits10) return null;
+  const base = `https://wa.me/52${digits10}`;
+  const cleanMsg = String(message || '').trim();
+  return cleanMsg ? `${base}?text=${encodeURIComponent(cleanMsg)}` : base;
+}
+
+export function computeWorkshopRetention(params: {
+  activeDays?: string[] | null;
+  firstSeenAt?: number;
+  lastSeenAt?: number;
+}): {
+  activeDays: string[];
+  activeDaysCount: number;
+  isRecurrent: boolean;
+  retentionLabel: string;
+} {
+  const daySet = new Set<string>();
+  for (const raw of params.activeDays || []) {
+    const clean = String(raw || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      daySet.add(clean);
+    }
+  }
+  if (typeof params.firstSeenAt === 'number' && Number.isFinite(params.firstSeenAt) && params.firstSeenAt > 0) {
+    daySet.add(new Date(params.firstSeenAt).toISOString().slice(0, 10));
+  }
+  if (typeof params.lastSeenAt === 'number' && Number.isFinite(params.lastSeenAt) && params.lastSeenAt > 0) {
+    daySet.add(new Date(params.lastSeenAt).toISOString().slice(0, 10));
+  }
+  const activeDays = Array.from(daySet).sort().slice(-60);
+  const activeDaysCount = Math.max(1, activeDays.length);
+  const isRecurrent = activeDaysCount >= 2;
+  const retentionLabel = isRecurrent ? `Recurrente ${activeDaysCount} días` : '1 visita';
+  return {
+    activeDays,
+    activeDaysCount,
+    isRecurrent,
+    retentionLabel,
+  };
+}
+
 export function isExplicitOrPatternTestDevice(params: {
   deviceId: string;
   tallerNombre?: string;
@@ -587,6 +667,7 @@ export function buildUnifiedAdminDevicesDirectory(params: {
   selfTallerUbicacion?: string;
   selfClienteDefault?: string;
   selfLicencia?: LicenciaState | null;
+  selfCotizacionesUsadas?: number;
   revokedDevicesMap?: Record<string, number>;
   revokedKeys?: string[];
   countersResetAt?: number;
@@ -725,6 +806,17 @@ export function buildUnifiedAdminDevicesDirectory(params: {
       (typeof prev.ownerUid === 'string' && prev.ownerUid.trim()) ||
       undefined;
 
+    const mergedActiveDays = Array.from(
+      new Set([...(prev.activeDays || []), ...(rec.activeDays || [])])
+    )
+      .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim().slice(0, 10)))
+      .sort()
+      .slice(-60);
+    const mergedCotizacionesUsadas = Math.max(
+      Number(prev.cotizacionesUsadas) || 0,
+      Number(rec.cotizacionesUsadas) || 0
+    );
+
     const mergedRecord: CloudDeviceRecord =
       priority === 'cloud' || priority === 'historical'
         ? {
@@ -748,6 +840,8 @@ export function buildUnifiedAdminDevicesDirectory(params: {
             ultimaConexion: mergedLastSeen || now,
             totalSessions: Math.max(prev.totalSessions || 1, rec.totalSessions || 1),
             totalMinutes: Math.max(prev.totalMinutes || 1, rec.totalMinutes || 1),
+            activeDays: mergedActiveDays,
+            ...(mergedCotizacionesUsadas > 0 ? { cotizacionesUsadas: mergedCotizacionesUsadas } : {}),
             promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
             fecha_activacion_colega: rec.fecha_activacion_colega ?? prev.fecha_activacion_colega ?? null,
             isTest: rec.isTest !== undefined ? rec.isTest : prev.isTest,
@@ -773,6 +867,8 @@ export function buildUnifiedAdminDevicesDirectory(params: {
             ultimaConexion: mergedLastSeen || now,
             totalSessions: Math.max(prev.totalSessions || 1, rec.totalSessions || 1),
             totalMinutes: Math.max(prev.totalMinutes || 1, rec.totalMinutes || 1),
+            activeDays: mergedActiveDays,
+            ...(mergedCotizacionesUsadas > 0 ? { cotizacionesUsadas: mergedCotizacionesUsadas } : {}),
             promo_colega_usada: Boolean(prev.promo_colega_usada || rec.promo_colega_usada),
             fecha_activacion_colega: prev.fecha_activacion_colega ?? rec.fecha_activacion_colega ?? null,
             isTest: prev.isTest !== undefined ? prev.isTest : rec.isTest,
@@ -1110,6 +1206,25 @@ export function buildUnifiedAdminDevicesDirectory(params: {
           isTest: dev?.isTest,
         });
 
+      const resolvedFirstSeenAt = dev?.firstSeenAt ?? latestKey?.createdAt ?? now;
+      const resolvedLastSeenAt = dev?.lastSeenAt ?? dev?.ultimaConexion ?? latestKey?.createdAt ?? now;
+      const retention = computeWorkshopRetention({
+        activeDays: dev?.activeDays,
+        firstSeenAt: resolvedFirstSeenAt,
+        lastSeenAt: resolvedLastSeenAt,
+      });
+      const phoneDigits10 = normalizeMxPhone10(rawPhoneDigits, phoneSearchHaystack);
+      const whatsappUrl = buildMxWhatsappUrl(phoneDigits10);
+      const cotizacionesUsadas = Math.max(
+        0,
+        Math.round(
+          Math.max(
+            Number(dev?.cotizacionesUsadas) || 0,
+            isSelf ? Number(params.selfCotizacionesUsadas) || 0 : 0
+          )
+        )
+      );
+
       return {
         deviceId: normId,
         ownerUid: dev?.ownerUid || '',
@@ -1140,8 +1255,17 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         activatedAt,
         expiresAt,
         trialHoursRemaining,
-        firstSeenAt: dev?.firstSeenAt ?? latestKey?.createdAt ?? now,
-        lastSeenAt: dev?.lastSeenAt ?? dev?.ultimaConexion ?? latestKey?.createdAt ?? now,
+        firstSeenAt: resolvedFirstSeenAt,
+        lastSeenAt: resolvedLastSeenAt,
+        activeDays: retention.activeDays,
+        activeDaysCount: retention.activeDaysCount,
+        isRecurrent: retention.isRecurrent,
+        retentionLabel: retention.retentionLabel,
+        cotizacionesUsadas,
+        phoneDigits10,
+        whatsappUrl,
+        mergedDeviceIds: [normId],
+        duplicateCount: 1,
         historyKeys,
         deleteRecord,
       };
@@ -1335,4 +1459,172 @@ export function formatDeviceLastSeenLabel(tsMs: number): string {
   } catch {
     return 'Sin registro';
   }
+}
+
+function scoreWorkshopRowPriority(row: UnifiedAdminDeviceRow): number {
+  let score = 0;
+  if (row.isProtectedAdmin) score += 1000;
+  if (row.hasActivePro && row.tier !== 'colega3d') score += 500;
+  else if (row.tier === 'colega3d') score += 300;
+  if (row.tallerNombre && row.tallerNombre !== 'Sin nombre de taller') score += 40;
+  if (row.estado) score += 20;
+  if (row.linkedEmail) score += 15;
+  return score;
+}
+
+/**
+ * Deduplica visualmente talleres que comparten el mismo teléfono válido de 10 dígitos
+ * (nunca fusiona registros sin teléfono o con secuencias falsas).
+ */
+export function deduplicateWorkshopsByPhone(
+  rows: UnifiedAdminDeviceRow[]
+): UnifiedAdminDeviceRow[] {
+  const byPhone = new Map<string, UnifiedAdminDeviceRow[]>();
+  const withoutPhone: UnifiedAdminDeviceRow[] = [];
+
+  for (const row of rows || []) {
+    const phone10 = row.phoneDigits10 || normalizeMxPhone10(row.telefonoDisplay, row.clienteRaw);
+    if (!phone10) {
+      withoutPhone.push(row);
+      continue;
+    }
+    const bucket = byPhone.get(phone10) || [];
+    bucket.push(row);
+    byPhone.set(phone10, bucket);
+  }
+
+  const consolidated: UnifiedAdminDeviceRow[] = [...withoutPhone];
+
+  for (const [phone10, group] of byPhone.entries()) {
+    if (group.length === 1) {
+      const single = group[0];
+      consolidated.push({
+        ...single,
+        phoneDigits10: phone10,
+        whatsappUrl: single.whatsappUrl || buildMxWhatsappUrl(phone10),
+        mergedDeviceIds: single.mergedDeviceIds?.length ? single.mergedDeviceIds : [single.deviceId],
+        duplicateCount: 1,
+      });
+      continue;
+    }
+
+    const sorted = [...group].sort((a, b) => {
+      const diff = scoreWorkshopRowPriority(b) - scoreWorkshopRowPriority(a);
+      if (diff !== 0) return diff;
+      return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+    });
+    const primary = sorted[0];
+
+    const mergedIds = Array.from(
+      new Set(sorted.flatMap((r) => (r.mergedDeviceIds?.length ? r.mergedDeviceIds : [r.deviceId])))
+    );
+    const mergedFirstSeen = Math.min(
+      ...sorted.map((r) => r.firstSeenAt).filter((ts) => Number.isFinite(ts) && ts > 0)
+    );
+    const mergedLastSeen = Math.max(...sorted.map((r) => r.lastSeenAt || 0));
+    const mergedDaysRaw = sorted.flatMap((r) => r.activeDays || []);
+    const retention = computeWorkshopRetention({
+      activeDays: mergedDaysRaw,
+      firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
+      lastSeenAt: mergedLastSeen || primary.lastSeenAt,
+    });
+    const bestTaller =
+      sorted.find((r) => r.tallerNombre && r.tallerNombre !== 'Sin nombre de taller')?.tallerNombre ||
+      primary.tallerNombre;
+    const bestNombre =
+      bestTaller ||
+      sorted.find((r) => r.nombreSolo && r.nombreSolo !== 'Sin nombre de taller')?.nombreSolo ||
+      primary.nombreSolo;
+    const bestEstado = sorted.find((r) => Boolean(r.estado))?.estado || primary.estado;
+    const bestMunicipio = sorted.find((r) => Boolean(r.municipio))?.municipio || primary.municipio;
+    const bestEmail = sorted.find((r) => Boolean(r.linkedEmail))?.linkedEmail || primary.linkedEmail;
+    const bestCotizaciones = Math.max(...sorted.map((r) => Number(r.cotizacionesUsadas) || 0));
+    const mergedHistoryKeys = Array.from(
+      new Map(sorted.flatMap((r) => r.historyKeys || []).map((k) => [k.id || k.key, k])).values()
+    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    consolidated.push({
+      ...primary,
+      isSelf: sorted.some((r) => r.isSelf),
+      isProtectedAdmin: sorted.some((r) => r.isProtectedAdmin),
+      tallerNombre: bestTaller,
+      nombreSolo: bestNombre,
+      estado: bestEstado,
+      municipio: bestMunicipio,
+      linkedEmail: bestEmail,
+      promoColegaUsed: sorted.some((r) => r.promoColegaUsed),
+      fechaActivacionColega:
+        sorted.find((r) => r.fechaActivacionColega !== null)?.fechaActivacionColega ?? null,
+      firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
+      lastSeenAt: mergedLastSeen || primary.lastSeenAt,
+      activeDays: retention.activeDays,
+      activeDaysCount: retention.activeDaysCount,
+      isRecurrent: retention.isRecurrent,
+      retentionLabel: retention.retentionLabel,
+      cotizacionesUsadas: bestCotizaciones,
+      phoneDigits10: phone10,
+      telefonoDisplay: formatMxPhoneDashed(phone10),
+      whatsappUrl: buildMxWhatsappUrl(phone10),
+      mergedDeviceIds: mergedIds,
+      duplicateCount: mergedIds.length,
+      historyKeys: mergedHistoryKeys,
+    });
+  }
+
+  return consolidated.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+}
+
+export interface AdminExecutiveRetentionSummary {
+  totalWorkshops: number;
+  singleVisitCount: number;
+  recurrentCount: number;
+  freeCapReachedCount: number;
+  activeProPaidCount: number;
+  activeColegaCount: number;
+  activeProAndColegaTotal: number;
+  freeCount: number;
+  blockedCount: number;
+}
+
+export function computeAdminExecutiveRetentionSummary(
+  rows: UnifiedAdminDeviceRow[],
+  freeQuoteLimit: number = 3
+): AdminExecutiveRetentionSummary {
+  let singleVisitCount = 0;
+  let recurrentCount = 0;
+  let freeCapReachedCount = 0;
+  let activeProPaidCount = 0;
+  let activeColegaCount = 0;
+  let freeCount = 0;
+  let blockedCount = 0;
+
+  for (const row of rows || []) {
+    if (row.isRecurrent) recurrentCount++;
+    else singleVisitCount++;
+
+    if (row.tier === 'bloqueado') {
+      blockedCount++;
+    } else if (row.tier === 'colega3d') {
+      activeColegaCount++;
+    } else if (row.hasActivePro) {
+      activeProPaidCount++;
+    } else {
+      freeCount++;
+      if ((Number(row.cotizacionesUsadas) || 0) >= freeQuoteLimit) {
+        freeCapReachedCount++;
+      }
+    }
+  }
+
+  return {
+    totalWorkshops: (rows || []).length,
+    singleVisitCount,
+    recurrentCount,
+    freeCapReachedCount,
+    activeProPaidCount,
+    activeColegaCount,
+    activeProAndColegaTotal: activeProPaidCount + activeColegaCount,
+    freeCount,
+    blockedCount,
+  };
 }

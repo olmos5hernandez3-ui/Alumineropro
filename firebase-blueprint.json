@@ -38,6 +38,10 @@
           "type": "number",
           "description": "Total de minutos acumulados de uso."
         },
+        "cotizacionesUsadas": {
+          "type": "number",
+          "description": "Cantidad de cotizaciones completas registradas en el equipo (usado para el límite gratuito de 3 cotizaciones)."
+        },
         "activeDays": {
           "type": "array",
           "description": "Lista acotada de días activos (YYYY-MM-DD, máximo 60 entradas)."

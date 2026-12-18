@@ -50,6 +50,10 @@ import {
   saveHomeMode,
 } from '../utils/homeModeLogic';
 import { formatMXN, SavedColleagueReferral } from '../utils/storageHelpers';
+import {
+  formatFreeQuotesIndicator,
+  QUICK_EXAMPLE_BUTTON_LABEL,
+} from '../utils/freeQuoteLimitLogic';
 import { ScreenId } from './TopBarAndDrawer';
 import { ReferralPromoBanner } from './ReferralPromoBanner';
 import {
@@ -111,6 +115,9 @@ interface Props {
   detectedVisitorEstado?: string;
   onQuickSelectEstado?: (estado: EstadoMexico) => Promise<void> | void;
   savingEstado?: boolean;
+  hasUnlimitedQuotes?: boolean;
+  freeQuotesUsed?: number;
+  onOpenQuickExample?: () => void;
 }
 
 const FULL_WIDTH_CARD_IDS = new Set<HomeMenuCardId>(['levantamiento', 'hoja', 'videos']);
@@ -229,7 +236,11 @@ export const MainMenuView: React.FC<Props> = ({
   detectedVisitorEstado = '',
   onQuickSelectEstado,
   savingEstado = false,
+  hasUnlimitedQuotes,
+  freeQuotesUsed = 0,
+  onOpenQuickExample,
 }) => {
+  const showFreeQuotesIndicator = hasUnlimitedQuotes === false;
   const effectivePromoMode: HomePromoCardMode =
     homePromoMode ?? (showFreeReferral3DaysPromo ? 'referral_5d' : 'hidden');
   const effectiveTier: HomeMenuTier = menuTier ?? (proActive ? 'pro_paged' : 'free');
@@ -1325,6 +1336,36 @@ export const MainMenuView: React.FC<Props> = ({
             Experto
           </button>
         </div>
+
+        {/* Indicador discreto de cotizaciones en Modo Gratuito + botón secundario de Ejemplo Rápido */}
+        {(showFreeQuotesIndicator || onOpenQuickExample) && (
+          <div className="mt-2 w-full flex flex-col items-center justify-center gap-1.5">
+            {showFreeQuotesIndicator && (
+              <div
+                id="home-free-quotes-indicator"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold shadow-xs"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
+              </div>
+            )}
+            {onOpenQuickExample && (
+              <button
+                type="button"
+                id="btn-home-quick-example"
+                onClick={onOpenQuickExample}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-sky-400/70 dark:border-sky-400/50 bg-sky-50/95 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/75 text-sky-900 dark:text-sky-100 text-[12px] font-extrabold shadow-xs cursor-pointer transition-all active:scale-[0.98]"
+              >
+                {QUICK_EXAMPLE_BUTTON_LABEL}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Controles de paginación (Solo en Modo Completo con Planes 30d, 90d y 1 Año PRO) */}
         {effectiveHomeMode === 'full' && isPaged && (

@@ -108,7 +108,7 @@ test('buildReciboPagoPngFilename genera nombres PNG limpios sin acentos', () => 
   assert.equal(buildReciboPagoPngFilename('', ''), 'REC-001-cliente.png');
 });
 
-test('shareTicketVisualViaWhatsApp usa Web Share API con archivo en móvil y no ejecuta respaldo de escritorio', async () => {
+test('shareTicketVisualViaWhatsApp usa Web Share API solo con archivo PNG en móvil sin texto duplicado', async () => {
   const blob = new Blob(['png-bytes'], { type: 'image/png' });
   const file = new File([blob], 'REC-001-cliente.png', { type: 'image/png' });
   let sharedPayload: ShareData | null = null;
@@ -119,8 +119,8 @@ test('shareTicketVisualViaWhatsApp usa Web Share API con archivo en móvil y no 
     file,
     blob,
     filename: 'REC-001-cliente.png',
-    title: 'Comprobante REC-001 — Juan Pérez',
-    text: 'Resumen del comprobante REC-001',
+    folio: 'REC-001',
+    clienteNombre: 'Juan Pérez',
     phone: '5512345678',
     nav: {
       canShare: (data) => Boolean(data?.files && data.files.length === 1),
@@ -139,7 +139,7 @@ test('shareTicketVisualViaWhatsApp usa Web Share API con archivo en móvil y no 
   assert.equal(outcome.mode, 'native-share');
   assert.ok(sharedPayload);
   assert.equal((sharedPayload as ShareData).files?.[0]?.name, 'REC-001-cliente.png');
-  assert.equal((sharedPayload as ShareData).text, 'Resumen del comprobante REC-001');
+  assert.equal((sharedPayload as ShareData).text, undefined);
   assert.equal(downloaded, false);
   assert.equal(openedWa, false);
 });
@@ -154,8 +154,8 @@ test('shareTicketVisualViaWhatsApp respeta cancelación (AbortError) del selecto
     file,
     blob,
     filename: 'REC-002-cliente.png',
-    title: 'Comprobante REC-002',
-    text: 'Resumen',
+    folio: 'REC-002',
+    clienteNombre: 'Cliente',
     phone: '5512345678',
     nav: {
       canShare: () => true,
@@ -178,7 +178,7 @@ test('shareTicketVisualViaWhatsApp respeta cancelación (AbortError) del selecto
   assert.equal(openedWa, false);
 });
 
-test('shareTicketVisualViaWhatsApp en escritorio descarga PNG automáticamente y abre wa.me con el resumen', async () => {
+test('shareTicketVisualViaWhatsApp en escritorio descarga PNG automáticamente y abre wa.me con mensaje corto de 1 línea', async () => {
   const blob = new Blob(['png-bytes'], { type: 'image/png' });
   const file = new File([blob], 'REC-003-maria.png', { type: 'image/png' });
   let downloadedName = '';
@@ -189,8 +189,8 @@ test('shareTicketVisualViaWhatsApp en escritorio descarga PNG automáticamente y
     file,
     blob,
     filename: 'REC-003-maria.png',
-    title: 'Comprobante REC-003 — María',
-    text: 'Comprobante REC-003 por $6,000.00',
+    folio: 'REC-003',
+    clienteNombre: 'María',
     phone: '5599887766',
     nav: {
       canShare: () => false,
@@ -208,18 +208,19 @@ test('shareTicketVisualViaWhatsApp en escritorio descarga PNG automáticamente y
     },
   });
 
+  const expectedMsg = 'Hola María, te comparto tu comprobante de pago (REC-003).';
   assert.equal(outcome.mode, 'desktop-fallback');
   assert.equal(downloadedName, 'REC-003-maria.png');
   assert.ok(openedWaUrl.startsWith('https://wa.me/525599887766?text='));
-  assert.ok(decodeURIComponent(openedWaUrl).includes('Comprobante REC-003 por $6,000.00'));
-  assert.equal(copiedText, 'Comprobante REC-003 por $6,000.00');
+  assert.equal(decodeURIComponent(openedWaUrl.split('?text=')[1] || ''), expectedMsg);
+  assert.equal(copiedText, expectedMsg);
 });
 
-test('Versión v1.0.90 sincronizada y pie de página limpio sin duplicar "(v90)"', () => {
-  assert.equal(APP_VERSION, '1.0.90');
-  assert.equal(APP_VERSION_SHORT, 'v90');
-  assert.equal(APP_VERSION_LABEL, 'v1.0.90');
-  assert.equal(APP_VERSION_HISTORY[0]?.version, '1.0.90');
+test('Versión v1.0.91 sincronizada y pie de página limpio sin duplicar "(v91)"', () => {
+  assert.equal(APP_VERSION, '1.0.91');
+  assert.equal(APP_VERSION_SHORT, 'v91');
+  assert.equal(APP_VERSION_LABEL, 'v1.0.91');
+  assert.equal(APP_VERSION_HISTORY[0]?.version, '1.0.91');
 
   const rootDir = process.cwd();
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf-8');
@@ -229,10 +230,10 @@ test('Versión v1.0.90 sincronizada y pie de página limpio sin duplicar "(v90)"
   const swSrc = fs.readFileSync(path.join(rootDir, 'public/sw.js'), 'utf-8');
   const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
 
-  assert.equal(pkg.version, '1.0.90');
-  assert.equal(manifest.version, '1.0.90');
-  assert.match(swSrc, /const APP_VERSION = '1\.0\.90';/);
-  assert.match(indexHtml, /content="v1\.0\.90"/);
+  assert.equal(pkg.version, '1.0.91');
+  assert.equal(manifest.version, '1.0.91');
+  assert.match(swSrc, /const APP_VERSION = '1\.0\.91';/);
+  assert.match(indexHtml, /content="v1\.0\.91"/);
 
   // Confirmar que ni el pie de página principal ni el del menú lateral duplican ({APP_VERSION_SHORT})
   assert.ok(

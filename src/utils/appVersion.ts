@@ -4,8 +4,8 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION = '1.0.90';
-export const APP_VERSION_SHORT = 'v90';
+export const APP_VERSION = '1.0.92';
+export const APP_VERSION_SHORT = 'v92';
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
@@ -16,6 +16,20 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.92',
+    shortLabel: 'v92',
+    title: 'Límite de 3 Cotizaciones Gratis, Ejemplo Rápido en 1 Clic y Panel Admin Unificado',
+    summary:
+      'Límite de 3 cotizaciones en modo gratuito con aviso limpio a Planes PRO, botón de ejemplo rápido de Ventana 2.00 x 1.50 m sin descontar cotizaciones y Panel de Administrador unificado en 3 secciones con deduplicación por teléfono.',
+  },
+  {
+    version: '1.0.91',
+    shortLabel: 'v91',
+    title: 'Envío de Ticket PNG Limpio por WhatsApp (Sin Texto Duplicado)',
+    summary:
+      'En móviles comparte únicamente la imagen PNG del ticket sin el bloque largo de texto repetido; en escritorio descarga el PNG y abre WhatsApp con un mensaje corto de una sola línea.',
+  },
   {
     version: '1.0.90',
     shortLabel: 'v90',

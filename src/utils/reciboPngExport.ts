@@ -64,6 +64,19 @@ export function buildReciboPagoPngFilename(folio: string, clienteNombre: string)
   return `${cleanFolio}-${slug}.png`;
 }
 
+/**
+ * Mensaje corto de una sola línea para respaldo de WhatsApp en escritorio
+ * (cuando el navegador no soporta compartir archivos vía navigator.share).
+ */
+export function buildTicketWhatsappShortMessage(args: {
+  clienteNombre?: string;
+  folio?: string;
+}): string {
+  const cliente = (args.clienteNombre || '').trim() || 'cliente';
+  const folio = (args.folio || '').trim() || 'REC-001';
+  return `Hola ${cliente}, te comparto tu comprobante de pago (${folio}).`;
+}
+
 export interface TicketVisualShareNavigator {
   share?: (data: ShareData) => Promise<void>;
   canShare?: (data?: ShareData) => boolean;
@@ -78,21 +91,33 @@ export type TicketVisualShareOutcome =
   | { mode: 'desktop-fallback'; waUrl: string };
 
 /**
- * Envía el archivo visual (PNG o PDF) del ticket vía Web Share API en móvil
- * y usa descarga automática + wa.me como respaldo en navegadores de escritorio.
+ * Envía únicamente el archivo de imagen PNG del ticket vía Web Share API en móvil
+ * (sin bloque largo de texto repetido debajo de la imagen) y usa descarga automática
+ * + wa.me con mensaje corto de una sola línea como respaldo en escritorio.
  */
 export async function shareTicketVisualViaWhatsApp(args: {
   file: File;
   blob: Blob;
   filename: string;
-  title: string;
-  text: string;
+  folio?: string;
+  clienteNombre?: string;
+  desktopText?: string;
   phone: string;
   nav?: TicketVisualShareNavigator | null;
   onDownload: (blob: Blob, filename: string) => void;
   onOpenWhatsApp: (waUrl: string) => void;
 }): Promise<TicketVisualShareOutcome> {
-  const { file, blob, filename, title, text, phone, onDownload, onOpenWhatsApp } = args;
+  const {
+    file,
+    blob,
+    filename,
+    folio,
+    clienteNombre,
+    desktopText,
+    phone,
+    onDownload,
+    onOpenWhatsApp,
+  } = args;
   const nav: TicketVisualShareNavigator | undefined =
     args.nav !== undefined
       ? args.nav || undefined
@@ -112,8 +137,6 @@ export async function shareTicketVisualViaWhatsApp(args: {
       try {
         await nav.share({
           files: [file],
-          title,
-          text,
         });
         return { mode: 'native-share' };
       } catch (err) {
@@ -125,13 +148,17 @@ export async function shareTicketVisualViaWhatsApp(args: {
     }
   }
 
+  const shortMessage =
+    (desktopText || '').trim() ||
+    buildTicketWhatsappShortMessage({ clienteNombre, folio });
+
   onDownload(blob, filename);
-  const waUrl = buildWhatsAppDirectUrl(phone || '', text);
+  const waUrl = buildWhatsAppDirectUrl(phone || '', shortMessage);
   onOpenWhatsApp(waUrl);
 
   if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
     try {
-      await nav.clipboard.writeText(text);
+      await nav.clipboard.writeText(shortMessage);
     } catch {
       // Ignorar si el portapapeles está bloqueado
     }

@@ -135,6 +135,14 @@ import {
   resolveGlobalFullAccess,
   shouldBypassAllGates,
 } from './utils/fullAccessLogic';
+import {
+  computeFreeQuotesUsedCount,
+  evaluateFreeQuoteGate,
+  hasUnlimitedQuotesAccess,
+  QUICK_EXAMPLE_WINDOW_PRESET,
+  syncFreeQuotesUsedOnSave,
+} from './utils/freeQuoteLimitLogic';
+import { FreeQuoteLimitModal } from './components/FreeQuoteLimitModal';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
 import {
   addReferralHistoryRecord,
@@ -563,6 +571,17 @@ function AppContent() {
     [isTrialActive, effectiveLicencia]
   );
   const proActive = hasFullAccess || isPro || hasPaidOrManualPro;
+  const hasUnlimitedQuotes = useMemo(
+    () =>
+      hasUnlimitedQuotesAccess({
+        proActive,
+        hasFullAccess,
+        isTrialActive,
+        licencia: effectiveLicencia,
+        nowMs: nowTs,
+      }),
+    [proActive, hasFullAccess, isTrialActive, effectiveLicencia, nowTs]
+  );
 
   useEffect(() => {
     const nextExpiry = hasPaidOrManualPro ? (effectiveLicencia?.expiresAt ?? null) : null;
@@ -1067,6 +1086,12 @@ function AppContent() {
   const [cotizacionesCount, setCotizacionesCount] = useState<number>(() =>
     loadCotizacionesGuardadas().length
   );
+  const [freeQuotesUsed, setFreeQuotesUsed] = useState<number>(() =>
+    computeFreeQuotesUsedCount({ cotizacionesGuardadas: loadCotizacionesGuardadas() })
+  );
+  const [freeQuoteLimitModalOpen, setFreeQuoteLimitModalOpen] = useState<boolean>(false);
+  const [isDemoExampleActive, setIsDemoExampleActive] = useState<boolean>(false);
+  const [demoAutoOpenTramosToken, setDemoAutoOpenTramosToken] = useState<number>(0);
   const [pendingLevBatch, setPendingLevBatch] = useState<{
     draft: LevantamientoDraft;
     partidas: PartidaObraExtended[];
@@ -1769,6 +1794,9 @@ function AppContent() {
               ? licenciaRef.current.expiresAt
               : null,
           licencia: licenciaRef.current,
+          cotizacionesUsadas: computeFreeQuotesUsedCount({
+            cotizacionesGuardadas: loadCotizacionesGuardadas(),
+          }),
         });
         if (active) applyCloudSnapshot(snap);
       } catch (err) {
@@ -3000,6 +3028,13 @@ function AppContent() {
     return registerModalHistoryOverlay('onboarding-tour-modal', () => setOnboardingTourOpen(false));
   }, [onboardingTourOpen]);
 
+  useEffect(() => {
+    if (!freeQuoteLimitModalOpen) return;
+    return registerModalHistoryOverlay('free-quote-limit-modal', () =>
+      setFreeQuoteLimitModalOpen(false)
+    );
+  }, [freeQuoteLimitModalOpen]);
+
   // Gesto táctil nativo de deslizar desde el borde izquierdo (Swipe-Back) en Modulación, Cortes y demás pantallas
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -3095,6 +3130,7 @@ function AppContent() {
         openGlobalModal('pro');
         return;
       }
+      setIsDemoExampleActive(false);
       setCategoria(cat);
       const defaultLine: LineaId = cat === 'puertas' ? 'puerta-europea' : '3';
       if (LINEAS_CONFIG[params.linea].categoria !== cat) {
@@ -3106,6 +3142,34 @@ function AppContent() {
     },
     [proActive, openGlobalModal, params.linea, taller.tarifasBase, taller.toleranciasPorLinea, navigateTo]
   );
+
+  const handleOpenQuickExample = useCallback(() => {
+    const preset = QUICK_EXAMPLE_WINDOW_PRESET;
+    const cfg = LINEAS_CONFIG[preset.linea];
+    setCategoria(preset.categoria);
+    setEditingPartidaId(null);
+    setParams({
+      ...createInitialParams(preset.linea, taller.toleranciasPorLinea),
+      linea: preset.linea,
+      apertura: preset.apertura,
+      anchoCm: preset.anchoCm,
+      altoCm: preset.altoCm,
+      hojas: preset.hojas,
+      configuracionHojas: preset.configuracionHojas,
+      dobleCorrediza: preset.dobleCorrediza,
+      color: preset.color,
+      vidrio: preset.vidrio,
+      relleno: getDefaultRellenoFromVidrio(preset.vidrio),
+      cantidad: preset.cantidad,
+    });
+    setPrecioInput(taller.tarifasBase[preset.linea] ?? cfg.tarifaBaseDefault);
+    setAreaText(preset.areaText);
+    setEtiquetaPieza(preset.etiquetaPieza);
+    setSelectedFormulaId('std');
+    setIsDemoExampleActive(true);
+    setDemoAutoOpenTramosToken((t) => t + 1);
+    navigateTo('trabajo', { workTab: 'descuentos' });
+  }, [taller.tarifasBase, taller.toleranciasPorLinea, navigateTo]);
 
   const isUserRegisteredAndAccepted = Boolean(
     legalAccepted &&
@@ -3742,6 +3806,24 @@ function AppContent() {
         estado: 'enviada',
       });
       setCotizacionesCount(savedList.length);
+      const nextUsed = syncFreeQuotesUsedOnSave({
+        cotizacionesGuardadas: savedList,
+        isDemoExample: false,
+      });
+      setFreeQuotesUsed(nextUsed);
+      void syncDeviceToCloud({
+        deviceId,
+        cliente: String(hoja.proyecto || '').trim() || taller.nombre || '',
+        tallerNombre: taller.nombre || '',
+        tallerResponsable: taller.responsable || '',
+        tallerWhatsapp: taller.tel || '',
+        ubicacion: taller.ubicacion || '',
+        deviceLabel: detectDeviceLabel(),
+        eventType: 'heartbeat',
+        minutesDelta: 0,
+        licencia: licenciaRef.current,
+        cotizacionesUsadas: nextUsed,
+      });
       const created =
         savedList.find((c) => c.folio === input.folio) || savedList[0];
       const totalApartados =
@@ -4357,7 +4439,15 @@ function AppContent() {
   };
 
   useEffect(() => {
-    const syncQuotesCount = () => setCotizacionesCount(loadCotizacionesGuardadas().length);
+    const syncQuotesCount = () => {
+      const list = loadCotizacionesGuardadas();
+      setCotizacionesCount(list.length);
+      const nextUsed = syncFreeQuotesUsedOnSave({
+        cotizacionesGuardadas: list,
+        isDemoExample: false,
+      });
+      setFreeQuotesUsed(nextUsed);
+    };
     window.addEventListener('aluminero:cotizaciones-updated', syncQuotesCount);
     window.addEventListener('focus', syncQuotesCount);
     return () => {
@@ -6037,6 +6127,9 @@ function AppContent() {
             detectedVisitorEstado={detectedVisitorEstado}
             onQuickSelectEstado={handleSaveQuickEstado}
             savingEstado={savingMissingEstado}
+            hasUnlimitedQuotes={hasUnlimitedQuotes}
+            freeQuotesUsed={freeQuotesUsed}
+            onOpenQuickExample={handleOpenQuickExample}
           />
         )}
 
@@ -6084,6 +6177,14 @@ function AppContent() {
             onAgregarObra={handleAgregarObra}
             onCancelarEdicion={() => setEditingPartidaId(null)}
             onGuardarHistorial={() => {
+              const gate = evaluateFreeQuoteGate({
+                hasUnlimitedAccess: hasUnlimitedQuotes,
+                usedCount: freeQuotesUsed,
+              });
+              if (!gate.allowed) {
+                setFreeQuoteLimitModalOpen(true);
+                return;
+              }
               requestRegistrationForAction('Guardar proyecto en historial', () => {
                 const ref =
                   referencia.trim() || `${LINEAS_CONFIG[params.linea].nombre} ${params.anchoCm}×${params.altoCm}`;
@@ -6106,6 +6207,12 @@ function AppContent() {
               });
             }}
             onRequireRegistration={requestRegistrationForAction}
+            hasUnlimitedQuotes={hasUnlimitedQuotes}
+            freeQuotesUsed={freeQuotesUsed}
+            onOpenFreeQuoteLimitModal={() => setFreeQuoteLimitModalOpen(true)}
+            isDemoExample={isDemoExampleActive}
+            demoAutoOpenTramosToken={demoAutoOpenTramosToken}
+            onExitDemoExample={() => setIsDemoExampleActive(false)}
             onGoHoja={handleEntrarHoja}
             onOpenPro={() => openGlobalModal('pro')}
             onOpenPerfilModal={openPerfilModal}
@@ -6181,6 +6288,9 @@ function AppContent() {
             deviceId={deviceId}
             isAdmin={Boolean(licencia?.adminAssigned || adminShortcutOnBoot)}
             onRequireRegistration={requestRegistrationForAction}
+            hasUnlimitedQuotes={hasUnlimitedQuotes}
+            freeQuotesUsed={freeQuotesUsed}
+            onOpenFreeQuoteLimitModal={() => setFreeQuoteLimitModalOpen(true)}
             onOpenProModal={() => openGlobalModal('pro')}
             onUpdateHoja={(patch) => setHoja((prev) => ({ ...prev, ...patch }))}
             onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
@@ -6770,6 +6880,7 @@ function AppContent() {
             cloudConnected={cloudConnected}
             cloudRefreshing={cloudRefreshing}
             cloudLastSyncAt={cloudLastSyncAt}
+            selfCotizacionesUsadas={freeQuotesUsed}
             formulas={formulas}
             backupData={{
               app: 'Aluminero Pro',
@@ -8619,6 +8730,14 @@ function AppContent() {
           </Suspense>
         </ErrorBoundary>
       )}
+
+      <FreeQuoteLimitModal
+        open={freeQuoteLimitModalOpen}
+        usedCount={freeQuotesUsed}
+        deviceId={deviceId}
+        onClose={() => setFreeQuoteLimitModalOpen(false)}
+        onOpenProPlans={() => openGlobalModal('pro')}
+      />
 
       {toast && (
         <div

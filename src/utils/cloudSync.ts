@@ -279,6 +279,11 @@ function buildSafeDeviceRecord(
     ultimaConexion: lastSeenAtVal,
     totalSessions: Math.max(0, Math.min(1_000_000, Math.round(Number(input.totalSessions ?? existing?.totalSessions ?? 0) || 0))),
     totalMinutes: Math.max(0, Math.min(100_000_000, Math.round(Number(input.totalMinutes ?? existing?.totalMinutes ?? 0) || 0))),
+    ...(typeof input.cotizacionesUsadas === 'number' && Number.isFinite(input.cotizacionesUsadas)
+      ? { cotizacionesUsadas: Math.max(0, Math.min(100_000, Math.round(input.cotizacionesUsadas))) }
+      : typeof existing?.cotizacionesUsadas === 'number' && Number.isFinite(existing.cotizacionesUsadas)
+        ? { cotizacionesUsadas: Math.max(0, Math.min(100_000, Math.round(existing.cotizacionesUsadas))) }
+        : {}),
     activeDays,
     proActive: proVal,
     plan: derivedPlan,
@@ -919,6 +924,7 @@ export function buildLeanFreeDeviceUpdatePayload(params: {
   totalSessions: number;
   totalMinutes: number;
   activeDays: string[];
+  cotizacionesUsadas?: number;
 }): Record<string, unknown> {
   const tallerClean = String(params.tallerNombre || params.cliente || '').trim().slice(0, 120);
   const updateObj: Record<string, unknown> = {
@@ -932,6 +938,9 @@ export function buildLeanFreeDeviceUpdatePayload(params: {
     updatedAt: params.lastSeenAt,
     plan: 'gratis',
   };
+  if (typeof params.cotizacionesUsadas === 'number' && Number.isFinite(params.cotizacionesUsadas)) {
+    updateObj.cotizacionesUsadas = Math.max(0, Math.min(100_000, Math.round(params.cotizacionesUsadas)));
+  }
   if (tallerClean) {
     updateObj.tallerNombre = tallerClean;
     updateObj.nombreTaller = tallerClean;
@@ -973,6 +982,7 @@ export async function syncDeviceToCloud(params: {
   municipio?: string;
   ubicacion?: string;
   termsAcceptedAt?: number | null;
+  cotizacionesUsadas?: number;
 }): Promise<CloudSyncSnapshot | null> {
   if (FIREBASE_DB_URL.trim()) {
     return await syncDeviceRtdb(FIREBASE_DB_URL, params);
@@ -1077,6 +1087,9 @@ export async function syncDeviceToCloud(params: {
         ultimaConexion: now,
         totalSessions,
         totalMinutes: Math.max(1, totalSessions),
+        ...(typeof params.cotizacionesUsadas === 'number' && Number.isFinite(params.cotizacionesUsadas)
+          ? { cotizacionesUsadas: Math.max(0, Math.round(params.cotizacionesUsadas)) }
+          : {}),
         activeDays: [today],
         proActive: false,
         plan: 'gratis',
@@ -1113,6 +1126,7 @@ export async function syncDeviceToCloud(params: {
       totalSessions,
       totalMinutes: Math.max(1, totalSessions),
       activeDays: [today],
+      cotizacionesUsadas: params.cotizacionesUsadas,
     });
 
     const devRef = doc(db, 'devices', normId);
@@ -1445,6 +1459,14 @@ export async function syncDeviceToCloud(params: {
         lastSeenAt: now,
         totalSessions: (existing?.totalSessions ?? 0) + sessionsDelta,
         totalMinutes: (existing?.totalMinutes ?? 0) + minsDelta,
+        ...(typeof params.cotizacionesUsadas === 'number' && Number.isFinite(params.cotizacionesUsadas)
+          ? {
+              cotizacionesUsadas: Math.max(
+                existing?.cotizacionesUsadas ?? 0,
+                Math.round(params.cotizacionesUsadas)
+              ),
+            }
+          : {}),
         activeDays,
         proActive,
         plan:
@@ -1545,6 +1567,9 @@ export async function syncDeviceToCloud(params: {
             ultimaConexion: now,
             totalSessions: nextRecord.totalSessions,
             totalMinutes: nextRecord.totalMinutes,
+            ...(typeof nextRecord.cotizacionesUsadas === 'number'
+              ? { cotizacionesUsadas: nextRecord.cotizacionesUsadas }
+              : {}),
             activeDays: nextRecord.activeDays,
             updatedAt: now,
           });
