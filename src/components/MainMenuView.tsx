@@ -53,6 +53,7 @@ import { formatMXN, SavedColleagueReferral } from '../utils/storageHelpers';
 import {
   formatFreeQuotesIndicator,
   QUICK_EXAMPLE_BUTTON_LABEL,
+  shouldShowQuickExampleButton,
 } from '../utils/freeQuoteLimitLogic';
 import { ScreenId } from './TopBarAndDrawer';
 import { ReferralPromoBanner } from './ReferralPromoBanner';
@@ -241,6 +242,10 @@ export const MainMenuView: React.FC<Props> = ({
   onOpenQuickExample,
 }) => {
   const showFreeQuotesIndicator = hasUnlimitedQuotes === false;
+  const showQuickExampleButton = shouldShowQuickExampleButton({
+    proActive,
+    hasHandler: Boolean(onOpenQuickExample),
+  });
   const effectivePromoMode: HomePromoCardMode =
     homePromoMode ?? (showFreeReferral3DaysPromo ? 'referral_5d' : 'hidden');
   const effectiveTier: HomeMenuTier = menuTier ?? (proActive ? 'pro_paged' : 'free');
@@ -1338,7 +1343,7 @@ export const MainMenuView: React.FC<Props> = ({
         </div>
 
         {/* Indicador discreto de cotizaciones en Modo Gratuito + botón secundario de Ejemplo Rápido */}
-        {(showFreeQuotesIndicator || onOpenQuickExample) && (
+        {(showFreeQuotesIndicator || showQuickExampleButton) && (
           <div className="mt-2 w-full flex flex-col items-center justify-center gap-1.5">
             {showFreeQuotesIndicator && (
               <div
@@ -1354,7 +1359,7 @@ export const MainMenuView: React.FC<Props> = ({
                 <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
               </div>
             )}
-            {onOpenQuickExample && (
+            {showQuickExampleButton && onOpenQuickExample && (
               <button
                 type="button"
                 id="btn-home-quick-example"

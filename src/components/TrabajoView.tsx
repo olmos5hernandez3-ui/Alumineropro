@@ -90,6 +90,7 @@ import {
   evaluateFreeQuoteGate,
   formatFreeQuotesIndicator,
   QUICK_EXAMPLE_DEMO_BADGE,
+  shouldRenderMarcoPerimetralL3Card,
 } from '../utils/freeQuoteLimitLogic';
 
 interface Props {
@@ -2278,8 +2279,11 @@ export const TrabajoView: React.FC<Props> = ({
                     taller.optimizador,
                     { linea: params.linea, color: params.color }
                   );
-                  const isMarcoL3Corrediza =
-                    params.linea === '3' && params.apertura === 'corrediza';
+                  const isMarcoL3Corrediza = shouldRenderMarcoPerimetralL3Card({
+                    isDemoExample,
+                    linea: params.linea,
+                    apertura: params.apertura,
+                  });
                   const marcoL3Opt = isMarcoL3Corrediza
                     ? buildMarcoPerimetralL3Optimization({
                         perfiles: adaptTrabajoPerfilesToMarcoL3Rows(despiece.perfiles, {
@@ -2297,7 +2301,7 @@ export const TrabajoView: React.FC<Props> = ({
                     : null;
                   return (
                     <>
-                      {marcoL3Opt && marcoL3Opt.perfilesMarco.length > 0 && (
+                      {!isDemoExample && marcoL3Opt && marcoL3Opt.perfilesMarco.length > 0 && (
                         <MarcoPerimetralL3OptimizationCard
                           id="trabajo-marco-perimetral-l3-opt"
                           optimization={marcoL3Opt}

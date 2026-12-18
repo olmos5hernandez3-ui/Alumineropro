@@ -6129,7 +6129,7 @@ function AppContent() {
             savingEstado={savingMissingEstado}
             hasUnlimitedQuotes={hasUnlimitedQuotes}
             freeQuotesUsed={freeQuotesUsed}
-            onOpenQuickExample={handleOpenQuickExample}
+            onOpenQuickExample={!proActive ? handleOpenQuickExample : undefined}
           />
         )}
 

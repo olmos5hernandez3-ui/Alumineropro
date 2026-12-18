@@ -4,9 +4,9 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION = '1.0.92';
-export const APP_VERSION_SHORT = 'v92';
-export const APP_VERSION_LABEL = `v${APP_VERSION}`;
+export const APP_VERSION: string = '1.0.93';
+export const APP_VERSION_SHORT: string = 'v93';
+export const APP_VERSION_LABEL: string = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
   version: string;
@@ -16,6 +16,13 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.93',
+    shortLabel: 'v93',
+    title: 'Botón de Ejemplo Rápido exclusivo de Modo Gratuito y vista de ejemplo limpia',
+    summary:
+      'El botón ⚡ Ver ejemplo rápido (Ventana 2.00 x 1.50 m) solo se muestra en versión gratuita (oculto en planes PRO y Vitalicio) y la vista de ejemplo conserva únicamente la tabla de despiece por perfil y el bloque claro ✓ Tramos de 6.10 ya acomodados.',
+  },
   {
     version: '1.0.92',
     shortLabel: 'v92',

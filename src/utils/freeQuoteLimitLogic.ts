@@ -194,3 +194,30 @@ export function evaluateFreeQuoteGate(params: {
     indicatorText: formatFreeQuotesIndicator(safeUsed, limit),
   };
 }
+
+/**
+ * Determina si debe mostrarse el botón "⚡ Ver ejemplo rápido (Ventana 2.00 x 1.50 m)" en la vista principal.
+ * Solo se renderiza en versión gratuita (sin ningún plan PRO, Vitalicio o acceso completo activo).
+ */
+export function shouldShowQuickExampleButton(params: {
+  proActive: boolean;
+  hasHandler?: boolean;
+}): boolean {
+  if (params.proActive) return false;
+  return params.hasHandler !== false;
+}
+
+/**
+ * Determina si debe renderizarse la tarjeta de optimización de Marco Perimetral Línea 3".
+ * En la vista de Ejemplo rápido (isDemoExample === true) se omite para evitar duplicar
+ * el bloque claro "✓ Tramos de 6.10 ya acomodados".
+ */
+export function shouldRenderMarcoPerimetralL3Card(params: {
+  isDemoExample?: boolean;
+  linea: string;
+  apertura: string;
+}): boolean {
+  if (params.isDemoExample) return false;
+  return params.linea === '3' && params.apertura === 'corrediza';
+}
+
