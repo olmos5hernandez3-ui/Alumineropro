@@ -196,15 +196,14 @@ export function evaluateFreeQuoteGate(params: {
 }
 
 /**
- * Determina si debe mostrarse el botón "⚡ Ver ejemplo rápido (Ventana 2.00 x 1.50 m)" en la vista principal.
- * Solo se renderiza en versión gratuita (sin ningún plan PRO, Vitalicio o acceso completo activo).
+ * El botón "Ver ejemplo rápido (Ventana 2.00 x 1.50 m)" fue retirado por completo
+ * en ambas vistas (plan gratuito y cuentas con licencia) a partir de v1.0.96.
  */
-export function shouldShowQuickExampleButton(params: {
+export function shouldShowQuickExampleButton(_params: {
   proActive: boolean;
   hasHandler?: boolean;
 }): boolean {
-  if (params.proActive) return false;
-  return params.hasHandler !== false;
+  return false;
 }
 
 /**

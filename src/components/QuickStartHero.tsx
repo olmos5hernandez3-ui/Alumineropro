@@ -10,10 +10,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { EASY_MODE_CARDS } from '../utils/homeModeLogic';
-import {
-  formatFreeQuotesIndicator,
-  QUICK_EXAMPLE_BUTTON_LABEL,
-} from '../utils/freeQuoteLimitLogic';
+import { formatFreeQuotesIndicator } from '../utils/freeQuoteLimitLogic';
 
 interface QuickStartHeroProps {
   onStartQuote: () => void;
@@ -22,8 +19,6 @@ interface QuickStartHeroProps {
   onSwitchToFullMode: () => void;
   showFreeQuotesIndicator?: boolean;
   freeQuotesUsed?: number;
-  showQuickExampleButton?: boolean;
-  onOpenQuickExample?: () => void;
 }
 
 export const QuickStartHero: React.FC<QuickStartHeroProps> = ({
@@ -33,8 +28,6 @@ export const QuickStartHero: React.FC<QuickStartHeroProps> = ({
   onSwitchToFullMode,
   showFreeQuotesIndicator = false,
   freeQuotesUsed = 0,
-  showQuickExampleButton = false,
-  onOpenQuickExample,
 }) => {
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
 
@@ -90,32 +83,20 @@ export const QuickStartHero: React.FC<QuickStartHeroProps> = ({
             id="quick-start-how-it-works-panel"
             className="w-full mt-4 flex flex-col gap-3"
           >
-            {(showFreeQuotesIndicator || (showQuickExampleButton && onOpenQuickExample)) && (
+            {showFreeQuotesIndicator && (
               <div className="flex flex-wrap items-center justify-center gap-2 pb-1">
-                {showFreeQuotesIndicator && (
-                  <div
-                    id="home-free-quotes-indicator"
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold"
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
-                  </div>
-                )}
-                {showQuickExampleButton && onOpenQuickExample && (
-                  <button
-                    type="button"
-                    id="btn-home-quick-example"
-                    onClick={onOpenQuickExample}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-sky-400/70 dark:border-sky-400/50 bg-sky-50/95 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/75 text-sky-900 dark:text-sky-100 text-[12px] font-extrabold cursor-pointer transition-all active:scale-[0.98]"
-                  >
-                    {QUICK_EXAMPLE_BUTTON_LABEL}
-                  </button>
-                )}
+                <div
+                  id="home-free-quotes-indicator"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold"
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
+                </div>
               </div>
             )}
 

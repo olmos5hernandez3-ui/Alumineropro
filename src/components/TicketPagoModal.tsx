@@ -14,23 +14,23 @@ import { round2 } from '../utils/alumineroLogic';
 import { CotizacionGuardada, formatMXN, TallerConfig } from '../utils/storageHelpers';
 import {
   FINANZAS_UPDATED_EVENT,
+  formatDateEsMxShort,
   formatDateTimeEsMx,
   formatLocalDateYmd,
   getProyectoPaymentStatus,
   getSuggestedAnticipoAmount,
   loadPagosTaller,
-  MANDATORY_TICKET_FOOTER_NOTE,
   METODO_PAGO_LABELS,
   MetodoPagoId,
   PagoProyectoRecord,
   peekNextReciboFolio,
   recordPagoTaller,
-  TIPO_COMPROBANTE_LABELS,
   TipoComprobantePago,
   validatePagoDraft,
 } from '../utils/finanzasLogic';
 import { buildPdfReciboPagoFile } from '../utils/reciboPdfExport';
 import {
+  buildChronologicalPaymentHistory,
   buildPngReciboPagoFile,
   buildTicketWhatsappShortMessage,
   deduplicateLocationSegments,
@@ -38,7 +38,9 @@ import {
   formatPartidasCountLabel,
   FREE_BRANDING_FOOTER_TEXT,
   getActiveAnticipoQuickPct,
+  LIQUIDACION_BADGE_TEXT,
   QuickAnticipoPct,
+  resolveTicketVisualSpec,
   sanitizeConceptoPartidas,
   shareTicketVisualViaWhatsApp,
 } from '../utils/reciboPngExport';
@@ -168,14 +170,40 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
     const defaultTipo: TipoComprobantePago =
       status.pagadoHastaHoy <= 0
         ? 'anticipo'
-        : status.saldoPendiente > 0.01
+        : status.saldoPendiente >= 0.01
           ? 'abono'
           : 'liquidacion';
+
+    const alreadyLiquidatedLastPago =
+      status.liquidado && status.pagosProyecto.length > 0
+        ? status.pagosProyecto[status.pagosProyecto.length - 1]
+        : null;
 
     setTipo(defaultTipo);
     setPreferredQuickPct(
       defaultTipo === 'anticipo' && (sugg.pct === 50 || sugg.pct === 60) ? sugg.pct : null
     );
+    if (alreadyLiquidatedLastPago) {
+      setMetodoPago(alreadyLiquidatedLastPago.metodoPago);
+      setMontoStr(String(alreadyLiquidatedLastPago.monto));
+      setClienteNombre(alreadyLiquidatedLastPago.clienteNombre || activeCotizacion.cliente || '');
+      setClienteTelefono(
+        alreadyLiquidatedLastPago.clienteTelefono || activeCotizacion.telefono || ''
+      );
+      setConcepto(alreadyLiquidatedLastPago.proyectoConcepto);
+      setFechaEntrega(
+        alreadyLiquidatedLastPago.fechaEntregaEstimada ||
+          activeCotizacion.tiempoEntrega ||
+          formatDateEsMxShort(alreadyLiquidatedLastPago.fecha)
+      );
+      setNotas(alreadyLiquidatedLastPago.notas || '');
+      setFirmaTallerUrl(alreadyLiquidatedLastPago.firmaTallerDataUrl || '');
+      setFirmaClienteUrl(alreadyLiquidatedLastPago.firmaClienteDataUrl || '');
+      setActiveSavedPago(alreadyLiquidatedLastPago);
+      setFormError(null);
+      return;
+    }
+
     setMontoStr(
       defaultTipo === 'anticipo'
         ? String(sugg.montoSugerido || '')
@@ -233,14 +261,60 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
   const previewPagadoAcumulado = activeSavedPago
     ? activeSavedPago.pagadoAcumuladoSnapshot
     : round2(previewPagadoPrevio + previewMonto);
-  const previewSaldoPendiente = activeSavedPago
-    ? activeSavedPago.saldoPendienteSnapshot
-    : tipo === 'liquidacion' && previewMonto + 0.01 >= paymentStatus.saldoPendiente
-      ? 0
-      : Math.max(0, round2(totalProyecto - previewPagadoAcumulado));
-  const previewIsLiquidado =
-    (activeSavedPago?.tipo === 'liquidacion' || tipo === 'liquidacion') &&
-    previewSaldoPendiente <= 0.01;
+  const previewTicketSpec = useMemo(
+    () =>
+      resolveTicketVisualSpec({
+        totalProyecto,
+        totalAbonado: previewPagadoAcumulado,
+        tipo: activeSavedPago?.tipo || tipo,
+      }),
+    [totalProyecto, previewPagadoAcumulado, activeSavedPago?.tipo, tipo]
+  );
+  const previewSaldoPendiente = previewTicketSpec.saldoPendiente;
+  const previewIsLiquidado = previewTicketSpec.isLiquidacion;
+
+  const previewChronologicalPagos = useMemo(() => {
+    if (activeSavedPago) {
+      return buildChronologicalPaymentHistory(activeSavedPago, paymentStatus.pagosProyecto);
+    }
+    const base = [...paymentStatus.pagosProyecto].sort((a, b) => a.createdAt - b.createdAt);
+    if (activeCotizacion && previewMonto > 0) {
+      const draftRow: PagoProyectoRecord = {
+        id: '__preview_draft__',
+        folio: nextFolioPreview,
+        cotizacionId: activeCotizacion.id,
+        cotizacionFolio: activeCotizacion.folio,
+        clienteNombre: clienteNombre || activeCotizacion.cliente || 'Cliente',
+        proyectoConcepto: concepto,
+        tipo: previewTicketSpec.mode,
+        metodoPago,
+        monto: previewMonto,
+        totalProyectoSnapshot: totalProyecto,
+        pagadoPrevioSnapshot: previewPagadoPrevio,
+        pagadoAcumuladoSnapshot: previewPagadoAcumulado,
+        saldoPendienteSnapshot: previewSaldoPendiente,
+        fecha: formatLocalDateYmd(),
+        fechaHoraIso: new Date().toISOString(),
+        createdAt: Date.now(),
+      };
+      return [...base, draftRow];
+    }
+    return base;
+  }, [
+    activeSavedPago,
+    paymentStatus.pagosProyecto,
+    activeCotizacion,
+    previewMonto,
+    nextFolioPreview,
+    clienteNombre,
+    concepto,
+    previewTicketSpec.mode,
+    metodoPago,
+    totalProyecto,
+    previewPagadoPrevio,
+    previewPagadoAcumulado,
+    previewSaldoPendiente,
+  ]);
 
   const ensurePagoSaved = (): PagoProyectoRecord | null => {
     if (activeSavedPago) return activeSavedPago;
@@ -259,9 +333,12 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
       return null;
     }
     setFormError(null);
+    const effectiveSaveTipo: TipoComprobantePago = previewTicketSpec.isLiquidacion
+      ? 'liquidacion'
+      : tipo;
     const { created, list } = recordPagoTaller({
       cotizacion: activeCotizacion,
-      tipo,
+      tipo: effectiveSaveTipo,
       metodoPago,
       monto: montoNumeric,
       fecha: formatLocalDateYmd(),
@@ -959,10 +1036,15 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                 <div
                   id="ticket-pago-preview"
                   data-preserve-light="true"
+                  data-ticket-mode={previewTicketSpec.mode}
                   className="relative rounded-t-2xl bg-white text-slate-900 shadow-lg overflow-visible"
                 >
                   {/* Encabezado azul marino -> azul rey */}
-                  <div className="rounded-t-2xl bg-gradient-to-r from-[#0B2545] via-[#103468] to-[#1D4ED8] text-white p-3.5 border-b-2 border-sky-400 flex items-start justify-between gap-2.5">
+                  <div
+                    className={`rounded-t-2xl bg-gradient-to-r from-[#0B2545] via-[#103468] to-[#1D4ED8] text-white p-3.5 border-b-2 ${
+                      previewIsLiquidado ? 'border-emerald-400' : 'border-sky-400'
+                    } flex items-start justify-between gap-2.5`}
+                  >
                     <div className="flex items-start gap-2.5 min-w-0">
                       {taller.logoDataUrl && (
                         <img
@@ -1000,40 +1082,48 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                   {/* Subtítulo + Monto destacado verde + 2 columnas */}
                   <div className="px-3.5 pt-3.5 pb-3 flex flex-col gap-2.5 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-[#0B2545] text-[13px]">
-                        {TIPO_COMPROBANTE_LABELS[activeSavedPago?.tipo || tipo]}
-                      </span>
                       <span
-                        className={`mono text-[10.5px] font-extrabold px-2 py-0.5 rounded-md border whitespace-nowrap ${
-                          previewIsLiquidado
-                            ? 'bg-emerald-50 border-emerald-400 text-emerald-700'
-                            : 'bg-blue-50 border-[#1D4ED8]/40 text-[#1D4ED8]'
-                        }`}
+                        data-testid="ticket-preview-subtitle"
+                        className="font-extrabold text-[#0B2545] text-[13px]"
                       >
-                        {previewIsLiquidado
-                          ? `LIQUIDADO · ${activeCotizacion.folio}`
-                          : activeCotizacion.folio}
+                        {previewTicketSpec.subtitle}
                       </span>
+                      {previewIsLiquidado ? (
+                        <span
+                          data-testid="ticket-liquidado-badge"
+                          data-preserve-light="true"
+                          className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#6EE7B7] bg-[#ECFDF5] text-[#047857] whitespace-nowrap shrink-0"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" aria-hidden="true" />
+                          <span className="text-[#047857]">{previewTicketSpec.badgeText || LIQUIDACION_BADGE_TEXT}</span>
+                        </span>
+                      ) : (
+                        <span className="mono text-[10.5px] font-extrabold px-2 py-0.5 rounded-md border bg-blue-50 border-[#1D4ED8]/40 text-[#1D4ED8] whitespace-nowrap shrink-0">
+                          {activeCotizacion.folio}
+                        </span>
+                      )}
                     </div>
 
-                    {/* Monto destacado Anticipo recibido hoy en verde */}
+                    {/* Monto principal centrado en verde */}
                     <div
                       data-preserve-light="true"
                       className="rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-3 py-2.5 text-center"
                     >
-                      <div className="text-[10.5px] font-bold text-[#065F46]">
-                        {tipo === 'anticipo'
-                          ? 'Anticipo recibido hoy'
-                          : tipo === 'liquidacion'
-                            ? 'Liquidación recibida hoy'
-                            : 'Abono recibido hoy'}
+                      <div
+                        data-testid="ticket-hero-label"
+                        className="text-[10.5px] font-bold text-[#065F46]"
+                      >
+                        {previewTicketSpec.heroAmountLabel}
                       </div>
-                      <div className="mono text-[20px] font-black text-[#047857] leading-tight mt-0.5">
-                        {formatMXN(previewMonto)}
+                      <div
+                        data-testid="ticket-hero-amount"
+                        className="mono text-[19px] font-black text-[#047857] leading-tight mt-0.5"
+                      >
+                        {previewIsLiquidado ? `${formatMXN(previewMonto)} MXN` : formatMXN(previewMonto)}
                       </div>
                     </div>
 
-                    {/* Dos columnas: Total del proyecto y Saldo pendiente por liquidar */}
+                    {/* Dos columnas: Total del proyecto y Saldo pendiente */}
                     <div className="grid grid-cols-2 gap-2">
                       <div
                         data-preserve-light="true"
@@ -1042,31 +1132,33 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                         <div className="text-[10px] font-semibold text-slate-500">
                           Total del proyecto
                         </div>
-                        <div className="mono text-[12.5px] font-extrabold text-[#0B2545] mt-0.5">
-                          {formatMXN(totalProyecto)}
+                        <div className="mono text-[12px] font-extrabold text-[#0B2545] mt-0.5">
+                          {previewIsLiquidado ? `${formatMXN(totalProyecto)} MXN` : formatMXN(totalProyecto)}
                         </div>
                       </div>
                       <div
                         data-preserve-light="true"
+                        data-testid="ticket-saldo-box"
                         className={`rounded-lg border px-2.5 py-2 ${
-                          previewSaldoPendiente <= 0.01
-                            ? 'bg-emerald-50 border-emerald-200'
-                            : 'bg-amber-50 border-amber-200'
+                          previewIsLiquidado
+                            ? 'bg-[#ECFDF5] border-[#6EE7B7]'
+                            : 'bg-[#FFFBEB] border-[#FDE68A]'
                         }`}
                       >
                         <div
                           className={`text-[10px] font-semibold ${
-                            previewSaldoPendiente <= 0.01 ? 'text-emerald-800' : 'text-amber-800'
+                            previewIsLiquidado ? 'text-[#065F46]' : 'text-[#92400E]'
                           }`}
                         >
-                          Saldo pendiente por liquidar
+                          {previewTicketSpec.saldoColumnLabel}
                         </div>
                         <div
-                          className={`mono text-[12.5px] font-extrabold mt-0.5 ${
-                            previewSaldoPendiente <= 0.01 ? 'text-emerald-700' : 'text-amber-700'
+                          data-testid="ticket-saldo-value"
+                          className={`mono text-[12px] font-extrabold mt-0.5 ${
+                            previewIsLiquidado ? 'text-[#047857]' : 'text-[#B45309]'
                           }`}
                         >
-                          {previewSaldoPendiente <= 0.01
+                          {previewIsLiquidado
                             ? '$0.00 MXN'
                             : formatMXN(previewSaldoPendiente)}
                         </div>
@@ -1081,7 +1173,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                     <span className="w-4 h-4 rounded-full bg-slate-200/90 dark:bg-slate-800 -mr-2 shrink-0" />
                   </div>
 
-                  {/* Detalles + Abonos + Firmas + Aviso amarillo */}
+                  {/* Detalles + Abonos + Firmas + Aviso legal o cierre */}
                   <div className="px-3.5 pt-2.5 pb-3.5 flex flex-col gap-2.5 text-[11.5px]">
                     <div className="space-y-1.5 text-slate-700">
                       <div className="flex justify-between gap-2 pb-1 border-b border-slate-100">
@@ -1107,44 +1199,63 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                         <strong className="mono text-[#1D4ED8]">{activeCotizacion.folio}</strong>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-slate-500 shrink-0">Entrega estimada</span>
+                        <span className="text-slate-500 shrink-0">
+                          {previewTicketSpec.fechaEntregaLabel}
+                        </span>
                         <span className="font-semibold text-slate-900 text-right">
-                          {fechaEntrega || 'Por confirmar'}
+                          {fechaEntrega ||
+                            (previewIsLiquidado
+                              ? formatDateEsMxShort(
+                                  activeSavedPago?.fecha || formatLocalDateYmd()
+                                )
+                              : 'Por confirmar')}
                         </span>
                       </div>
                     </div>
 
-                    {/* Sección compacta Abonos registrados (N) */}
-                    {paymentStatus.pagosProyecto.length > 0 && (
-                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                    {/* Sección Abonos registrados (N) en orden cronológico completo */}
+                    {previewChronologicalPagos.length > 0 && (
+                      <div
+                        data-testid="ticket-abonos-registrados"
+                        className="rounded-lg bg-slate-50 border border-slate-200 p-2"
+                      >
                         <div className="text-[10.5px] font-extrabold text-[#1D4ED8] mb-1">
-                          Abonos registrados ({paymentStatus.pagosProyecto.length})
+                          Abonos registrados ({previewChronologicalPagos.length})
                         </div>
-                        <div className="space-y-1 max-h-[88px] overflow-y-auto">
-                          {paymentStatus.pagosProyecto.map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-2 text-[10.5px] py-0.5 border-b border-slate-100 last:border-b-0"
-                            >
-                              <span className="mono font-bold text-slate-800">
-                                {p.folio} · {METODO_PAGO_LABELS[p.metodoPago]}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <span className="mono font-extrabold text-emerald-700">
-                                  {formatMXN(p.monto)}
+                        <div
+                          className={`space-y-1 ${
+                            previewIsLiquidado ? 'max-h-[160px]' : 'max-h-[110px]'
+                          } overflow-y-auto`}
+                        >
+                          {previewChronologicalPagos.map((p) => {
+                            const isDraftRow = p.id === '__preview_draft__';
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2 text-[10.5px] py-0.5 border-b border-slate-100 last:border-b-0"
+                              >
+                                <span className="mono font-bold text-slate-800">
+                                  {p.folio} · {METODO_PAGO_LABELS[p.metodoPago]}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDownloadPdf(p)}
-                                  aria-label={`Descargar PDF de ${p.folio}`}
-                                  title={`Descargar PDF ${p.folio}`}
-                                  className="p-0.5 rounded hover:bg-slate-200 text-slate-600 cursor-pointer"
-                                >
-                                  <FileText className="w-3 h-3" aria-hidden="true" />
-                                </button>
+                                <div className="flex items-center gap-1">
+                                  <span className="mono font-extrabold text-[#047857]">
+                                    {formatMXN(p.monto)}
+                                  </span>
+                                  {!isDraftRow && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDownloadPdf(p)}
+                                      aria-label={`Descargar PDF de ${p.folio}`}
+                                      title={`Descargar PDF ${p.folio}`}
+                                      className="p-0.5 rounded hover:bg-slate-200 text-slate-600 cursor-pointer"
+                                    >
+                                      <FileText className="w-3 h-3" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1185,15 +1296,22 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Recuadro amarillo de corte sobre medida al pie */}
+                    {/* Recuadro al pie: azul suave si es Liquidación Total, amarillo de corte si es Anticipo/Abono */}
                     <div
                       data-preserve-light="true"
-                      className="p-2.5 rounded-lg bg-[#FEF3C7] border border-[#F59E0B] text-[10px] leading-snug font-bold text-[#78350F]"
+                      data-testid={
+                        previewIsLiquidado ? 'ticket-liquidacion-note' : 'ticket-anticipo-note'
+                      }
+                      className={
+                        previewIsLiquidado
+                          ? 'p-2.5 rounded-lg bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] leading-snug font-bold text-[#1E40AF] text-center'
+                          : 'p-2.5 rounded-lg bg-[#FEF3C7] border border-[#F59E0B] text-[10px] leading-snug font-bold text-[#78350F]'
+                      }
                     >
-                      {MANDATORY_TICKET_FOOTER_NOTE}
+                      {previewTicketSpec.footerNote}
                     </div>
 
-                    {/* Línea discreta en plan gratis */}
+                    {/* Línea discreta en plan gratis (oculta en PRO, socio fundador o vitalicia/perpetua) */}
                     {showFreeBrandingFooter && (
                       <div
                         data-testid="ticket-free-branding-footer"

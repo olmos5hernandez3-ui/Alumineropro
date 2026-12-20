@@ -1,3 +1,5 @@
+import type { LicenciaState } from './storageHelpers';
+
 export type HomeViewMode = 'easy' | 'full';
 
 export const HOME_MODE_STORAGE_KEY = 'alum_home_view_mode_v1';
@@ -88,4 +90,60 @@ export function dismissEasyWelcomeBanner(
     // ignore storage errors
   }
   return true;
+}
+
+export interface HomeLicenseCheckInput {
+  proActive?: boolean;
+  hasFullAccess?: boolean;
+  isVitalicia?: boolean;
+  hasActiveLicense?: boolean;
+  licencia?: Partial<LicenciaState> | null;
+  nowMs?: number;
+}
+
+/**
+ * Determina si la cuenta tiene una licencia activa (PRO, socio fundador, cortesía o vitalicia/perpetua).
+ */
+export function hasActiveHomeLicense(input: HomeLicenseCheckInput): boolean {
+  if (
+    input.hasActiveLicense === true ||
+    input.hasFullAccess === true ||
+    input.proActive === true ||
+    input.isVitalicia === true
+  ) {
+    return true;
+  }
+  const lic = input.licencia;
+  if (lic && lic.active !== false) {
+    const nowMs = input.nowMs ?? Date.now();
+    const notExpired =
+      lic.expiresAt === null || lic.expiresAt === undefined || Number(lic.expiresAt) > nowMs;
+    if (notExpired) {
+      const code = String(lic.planCode || '').trim().toUpperCase();
+      const label = String(lic.planLabel || '').trim().toLowerCase();
+      const hasPaidPlan =
+        lic.plan === 'pro' ||
+        lic.plan === 'vitalicia' ||
+        lic.isVitalicia === true ||
+        lic.cortesia === true ||
+        ['V', 'VITALICIO', 'SOCIO_FUNDADOR', 'M', 'Q', 'A', 'P', 'G'].includes(code) ||
+        /^D\d+$/.test(code) ||
+        /pro|vitalici|perpetu|socio\s*fundador|cortes[ií]a/.test(label);
+      if (hasPaidPlan) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * QuickStartHero ("Cotiza tu ventana en 1 minuto") se muestra ÚNICAMENTE en plan gratuito
+ * cuando el usuario está en modo Básico ('easy').
+ * En cuentas con licencia activa (PRO, socio fundador, cortesía o vitalicia/perpetua)
+ * nunca se renderiza QuickStartHero: se abre directo "¿Qué vamos a trabajar?" con Básico/Experto y las 3 tarjetas.
+ */
+export function shouldRenderQuickStartHero(
+  input: HomeLicenseCheckInput & { homeMode: HomeViewMode }
+): boolean {
+  if (input.homeMode !== 'easy') return false;
+  return !hasActiveHomeLicense(input);
 }

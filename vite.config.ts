@@ -15,7 +15,7 @@ function readSharedAppVersion(): string {
   } catch {
     // fallback if file cannot be read
   }
-  return '1.0.95';
+  return '1.0.96';
 }
 
 function injectVersionIntoSw(swContent: string, version: string): string {
@@ -42,6 +42,10 @@ function createAppVersionSyncPlugin(): Plugin {
         .replace(
           /(expectedCache\s*=\s*['"])(?:aluminero-pro-v|alumineropro-v)[^'"]*(['"])/gi,
           `$1alumineropro-v${version}$2`
+        )
+        .replace(
+          /(aluminero_last_app_version_v1['"]\)\s*!==\s*['"])[^'"]*(['"])/gi,
+          `$1${version}$2`
         )
         .replace(
           /(\/sw\.js\?v=)[^'"\s)]+/gi,

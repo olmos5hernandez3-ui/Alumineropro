@@ -49,13 +49,10 @@ import {
   isEasyWelcomeBannerDismissed,
   loadHomeMode,
   saveHomeMode,
+  shouldRenderQuickStartHero,
 } from '../utils/homeModeLogic';
 import { formatMXN, SavedColleagueReferral } from '../utils/storageHelpers';
-import {
-  formatFreeQuotesIndicator,
-  QUICK_EXAMPLE_BUTTON_LABEL,
-  shouldShowQuickExampleButton,
-} from '../utils/freeQuoteLimitLogic';
+import { formatFreeQuotesIndicator } from '../utils/freeQuoteLimitLogic';
 import { ScreenId } from './TopBarAndDrawer';
 import { ReferralPromoBanner } from './ReferralPromoBanner';
 import { QuickStartHero } from './QuickStartHero';
@@ -119,8 +116,8 @@ interface Props {
   onQuickSelectEstado?: (estado: EstadoMexico) => Promise<void> | void;
   savingEstado?: boolean;
   hasUnlimitedQuotes?: boolean;
+  hasActiveLicense?: boolean;
   freeQuotesUsed?: number;
-  onOpenQuickExample?: () => void;
 }
 
 const FULL_WIDTH_CARD_IDS = new Set<HomeMenuCardId>(['levantamiento', 'hoja', 'videos']);
@@ -240,14 +237,11 @@ export const MainMenuView: React.FC<Props> = ({
   onQuickSelectEstado,
   savingEstado = false,
   hasUnlimitedQuotes,
+  hasActiveLicense,
   freeQuotesUsed = 0,
-  onOpenQuickExample,
 }) => {
   const showFreeQuotesIndicator = hasUnlimitedQuotes === false;
-  const showQuickExampleButton = shouldShowQuickExampleButton({
-    proActive,
-    hasHandler: Boolean(onOpenQuickExample),
-  });
+  const accountHasActiveLicense = Boolean(hasActiveLicense ?? proActive);
   const effectivePromoMode: HomePromoCardMode =
     homePromoMode ?? (showFreeReferral3DaysPromo ? 'referral_5d' : 'hidden');
   const effectiveTier: HomeMenuTier = menuTier ?? (proActive ? 'pro_paged' : 'free');
@@ -276,6 +270,11 @@ export const MainMenuView: React.FC<Props> = ({
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 
   const effectiveHomeMode: HomeViewMode = isEditModeActive ? 'full' : homeMode;
+  const showQuickStartHero = shouldRenderQuickStartHero({
+    hasActiveLicense: accountHasActiveLicense,
+    proActive,
+    homeMode: effectiveHomeMode,
+  });
   const resolvedCurrentEstado = normalizeEstadoMexico(currentEstado);
   const resolvedDetectedEstado = normalizeEstadoMexico(detectedVisitorEstado);
   const showGentleEstadoNotice = shouldShowHomeGentleEstadoNotice({
@@ -1304,8 +1303,8 @@ export const MainMenuView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Título principal centrado con brillo/contraste máximo (solo en modo Experto; en Básico se muestra QuickStartHero) */}
-      {effectiveHomeMode === 'full' && (
+      {/* Título principal centrado: se oculta únicamente cuando se muestra QuickStartHero (plan gratuito en modo Básico) */}
+      {!showQuickStartHero && (
       <div className="mb-3 sm:mb-4 flex flex-col items-center justify-center text-center gap-1.5">
         <h1
           id="menu-welcome-heading"
@@ -1324,9 +1323,13 @@ export const MainMenuView: React.FC<Props> = ({
           <button
             type="button"
             id="btn-home-mode-easy"
-            aria-pressed={false}
+            aria-pressed={effectiveHomeMode === 'easy'}
             onClick={() => handleSelectHomeMode('easy')}
-            className="min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] ${
+              effectiveHomeMode === 'easy'
+                ? 'bg-[#1D4ED8] text-white shadow-sm'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
           >
             Básico
           </button>
@@ -1345,33 +1348,21 @@ export const MainMenuView: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Indicador discreto de cotizaciones en Modo Gratuito + botón secundario de Ejemplo Rápido */}
-        {(showFreeQuotesIndicator || showQuickExampleButton) && (
+        {/* Indicador discreto de cotizaciones en Modo Gratuito */}
+        {showFreeQuotesIndicator && (
           <div className="mt-2 w-full flex flex-col items-center justify-center gap-1.5">
-            {showFreeQuotesIndicator && (
-              <div
-                id="home-free-quotes-indicator"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold shadow-xs"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
-              </div>
-            )}
-            {showQuickExampleButton && onOpenQuickExample && (
-              <button
-                type="button"
-                id="btn-home-quick-example"
-                onClick={onOpenQuickExample}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-sky-400/70 dark:border-sky-400/50 bg-sky-50/95 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/75 text-sky-900 dark:text-sky-100 text-[12px] font-extrabold shadow-xs cursor-pointer transition-all active:scale-[0.98]"
-              >
-                {QUICK_EXAMPLE_BUTTON_LABEL}
-              </button>
-            )}
+            <div
+              id="home-free-quotes-indicator"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-300/80 dark:border-slate-600/80 bg-white/85 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 text-[11.5px] font-bold shadow-xs"
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  freeQuotesUsed >= 3 ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{formatFreeQuotesIndicator(freeQuotesUsed)}</span>
+            </div>
           </div>
         )}
 
@@ -1646,8 +1637,8 @@ export const MainMenuView: React.FC<Props> = ({
         />
       )}
 
-      {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (BÁSICO vs EXPERTO) */}
-      {effectiveHomeMode === 'easy' ? (
+      {/* DISTRIBUCIÓN SEGÚN PLAN Y MODO DE PANTALLA (BÁSICO vs EXPERTO) */}
+      {showQuickStartHero ? (
         <QuickStartHero
           onStartQuote={() => onEntrarTrabajo('ventanas')}
           onOpenCortes={() => onGoToView('modulacion')}
@@ -1655,9 +1646,79 @@ export const MainMenuView: React.FC<Props> = ({
           onSwitchToFullMode={() => handleSelectHomeMode('full')}
           showFreeQuotesIndicator={showFreeQuotesIndicator}
           freeQuotesUsed={freeQuotesUsed}
-          showQuickExampleButton={showQuickExampleButton}
-          onOpenQuickExample={onOpenQuickExample}
         />
+      ) : effectiveHomeMode === 'easy' ? (
+        /* CUENTAS CON LICENCIA ACTIVA (PRO, SOCIO FUNDADOR O VITALICIA/PERPETUA) EN MODO BÁSICO: directo a las 3 tarjetas */
+        <div
+          id="menu-easy-mode-view"
+          data-menu-layout-mode="licensed-easy-cards"
+          className="w-full max-w-[600px] mx-auto flex flex-col gap-3 pt-1 pb-20 sm:pb-8"
+        >
+          {EASY_MODE_CARDS.map((card) => {
+            const handleCardAction = () => {
+              if (card.id === 'cotizar') {
+                onEntrarTrabajo('ventanas');
+              } else if (card.id === 'cortes') {
+                onGoToView('modulacion');
+              } else {
+                onEntrarInventario();
+              }
+            };
+
+            const solidSurfaceClass =
+              card.id === 'cotizar'
+                ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                : card.id === 'cortes'
+                  ? 'bg-[#047857] hover:bg-[#065F46]'
+                  : 'bg-[#B45309] hover:bg-[#92400E]';
+
+            return (
+              <button
+                key={card.id}
+                type="button"
+                id={`btn-easy-card-${card.id}`}
+                data-solid-color={
+                  card.id === 'cotizar'
+                    ? '#1D4ED8'
+                    : card.id === 'cortes'
+                      ? '#047857'
+                      : '#B45309'
+                }
+                onClick={handleCardAction}
+                className={`${solidSurfaceClass} group w-full rounded-[20px] border-0 p-4 sm:p-5 text-left text-white shadow-md cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/18 text-white flex items-center justify-center shrink-0">
+                    {card.id === 'cotizar' ? (
+                      <Ruler className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
+                    ) : card.id === 'cortes' ? (
+                      <Scissors className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
+                    ) : (
+                      <SlidersHorizontal
+                        className="w-6 h-6 sm:w-7 sm:h-7 text-white"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-[16px] sm:text-[17.5px] font-extrabold text-white leading-tight tracking-[-0.015em]">
+                      {card.stepNumber}. {card.title}
+                    </span>
+                    <span className="block text-[12.5px] sm:text-[13px] text-white/90 font-medium mt-1 leading-snug">
+                      {card.description}
+                    </span>
+                  </div>
+                </div>
+
+                <ChevronRight
+                  className="w-5 h-5 text-white/90 shrink-0 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
       ) : !isPaged ? (
         /* VERSIÓN GRATUITA / PRUEBA 3D: 1 sola vista vertical fija sin división de páginas ni arrastre */
         <div id="menu-free-vertical-view" data-menu-layout-mode="free-vertical">

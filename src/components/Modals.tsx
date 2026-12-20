@@ -888,7 +888,7 @@ export const FALLBACK_MANIFEST_JSON = JSON.stringify(
 );
 
 export const FALLBACK_SW_JS = `const APP_VERSION = '${APP_VERSION}';
-const CACHE_NAME = \`aluminero-pro-v\${APP_VERSION}\`;
+const CACHE_NAME = \`alumineropro-v\${APP_VERSION}\`;
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -1026,7 +1026,15 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        Promise.all(
+          keys
+            .filter(
+              (key) =>
+                key !== CACHE_NAME &&
+                (key.startsWith('alumineropro-') || key.startsWith('aluminero-pro-'))
+            )
+            .map((key) => caches.delete(key))
+        )
       )
       .then(() => self.clients.claim())
   );

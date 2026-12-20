@@ -4,8 +4,8 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION: string = '1.0.95';
-export const APP_VERSION_SHORT: string = 'v1.0.95';
+export const APP_VERSION: string = '1.0.96';
+export const APP_VERSION_SHORT: string = 'v1.0.96';
 export const APP_VERSION_LABEL: string = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
@@ -16,6 +16,13 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.96',
+    shortLabel: 'v1.0.96',
+    title: 'Inicio según plan, retiro de ejemplo rápido, Ticket de Liquidación Total 4:5 y caché PWA v1.0.96',
+    summary:
+      'QuickStartHero exclusivo para plan gratuito y acceso directo a ¿Qué vamos a trabajar? en cuentas con licencia activa (PRO, socio fundador, cortesía o vitalicia/perpetua); retiro completo de Ver ejemplo rápido; variante automática Ticket de Liquidación Total 4:5 (1080 × 1350 px) con insignia verde Proyecto liquidado, historial cronológico completo de abonos, saldo $0.00 en verde y aviso azul de cierre; versión única v1.0.96 y caché PWA alumineropro-v1.0.96.',
+  },
   {
     version: '1.0.95',
     shortLabel: 'v1.0.95',

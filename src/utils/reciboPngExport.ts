@@ -1,16 +1,26 @@
 import { buildWhatsAppDirectUrl, round2 } from './alumineroLogic';
 import { formatMXN, LicenciaState, TallerConfig } from './storageHelpers';
 import {
+  formatDateEsMxShort,
   formatDateTimeEsMx,
   MANDATORY_TICKET_FOOTER_NOTE,
   METODO_PAGO_LABELS,
   PagoProyectoRecord,
+  parseReciboFolioNumber,
   TIPO_COMPROBANTE_LABELS,
+  TipoComprobantePago,
 } from './finanzasLogic';
 
 export const TICKET_PNG_WIDTH = 1080;
 export const TICKET_PNG_HEIGHT = 1350;
 export const FREE_BRANDING_FOOTER_TEXT = 'Hecho con alumineropro.pages.dev';
+export const LIQUIDACION_SUBTITLE = 'Ticket de Liquidación Total';
+export const LIQUIDACION_BADGE_TEXT = 'Proyecto liquidado';
+export const LIQUIDACION_HERO_LABEL = 'Pago de liquidación hoy';
+export const LIQUIDACION_SALDO_LABEL = 'Saldo pendiente';
+export const LIQUIDACION_ENTREGA_LABEL = 'Fecha de entrega / cierre';
+export const LIQUIDACION_FOOTER_NOTE =
+  'Proyecto liquidado en su totalidad. Gracias por su preferencia.';
 
 export interface ReciboPagoPngResult {
   blob: Blob;
@@ -21,6 +31,126 @@ export interface ReciboPagoPngResult {
 }
 
 export type QuickAnticipoPct = 50 | 60;
+
+export interface TicketVisualSpec {
+  mode: TipoComprobantePago;
+  isLiquidacion: boolean;
+  totalProyecto: number;
+  totalAbonado: number;
+  saldoPendiente: number;
+  subtitle: string;
+  heroAmountLabel: string;
+  saldoColumnLabel: string;
+  fechaEntregaLabel: string;
+  footerNote: string;
+  badgeText: string | null;
+}
+
+/**
+ * Activa automáticamente el modo liquidación cuando Math.max(0, total - totalAbonado) < 0.01
+ * sobre un proyecto con total positivo.
+ */
+export function isProjectLiquidated(total: number, totalAbonado: number): boolean {
+  const safeTotal = Number(total);
+  const safeAbonado = Number(totalAbonado);
+  if (!Number.isFinite(safeTotal) || safeTotal <= 0) return false;
+  const clampedAbonado = Number.isFinite(safeAbonado) ? Math.max(0, safeAbonado) : 0;
+  return Math.max(0, safeTotal - clampedAbonado) < 0.01;
+}
+
+/**
+ * Resuelve automáticamente el modo visual del ticket 4:5 (Anticipo / Abono / Liquidación Total)
+ * junto con subtítulo, insignia, etiquetas y nota al pie correspondientes.
+ */
+export function resolveTicketVisualSpec(args: {
+  totalProyecto: number;
+  totalAbonado: number;
+  tipo?: TipoComprobantePago;
+}): TicketVisualSpec {
+  const safeTotal = Number.isFinite(Number(args.totalProyecto))
+    ? Math.max(0, round2(Number(args.totalProyecto)))
+    : 0;
+  const safeAbonado = Number.isFinite(Number(args.totalAbonado))
+    ? Math.max(0, round2(Number(args.totalAbonado)))
+    : 0;
+
+  const isLiquidacion = isProjectLiquidated(safeTotal, safeAbonado);
+  const mode: TipoComprobantePago = isLiquidacion
+    ? 'liquidacion'
+    : args.tipo === 'abono'
+      ? 'abono'
+      : 'anticipo';
+  const saldoPendiente = isLiquidacion ? 0 : Math.max(0, round2(safeTotal - safeAbonado));
+
+  return {
+    mode,
+    isLiquidacion,
+    totalProyecto: safeTotal,
+    totalAbonado: safeAbonado,
+    saldoPendiente,
+    subtitle: isLiquidacion
+      ? LIQUIDACION_SUBTITLE
+      : mode === 'abono'
+        ? TIPO_COMPROBANTE_LABELS.abono
+        : TIPO_COMPROBANTE_LABELS.anticipo,
+    heroAmountLabel: isLiquidacion
+      ? LIQUIDACION_HERO_LABEL
+      : mode === 'abono'
+        ? 'Abono recibido hoy'
+        : 'Anticipo recibido hoy',
+    saldoColumnLabel: isLiquidacion ? LIQUIDACION_SALDO_LABEL : 'Saldo pendiente por liquidar',
+    fechaEntregaLabel: isLiquidacion ? LIQUIDACION_ENTREGA_LABEL : 'Entrega estimada',
+    footerNote: isLiquidacion ? LIQUIDACION_FOOTER_NOTE : MANDATORY_TICKET_FOOTER_NOTE,
+    badgeText: isLiquidacion ? LIQUIDACION_BADGE_TEXT : null,
+  };
+}
+
+/**
+ * Ordena cronológicamente todos los pagos del proyecto hasta el pago actual (inclusive)
+ * sin duplicados, para que Abonos registrados (N) cuadre exacto con el total acumulado.
+ */
+export function buildChronologicalPaymentHistory(
+  pago: PagoProyectoRecord,
+  historialPagosProyecto: PagoProyectoRecord[] = []
+): PagoProyectoRecord[] {
+  const byKey = new Map<string, PagoProyectoRecord>();
+
+  const register = (item: PagoProyectoRecord) => {
+    if (!item) return;
+    if (pago.cotizacionId && item.cotizacionId && item.cotizacionId !== pago.cotizacionId) {
+      return;
+    }
+    const folioKey = String(item.folio || '').trim().toUpperCase();
+    const key = folioKey || item.id;
+    if (!key) return;
+    byKey.set(key, item);
+  };
+
+  for (const item of historialPagosProyecto) {
+    register(item);
+  }
+  register(pago);
+
+  const sorted = Array.from(byKey.values()).sort((a, b) => {
+    const timeDiff = (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    if (timeDiff !== 0) return timeDiff;
+    const seqDiff = parseReciboFolioNumber(a.folio) - parseReciboFolioNumber(b.folio);
+    if (seqDiff !== 0) return seqDiff;
+    return String(a.folio || '').localeCompare(String(b.folio || ''));
+  });
+
+  const currentIdx = sorted.findIndex(
+    (item) =>
+      item.id === pago.id ||
+      (item.folio &&
+        pago.folio &&
+        item.folio.trim().toUpperCase() === pago.folio.trim().toUpperCase())
+  );
+  if (currentIdx >= 0 && currentIdx < sorted.length - 1) {
+    return sorted.slice(0, currentIdx + 1);
+  }
+  return sorted;
+}
 
 /**
  * Formatea un teléfono / WhatsApp mexicano de 10 dígitos en formato XX XXXX XXXX.
@@ -579,7 +709,18 @@ export async function buildPngReciboPagoFile(args: {
   ctx.fillStyle = headerGrad;
   ctx.fill();
 
-  const isLiquidado = pago.tipo === 'liquidacion' || pago.saldoPendienteSnapshot <= 0.01;
+  // Historial cronológico completo hasta este pago y evaluación automática de liquidación
+  const fullHistory = buildChronologicalPaymentHistory(pago, historialPagosProyecto);
+  const sumHistory = round2(fullHistory.reduce((acc, item) => acc + (Number(item.monto) || 0), 0));
+  const totalProyecto = Math.max(0, round2(Number(pago.totalProyectoSnapshot) || 0));
+  const totalAbonado = Math.max(sumHistory, round2(Number(pago.pagadoAcumuladoSnapshot) || 0));
+  const visualSpec = resolveTicketVisualSpec({
+    totalProyecto,
+    totalAbonado,
+    tipo: pago.tipo,
+  });
+  const isLiquidado = visualSpec.isLiquidacion;
+
   ctx.fillStyle = isLiquidado ? '#10B981' : '#38BDF8';
   ctx.fillRect(cardX, cardY + headerH - 6, cardW, 6);
 
@@ -655,44 +796,83 @@ export async function buildPngReciboPagoFile(args: {
   ctx.font = `600 20px ${SANS}`;
   ctx.fillText(fechaHoraLabel, contentX + contentW, cardY + 86);
 
-  // Subtítulo Ticket de Anticipo + insignia de cotización
-  const tipoLabel = TIPO_COMPROBANTE_LABELS[pago.tipo] || 'Ticket de Anticipo';
+  // Subtítulo (Ticket de Anticipo / Ticket de Liquidación Total) + insignia a la derecha
+  const tipoLabel = visualSpec.subtitle;
   const cotFolioLabel = (pago.cotizacionFolio || 'COT-001').trim();
-  const subY = cardY + headerH + 24;
+  const subY = cardY + headerH + 22;
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0B2545';
-  ctx.font = `800 30px ${SANS}`;
-  ctx.fillText(tipoLabel, contentX, subY + 4);
+  ctx.font = `800 29px ${SANS}`;
+  ctx.fillText(tipoLabel, contentX, subY + 5);
 
-  // Insignia de cotización a la derecha
-  ctx.font = `800 21px ${MONO}`;
-  const badgeText = isLiquidado ? `LIQUIDADO · ${cotFolioLabel}` : cotFolioLabel;
-  const badgePadX = 18;
-  const badgeW = Math.min(360, ctx.measureText(badgeText).width + badgePadX * 2);
-  const badgeH = 42;
-  const badgeX = contentX + contentW - badgeW;
-  drawRoundedRectPath(ctx, badgeX, subY, badgeW, badgeH, 10);
-  ctx.fillStyle = isLiquidado ? '#ECFDF5' : '#EFF6FF';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = isLiquidado ? '#10B981' : '#1D4ED8';
-  ctx.stroke();
+  if (isLiquidado) {
+    // Insignia verde suave con palomita: Proyecto liquidado
+    const badgeLabel = visualSpec.badgeText || LIQUIDACION_BADGE_TEXT;
+    ctx.font = `800 20px ${SANS}`;
+    const labelW = ctx.measureText(badgeLabel).width;
+    const iconSize = 24;
+    const iconGap = 10;
+    const badgePadX = 18;
+    const badgeW = Math.min(340, labelW + iconSize + iconGap + badgePadX * 2);
+    const badgeH = 42;
+    const badgeX = contentX + contentW - badgeW;
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = isLiquidado ? '#047857' : '#1D4ED8';
-  ctx.fillText(badgeText, badgeX + badgeW / 2, subY + 10);
+    drawRoundedRectPath(ctx, badgeX, subY, badgeW, badgeH, 21);
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#6EE7B7';
+    ctx.stroke();
 
-  // Monto destacado verde: Anticipo recibido hoy
-  const receivedLabel =
-    pago.tipo === 'anticipo'
-      ? 'Anticipo recibido hoy'
-      : pago.tipo === 'liquidacion'
-        ? 'Liquidación recibida hoy'
-        : 'Abono recibido hoy';
+    // Palomita dentro de círculo verde suave
+    const circleCx = badgeX + badgePadX + iconSize / 2;
+    const circleCy = subY + badgeH / 2;
+    ctx.beginPath();
+    ctx.arc(circleCx, circleCy, 11, 0, Math.PI * 2);
+    ctx.fillStyle = '#10B981';
+    ctx.fill();
 
-  const heroY = subY + 58;
-  const heroH = 116;
+    ctx.save();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(circleCx - 5, circleCy + 0.5);
+    ctx.lineTo(circleCx - 1.5, circleCy + 4);
+    ctx.lineTo(circleCx + 5.5, circleCy - 4);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#047857';
+    ctx.fillText(badgeLabel, badgeX + badgePadX + iconSize + iconGap, subY + 11);
+  } else {
+    // Insignia de cotización azul a la derecha
+    ctx.font = `800 21px ${MONO}`;
+    const badgeText = cotFolioLabel;
+    const badgePadX = 18;
+    const badgeW = Math.min(320, ctx.measureText(badgeText).width + badgePadX * 2);
+    const badgeH = 42;
+    const badgeX = contentX + contentW - badgeW;
+    drawRoundedRectPath(ctx, badgeX, subY, badgeW, badgeH, 10);
+    ctx.fillStyle = '#EFF6FF';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1D4ED8';
+    ctx.fillText(badgeText, badgeX + badgeW / 2, subY + 10);
+  }
+
+  // Monto principal centrado en verde: Anticipo recibido hoy / Pago de liquidación hoy
+  const receivedLabel = visualSpec.heroAmountLabel;
+
+  const heroY = subY + 56;
+  const heroH = 114;
   drawRoundedRectPath(ctx, contentX, heroY, contentW, heroH, 18);
   ctx.fillStyle = '#ECFDF5';
   ctx.fill();
@@ -703,17 +883,21 @@ export async function buildPngReciboPagoFile(args: {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#065F46';
   ctx.font = `700 22px ${SANS}`;
-  ctx.fillText(receivedLabel, contentX + contentW / 2, heroY + 18);
+  ctx.fillText(receivedLabel, contentX + contentW / 2, heroY + 17);
 
   ctx.fillStyle = '#047857';
-  ctx.font = `800 46px ${MONO}`;
-  ctx.fillText(formatMXN(pago.monto), contentX + contentW / 2, heroY + 50);
+  ctx.font = `800 ${isLiquidado ? 42 : 46}px ${MONO}`;
+  ctx.fillText(
+    isLiquidado ? `${formatMXN(pago.monto)} MXN` : formatMXN(pago.monto),
+    contentX + contentW / 2,
+    heroY + (isLiquidado ? 51 : 49)
+  );
 
-  // Debajo en dos columnas: Total del proyecto y Saldo pendiente por liquidar
+  // Debajo en dos columnas: Total del proyecto y Saldo pendiente (en verde si liquidado, ámbar si falta)
   const colsY = heroY + heroH + 16;
   const colGap = 20;
   const colW = (contentW - colGap) / 2;
-  const colH = 96;
+  const colH = 94;
 
   // Columna 1: Total del proyecto
   drawRoundedRectPath(ctx, contentX, colsY, colW, colH, 14);
@@ -726,30 +910,34 @@ export async function buildPngReciboPagoFile(args: {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#475569';
   ctx.font = `600 20px ${SANS}`;
-  ctx.fillText('Total del proyecto', contentX + 20, colsY + 16);
+  ctx.fillText('Total del proyecto', contentX + 20, colsY + 15);
   ctx.fillStyle = '#0B2545';
-  ctx.font = `800 30px ${MONO}`;
-  ctx.fillText(formatMXN(pago.totalProyectoSnapshot), contentX + 20, colsY + 48);
+  ctx.font = `800 ${isLiquidado ? 27 : 30}px ${MONO}`;
+  ctx.fillText(
+    isLiquidado ? `${formatMXN(totalProyecto)} MXN` : formatMXN(totalProyecto),
+    contentX + 20,
+    colsY + (isLiquidado ? 49 : 47)
+  );
 
-  // Columna 2: Saldo pendiente por liquidar
+  // Columna 2: Saldo pendiente
   const col2X = contentX + colW + colGap;
   drawRoundedRectPath(ctx, col2X, colsY, colW, colH, 14);
   ctx.fillStyle = isLiquidado ? '#ECFDF5' : '#FFFBEB';
   ctx.fill();
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = isLiquidado ? '#A7F3D0' : '#FDE68A';
+  ctx.strokeStyle = isLiquidado ? '#6EE7B7' : '#FDE68A';
   ctx.stroke();
 
   ctx.textAlign = 'left';
   ctx.fillStyle = isLiquidado ? '#065F46' : '#92400E';
   ctx.font = `600 20px ${SANS}`;
-  ctx.fillText('Saldo pendiente por liquidar', col2X + 20, colsY + 16);
+  ctx.fillText(visualSpec.saldoColumnLabel, col2X + 20, colsY + 15);
   ctx.fillStyle = isLiquidado ? '#047857' : '#B45309';
   ctx.font = `800 30px ${MONO}`;
   ctx.fillText(
-    isLiquidado ? '$0.00 MXN' : formatMXN(pago.saldoPendienteSnapshot),
+    isLiquidado ? '$0.00 MXN' : formatMXN(visualSpec.saldoPendiente),
     col2X + 20,
-    colsY + 48
+    colsY + 47
   );
 
   // Línea punteada horizontal conectando las dos muescas circulares laterales
@@ -764,25 +952,25 @@ export async function buildPngReciboPagoFile(args: {
   ctx.restore();
 
   // Filas de detalle limpias
-  let y = notchY + 26;
-  const labelW = 240;
+  let y = notchY + 24;
+  const labelW = 268;
   const valMaxW = contentW - labelW - 12;
 
   const drawRow = (label: string, value: string, bold = false, maxLines = 1) => {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#64748B';
-    ctx.font = `600 21px ${SANS}`;
+    ctx.font = `600 20.5px ${SANS}`;
     ctx.fillText(label, contentX, y);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = bold ? '#0B2545' : '#1E293B';
-    ctx.font = `${bold ? '700' : '600'} 21px ${SANS}`;
+    ctx.font = `${bold ? '700' : '600'} 20.5px ${SANS}`;
     const lines = wrapCanvasText(ctx, value || '—', valMaxW, maxLines);
     const safeLines = lines.length > 0 ? lines : ['—'];
     safeLines.forEach((ln, idx) => {
-      ctx.fillText(ln, contentX + contentW, y + idx * 27);
+      ctx.fillText(ln, contentX + contentW, y + idx * 25);
     });
-    const rowH = safeLines.length * 27 + 14;
+    const rowH = safeLines.length * 25 + 13;
 
     ctx.strokeStyle = '#F1F5F9';
     ctx.lineWidth = 1.5;
@@ -796,22 +984,36 @@ export async function buildPngReciboPagoFile(args: {
 
   const cleanConcepto = sanitizeConceptoPartidas(pago.proyectoConcepto);
   const metodoLabel = METODO_PAGO_LABELS[pago.metodoPago] || 'Transferencia';
-  const entregaLabel = (pago.fechaEntregaEstimada || '').trim() || 'Por confirmar con el cliente';
+  const closingDateFallback =
+    formatDateEsMxShort(pago.fecha) || fechaHoraLabel.slice(0, 10) || 'Hoy';
+  const entregaLabel =
+    (pago.fechaEntregaEstimada || '').trim() ||
+    (isLiquidado ? closingDateFallback : 'Por confirmar con el cliente');
 
   drawRow('Cliente', pago.clienteNombre || 'Cliente', true, 1);
   drawRow('Concepto', cleanConcepto || `Cotización ${cotFolioLabel}`, false, 2);
   drawRow('Método de pago', metodoLabel, true, 1);
   drawRow('Cotización', cotFolioLabel, true, 1);
-  drawRow('Entrega estimada', entregaLabel, false, 1);
+  drawRow(visualSpec.fechaEntregaLabel, entregaLabel, false, 1);
 
-  // Sección compacta Abonos registrados (N)
-  const sortedHistory = [...historialPagosProyecto].sort((a, b) => a.createdAt - b.createdAt);
-  const hasCurrent = sortedHistory.some((r) => r.id === pago.id || r.folio === pago.folio);
-  const fullHistory = hasCurrent ? sortedHistory : [...sortedHistory, pago];
-  const visibleHistory = fullHistory.slice(-3);
+  // Posicionamiento anclado al pie para Firmas + Recuadro legal/cierre + Pie gratis
+  const footerLineReserve = showFreeBrandingFooter ? 36 : 8;
+  const legalBoxH = isLiquidado ? 74 : 96;
+  const legalY = cardY + cardH - zigzagH - footerLineReserve - legalBoxH - 12;
+  const sigBlockH = 120;
+  const sigY = legalY - sigBlockH - 14;
 
-  y += 8;
-  const historyBoxH = 38 + visibleHistory.length * 30 + (fullHistory.length > 3 ? 22 : 6);
+  // Sección Abonos registrados (N): lista TODOS los pagos en orden cronológico para cuadrar exacto con el total
+  y += 6;
+  const availableHistoryH = Math.max(88, sigY - y - 12);
+  const paymentCount = fullHistory.length;
+  const useTwoColHistory = paymentCount > 7;
+  const rowsNeeded = useTwoColHistory ? Math.ceil(paymentCount / 2) : paymentCount;
+  const histHeaderH = 36;
+  const maxRowStep = Math.floor((availableHistoryH - histHeaderH - 10) / Math.max(1, rowsNeeded));
+  const rowStep = Math.max(19, Math.min(28, maxRowStep));
+  const historyBoxH = Math.min(availableHistoryH, histHeaderH + rowsNeeded * rowStep + 10);
+
   drawRoundedRectPath(ctx, contentX, y, contentW, historyBoxH, 12);
   ctx.fillStyle = '#F8FAFC';
   ctx.fill();
@@ -822,55 +1024,58 @@ export async function buildPngReciboPagoFile(args: {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#1D4ED8';
   ctx.font = `800 19px ${SANS}`;
-  ctx.fillText(`Abonos registrados (${fullHistory.length})`, contentX + 18, y + 12);
+  ctx.fillText(`Abonos registrados (${paymentCount})`, contentX + 18, y + 10);
 
-  let histY = y + 40;
-  for (const item of visibleHistory) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#1E293B';
-    ctx.font = `700 19px ${MONO}`;
-    const itemDate = formatDateTimeEsMx(item.fechaHoraIso || item.createdAt).slice(0, 10);
-    const histLine = [
-      item.folio,
-      METODO_PAGO_LABELS[item.metodoPago] || 'Transferencia',
-      itemDate,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    ctx.fillText(histLine, contentX + 18, histY);
+  const histStartY = y + histHeaderH;
+  if (useTwoColHistory) {
+    const halfGap = 24;
+    const halfW = (contentW - 36 - halfGap) / 2;
+    const fontPx = rowStep <= 21 ? 14.5 : 16;
+    fullHistory.forEach((item, idx) => {
+      const col = idx < rowsNeeded ? 0 : 1;
+      const row = col === 0 ? idx : idx - rowsNeeded;
+      const rx = contentX + 18 + col * (halfW + halfGap);
+      const ry = histStartY + row * rowStep;
+      const metodoShort = METODO_PAGO_LABELS[item.metodoPago] || 'Transferencia';
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#047857';
-    ctx.font = `800 20px ${MONO}`;
-    ctx.fillText(formatMXN(item.monto), contentX + contentW - 18, histY);
-    histY += 30;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1E293B';
+      ctx.font = `700 ${fontPx}px ${MONO}`;
+      ctx.fillText(`${item.folio} · ${metodoShort}`, rx, ry);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#047857';
+      ctx.font = `800 ${fontPx}px ${MONO}`;
+      ctx.fillText(formatMXN(item.monto), rx + halfW, ry);
+    });
+  } else {
+    const fontPx = rowStep <= 22 ? 16 : rowStep <= 25 ? 17.5 : 18.5;
+    fullHistory.forEach((item, idx) => {
+      const ry = histStartY + idx * rowStep;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1E293B';
+      ctx.font = `700 ${fontPx}px ${MONO}`;
+      const itemDate = formatDateTimeEsMx(item.fechaHoraIso || item.createdAt).slice(0, 10);
+      const histLine = [
+        item.folio,
+        METODO_PAGO_LABELS[item.metodoPago] || 'Transferencia',
+        itemDate,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      ctx.fillText(histLine, contentX + 18, ry);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#047857';
+      ctx.font = `800 ${fontPx + 0.5}px ${MONO}`;
+      ctx.fillText(formatMXN(item.monto), contentX + contentW - 18, ry);
+    });
   }
-
-  if (fullHistory.length > 3) {
-    const extraCount = fullHistory.length - 3;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#64748B';
-    ctx.font = `600 16px ${SANS}`;
-    ctx.fillText(
-      extraCount === 1
-        ? '+ 1 abono anterior incluido en el acumulado'
-        : `+ ${extraCount} abonos anteriores incluidos en el acumulado`,
-      contentX + 18,
-      histY - 2
-    );
-  }
-
-  // Posicionamiento anclado al pie para Firmas + Recuadro amarillo + Pie gratis
-  const footerLineReserve = showFreeBrandingFooter ? 36 : 8;
-  const legalBoxH = 98;
-  const legalY = cardY + cardH - zigzagH - footerLineReserve - legalBoxH - 12;
-  const sigBlockH = 128;
-  const sigY = Math.max(y + historyBoxH + 14, legalY - sigBlockH - 16);
 
   // Firmas lado a lado: Firma Taller y Firma Cliente
   const sigColGap = 36;
   const sigColW = (contentW - sigColGap) / 2;
-  const sigBoxH = 74;
+  const sigBoxH = 68;
 
   const drawSignatureCol = (
     colX: number,
@@ -884,7 +1089,7 @@ export async function buildPngReciboPagoFile(args: {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#94A3B8';
       ctx.font = `500 18px ${SANS}`;
-      ctx.fillText('Sin firma', colX + sigColW / 2, sigY + 42);
+      ctx.fillText('Sin firma', colX + sigColW / 2, sigY + 38);
     }
 
     ctx.strokeStyle = '#64748B';
@@ -904,7 +1109,7 @@ export async function buildPngReciboPagoFile(args: {
       ctx.font = `500 16px ${SANS}`;
       const sub = wrapCanvasText(ctx, sublabel, sigColW - 16, 1)[0];
       if (sub) {
-        ctx.fillText(sub, colX + sigColW / 2, sigY + sigBoxH + 34);
+        ctx.fillText(sub, colX + sigColW / 2, sigY + sigBoxH + 33);
       }
     }
   };
@@ -922,25 +1127,43 @@ export async function buildPngReciboPagoFile(args: {
     pago.clienteNombre
   );
 
-  // Recuadro amarillo de corte sobre medida al pie
+  // Recuadro al pie: azul suave si es Liquidación Total, amarillo de corte si es Anticipo/Abono
   drawRoundedRectPath(ctx, contentX, legalY, contentW, legalBoxH, 14);
-  ctx.fillStyle = '#FEF3C7';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#F59E0B';
-  ctx.stroke();
+  if (isLiquidado) {
+    ctx.fillStyle = '#EFF6FF';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#93C5FD';
+    ctx.stroke();
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#78350F';
-  ctx.font = `700 19.5px ${SANS}`;
-  const legalLines = wrapCanvasText(ctx, MANDATORY_TICKET_FOOTER_NOTE, contentW - 36, 3);
-  const legalTextTotalH = legalLines.length * 25;
-  const legalStartY = legalY + Math.max(12, Math.round((legalBoxH - legalTextTotalH) / 2));
-  legalLines.forEach((line, idx) => {
-    ctx.fillText(line, contentX + 18, legalStartY + idx * 25);
-  });
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1E40AF';
+    ctx.font = `700 21px ${SANS}`;
+    const noteLines = wrapCanvasText(ctx, visualSpec.footerNote, contentW - 44, 2);
+    const totalH = noteLines.length * 26;
+    const startY = legalY + Math.max(12, Math.round((legalBoxH - totalH) / 2));
+    noteLines.forEach((line, idx) => {
+      ctx.fillText(line, contentX + contentW / 2, startY + idx * 26);
+    });
+  } else {
+    ctx.fillStyle = '#FEF3C7';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#F59E0B';
+    ctx.stroke();
 
-  // Línea discreta en plan gratis (20px, #64748b, centrada justo debajo del aviso amarillo)
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#78350F';
+    ctx.font = `700 19.5px ${SANS}`;
+    const legalLines = wrapCanvasText(ctx, visualSpec.footerNote, contentW - 36, 3);
+    const legalTextTotalH = legalLines.length * 25;
+    const legalStartY = legalY + Math.max(12, Math.round((legalBoxH - legalTextTotalH) / 2));
+    legalLines.forEach((line, idx) => {
+      ctx.fillText(line, contentX + 18, legalStartY + idx * 25);
+    });
+  }
+
+  // Línea discreta en plan gratis (20px, #64748b, centrada al pie)
   if (showFreeBrandingFooter) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#64748b';

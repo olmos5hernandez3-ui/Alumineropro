@@ -6290,8 +6290,8 @@ function AppContent() {
             onQuickSelectEstado={handleSaveQuickEstado}
             savingEstado={savingMissingEstado}
             hasUnlimitedQuotes={hasUnlimitedQuotes}
+            hasActiveLicense={!showFreeBrandingFooter}
             freeQuotesUsed={freeQuotesUsed}
-            onOpenQuickExample={!proActive ? handleOpenQuickExample : undefined}
           />
         )}
 
