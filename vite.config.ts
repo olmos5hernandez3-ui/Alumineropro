@@ -10,12 +10,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readSharedAppVersion(): string {
   try {
     const src = fs.readFileSync(path.resolve(__dirname, 'src/utils/appVersion.ts'), 'utf-8');
-    const match = src.match(/export\s+const\s+APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    const match = src.match(/export\s+const\s+APP_VERSION(?:\s*:\s*string)?\s*=\s*['"]([^'"]+)['"]/);
     if (match && match[1]) return match[1].trim();
   } catch {
     // fallback if file cannot be read
   }
-  return '1.0.93';
+  return '1.0.95';
 }
 
 function injectVersionIntoSw(swContent: string, version: string): string {
@@ -38,6 +38,10 @@ function createAppVersionSyncPlugin(): Plugin {
         .replace(
           /(<link\s+rel=["']manifest["']\s+href=["']\/manifest\.json\?v=)[^"']*(["']\s*\/?>)/i,
           `$1${version}$2`
+        )
+        .replace(
+          /(expectedCache\s*=\s*['"])(?:aluminero-pro-v|alumineropro-v)[^'"]*(['"])/gi,
+          `$1alumineropro-v${version}$2`
         )
         .replace(
           /(\/sw\.js\?v=)[^'"\s)]+/gi,

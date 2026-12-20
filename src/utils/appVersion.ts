@@ -4,8 +4,8 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION: string = '1.0.93';
-export const APP_VERSION_SHORT: string = 'v93';
+export const APP_VERSION: string = '1.0.95';
+export const APP_VERSION_SHORT: string = 'v1.0.95';
 export const APP_VERSION_LABEL: string = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
@@ -16,6 +16,20 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.95',
+    shortLabel: 'v1.0.95',
+    title: 'Ticket de Anticipo 4:5 (1080×1350), marca blanca abierta, inicio simplificado, embudo y respaldo seguro',
+    summary:
+      'Ticket de Anticipo vertical 4:5 (1080 × 1350 px) con muescas laterales, zigzag inferior, WhatsApp en pares y ubicación deduplicada; marca blanca abierta en las 3 cotizaciones gratis con pie discreto solo en plan gratuito; pantalla inicial simplificada (QuickStartHero) con prueba de 3 días contextual; medición no bloqueante del embudo (aluminero_funnel_v1); respaldo y restauración inteligente sin duplicar folios ni tocar licencias vitalicias/cortesías; versión única v1.0.95 y caché PWA alumineropro-v1.0.95.',
+  },
+  {
+    version: '1.0.94',
+    shortLabel: 'v1.0.94',
+    title: 'Inicio en modo Básico por defecto, pantalla gratuita despejada y versión v1.0.94 uniforme',
+    summary:
+      'Inicialización por defecto en modo Básico para usuarios nuevos respetando cambio manual a Experto, ocultamiento del globo flotante automático del robot en versión gratuita hasta tocarlo, espacio inferior pb-24 contra empalmes, selector de Estado exclusivo dentro de Bolsa de Materiales en modo Básico y versión v1.0.94 uniforme en encabezado y pie de página.',
+  },
   {
     version: '1.0.93',
     shortLabel: 'v93',

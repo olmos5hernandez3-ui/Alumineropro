@@ -1037,6 +1037,20 @@
         "imagesOmittedForSizeLimit",
         "catalogoJson"
       ]
+    },
+    "WorkshopBackup": {
+      "title": "WorkshopBackup",
+      "description": "Respaldo sincronizado de precios, cotizaciones, abonos, firmas, inventario, sobrantes y referencia de licencia propiedad del usuario autenticado.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "schemaVersion": { "type": "number" },
+        "backupJson": { "type": "string", "minLength": 2, "maxLength": 900000 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "deviceId", "appVersion", "schemaVersion", "backupJson", "updatedAt"]
     }
   },
   "firestore": {
@@ -1155,6 +1169,10 @@
     "/visitas_por_estado/{estadoId}": {
       "schema": { "$ref": "#/entities/VisitaEstado" },
       "description": "Conteo agregado de visitas automáticas por Estado de México (incremento +1 silencioso por sesión sin PII; lectura y borrado exclusivos de administrador)."
+    },
+    "/workshop_backups/{userId}": {
+      "schema": { "$ref": "#/entities/WorkshopBackup" },
+      "description": "Respaldo automático y recuperación del taller por usuario autenticado (acceso exclusivo del propietario o administrador)."
     }
   }
 }

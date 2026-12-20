@@ -8,6 +8,12 @@ import {
   PagoProyectoRecord,
   TIPO_COMPROBANTE_LABELS,
 } from './finanzasLogic';
+import {
+  deduplicateLocationSegments,
+  formatMxWhatsappPairs,
+  FREE_BRANDING_FOOTER_TEXT,
+  sanitizeConceptoPartidas,
+} from './reciboPngExport';
 
 export interface ReciboPagoPdfResult {
   blob: Blob;
@@ -112,8 +118,14 @@ export async function buildPdfReciboPagoFile(args: {
   pago: PagoProyectoRecord;
   taller: TallerConfig;
   historialPagosProyecto?: PagoProyectoRecord[];
+  showFreeBrandingFooter?: boolean;
 }): Promise<ReciboPagoPdfResult> {
-  const { pago, taller, historialPagosProyecto = [] } = args;
+  const {
+    pago,
+    taller,
+    historialPagosProyecto = [],
+    showFreeBrandingFooter = false,
+  } = args;
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'letter' });
 
@@ -149,15 +161,18 @@ export async function buildPdfReciboPagoFile(args: {
   }
 
   const workshopTitle = (taller.nombre || 'Mi Taller de Aluminio y Vidrio').trim();
+  const formattedWa = formatMxWhatsappPairs(taller.tel);
   const contactBits = [
-    taller.tel ? `WhatsApp / Tel: ${taller.tel}` : '',
+    formattedWa ? `WhatsApp / Tel: ${formattedWa}` : '',
     taller.responsable ? `Resp: ${taller.responsable}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
-  const addressBits = [taller.ubicacion, taller.municipio, taller.estado]
-    .filter((v, i, arr) => Boolean(v && v.trim()) && arr.indexOf(v) === i)
-    .join(', ');
+  const addressBits = deduplicateLocationSegments(
+    taller.ubicacion,
+    taller.municipio,
+    taller.estado
+  );
 
   doc.setTextColor(...headerSpec.theme.textRgb);
   doc.setFont('helvetica', 'bold');
@@ -252,7 +267,8 @@ export async function buildPdfReciboPagoFile(args: {
   doc.text(`Teléfono: ${pago.clienteTelefono || 'No especificado'}`, 18, y + 18.2);
   doc.text(`Cotización ref.: ${pago.cotizacionFolio}`, 122, y + 18.2);
 
-  const conceptoLines = doc.splitTextToSize(`Concepto: ${pago.proyectoConcepto}`, 178) as string[];
+  const conceptoLimpio = sanitizeConceptoPartidas(pago.proyectoConcepto);
+  const conceptoLines = doc.splitTextToSize(`Concepto: ${conceptoLimpio}`, 178) as string[];
   doc.text(conceptoLines[0] || '', 18, y + 23.8);
 
   const entregaText = pago.fechaEntregaEstimada
@@ -416,6 +432,13 @@ export async function buildPdfReciboPagoFile(args: {
   doc.setTextColor(146, 64, 14);
   const noteLines = doc.splitTextToSize(`NOTA IMPORTANTE: ${MANDATORY_TICKET_FOOTER_NOTE}`, 180) as string[];
   doc.text(noteLines, 18, footerY + 5.4);
+
+  if (showFreeBrandingFooter) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(100, 116, 139); // #64748b
+    doc.text(FREE_BRANDING_FOOTER_TEXT, 108, footerY + 18.2, { align: 'center' });
+  }
 
   const blob = doc.output('blob');
   const filename = buildReciboPagoPdfFilename(pago.folio, pago.clienteNombre);

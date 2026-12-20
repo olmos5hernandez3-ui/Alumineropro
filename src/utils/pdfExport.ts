@@ -43,6 +43,7 @@ import {
   formatClabeDisplay,
   hasTallerBankData,
 } from './presupuestoInteractivo';
+import { FREE_BRANDING_FOOTER_TEXT } from './reciboPngExport';
 
 const APERTURA_LABELS: Record<string, string> = {
   corrediza: 'Corrediza',
@@ -736,6 +737,7 @@ export interface CotizacionPdfOptions {
   signatureDataUrl?: string;
   acceptedDateLabel?: string;
   interactiveQuoteUrl?: string;
+  showFreeBrandingFooter?: boolean;
 }
 
 export interface CotizacionPdfBlobResult {
@@ -1053,6 +1055,15 @@ export async function generarPdfClienteBlob(
       sigLineY + 13.4,
       { align: 'center' }
     );
+  }
+
+  if (options?.showFreeBrandingFooter) {
+    const totalPages = doc.getNumberOfPages();
+    doc.setPage(totalPages);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(100, 116, 139); // #64748b
+    doc.text(FREE_BRANDING_FOOTER_TEXT, 108, 272.5, { align: 'center' });
   }
 
   const blob = doc.output('blob');

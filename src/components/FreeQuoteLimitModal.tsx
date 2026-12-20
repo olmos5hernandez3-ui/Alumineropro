@@ -9,6 +9,9 @@ interface Props {
   open: boolean;
   usedCount?: number;
   deviceId?: string;
+  canActivateWelcome3Days?: boolean;
+  onActivateWelcome3Days?: () => void;
+  onWhatsappClick?: () => void;
   onClose: () => void;
   onOpenProPlans: () => void;
 }
@@ -17,6 +20,9 @@ export const FreeQuoteLimitModal: React.FC<Props> = ({
   open,
   usedCount = 3,
   deviceId = '',
+  canActivateWelcome3Days = false,
+  onActivateWelcome3Days,
+  onWhatsappClick,
   onClose,
   onOpenProPlans,
 }) => {
@@ -77,6 +83,20 @@ export const FreeQuoteLimitModal: React.FC<Props> = ({
           </p>
 
           <div className="pt-2 flex flex-col gap-2.5">
+            {canActivateWelcome3Days && onActivateWelcome3Days && (
+              <button
+                type="button"
+                id="btn-free-quote-limit-trial-3d"
+                onClick={() => {
+                  onClose();
+                  onActivateWelcome3Days();
+                }}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white font-black text-[14.5px] shadow-lg cursor-pointer transition-transform active:scale-[0.98]"
+              >
+                🎁 Activa tus 3 Días PRO Gratis
+              </button>
+            )}
+
             <button
               type="button"
               id="btn-free-quote-limit-ver-planes"
@@ -94,6 +114,7 @@ export const FreeQuoteLimitModal: React.FC<Props> = ({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => onWhatsappClick?.()}
               className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 font-extrabold text-[12.5px] inline-flex items-center justify-center gap-2 no-underline transition-colors"
             >
               <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />

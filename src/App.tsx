@@ -144,6 +144,13 @@ import {
 } from './utils/freeQuoteLimitLogic';
 import { FreeQuoteLimitModal } from './components/FreeQuoteLimitModal';
 import { recordLocalSectionVisit } from './utils/marginTrafficLight';
+import { shouldShowFreeBrandingFooter } from './utils/reciboPngExport';
+import { resolveFunnelPlanType, trackFunnelEvent } from './utils/funnelMetrics';
+import {
+  scheduleWorkshopBackgroundSync,
+  type WorkshopSyncLocalState,
+} from './utils/workshopSync';
+import { FINANZAS_UPDATED_EVENT } from './utils/finanzasLogic';
 import {
   addReferralHistoryRecord,
   AdminKeyRecord,
@@ -581,6 +588,31 @@ function AppContent() {
         nowMs: nowTs,
       }),
     [proActive, hasFullAccess, isTrialActive, effectiveLicencia, nowTs]
+  );
+
+  const showFreeBrandingFooter = useMemo(
+    () =>
+      shouldShowFreeBrandingFooter({
+        proActive,
+        hasFullAccess,
+        isVitalicia: fullAccess.isVitalicia,
+        licencia: effectiveLicencia,
+        nowMs: nowTs,
+      }),
+    [proActive, hasFullAccess, fullAccess.isVitalicia, effectiveLicencia, nowTs]
+  );
+
+  const funnelPlanType = useMemo(
+    () =>
+      resolveFunnelPlanType({
+        proActive,
+        hasFullAccess,
+        isTrialActive,
+        isVitalicia: fullAccess.isVitalicia,
+        licencia: effectiveLicencia,
+        nowMs: nowTs,
+      }),
+    [proActive, hasFullAccess, isTrialActive, fullAccess.isVitalicia, effectiveLicencia, nowTs]
   );
 
   useEffect(() => {
@@ -1090,6 +1122,8 @@ function AppContent() {
     computeFreeQuotesUsedCount({ cotizacionesGuardadas: loadCotizacionesGuardadas() })
   );
   const [freeQuoteLimitModalOpen, setFreeQuoteLimitModalOpen] = useState<boolean>(false);
+  const [saveQuoteTrialOfferOpen, setSaveQuoteTrialOfferOpen] = useState<boolean>(false);
+  const firstQuoteCalculatedTrackedRef = useRef<boolean>(false);
   const [isDemoExampleActive, setIsDemoExampleActive] = useState<boolean>(false);
   const [demoAutoOpenTramosToken, setDemoAutoOpenTramosToken] = useState<number>(0);
   const [pendingLevBatch, setPendingLevBatch] = useState<{
@@ -2502,6 +2536,127 @@ function AppContent() {
     ]
   );
 
+  const canActivateWelcome3Days =
+    !proActive && !hasFullAccess && !promoColegaUsage.promo_colega_usada;
+
+  const handleTrackTrialModalOpened = useCallback(() => {
+    trackFunnelEvent('trial_modal_opened', funnelPlanType);
+  }, [funnelPlanType]);
+
+  const handleTrackProWhatsappClicked = useCallback(() => {
+    trackFunnelEvent('pro_whatsapp_clicked', funnelPlanType);
+  }, [funnelPlanType]);
+
+  useEffect(() => {
+    if (displayedView === 'trabajo' && cot.totalFinal > 0 && !firstQuoteCalculatedTrackedRef.current) {
+      firstQuoteCalculatedTrackedRef.current = true;
+      trackFunnelEvent('first_quote_calculated', funnelPlanType);
+    }
+  }, [displayedView, cot.totalFinal, funnelPlanType]);
+
+  useEffect(() => {
+    if (freeQuoteLimitModalOpen) {
+      trackFunnelEvent('trial_modal_opened', funnelPlanType);
+    }
+  }, [freeQuoteLimitModalOpen, funnelPlanType]);
+
+  useEffect(() => {
+    if (saveQuoteTrialOfferOpen) {
+      trackFunnelEvent('trial_modal_opened', funnelPlanType);
+    }
+  }, [saveQuoteTrialOfferOpen, funnelPlanType]);
+
+  // Respaldo automático en segundo plano para recuperación al cambiar de celular (solo con sesión iniciada)
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    scheduleWorkshopBackgroundSync({
+      deviceId,
+      licencia: licenciaRef.current,
+      taller,
+      hoja,
+      historial,
+      inventario,
+      inventarioHerrajes,
+      hojasVidrio,
+      obrasAprobadas,
+      sobrantes,
+      sobrantesVidrio,
+      formulas,
+      notas,
+    });
+  }, [
+    firebaseUser?.uid,
+    deviceId,
+    taller,
+    hoja,
+    historial,
+    inventario,
+    inventarioHerrajes,
+    hojasVidrio,
+    obrasAprobadas,
+    sobrantes,
+    sobrantesVidrio,
+    formulas,
+    notas,
+    cotizacionesCount,
+  ]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid || typeof window === 'undefined') return;
+    const onWorkshopDataChanged = () => {
+      scheduleWorkshopBackgroundSync({
+        deviceId,
+        licencia: licenciaRef.current,
+        taller,
+        hoja,
+        historial,
+        inventario,
+        inventarioHerrajes,
+        hojasVidrio,
+        obrasAprobadas,
+        sobrantes,
+        sobrantesVidrio,
+        formulas,
+        notas,
+      });
+    };
+    window.addEventListener(FINANZAS_UPDATED_EVENT, onWorkshopDataChanged);
+    window.addEventListener('aluminero:cotizaciones-updated', onWorkshopDataChanged);
+    return () => {
+      window.removeEventListener(FINANZAS_UPDATED_EVENT, onWorkshopDataChanged);
+      window.removeEventListener('aluminero:cotizaciones-updated', onWorkshopDataChanged);
+    };
+  }, [
+    firebaseUser?.uid,
+    deviceId,
+    taller,
+    hoja,
+    historial,
+    inventario,
+    inventarioHerrajes,
+    hojasVidrio,
+    obrasAprobadas,
+    sobrantes,
+    sobrantesVidrio,
+    formulas,
+    notas,
+  ]);
+
+  const handleWorkshopStateRestored = useCallback((restored: WorkshopSyncLocalState) => {
+    setTaller(restored.taller);
+    setHoja(restored.hoja);
+    setHistorial(restored.historial);
+    setInventario(restored.inventario);
+    setInventarioHerrajes(restored.inventarioHerrajes);
+    setHojasVidrio(restored.hojasVidrio);
+    setObrasAprobadas(restored.obrasAprobadas);
+    setSobrantes(restored.sobrantes);
+    setSobrantesVidrio(restored.sobrantesVidrio);
+    setFormulas(restored.formulas);
+    setNotas(restored.notas);
+    setCotizacionesCount(restored.cotizacionesGuardadas.length);
+  }, []);
+
   const applyFrameState = useCallback(
     (
       next: NavFrame,
@@ -3811,6 +3966,9 @@ function AppContent() {
         isDemoExample: false,
       });
       setFreeQuotesUsed(nextUsed);
+      if (canActivateWelcome3Days) {
+        setSaveQuoteTrialOfferOpen(true);
+      }
       void syncDeviceToCloud({
         deviceId,
         cliente: String(hoja.proyecto || '').trim() || taller.nombre || '',
@@ -5589,14 +5747,18 @@ function AppContent() {
     try {
       const lastRecordedVersion = localStorage.getItem('aluminero_last_app_version_v1');
       if (lastRecordedVersion !== APP_VERSION) {
-        const expectedCacheName = `aluminero-pro-v${APP_VERSION}`;
+        const expectedCacheName = `alumineropro-v${APP_VERSION}`;
         if ('caches' in window) {
           window.caches
             .keys()
             .then((keys) =>
               Promise.all(
                 keys
-                  .filter((key) => key !== expectedCacheName)
+                  .filter(
+                    (key) =>
+                      key !== expectedCacheName &&
+                      (key.startsWith('alumineropro-') || key.startsWith('aluminero-pro-'))
+                  )
                   .map((key) => window.caches.delete(key))
               )
             )
@@ -6204,6 +6366,9 @@ function AppContent() {
                 ]);
                 setReferencia('');
                 showToast('Cotización guardada en historial', true);
+                if (canActivateWelcome3Days) {
+                  setSaveQuoteTrialOfferOpen(true);
+                }
               });
             }}
             onRequireRegistration={requestRegistrationForAction}
@@ -6291,6 +6456,10 @@ function AppContent() {
             hasUnlimitedQuotes={hasUnlimitedQuotes}
             freeQuotesUsed={freeQuotesUsed}
             onOpenFreeQuoteLimitModal={() => setFreeQuoteLimitModalOpen(true)}
+            showFreeBrandingFooter={showFreeBrandingFooter}
+            canActivateWelcome3Days={canActivateWelcome3Days}
+            onActivateWelcome3Days={handleActivateWelcome3DaysTrial}
+            onTrialOfferOpened={handleTrackTrialModalOpened}
             onOpenProModal={() => openGlobalModal('pro')}
             onUpdateHoja={(patch) => setHoja((prev) => ({ ...prev, ...patch }))}
             onUpdateTaller={(patch) => setTaller((prev) => ({ ...prev, ...patch }))}
@@ -6497,6 +6666,9 @@ function AppContent() {
             referencePrices={referencePrices}
             misLineas={misLineas}
             onUpdateMisLineas={handleUpdateMisLineas}
+            showFreeBrandingFooter={showFreeBrandingFooter}
+            isCloudSignedIn={Boolean(firebaseUser?.uid)}
+            onWorkshopStateRestored={handleWorkshopStateRestored}
             onShowToast={showToast}
           />
         )}
@@ -6514,6 +6686,7 @@ function AppContent() {
             onGenerarContrato={handleGenerarContratoDesdeCotizacion}
             onCargarEnModulacion={handleCargarCotizacionEnModulacion}
             onEditarActualizarCotizacion={handleEditarActualizarCotizacion}
+            showFreeBrandingFooter={showFreeBrandingFooter}
             onShowToast={showToast}
           />
         )}
@@ -6845,6 +7018,10 @@ function AppContent() {
               taller={taller}
               deviceId={deviceId}
               userUid={firebaseUser?.uid || null}
+              currentEstado={taller.estado || cloudProfileEstado}
+              detectedVisitorEstado={detectedVisitorEstado}
+              onQuickSelectEstado={handleSaveQuickEstado}
+              savingEstado={savingMissingEstado}
               onBack={requestBack}
               onShowToast={showToast}
             />
@@ -7309,6 +7486,7 @@ function AppContent() {
         tallerTel={taller.tel}
         referredById={referredById}
         onClose={requestBack}
+        onWhatsappProClick={handleTrackProWhatsappClicked}
         onActivateLic={async (lic) => {
           const normKey = (lic.activatedKey || '').trim().toUpperCase();
           const isColleague3d = isColleaguePromoPlan(lic.planCode, null, normKey);
@@ -8735,9 +8913,65 @@ function AppContent() {
         open={freeQuoteLimitModalOpen}
         usedCount={freeQuotesUsed}
         deviceId={deviceId}
+        canActivateWelcome3Days={canActivateWelcome3Days}
+        onActivateWelcome3Days={() => {
+          setFreeQuoteLimitModalOpen(false);
+          handleActivateWelcome3DaysTrial();
+        }}
+        onWhatsappClick={handleTrackProWhatsappClicked}
         onClose={() => setFreeQuoteLimitModalOpen(false)}
         onOpenProPlans={() => openGlobalModal('pro')}
       />
+
+      {saveQuoteTrialOfferOpen && canActivateWelcome3Days && (
+        <div
+          id="modal-contextual-trial-save-quote"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Activa tus 3 Días PRO Gratis"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9500] w-[min(94vw,460px)] rounded-2xl border border-amber-300 bg-gradient-to-br from-[#0B2545] to-[#1D4ED8] text-white p-4 shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="m-0 text-[13.5px] font-black leading-snug">
+                🎁 Activa tus 3 Días PRO Gratis
+              </p>
+              <p className="m-0 mt-1 text-[11.5px] text-blue-100 leading-snug">
+                Desbloquea cotizaciones ilimitadas, respaldo en la nube y documentos 100% marca blanca sin marca al pie.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="btn-close-contextual-trial-save-quote"
+              onClick={() => setSaveQuoteTrialOfferOpen(false)}
+              aria-label="Cerrar oferta de prueba"
+              className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 text-white border-0 font-bold text-[14px] cursor-pointer shrink-0"
+            >
+              ×
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setSaveQuoteTrialOfferOpen(false)}
+              className="min-h-[36px] px-3 rounded-xl border border-white/30 bg-transparent hover:bg-white/10 text-white text-[12px] font-bold cursor-pointer"
+            >
+              Ahora no
+            </button>
+            <button
+              type="button"
+              id="btn-contextual-trial-save-quote-activate"
+              onClick={() => {
+                setSaveQuoteTrialOfferOpen(false);
+                handleActivateWelcome3DaysTrial();
+              }}
+              className="min-h-[36px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[12.5px] font-black border-0 cursor-pointer shadow-md"
+            >
+              Activar 3 Días PRO Gratis
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

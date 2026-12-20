@@ -28,7 +28,9 @@ import {
   normalizeEstadoMexico,
   TODO_MEXICO_FILTER,
   type EstadoFilterValue,
+  type EstadoMexico,
 } from '../utils/mexicoStates';
+import { GENTLE_ESTADO_NOTICE_TEXT } from '../utils/userEstadoLogic';
 import {
   buildMarketplaceWhatsAppUrl,
   createMarketplacePost,
@@ -55,6 +57,10 @@ interface BolsaMaterialesViewProps {
   taller: TallerConfig;
   deviceId: string;
   userUid?: string | null;
+  currentEstado?: string;
+  detectedVisitorEstado?: string;
+  onQuickSelectEstado?: (estado: EstadoMexico) => Promise<void> | void;
+  savingEstado?: boolean;
   onBack: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
@@ -115,16 +121,22 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
   taller,
   deviceId,
   userUid,
+  currentEstado = '',
+  detectedVisitorEstado = '',
+  onQuickSelectEstado,
+  savingEstado = false,
   onBack,
   onShowToast,
 }) => {
+  const resolvedSavedEstado = normalizeEstadoMexico(currentEstado || taller.estado);
+  const resolvedDetectedEstado = normalizeEstadoMexico(detectedVisitorEstado);
   const defaultUserEstado: EstadoFilterValue = useMemo(() => {
     return (
-      normalizeEstadoMexico(taller.estado) ||
+      resolvedSavedEstado ||
       inferEstadoFromUbicacion(taller.ubicacion) ||
       TODO_MEXICO_FILTER
     );
-  }, [taller.estado, taller.ubicacion]);
+  }, [resolvedSavedEstado, taller.ubicacion]);
 
   const [posts, setPosts] = useState<MarketplacePost[]>(() => loadMarketplaceLocal());
   const [loading, setLoading] = useState(false);
@@ -523,6 +535,66 @@ export const BolsaMaterialesView: React.FC<BolsaMaterialesViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Selector rápido de Estado de Bolsa de Materiales (solo al entrar a Bolsa si aún no tiene Estado guardado) */}
+      {!resolvedSavedEstado && onQuickSelectEstado && (
+        <div
+          id="bolsa-gentle-estado-notice"
+          role="region"
+          aria-label="Seleccionar tu Estado para Bolsa de Materiales"
+          className="rounded-2xl border border-sky-300 dark:border-sky-500/45 bg-gradient-to-br from-sky-50 via-white to-emerald-50/70 dark:from-[#0C2234] dark:via-[#0F273B] dark:to-[#0C2A2A] p-3.5 shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-sky-600/15 dark:bg-sky-400/20 border border-sky-400/40 text-sky-700 dark:text-sky-300 inline-flex items-center justify-center shrink-0 mt-0.5">
+              <MapPin className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="m-0 text-[12.5px] sm:text-[13px] font-bold text-slate-800 dark:text-slate-100 leading-snug">
+                {GENTLE_ESTADO_NOTICE_TEXT}
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <select
+                  id="sel-bolsa-quick-estado"
+                  aria-label="Elige tu Estado en un toque"
+                  value=""
+                  disabled={savingEstado}
+                  onChange={(e) => {
+                    const picked = normalizeEstadoMexico(e.target.value);
+                    if (picked) {
+                      setEstadoFilter(picked);
+                      setDraftEstado(picked);
+                      void onQuickSelectEstado(picked);
+                    }
+                  }}
+                  className="flex-1 min-w-[205px] max-w-[300px] min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/70 dark:border-sky-400/50 bg-white dark:bg-[#081724] text-slate-900 dark:text-white text-[12.5px] font-extrabold outline-none focus:ring-2 focus:ring-sky-500/50 cursor-pointer disabled:opacity-60"
+                >
+                  <option value="">Selecciona tu Estado (1 toque)...</option>
+                  {ESTADOS_MEXICO.map((est) => (
+                    <option key={est} value={est}>
+                      {est}
+                    </option>
+                  ))}
+                </select>
+                {resolvedDetectedEstado && (
+                  <button
+                    type="button"
+                    id="btn-bolsa-quick-detected-estado"
+                    disabled={savingEstado}
+                    onClick={() => {
+                      setEstadoFilter(resolvedDetectedEstado);
+                      setDraftEstado(resolvedDetectedEstado);
+                      void onQuickSelectEstado(resolvedDetectedEstado);
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[12px] font-extrabold whitespace-nowrap cursor-pointer transition-all active:scale-95 disabled:opacity-60"
+                  >
+                    Usar {resolvedDetectedEstado}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Formulario rápido de publicación */}
       {formOpen && (

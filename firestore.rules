@@ -1457,5 +1457,44 @@ service cloud.firestore {
         );
       allow delete: if isValidId(estadoId) && isAdmin();
     }
+
+    // =========================================================================
+    // 8. RESPALDO AUTOMÁTICO Y RECUPERACIÓN DEL TALLER (PROPIETARIO O ADMIN)
+    // =========================================================================
+    function isValidWorkshopBackupDoc(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'deviceId', 'appVersion', 'schemaVersion', 'backupJson', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'deviceId', 'appVersion', 'schemaVersion', 'backupJson', 'updatedAt'
+        ])
+        && isValidReqString(data, 'uid', 3, 128)
+        && data.uid == userId
+        && isValidOptString(data, 'deviceId', 64)
+        && isValidReqString(data, 'appVersion', 1, 32)
+        && data.schemaVersion is int
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 100
+        && data.backupJson is string
+        && data.backupJson.size() >= 2
+        && data.backupJson.size() <= 900000
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    match /workshop_backups/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isValidWorkshopBackupDoc(incoming(), userId)
+        && (isOwner(userId) || isAdmin());
+      allow update: if isValidId(userId)
+        && isValidWorkshopBackupDoc(incoming(), userId)
+        && incoming().uid == existing().uid
+        && (isOwner(userId) || isAdmin())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'deviceId', 'appVersion', 'schemaVersion', 'backupJson', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
   }
 }

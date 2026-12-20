@@ -1,5 +1,5 @@
 import { buildWhatsAppDirectUrl, round2 } from './alumineroLogic';
-import { formatMXN, TallerConfig } from './storageHelpers';
+import { formatMXN, LicenciaState, TallerConfig } from './storageHelpers';
 import {
   formatDateTimeEsMx,
   MANDATORY_TICKET_FOOTER_NOTE,
@@ -7,6 +7,10 @@ import {
   PagoProyectoRecord,
   TIPO_COMPROBANTE_LABELS,
 } from './finanzasLogic';
+
+export const TICKET_PNG_WIDTH = 1080;
+export const TICKET_PNG_HEIGHT = 1350;
+export const FREE_BRANDING_FOOTER_TEXT = 'Hecho con alumineropro.pages.dev';
 
 export interface ReciboPagoPngResult {
   blob: Blob;
@@ -17,6 +21,125 @@ export interface ReciboPagoPngResult {
 }
 
 export type QuickAnticipoPct = 50 | 60;
+
+/**
+ * Formatea un teléfono / WhatsApp mexicano de 10 dígitos en formato XX XXXX XXXX.
+ * Si incluye prefijo +52 / 52 / 521 sobre 10 dígitos, lo normaliza a XX XXXX XXXX.
+ */
+export function formatMxWhatsappPairs(raw?: string | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/\D+/g, '');
+  let local10 = '';
+  if (digits.length === 10) {
+    local10 = digits;
+  } else if (digits.length === 12 && digits.startsWith('52')) {
+    local10 = digits.slice(2);
+  } else if (digits.length === 13 && digits.startsWith('521')) {
+    local10 = digits.slice(3);
+  }
+  if (local10.length === 10) {
+    return `${local10.slice(0, 2)} ${local10.slice(2, 6)} ${local10.slice(6, 10)}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Combina segmentos de ubicación separados por coma eliminando duplicados
+ * (insensible a mayúsculas y acentos), por ejemplo:
+ * ("Tlayacapan, Morelos", "Tlayacapan", "Morelos") -> "Tlayacapan, Morelos".
+ */
+export function deduplicateLocationSegments(
+  ...parts: Array<string | undefined | null>
+): string {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  for (const part of parts) {
+    if (!part) continue;
+    const segments = String(part).split(',');
+    for (const seg of segments) {
+      const clean = seg.trim().replace(/\s+/g, ' ');
+      if (!clean) continue;
+      const key = clean
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        ordered.push(clean);
+      }
+    }
+  }
+
+  return ordered.join(', ');
+}
+
+/**
+ * Devuelve singular/plural real sin paréntesis dobles: "1 partida" o "N partidas".
+ */
+export function formatPartidasCountLabel(count: number): string {
+  const n = Math.max(1, Math.round(Number(count) || 1));
+  return n === 1 ? '1 partida' : `${n} partidas`;
+}
+
+/**
+ * Normaliza un concepto para usar singular/plural real ("1 partida" / "N partidas")
+ * y evitar paréntesis dobles como "((1 partida))" o "partida(s)".
+ */
+export function sanitizeConceptoPartidas(rawConcepto?: string | null): string {
+  const base = String(rawConcepto ?? '').trim();
+  if (!base) return '';
+
+  let clean = base.replace(/(\d+)\s*partida\(s\)/gi, (_m, numStr: string) =>
+    formatPartidasCountLabel(Number(numStr))
+  );
+  // Eliminar paréntesis dobles redundantes como "((1 partida))"
+  while (/\(\s*\(([^()]+)\)\s*\)/.test(clean)) {
+    clean = clean.replace(/\(\s*\(([^()]+)\)\s*\)/g, '($1)');
+  }
+  return clean.replace(/\s+/g, ' ').trim();
+}
+
+export interface BrandingLicenseEvaluationInput {
+  proActive?: boolean;
+  hasFullAccess?: boolean;
+  isVitalicia?: boolean;
+  licencia?: Partial<LicenciaState> | null;
+  nowMs?: number;
+}
+
+/**
+ * Evalúa si debe mostrarse la línea discreta de plan gratis
+ * ("Hecho con alumineropro.pages.dev") en tickets PNG y PDFs.
+ * - Plan gratis: true
+ * - Plan PRO, socio fundador, cortesía o vitalicia/perpetua activa: false
+ */
+export function shouldShowFreeBrandingFooter(input: BrandingLicenseEvaluationInput): boolean {
+  if (input.hasFullAccess || input.proActive || input.isVitalicia) {
+    return false;
+  }
+  const lic = input.licencia;
+  if (lic && lic.active !== false) {
+    const nowMs = input.nowMs ?? Date.now();
+    const notExpired =
+      lic.expiresAt === null || lic.expiresAt === undefined || Number(lic.expiresAt) > nowMs;
+    if (notExpired) {
+      const code = String(lic.planCode || '').trim().toUpperCase();
+      const label = String(lic.planLabel || '').trim().toLowerCase();
+      const hasPaidPlan =
+        lic.plan === 'pro' ||
+        lic.plan === 'vitalicia' ||
+        lic.isVitalicia === true ||
+        lic.cortesia === true ||
+        ['V', 'VITALICIO', 'M', 'Q', 'A', 'P', 'G'].includes(code) ||
+        /^D\d+$/.test(code) ||
+        /pro|vitalici|perpetu|socio\s*fundador|cortes[ií]a/.test(label);
+      if (hasPaidPlan) return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Determina qué botón rápido de anticipo (50% o 60%) corresponde al monto actual.
@@ -143,7 +266,6 @@ export async function shareTicketVisualViaWhatsApp(args: {
         if ((err as { name?: string })?.name === 'AbortError') {
           return { mode: 'cancelled' };
         }
-        // Si falló por otra razón, continúa al respaldo de descarga + wa.me
       }
     }
   }
@@ -215,6 +337,57 @@ function drawTopRoundedRectPath(
   ctx.closePath();
 }
 
+/**
+ * Traza la silueta del ticket con esquinas superiores redondeadas,
+ * muescas circulares laterales a la altura de la línea punteada
+ * y borde inferior en zigzag.
+ */
+function traceTicketCardPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  topRadius: number,
+  notchY: number,
+  notchRadius: number,
+  zigzagHeight: number,
+  zigzagToothWidth: number
+): void {
+  const right = x + w;
+  const bottomBase = y + h - zigzagHeight;
+  const teeth = Math.max(8, Math.round(w / zigzagToothWidth));
+  const actualToothW = w / teeth;
+
+  ctx.beginPath();
+  ctx.moveTo(x + topRadius, y);
+  ctx.arcTo(right, y, right, y + topRadius, topRadius);
+
+  // Borde derecho hasta muesca circular derecha
+  ctx.lineTo(right, notchY - notchRadius);
+  ctx.arc(right, notchY, notchRadius, -Math.PI / 2, Math.PI / 2, true);
+  ctx.lineTo(right, bottomBase);
+
+  // Borde inferior en zigzag (de derecha a izquierda)
+  for (let i = teeth - 1; i >= 0; i--) {
+    const toothRight = x + (i + 1) * actualToothW;
+    const toothMid = x + (i + 0.5) * actualToothW;
+    const toothLeft = x + i * actualToothW;
+    if (i === teeth - 1) {
+      ctx.lineTo(toothRight, bottomBase);
+    }
+    ctx.lineTo(toothMid, bottomBase + zigzagHeight);
+    ctx.lineTo(toothLeft, bottomBase);
+  }
+
+  // Borde izquierdo hasta muesca circular izquierda
+  ctx.lineTo(x, notchY + notchRadius);
+  ctx.arc(x, notchY, notchRadius, Math.PI / 2, -Math.PI / 2, true);
+  ctx.lineTo(x, y + topRadius);
+  ctx.arcTo(x, y, x + topRadius, y, topRadius);
+  ctx.closePath();
+}
+
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -236,7 +409,6 @@ function wrapCanvasText(
         lines.push(current);
         current = word;
       } else {
-        // Palabra más larga que maxWidth: recortar de forma segura
         let cut = word;
         while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxWidth) {
           cut = cut.slice(0, -1);
@@ -313,16 +485,27 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 /**
- * Renderiza el ticket visual de pago en un PNG de alta nitidez (1080px de ancho @2x)
- * replicando la tarjeta blanca/azul con logotipo, folio REC-XXX, tabla de importes,
- * historial de abonos, firmas digitales y nota legal obligatoria.
+ * Renderiza el Ticket de Anticipo / Comprobante de Pago en formato vertical 4:5
+ * exacto de 1080 × 1350 px (PNG descargable y compartible):
+ * - Paleta azul marino (#0B2545) y azul rey (#1D4ED8)
+ * - Muescas circulares laterales en la línea punteada y borde inferior en zigzag
+ * - WhatsApp formateado en pares (XX XXXX XXXX) y ubicación deduplicada
+ * - Monto destacado verde + 2 columnas (Total del proyecto / Saldo pendiente)
+ * - Filas limpias, Abonos registrados (N), Firmas lado a lado y recuadro amarillo legal
+ * - Pie discreto en plan gratis (#64748b, 20px): Hecho con alumineropro.pages.dev
  */
 export async function buildPngReciboPagoFile(args: {
   pago: PagoProyectoRecord;
   taller: TallerConfig;
   historialPagosProyecto?: PagoProyectoRecord[];
+  showFreeBrandingFooter?: boolean;
 }): Promise<ReciboPagoPngResult> {
-  const { pago, taller, historialPagosProyecto = [] } = args;
+  const {
+    pago,
+    taller,
+    historialPagosProyecto = [],
+    showFreeBrandingFooter = false,
+  } = args;
   if (typeof document === 'undefined') {
     throw new Error('La captura PNG del ticket requiere un entorno de navegador.');
   }
@@ -333,470 +516,445 @@ export async function buildPngReciboPagoFile(args: {
     loadImageSafe(pago.firmaClienteDataUrl),
   ]);
 
-  const SANS = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+  const SANS =
+    '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const MONO =
+    '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 
-  const logicalW = 540;
-  const outerPad = 16;
-  const cardX = outerPad;
-  const cardY = outerPad;
-  const cardW = logicalW - outerPad * 2;
-  const innerPad = 20;
-  const contentX = cardX + innerPad;
-  const contentW = cardW - innerPad * 2;
-
-  const workshopTitle = (taller.nombre || 'Mi Taller de Aluminio y Vidrio').trim();
-  const workshopTel = (taller.tel || '').trim();
-  const workshopAddress = [taller.ubicacion, taller.municipio, taller.estado]
-    .filter((v, i, arr) => Boolean(v && v.trim()) && arr.indexOf(v) === i)
-    .join(', ');
-  const fechaHoraLabel = formatDateTimeEsMx(pago.fechaHoraIso || pago.createdAt);
-  const isLiquidado = pago.tipo === 'liquidacion' || pago.saldoPendienteSnapshot <= 0.01;
-  const tipoLabel = TIPO_COMPROBANTE_LABELS[pago.tipo];
-  const metodoLabel = METODO_PAGO_LABELS[pago.metodoPago];
-
-  const sortedHistory = [...historialPagosProyecto].sort((a, b) => a.createdAt - b.createdAt);
-  const hasCurrent = sortedHistory.some((r) => r.id === pago.id || r.folio === pago.folio);
-  const fullHistory = hasCurrent ? sortedHistory : [...sortedHistory, pago];
-  const visibleHistory = fullHistory.slice(0, 6);
-
-  // Canvas temporal para medir texto con precisión
-  const measureCanvas = document.createElement('canvas');
-  const mctx = measureCanvas.getContext('2d');
-  if (!mctx) {
-    throw new Error('No se pudo inicializar el contexto 2D para generar la imagen del ticket.');
-  }
-
-  const logoBoxSize = 52;
-  const headerTextX = logoImg ? contentX + logoBoxSize + 12 : contentX;
-  const folioBlockW = 132;
-  const headerTextMaxW = Math.max(140, contentX + contentW - folioBlockW - headerTextX - 10);
-
-  mctx.font = `800 16px ${SANS}`;
-  const titleLines = wrapCanvasText(mctx, workshopTitle, headerTextMaxW, 2);
-  mctx.font = `500 11.5px ${SANS}`;
-  const telLines = workshopTel ? wrapCanvasText(mctx, `WhatsApp / Tel: ${workshopTel}`, headerTextMaxW, 1) : [];
-  const addrLines = workshopAddress ? wrapCanvasText(mctx, workshopAddress, headerTextMaxW, 2) : [];
-
-  const headerTextH =
-    titleLines.length * 20 +
-    (telLines.length ? 4 + telLines.length * 15 : 0) +
-    (addrLines.length ? 3 + addrLines.length * 14 : 0);
-  const headerH = Math.max(84, Math.max(logoImg ? logoBoxSize : 0, headerTextH) + 32);
-
-  // Medir filas de detalle
-  mctx.font = `700 12.5px ${SANS}`;
-  const detailValMaxW = contentW - 124;
-  const clienteLines = wrapCanvasText(mctx, pago.clienteNombre, detailValMaxW, 2);
-  mctx.font = `600 12px ${SANS}`;
-  const conceptoLines = wrapCanvasText(mctx, pago.proyectoConcepto, detailValMaxW, 3);
-  const entregaLines = pago.fechaEntregaEstimada
-    ? wrapCanvasText(mctx, pago.fechaEntregaEstimada, detailValMaxW, 2)
-    : [];
-
-  const detailsH =
-    Math.max(1, clienteLines.length) * 18 +
-    8 +
-    Math.max(1, conceptoLines.length) * 17 +
-    8 +
-    18 + // Método de pago
-    8 +
-    18 + // Cotización ref
-    (entregaLines.length > 0 ? 8 + entregaLines.length * 17 : 0);
-
-  // Altura caja financiera
-  const hasPrevios = pago.pagadoPrevioSnapshot > 0;
-  const financeBoxH = 16 + 22 + (hasPrevios ? 22 : 0) + 12 + 28 + 12 + 24 + 14;
-
-  // Altura historial
-  const showHistory = visibleHistory.length > 0;
-  const historyH = showHistory ? 24 + visibleHistory.length * 24 + 6 : 0;
-
-  // Altura observaciones (si existen)
-  mctx.font = `500 11.5px ${SANS}`;
-  const notasLines = pago.notas ? wrapCanvasText(mctx, `Observaciones: ${pago.notas}`, contentW, 2) : [];
-  const notasH = notasLines.length > 0 ? notasLines.length * 15 + 10 : 0;
-
-  // Altura firmas
-  const signaturesH = 92;
-
-  // Altura nota legal
-  mctx.font = `700 11.5px ${SANS}`;
-  const legalLines = wrapCanvasText(mctx, MANDATORY_TICKET_FOOTER_NOTE, contentW - 24, 4);
-  const legalBoxH = 20 + Math.max(2, legalLines.length) * 16;
-
-  const bodyPadTop = 18;
-  const titleRowH = 30;
-  const sectionGap = 16;
-  const cardH =
-    headerH +
-    bodyPadTop +
-    titleRowH +
-    14 +
-    detailsH +
-    sectionGap +
-    financeBoxH +
-    (showHistory ? sectionGap + historyH : 0) +
-    (notasH > 0 ? 10 + notasH : 0) +
-    sectionGap +
-    signaturesH +
-    sectionGap +
-    legalBoxH +
-    20;
-
-  const logicalH = cardH + outerPad * 2;
-  const scale = 2;
+  const W = TICKET_PNG_WIDTH; // 1080
+  const H = TICKET_PNG_HEIGHT; // 1350
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(logicalW * scale);
-  canvas.height = Math.round(logicalH * scale);
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('No se pudo renderizar el lienzo del comprobante.');
   }
 
-  ctx.scale(scale, scale);
   ctx.textBaseline = 'top';
 
-  // Fondo exterior sutil para resaltar la tarjeta en WhatsApp
-  ctx.fillStyle = '#F1F5F9';
-  ctx.fillRect(0, 0, logicalW, logicalH);
+  // Fondo exterior con sutil degradado azul/pizarra para enmarcar el ticket 4:5
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#E2E8F0');
+  bgGrad.addColorStop(1, '#DBEAFE');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
 
-  // Tarjeta principal blanca con sombra y borde nítido
+  const cardX = 40;
+  const cardY = 30;
+  const cardW = W - cardX * 2; // 1000
+  const cardH = H - 60; // 1290
+  const innerPad = 44;
+  const contentX = cardX + innerPad;
+  const contentW = cardW - innerPad * 2; // 912
+  const headerH = 204;
+  const notchY = 562;
+  const notchR = 22;
+  const zigzagH = 20;
+  const zigzagToothW = 28;
+  const topRadius = 28;
+
+  // Sombra + silueta principal blanca del ticket con muescas laterales y zigzag inferior
   ctx.save();
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 6;
-  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 14);
+  ctx.shadowColor = 'rgba(11, 37, 69, 0.20)';
+  ctx.shadowBlur = 30;
+  ctx.shadowOffsetY = 12;
+  traceTicketCardPath(ctx, cardX, cardY, cardW, cardH, topRadius, notchY, notchR, zigzagH, zigzagToothW);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
   ctx.restore();
 
-  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 14);
-  ctx.lineWidth = 1.25;
-  ctx.strokeStyle = '#CBD5E1';
-  ctx.stroke();
+  // Clip interno para garantizar bordes limpios dentro de la tarjeta
+  ctx.save();
+  traceTicketCardPath(ctx, cardX, cardY, cardW, cardH, topRadius, notchY, notchR, zigzagH, zigzagToothW);
+  ctx.clip();
 
-  // Encabezado azul marino (#0B2545)
-  drawTopRoundedRectPath(ctx, cardX, cardY, cardW, headerH, 14);
-  ctx.fillStyle = '#0B2545';
+  // Encabezado con degradado azul marino (#0B2545) a azul rey (#1D4ED8)
+  const headerGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + headerH);
+  headerGrad.addColorStop(0, '#0B2545');
+  headerGrad.addColorStop(0.7, '#103468');
+  headerGrad.addColorStop(1, '#1D4ED8');
+  drawTopRoundedRectPath(ctx, cardX, cardY, cardW, headerH, topRadius);
+  ctx.fillStyle = headerGrad;
   ctx.fill();
 
-  // Línea de acento inferior del encabezado
+  const isLiquidado = pago.tipo === 'liquidacion' || pago.saldoPendienteSnapshot <= 0.01;
   ctx.fillStyle = isLiquidado ? '#10B981' : '#38BDF8';
-  ctx.fillRect(cardX, cardY + headerH - 3, cardW, 3);
+  ctx.fillRect(cardX, cardY + headerH - 6, cardW, 6);
+
+  // Datos limpios del taller
+  const workshopTitle = (taller.nombre || 'Mi Taller de Aluminio y Vidrio').trim();
+  const formattedWa = formatMxWhatsappPairs(taller.tel);
+  const workshopAddress = deduplicateLocationSegments(
+    taller.ubicacion,
+    taller.municipio,
+    taller.estado
+  );
+  const fechaHoraLabel = formatDateTimeEsMx(pago.fechaHoraIso || pago.createdAt);
 
   // Logo del taller en caja blanca
+  const logoBoxSize = 104;
+  let headerTextX = contentX;
   if (logoImg) {
-    const logoY = cardY + Math.round((headerH - 3 - logoBoxSize) / 2);
-    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, 10);
+    const logoY = cardY + Math.round((headerH - 6 - logoBoxSize) / 2);
+    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, 18);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
-    drawImageContain(ctx, logoImg, contentX + 5, logoY + 5, logoBoxSize - 10, logoBoxSize - 10);
+    drawImageContain(ctx, logoImg, contentX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20);
+    headerTextX = contentX + logoBoxSize + 24;
   }
 
-  // Nombre y datos del taller
-  let hy = cardY + 16;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 16px ${SANS}`;
+  // Folio y fecha/hora a la derecha en una sola línea cada uno
+  ctx.textAlign = 'right';
+  ctx.font = `800 32px ${MONO}`;
+  const folioTextW = ctx.measureText(pago.folio || 'REC-001').width;
+  ctx.font = `600 20px ${SANS}`;
+  const fechaTextW = ctx.measureText(fechaHoraLabel).width;
+  const rightMetaW = Math.max(folioTextW, fechaTextW, 190) + 18;
+  const headerTextMaxW = Math.max(280, contentX + contentW - rightMetaW - headerTextX);
+
   ctx.textAlign = 'left';
+  ctx.font = `800 30px ${SANS}`;
+  const titleLines = wrapCanvasText(ctx, workshopTitle, headerTextMaxW, 2);
+  let hy = cardY + 32;
+  ctx.fillStyle = '#FFFFFF';
   for (const line of titleLines) {
     ctx.fillText(line, headerTextX, hy);
-    hy += 20;
+    hy += 36;
   }
-  if (telLines.length) {
-    hy += 3;
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = `500 11.5px ${SANS}`;
-    for (const line of telLines) {
-      ctx.fillText(line, headerTextX, hy);
-      hy += 15;
+
+  if (formattedWa) {
+    hy += 4;
+    ctx.fillStyle = '#E0F2FE';
+    ctx.font = `600 22px ${SANS}`;
+    const waLines = wrapCanvasText(ctx, `WhatsApp: ${formattedWa}`, headerTextMaxW, 1);
+    if (waLines[0]) {
+      ctx.fillText(waLines[0], headerTextX, hy);
+      hy += 29;
     }
   }
-  if (addrLines.length) {
+
+  if (workshopAddress) {
     hy += 2;
     ctx.fillStyle = '#CBD5E1';
-    ctx.font = `500 11px ${SANS}`;
-    for (const line of addrLines) {
-      ctx.fillText(line, headerTextX, hy);
-      hy += 14;
+    ctx.font = `500 20px ${SANS}`;
+    const addrLines = wrapCanvasText(ctx, workshopAddress, headerTextMaxW, 1);
+    if (addrLines[0]) {
+      ctx.fillText(addrLines[0], headerTextX, hy);
     }
   }
 
-  // Folio y fecha/hora a la derecha
+  // Bloque derecho: Folio (una sola línea) y fecha/hora (una sola línea)
   ctx.textAlign = 'right';
   ctx.fillStyle = '#7DD3FC';
-  ctx.font = `800 16px ${MONO}`;
-  ctx.fillText(pago.folio, contentX + contentW, cardY + 18);
+  ctx.font = `800 32px ${MONO}`;
+  ctx.fillText(pago.folio || 'REC-001', contentX + contentW, cardY + 40);
 
-  ctx.fillStyle = '#CBD5E1';
-  ctx.font = `500 11px ${SANS}`;
-  ctx.fillText(fechaHoraLabel, contentX + contentW, cardY + 40);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = `600 20px ${SANS}`;
+  ctx.fillText(fechaHoraLabel, contentX + contentW, cardY + 86);
 
-  // Fila de tipo de comprobante + estado
-  let y = cardY + headerH + bodyPadTop;
+  // Subtítulo Ticket de Anticipo + insignia de cotización
+  const tipoLabel = TIPO_COMPROBANTE_LABELS[pago.tipo] || 'Ticket de Anticipo';
+  const cotFolioLabel = (pago.cotizacionFolio || 'COT-001').trim();
+  const subY = cardY + headerH + 24;
+
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0B2545';
-  ctx.font = `800 14.5px ${SANS}`;
-  ctx.fillText(tipoLabel, contentX, y + 2);
+  ctx.font = `800 30px ${SANS}`;
+  ctx.fillText(tipoLabel, contentX, subY + 4);
 
-  if (isLiquidado) {
-    const badgeW = 114;
-    const badgeH = 22;
-    const badgeX = contentX + contentW - badgeW;
-    drawRoundedRectPath(ctx, badgeX, y - 1, badgeW, badgeH, 6);
-    ctx.fillStyle = '#ECFDF5';
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#10B981';
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#047857';
-    ctx.font = `800 11px ${MONO}`;
-    ctx.fillText('LIQUIDADO 100%', badgeX + badgeW / 2, y + 4);
-  } else {
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#64748B';
-    ctx.font = `700 11.5px ${MONO}`;
-    ctx.fillText(pago.cotizacionFolio, contentX + contentW, y + 4);
-  }
-
-  y += titleRowH;
-  ctx.strokeStyle = '#E2E8F0';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(contentX, y);
-  ctx.lineTo(contentX + contentW, y);
-  ctx.stroke();
-  y += 14;
-
-  // Bloque de datos del cliente y operación
-  const drawDetailRow = (label: string, valueLines: string[], boldValue = false) => {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#64748B';
-    ctx.font = `500 12px ${SANS}`;
-    ctx.fillText(label, contentX, y);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = boldValue ? '#0F172A' : '#1E293B';
-    ctx.font = `${boldValue ? '700' : '600'} 12px ${SANS}`;
-    const safeLines = valueLines.length > 0 ? valueLines : ['—'];
-    safeLines.forEach((line, idx) => {
-      ctx.fillText(line, contentX + contentW, y + idx * 17);
-    });
-    y += safeLines.length * 17 + 8;
-  };
-
-  drawDetailRow('Cliente:', clienteLines, true);
-  drawDetailRow('Concepto:', conceptoLines, false);
-  drawDetailRow('Método de pago:', [metodoLabel], true);
-  drawDetailRow('Cotización:', [pago.cotizacionFolio || '—'], false);
-  if (entregaLines.length > 0) {
-    drawDetailRow('Entrega estimada:', entregaLines, false);
-  }
-
-  y += sectionGap - 8;
-
-  // Recuadro de importes y saldos (#F8FAFC)
-  drawRoundedRectPath(ctx, contentX, y, contentW, financeBoxH, 10);
-  ctx.fillStyle = '#F8FAFC';
+  // Insignia de cotización a la derecha
+  ctx.font = `800 21px ${MONO}`;
+  const badgeText = isLiquidado ? `LIQUIDADO · ${cotFolioLabel}` : cotFolioLabel;
+  const badgePadX = 18;
+  const badgeW = Math.min(360, ctx.measureText(badgeText).width + badgePadX * 2);
+  const badgeH = 42;
+  const badgeX = contentX + contentW - badgeW;
+  drawRoundedRectPath(ctx, badgeX, subY, badgeW, badgeH, 10);
+  ctx.fillStyle = isLiquidado ? '#ECFDF5' : '#EFF6FF';
   ctx.fill();
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = isLiquidado ? '#10B981' : '#1D4ED8';
   ctx.stroke();
 
-  const fxLeft = contentX + 14;
-  const fxRight = contentX + contentW - 14;
-  let fy = y + 14;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = isLiquidado ? '#047857' : '#1D4ED8';
+  ctx.fillText(badgeText, badgeX + badgeW / 2, subY + 10);
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#475569';
-  ctx.font = `600 12.5px ${SANS}`;
-  ctx.fillText('Total del proyecto', fxLeft, fy);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#0F172A';
-  ctx.font = `700 13px ${MONO}`;
-  ctx.fillText(formatMXN(pago.totalProyectoSnapshot), fxRight, fy);
-  fy += 22;
-
-  if (hasPrevios) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#475569';
-    ctx.font = `600 12.5px ${SANS}`;
-    ctx.fillText('Pagos previos', fxLeft, fy);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#334155';
-    ctx.font = `700 13px ${MONO}`;
-    ctx.fillText(formatMXN(pago.pagadoPrevioSnapshot), fxRight, fy);
-    fy += 22;
-  }
-
-  // Separador 1
-  ctx.strokeStyle = '#E2E8F0';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(fxLeft, fy + 2);
-  ctx.lineTo(fxRight, fy + 2);
-  ctx.stroke();
-  fy += 12;
-
-  // Monto recibido hoy
+  // Monto destacado verde: Anticipo recibido hoy
   const receivedLabel =
     pago.tipo === 'anticipo'
       ? 'Anticipo recibido hoy'
       : pago.tipo === 'liquidacion'
         ? 'Liquidación recibida hoy'
         : 'Abono recibido hoy';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#065F46';
-  ctx.font = `800 13px ${SANS}`;
-  ctx.fillText(receivedLabel, fxLeft, fy + 2);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#047857';
-  ctx.font = `800 16.5px ${MONO}`;
-  ctx.fillText(formatMXN(pago.monto), fxRight, fy);
-  fy += 28;
 
-  // Separador 2
-  ctx.strokeStyle = '#E2E8F0';
-  ctx.beginPath();
-  ctx.moveTo(fxLeft, fy + 2);
-  ctx.lineTo(fxRight, fy + 2);
+  const heroY = subY + 58;
+  const heroH = 116;
+  drawRoundedRectPath(ctx, contentX, heroY, contentW, heroH, 18);
+  ctx.fillStyle = '#ECFDF5';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#6EE7B7';
   ctx.stroke();
-  fy += 12;
 
-  // Saldo pendiente por liquidar
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#065F46';
+  ctx.font = `700 22px ${SANS}`;
+  ctx.fillText(receivedLabel, contentX + contentW / 2, heroY + 18);
+
+  ctx.fillStyle = '#047857';
+  ctx.font = `800 46px ${MONO}`;
+  ctx.fillText(formatMXN(pago.monto), contentX + contentW / 2, heroY + 50);
+
+  // Debajo en dos columnas: Total del proyecto y Saldo pendiente por liquidar
+  const colsY = heroY + heroH + 16;
+  const colGap = 20;
+  const colW = (contentW - colGap) / 2;
+  const colH = 96;
+
+  // Columna 1: Total del proyecto
+  drawRoundedRectPath(ctx, contentX, colsY, colW, colH, 14);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.stroke();
+
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `700 12.5px ${SANS}`;
-  ctx.fillText('Saldo pendiente por liquidar', fxLeft, fy + 1);
-  ctx.textAlign = 'right';
+  ctx.fillStyle = '#475569';
+  ctx.font = `600 20px ${SANS}`;
+  ctx.fillText('Total del proyecto', contentX + 20, colsY + 16);
+  ctx.fillStyle = '#0B2545';
+  ctx.font = `800 30px ${MONO}`;
+  ctx.fillText(formatMXN(pago.totalProyectoSnapshot), contentX + 20, colsY + 48);
+
+  // Columna 2: Saldo pendiente por liquidar
+  const col2X = contentX + colW + colGap;
+  drawRoundedRectPath(ctx, col2X, colsY, colW, colH, 14);
+  ctx.fillStyle = isLiquidado ? '#ECFDF5' : '#FFFBEB';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = isLiquidado ? '#A7F3D0' : '#FDE68A';
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = isLiquidado ? '#065F46' : '#92400E';
+  ctx.font = `600 20px ${SANS}`;
+  ctx.fillText('Saldo pendiente por liquidar', col2X + 20, colsY + 16);
   ctx.fillStyle = isLiquidado ? '#047857' : '#B45309';
-  ctx.font = `800 14.5px ${MONO}`;
+  ctx.font = `800 30px ${MONO}`;
   ctx.fillText(
     isLiquidado ? '$0.00 MXN' : formatMXN(pago.saldoPendienteSnapshot),
-    fxRight,
-    fy
+    col2X + 20,
+    colsY + 48
   );
 
-  y += financeBoxH;
+  // Línea punteada horizontal conectando las dos muescas circulares laterales
+  ctx.save();
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([10, 10]);
+  ctx.beginPath();
+  ctx.moveTo(cardX + notchR + 10, notchY);
+  ctx.lineTo(cardX + cardW - notchR - 10, notchY);
+  ctx.stroke();
+  ctx.restore();
 
-  // Historial de abonos registrados
-  if (showHistory) {
-    y += sectionGap;
+  // Filas de detalle limpias
+  let y = notchY + 26;
+  const labelW = 240;
+  const valMaxW = contentW - labelW - 12;
+
+  const drawRow = (label: string, value: string, bold = false, maxLines = 1) => {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#475569';
-    ctx.font = `800 11.5px ${SANS}`;
-    ctx.fillText(`Abonos registrados (${fullHistory.length})`, contentX, y);
-    y += 22;
+    ctx.fillStyle = '#64748B';
+    ctx.font = `600 21px ${SANS}`;
+    ctx.fillText(label, contentX, y);
 
-    for (const item of visibleHistory) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#1E293B';
-      ctx.font = `700 11.5px ${MONO}`;
-      ctx.fillText(`${item.folio} · ${METODO_PAGO_LABELS[item.metodoPago]}`, contentX, y + 2);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = bold ? '#0B2545' : '#1E293B';
+    ctx.font = `${bold ? '700' : '600'} 21px ${SANS}`;
+    const lines = wrapCanvasText(ctx, value || '—', valMaxW, maxLines);
+    const safeLines = lines.length > 0 ? lines : ['—'];
+    safeLines.forEach((ln, idx) => {
+      ctx.fillText(ln, contentX + contentW, y + idx * 27);
+    });
+    const rowH = safeLines.length * 27 + 14;
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#047857';
-      ctx.font = `800 12px ${MONO}`;
-      ctx.fillText(formatMXN(item.monto), contentX + contentW, y + 2);
+    ctx.strokeStyle = '#F1F5F9';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(contentX, y + rowH - 5);
+    ctx.lineTo(contentX + contentW, y + rowH - 5);
+    ctx.stroke();
 
-      ctx.strokeStyle = '#F1F5F9';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(contentX, y + 21);
-      ctx.lineTo(contentX + contentW, y + 21);
-      ctx.stroke();
-      y += 24;
-    }
-    y += 6;
+    y += rowH;
+  };
+
+  const cleanConcepto = sanitizeConceptoPartidas(pago.proyectoConcepto);
+  const metodoLabel = METODO_PAGO_LABELS[pago.metodoPago] || 'Transferencia';
+  const entregaLabel = (pago.fechaEntregaEstimada || '').trim() || 'Por confirmar con el cliente';
+
+  drawRow('Cliente', pago.clienteNombre || 'Cliente', true, 1);
+  drawRow('Concepto', cleanConcepto || `Cotización ${cotFolioLabel}`, false, 2);
+  drawRow('Método de pago', metodoLabel, true, 1);
+  drawRow('Cotización', cotFolioLabel, true, 1);
+  drawRow('Entrega estimada', entregaLabel, false, 1);
+
+  // Sección compacta Abonos registrados (N)
+  const sortedHistory = [...historialPagosProyecto].sort((a, b) => a.createdAt - b.createdAt);
+  const hasCurrent = sortedHistory.some((r) => r.id === pago.id || r.folio === pago.folio);
+  const fullHistory = hasCurrent ? sortedHistory : [...sortedHistory, pago];
+  const visibleHistory = fullHistory.slice(-3);
+
+  y += 8;
+  const historyBoxH = 38 + visibleHistory.length * 30 + (fullHistory.length > 3 ? 22 : 6);
+  drawRoundedRectPath(ctx, contentX, y, contentW, historyBoxH, 12);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#1D4ED8';
+  ctx.font = `800 19px ${SANS}`;
+  ctx.fillText(`Abonos registrados (${fullHistory.length})`, contentX + 18, y + 12);
+
+  let histY = y + 40;
+  for (const item of visibleHistory) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1E293B';
+    ctx.font = `700 19px ${MONO}`;
+    const itemDate = formatDateTimeEsMx(item.fechaHoraIso || item.createdAt).slice(0, 10);
+    const histLine = [
+      item.folio,
+      METODO_PAGO_LABELS[item.metodoPago] || 'Transferencia',
+      itemDate,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    ctx.fillText(histLine, contentX + 18, histY);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#047857';
+    ctx.font = `800 20px ${MONO}`;
+    ctx.fillText(formatMXN(item.monto), contentX + contentW - 18, histY);
+    histY += 30;
   }
 
-  // Observaciones (opcional)
-  if (notasLines.length > 0) {
-    y += 10;
+  if (fullHistory.length > 3) {
+    const extraCount = fullHistory.length - 3;
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#475569';
-    ctx.font = `500 11.5px ${SANS}`;
-    for (const line of notasLines) {
-      ctx.fillText(line, contentX, y);
-      y += 15;
-    }
+    ctx.fillStyle = '#64748B';
+    ctx.font = `600 16px ${SANS}`;
+    ctx.fillText(
+      extraCount === 1
+        ? '+ 1 abono anterior incluido en el acumulado'
+        : `+ ${extraCount} abonos anteriores incluidos en el acumulado`,
+      contentX + 18,
+      histY - 2
+    );
   }
 
-  // Firmas digitales (Taller y Cliente)
-  y += sectionGap;
-  const sigColGap = 18;
+  // Posicionamiento anclado al pie para Firmas + Recuadro amarillo + Pie gratis
+  const footerLineReserve = showFreeBrandingFooter ? 36 : 8;
+  const legalBoxH = 98;
+  const legalY = cardY + cardH - zigzagH - footerLineReserve - legalBoxH - 12;
+  const sigBlockH = 128;
+  const sigY = Math.max(y + historyBoxH + 14, legalY - sigBlockH - 16);
+
+  // Firmas lado a lado: Firma Taller y Firma Cliente
+  const sigColGap = 36;
   const sigColW = (contentW - sigColGap) / 2;
-  const sigBoxH = 54;
+  const sigBoxH = 74;
 
-  const drawSignatureColumn = (
+  const drawSignatureCol = (
     colX: number,
     img: HTMLImageElement | null,
     label: string,
     sublabel: string
   ) => {
     if (img) {
-      drawImageContain(ctx, img, colX + 8, y + 2, sigColW - 16, sigBoxH - 6);
+      drawImageContain(ctx, img, colX + 12, sigY + 4, sigColW - 24, sigBoxH - 8);
     } else {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#94A3B8';
-      ctx.font = `500 11px ${SANS}`;
-      ctx.fillText('Sin firma', colX + sigColW / 2, y + 32);
+      ctx.font = `500 18px ${SANS}`;
+      ctx.fillText('Sin firma', colX + sigColW / 2, sigY + 42);
     }
 
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(colX + 4, y + sigBoxH);
-    ctx.lineTo(colX + sigColW - 4, y + sigBoxH);
+    ctx.moveTo(colX + 8, sigY + sigBoxH);
+    ctx.lineTo(colX + sigColW - 8, sigY + sigBoxH);
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#334155';
-    ctx.font = `700 11.5px ${SANS}`;
-    ctx.fillText(label, colX + sigColW / 2, y + sigBoxH + 7);
+    ctx.fillStyle = '#0B2545';
+    ctx.font = `800 19px ${SANS}`;
+    ctx.fillText(label, colX + sigColW / 2, sigY + sigBoxH + 10);
 
     if (sublabel) {
       ctx.fillStyle = '#64748B';
-      ctx.font = `500 10px ${SANS}`;
-      const subLines = wrapCanvasText(ctx, sublabel, sigColW - 6, 1);
-      if (subLines[0]) {
-        ctx.fillText(subLines[0], colX + sigColW / 2, y + sigBoxH + 22);
+      ctx.font = `500 16px ${SANS}`;
+      const sub = wrapCanvasText(ctx, sublabel, sigColW - 16, 1)[0];
+      if (sub) {
+        ctx.fillText(sub, colX + sigColW / 2, sigY + sigBoxH + 34);
       }
     }
   };
 
-  drawSignatureColumn(
+  drawSignatureCol(
     contentX,
     firmaTallerImg,
     'Firma Taller',
     taller.responsable || workshopTitle
   );
-  drawSignatureColumn(
+  drawSignatureCol(
     contentX + sigColW + sigColGap,
     firmaClienteImg,
     'Firma Cliente',
     pago.clienteNombre
   );
 
-  y += signaturesH + sectionGap;
-
-  // Nota legal obligatoria
-  drawRoundedRectPath(ctx, contentX, y, contentW, legalBoxH, 10);
+  // Recuadro amarillo de corte sobre medida al pie
+  drawRoundedRectPath(ctx, contentX, legalY, contentW, legalBoxH, 14);
   ctx.fillStyle = '#FEF3C7';
   ctx.fill();
-  ctx.lineWidth = 1.25;
+  ctx.lineWidth = 2;
   ctx.strokeStyle = '#F59E0B';
   ctx.stroke();
 
   ctx.textAlign = 'left';
   ctx.fillStyle = '#78350F';
-  ctx.font = `700 11.5px ${SANS}`;
+  ctx.font = `700 19.5px ${SANS}`;
+  const legalLines = wrapCanvasText(ctx, MANDATORY_TICKET_FOOTER_NOTE, contentW - 36, 3);
+  const legalTextTotalH = legalLines.length * 25;
+  const legalStartY = legalY + Math.max(12, Math.round((legalBoxH - legalTextTotalH) / 2));
   legalLines.forEach((line, idx) => {
-    ctx.fillText(line, contentX + 12, y + 10 + idx * 16);
+    ctx.fillText(line, contentX + 18, legalStartY + idx * 25);
   });
+
+  // Línea discreta en plan gratis (20px, #64748b, centrada justo debajo del aviso amarillo)
+  if (showFreeBrandingFooter) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 20px ${SANS}`;
+    ctx.fillText(FREE_BRANDING_FOOTER_TEXT, cardX + cardW / 2, legalY + legalBoxH + 12);
+  }
+
+  ctx.restore();
+
+  // Trazo de contorno nítido alrededor del ticket completo (incluyendo muescas y zigzag)
+  traceTicketCardPath(ctx, cardX, cardY, cardW, cardH, topRadius, notchY, notchR, zigzagH, zigzagToothW);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.stroke();
 
   const blob = await canvasToPngBlob(canvas);
   const filename = buildReciboPagoPngFilename(pago.folio, pago.clienteNombre);

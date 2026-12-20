@@ -128,6 +128,7 @@ interface ProModalProps {
   onClose: () => void;
   onActivateLic: (lic: LicenciaState) => Promise<{ ok: boolean; error?: string } | void> | void;
   onDeactivateLic: () => void;
+  onWhatsappProClick?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -148,6 +149,7 @@ export const ProModal: React.FC<ProModalProps> = ({
   onClose,
   onActivateLic,
   onDeactivateLic,
+  onWhatsappProClick,
   onShowToast,
 }) => {
   const [selectedPlanKey, setSelectedPlanKey] = useState<'30d' | '90d' | '365d'>('30d');
@@ -670,6 +672,7 @@ export const ProModal: React.FC<ProModalProps> = ({
             href={waPaymentUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => onWhatsappProClick?.()}
             className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[13px] flex items-center justify-center gap-2 no-underline shadow-md transition-colors text-center leading-tight"
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />

@@ -77,7 +77,7 @@ import {
 import { CotizacionRemindersPanel } from './CotizacionRemindersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PartidaMiniSvg } from './PartidaMiniSvg';
-import { PdfHeaderPreview } from './PdfHeaderCustomizer';
+import { PdfHeaderCustomizerModal, PdfHeaderPreview } from './PdfHeaderCustomizer';
 import { PerfilSectionSvg } from './PerfilSectionSvg';
 import { MarginTrafficLightCard } from './MarginTrafficLightCard';
 import { estimateHojaBaseCost } from '../utils/marginTrafficLight';
@@ -170,6 +170,10 @@ interface Props {
   hasUnlimitedQuotes?: boolean;
   freeQuotesUsed?: number;
   onOpenFreeQuoteLimitModal?: () => void;
+  showFreeBrandingFooter?: boolean;
+  canActivateWelcome3Days?: boolean;
+  onActivateWelcome3Days?: () => void;
+  onTrialOfferOpened?: () => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -219,6 +223,10 @@ export const HojaCotizacionView: React.FC<Props> = ({
   hasUnlimitedQuotes,
   freeQuotesUsed = 0,
   onOpenFreeQuoteLimitModal,
+  showFreeBrandingFooter = false,
+  canActivateWelcome3Days = false,
+  onActivateWelcome3Days,
+  onTrialOfferOpened,
   onShowToast,
 }) => {
   const effectiveHasUnlimitedQuotes = hasUnlimitedQuotes ?? Boolean(proActive || hasFullAccess);
@@ -253,6 +261,7 @@ export const HojaCotizacionView: React.FC<Props> = ({
   const [contratoOpen, setContratoOpen] = useState(false);
   const [ticketPagoTarget, setTicketPagoTarget] = useState<CotizacionGuardada | null>(null);
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+  const [headerCustomizerOpen, setHeaderCustomizerOpen] = useState(false);
   const [interactiveQuoteDoc, setInteractiveQuoteDoc] = useState<PresupuestoInteractivoDoc | null>(null);
   const [interactiveShareUrl, setInteractiveShareUrl] = useState<string>('');
   const [interactivePublishedCloud, setInteractivePublishedCloud] = useState<boolean>(false);
@@ -879,13 +888,25 @@ export const HojaCotizacionView: React.FC<Props> = ({
             Edita o elimina cualquier ventana, mosquitero o puerta
           </p>
 
-          <div className="mb-3">
+          <div className="mb-3 space-y-2">
             <PdfHeaderPreview
               taller={taller}
               proyectoNombre={hoja.proyecto}
               kind="cotizacion"
               onPreviewPdf={handleOpenPdfPreview}
             />
+            {onUpdateTaller && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  id="btn-hoja-editar-datos-taller"
+                  onClick={() => setHeaderCustomizerOpen(true)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11.5px] font-extrabold cursor-pointer transition-colors"
+                >
+                  ✏️ Editar nombre, logo, WhatsApp y ubicación del taller
+                </button>
+              </div>
+            )}
           </div>
 
           {hoja.partidas.length === 0 ? (
@@ -2134,6 +2155,10 @@ export const HojaCotizacionView: React.FC<Props> = ({
             hoja={hoja}
             taller={taller}
             contratoCliente={contratoCliente}
+            showFreeBrandingFooter={showFreeBrandingFooter}
+            canActivateWelcome3Days={canActivateWelcome3Days}
+            onActivateWelcome3Days={onActivateWelcome3Days}
+            onTrialOfferOpened={onTrialOfferOpened}
             onClose={() => setPdfPreviewOpen(false)}
             onOpenInteractiveQuote={handleOpenInteractiveQuote}
             onFinalPdfDownloaded={(res) => {
@@ -2281,9 +2306,22 @@ export const HojaCotizacionView: React.FC<Props> = ({
         open={ticketPagoTarget !== null}
         cotizacion={ticketPagoTarget}
         taller={taller}
+        showFreeBrandingFooter={showFreeBrandingFooter}
         onClose={() => setTicketPagoTarget(null)}
         onShowToast={onShowToast}
       />
+
+      {onUpdateTaller && (
+        <PdfHeaderCustomizerModal
+          open={headerCustomizerOpen}
+          taller={taller}
+          proyectoNombre={hoja.proyecto}
+          defaultPreviewKind="cotizacion"
+          onUpdateTaller={onUpdateTaller}
+          onClose={() => setHeaderCustomizerOpen(false)}
+          onShowToast={onShowToast}
+        />
+      )}
     </section>
   );
 };

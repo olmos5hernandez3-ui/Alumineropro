@@ -1,5 +1,5 @@
-const APP_VERSION = '1.0.93';
-const CACHE_NAME = `aluminero-pro-v${APP_VERSION}`;
+const APP_VERSION = '1.0.95';
+const CACHE_NAME = `alumineropro-v${APP_VERSION}`;
 // Keep precache lean so install never blocks boot; catalog JSON stays supported offline
 const APP_SHELL_ASSETS = [
   '/',
@@ -60,9 +60,17 @@ function normalizePushPayload(raw) {
   };
 }
 
+function isOldAppCacheKey(key) {
+  return (
+    key !== CACHE_NAME &&
+    (key.startsWith('alumineropro-') || key.startsWith('aluminero-pro-'))
+  );
+}
+
 async function purgeOldCaches() {
+  // Elimina únicamente cachés viejos de la app sin tocar localStorage, IndexedDB, aluminero_funnel_v1 ni licencias
   const keys = await caches.keys();
-  await Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)));
+  await Promise.all(keys.filter(isOldAppCacheKey).map((key) => caches.delete(key)));
 }
 
 /**

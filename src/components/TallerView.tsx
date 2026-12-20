@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  Cloud,
+  CloudDownload,
   Download,
   FileDown,
   Pencil,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Undo2,
@@ -73,6 +76,15 @@ import { PdfHeaderCustomizer } from './PdfHeaderCustomizer';
 import { PublicidadTallerCard } from './PublicidadTallerCard';
 import { FinanzasTallerPanel } from './FinanzasTallerPanel';
 import { getWorkLineShortLabels, WorkLineId } from '../utils/misLineasLogic';
+import {
+  exportWorkshopBackupJsonFile,
+  loadWorkshopSyncMeta,
+  restoreWorkshopBackupFromCloud,
+  restoreWorkshopBackupFromJsonText,
+  syncWorkshopBackupToCloud,
+  type WorkshopSyncLocalState,
+  type WorkshopSyncMeta,
+} from '../utils/workshopSync';
 
 interface Props {
   taller: TallerConfig;
@@ -105,6 +117,9 @@ interface Props {
   referencePrices?: ReferencePricesDoc | null;
   misLineas?: WorkLineId[];
   onUpdateMisLineas?: (next: WorkLineId[]) => void;
+  showFreeBrandingFooter?: boolean;
+  isCloudSignedIn?: boolean;
+  onWorkshopStateRestored?: (state: WorkshopSyncLocalState) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -164,6 +179,9 @@ export const TallerView: React.FC<Props> = ({
   referencePrices,
   misLineas = [],
   onUpdateMisLineas,
+  showFreeBrandingFooter = false,
+  isCloudSignedIn = false,
+  onWorkshopStateRestored,
   onShowToast,
 }) => {
   void _skin;
@@ -173,6 +191,8 @@ export const TallerView: React.FC<Props> = ({
   void _onSelectSkinVariant;
   void _onToggleColorMode;
   const importBackupRef = useRef<HTMLInputElement | null>(null);
+  const [syncMeta, setSyncMeta] = useState<WorkshopSyncMeta | null>(() => loadWorkshopSyncMeta());
+  const [cloudBackupBusy, setCloudBackupBusy] = useState<'backup' | 'restore' | null>(null);
   const [cotizacionesList, setCotizacionesList] = useState<CotizacionGuardada[]>(() =>
     loadCotizacionesGuardadas()
   );
@@ -515,35 +535,86 @@ export const TallerView: React.FC<Props> = ({
   };
 
   const handleExportTallerJson = () => {
-    if (!backupData) return;
-    const json = JSON.stringify(backupData, null, 2);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aluminero-respaldo-taller-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    onShowToast('Respaldo JSON del taller exportado', true);
+    exportWorkshopBackupJsonFile();
+    setSyncMeta(loadWorkshopSyncMeta());
+    onShowToast('Respaldo completo (.json) descargado correctamente', true);
   };
 
   const handleImportTallerJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !onImportBackup) return;
+    if (!file) return;
     try {
       const text = await file.text();
-      const parsed = parseBackupPayload(text);
-      if (!parsed) {
-        onShowToast('Archivo de respaldo JSON inválido.');
+      const mergedRes = restoreWorkshopBackupFromJsonText(text);
+      if (mergedRes.ok && mergedRes.mergedState) {
+        onWorkshopStateRestored?.(mergedRes.mergedState);
+        setSyncMeta(loadWorkshopSyncMeta());
+        const addedQuotes = mergedRes.summary?.cotizacionesAgregadas ?? 0;
+        const addedPagos = mergedRes.summary?.pagosAgregados ?? 0;
+        onShowToast(
+          `Datos restaurados sin duplicados (+${addedQuotes} cot., +${addedPagos} abonos)`,
+          true
+        );
         return;
       }
-      onImportBackup(parsed);
-      onShowToast('Respaldo JSON restaurado correctamente', true);
+      if (onImportBackup) {
+        const parsed = parseBackupPayload(text);
+        if (parsed) {
+          onImportBackup(parsed);
+          onShowToast('Respaldo JSON restaurado correctamente', true);
+          return;
+        }
+      }
+      onShowToast(mergedRes.error || 'Archivo de respaldo JSON inválido.');
     } catch {
       onShowToast('No se pudo leer el archivo JSON.');
+    }
+  };
+
+  const handleCloudBackupNow = async () => {
+    if (cloudBackupBusy) return;
+    setCloudBackupBusy('backup');
+    try {
+      const res = await syncWorkshopBackupToCloud();
+      if (res.ok) {
+        setSyncMeta(loadWorkshopSyncMeta());
+        onShowToast('Respaldo guardado en la nube correctamente', true);
+      } else if (res.reason === 'offline') {
+        onShowToast('Sin conexión. Puedes descargar tu respaldo en archivo .json.');
+      } else if (res.reason === 'no_session') {
+        onShowToast('Inicia sesión para respaldar en la nube o usa el respaldo .json.');
+      } else {
+        onShowToast('No se pudo respaldar en la nube. Usa el respaldo .json.');
+      }
+    } finally {
+      setCloudBackupBusy(null);
+    }
+  };
+
+  const handleCloudRestoreNow = async () => {
+    if (cloudBackupBusy) return;
+    setCloudBackupBusy('restore');
+    try {
+      const res = await restoreWorkshopBackupFromCloud();
+      if (res.ok && res.mergedState) {
+        onWorkshopStateRestored?.(res.mergedState);
+        setSyncMeta(loadWorkshopSyncMeta());
+        const addedQuotes = res.summary?.cotizacionesAgregadas ?? 0;
+        const addedPagos = res.summary?.pagosAgregados ?? 0;
+        onShowToast(
+          `Respaldo recuperado sin duplicados (+${addedQuotes} cot., +${addedPagos} abonos)`,
+          true
+        );
+      } else if (res.reason === 'not_found') {
+        onShowToast('Aún no hay un respaldo guardado en tu cuenta.');
+      } else if (res.reason === 'offline') {
+        onShowToast('Sin conexión para recuperar desde la nube.');
+      } else {
+        onShowToast('No se pudo recuperar el respaldo desde la nube.');
+      }
+    } finally {
+      setCloudBackupBusy(null);
     }
   };
 
@@ -614,6 +685,7 @@ export const TallerView: React.FC<Props> = ({
         <FinanzasTallerPanel
           taller={taller}
           isDark={isDark}
+          showFreeBrandingFooter={showFreeBrandingFooter}
           onShowToast={onShowToast}
         />
       ) : (
@@ -823,11 +895,11 @@ export const TallerView: React.FC<Props> = ({
         </div>
       </CollapsibleAccordion>
 
-      {/* 2. Datos del Taller y Encabezado PDF */}
+      {/* 2. Datos del Taller y Encabezado PDF (marca blanca abierta desde las 3 cotizaciones gratis) */}
       <CollapsibleAccordion
         id="acc-taller-identidad"
-        title={`🏢 Datos del Taller y Encabezado PDF${!proActive ? ' 🔒 PRO' : ''}`}
-        summary="Se aplica en cotizaciones para cliente, órdenes técnicas de taller y contratos PDF"
+        title="🏢 Datos del Taller y Encabezado PDF"
+        summary="Tu nombre, logo, WhatsApp y ubicación visibles desde tus cotizaciones gratis"
         open={identidadOpen}
         onToggle={() => setIdentidadOpen((v) => !v)}
         tone={accordionTone}
@@ -2970,18 +3042,72 @@ export const TallerView: React.FC<Props> = ({
         </CollapsibleAccordion>
       )}
 
-      {/* 7. Respaldo y Restauración (JSON) */}
-      {backupData && onImportBackup && (
-        <CollapsibleAccordion
-          id="acc-taller-respaldo"
-          title="💾 Respaldo y Restauración (JSON)"
-          summary="Exporta o restaura tus datos de Mi Taller, tarifas, clientes, inventario e historial"
-          open={respaldoOpen}
-          onToggle={() => setRespaldoOpen((v) => !v)}
-          tone={accordionTone}
-          className="mt-4 shadow-xl"
-        >
-          <div id="card-taller-backup-json" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {/* 7. Respaldar / Restaurar datos (Nube automática + archivo .json) */}
+      <CollapsibleAccordion
+        id="acc-taller-respaldo"
+        title="💾 Respaldar / Restaurar datos"
+        summary={
+          syncMeta?.lastSyncedAt
+            ? `Último respaldo: ${new Date(syncMeta.lastSyncedAt).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+            : 'Protege precios, cotizaciones, abonos, firmas, inventario y sobrantes al cambiar de celular'
+        }
+        open={respaldoOpen}
+        onToggle={() => setRespaldoOpen((v) => !v)}
+        tone={accordionTone}
+        className="mt-4 shadow-xl"
+      >
+        <div id="card-taller-backup-json" className="space-y-3">
+          <div
+            className={`rounded-xl border px-3 py-2.5 text-[12px] leading-snug flex items-start gap-2 ${
+              isDark
+                ? 'border-sky-500/35 bg-sky-950/35 text-sky-100'
+                : 'border-sky-200 bg-sky-50 text-slate-700'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-sky-500 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Al restaurar en un celular nuevo, combinamos cotizaciones, abonos, firmas, precios, inventario y sobrantes <strong>sin duplicar folios</strong> ni sobrescribir tu licencia ni ID de equipo.
+            </span>
+          </div>
+
+          {isCloudSignedIn && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                id="btn-taller-sync-cloud-backup"
+                disabled={cloudBackupBusy !== null}
+                onClick={handleCloudBackupNow}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white font-extrabold text-[13px] inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {cloudBackupBusy === 'backup'
+                    ? 'Respaldando en la nube...'
+                    : 'Respaldar en la nube ahora'}
+                </span>
+              </button>
+              <button
+                type="button"
+                id="btn-taller-sync-cloud-restore"
+                disabled={cloudBackupBusy !== null}
+                onClick={handleCloudRestoreNow}
+                className={`min-h-[44px] px-3.5 rounded-xl border disabled:opacity-60 font-extrabold text-[13px] inline-flex items-center justify-center gap-2 cursor-pointer ${
+                  isDark
+                    ? 'border-sky-500/50 bg-sky-950/50 hover:bg-sky-900/60 text-sky-100'
+                    : 'border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900'
+                }`}
+              >
+                <CloudDownload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {cloudBackupBusy === 'restore'
+                    ? 'Recuperando respaldo...'
+                    : 'Restaurar desde la nube'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
               id="btn-taller-export-json"
@@ -2989,7 +3115,7 @@ export const TallerView: React.FC<Props> = ({
               className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[13px] inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Exportar respaldo JSON</span>
+              <span>Descargar respaldo (.json)</span>
             </button>
             <button
               type="button"
@@ -3002,7 +3128,7 @@ export const TallerView: React.FC<Props> = ({
               }`}
             >
               <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Importar respaldo JSON</span>
+              <span>Restaurar archivo (.json)</span>
             </button>
             <input
               ref={importBackupRef}
@@ -3012,8 +3138,8 @@ export const TallerView: React.FC<Props> = ({
               className="hidden"
             />
           </div>
-        </CollapsibleAccordion>
-      )}
+        </div>
+      </CollapsibleAccordion>
         </>
       )}
     </section>

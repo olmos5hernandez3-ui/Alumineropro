@@ -69,6 +69,7 @@ interface Props {
   onGenerarContrato?: (cotizacion: CotizacionGuardada) => void;
   onCargarEnModulacion?: (cotizacion: CotizacionGuardada) => void;
   onEditarActualizarCotizacion?: (cotizacion: CotizacionGuardada) => void;
+  showFreeBrandingFooter?: boolean;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -96,6 +97,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   onGenerarContrato,
   onCargarEnModulacion,
   onEditarActualizarCotizacion,
+  showFreeBrandingFooter = false,
   onShowToast,
 }) => {
   const [items, setItems] = useState<CotizacionGuardada[]>(() => loadCotizacionesGuardadas());
@@ -1272,6 +1274,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
         cotizacion={ticketCotizacion}
         availableCotizaciones={items}
         taller={taller || DEFAULT_TALLER}
+        showFreeBrandingFooter={showFreeBrandingFooter}
         onClose={() => setTicketCotizacion(null)}
         onPagoSaved={() => setPagosTaller(loadPagosTaller())}
         onShowToast={onShowToast}

@@ -60,6 +60,7 @@ import {
   saveAvatarSoundEnabled,
   saveAvatarTipsEnabledSync,
   shouldBlockGhostClickTarget,
+  shouldShowAutomaticAssistantBubble,
 } from '../utils/assistantUiHelpers';
 
 const LazyExtraAssistantCharacter = lazy(() =>
@@ -274,6 +275,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const tapToastTimerRef = useRef<number | null>(null);
   const [dismissedTipIds, setDismissedTipIds] = useState<Record<string, boolean>>({});
   const [activeTip, setActiveTip] = useState<ProactiveTip | null>(null);
+  const [hasInteractedWithRobot, setHasInteractedWithRobot] = useState<boolean>(false);
   const prevPartidasCountRef = useRef<number>(partidasCount);
   const prevHistorialCountRef = useRef<number>(historialCount);
 
@@ -426,7 +428,18 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   }, [currentView]);
 
   const computedProactiveTip = useMemo<ProactiveTip | null>(() => {
-    if (open || !avatarVisible || !tipsEnabled || suppressAutoBubble) return null;
+    if (
+      !shouldShowAutomaticAssistantBubble({
+        proActive,
+        hasInteractedWithRobot,
+        open,
+        avatarVisible,
+        tipsEnabled,
+        suppressAutoBubble,
+      })
+    ) {
+      return null;
+    }
     if (unvisitedSectionNow && !dismissedTipIds[`unvisited-${currentView}`]) {
       return {
         id: `unvisited-${currentView}`,
@@ -472,6 +485,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     avatarVisible,
     tipsEnabled,
     suppressAutoBubble,
+    hasInteractedWithRobot,
     unvisitedSectionNow,
     currentView,
     hasPendingQuote,
@@ -626,6 +640,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const handleToggleAssistant = () => {
     unlockAssistantAudio();
     activateGhostClickShield();
+    setHasInteractedWithRobot(true);
     if (open || travelingToCenter) {
       handleCloseAssistant();
       return;
@@ -1594,6 +1609,34 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               ) : (
                 <div className="rounded-2xl border border-[#4A6072]/40 bg-[#0b1520]/45 px-3 py-2 text-[11.5px] font-semibold assistant-subtext leading-snug">
                   Toca uno de los 4 accesos rápidos o escribe tu pregunta abajo. Te guío paso a paso sin gastar internet.
+                </div>
+              )}
+
+              {!proActive && onOpenPro && (
+                <div
+                  id="assistant-free-unlock-tip"
+                  className="px-2.5 py-2 rounded-xl border border-amber-400/40 bg-amber-500/12 text-amber-100 flex items-center justify-between gap-2"
+                >
+                  <p className="m-0 text-[11px] leading-snug font-semibold text-amber-100 min-w-0 flex-1">
+                    ¡Estás a unos pasos de desbloquear tu versión gratuita!
+                  </p>
+                  <button
+                    type="button"
+                    id="btn-assistant-free-unlock-cta"
+                    onPointerDown={stopEventBubble}
+                    onPointerUp={stopEventBubble}
+                    onTouchStart={stopEventBubble}
+                    onTouchEnd={stopEventBubble}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDismissedTipIds((prev) => ({ ...prev, 'free-unlock': true }));
+                      handleCloseAssistant();
+                      onOpenPro();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  >
+                    Ver cómo
+                  </button>
                 </div>
               )}
 

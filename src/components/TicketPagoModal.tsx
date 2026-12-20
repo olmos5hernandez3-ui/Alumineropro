@@ -33,8 +33,13 @@ import { buildPdfReciboPagoFile } from '../utils/reciboPdfExport';
 import {
   buildPngReciboPagoFile,
   buildTicketWhatsappShortMessage,
+  deduplicateLocationSegments,
+  formatMxWhatsappPairs,
+  formatPartidasCountLabel,
+  FREE_BRANDING_FOOTER_TEXT,
   getActiveAnticipoQuickPct,
   QuickAnticipoPct,
+  sanitizeConceptoPartidas,
   shareTicketVisualViaWhatsApp,
 } from '../utils/reciboPngExport';
 import { SignaturePadModal } from './SignaturePadModal';
@@ -45,6 +50,7 @@ interface TicketPagoModalProps {
   availableCotizaciones?: CotizacionGuardada[];
   taller: TallerConfig;
   isDark?: boolean;
+  showFreeBrandingFooter?: boolean;
   onClose: () => void;
   onPagoSaved?: (pago: PagoProyectoRecord) => void;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
@@ -74,6 +80,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
   availableCotizaciones = [],
   taller,
   isDark = false,
+  showFreeBrandingFooter = false,
   onClose,
   onPagoSaved,
   onShowToast,
@@ -94,6 +101,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
   const [activeSavedPago, setActiveSavedPago] = useState<PagoProyectoRecord | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
+  const [downloadingPng, setDownloadingPng] = useState<boolean>(false);
   const [sendingWhatsapp, setSendingWhatsapp] = useState<boolean>(false);
   const [preferredQuickPct, setPreferredQuickPct] = useState<QuickAnticipoPct | null>(null);
   const waAnchorRef = useRef<HTMLAnchorElement | null>(null);
@@ -177,10 +185,11 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
     );
     setClienteNombre(activeCotizacion.cliente || '');
     setClienteTelefono(activeCotizacion.telefono || '');
+    const partidasCount = activeCotizacion.piezasCount ?? activeCotizacion.partidas?.length ?? 1;
     setConcepto(
-      `Fabricación e instalación · Cotización ${activeCotizacion.folio} (${
-        activeCotizacion.piezasCount ?? activeCotizacion.partidas?.length ?? 1
-      } partida(s))`
+      `Fabricación e instalación · Cotización ${activeCotizacion.folio} (${formatPartidasCountLabel(
+        partidasCount
+      )})`
     );
     setFechaEntrega(activeCotizacion.tiempoEntrega || '');
     setNotas('');
@@ -290,6 +299,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
         pago,
         taller,
         historialPagosProyecto: historyForProject,
+        showFreeBrandingFooter,
       });
       triggerBlobDownload(res.blob, res.filename);
       onShowToast(`PDF ${res.filename} descargado`, true);
@@ -297,6 +307,29 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
       onShowToast('No se pudo generar el PDF del comprobante. Intenta de nuevo.');
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadPng = async (targetPago?: PagoProyectoRecord) => {
+    const pago = targetPago || ensurePagoSaved();
+    if (!pago) return;
+    setDownloadingPng(true);
+    try {
+      const historyForProject = loadPagosTaller().filter(
+        (p) => p.cotizacionId === pago.cotizacionId
+      );
+      const res = await buildPngReciboPagoFile({
+        pago,
+        taller,
+        historialPagosProyecto: historyForProject,
+        showFreeBrandingFooter,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      onShowToast(`Ticket PNG 4:5 (${res.width}×${res.height}) descargado`, true);
+    } catch {
+      onShowToast('No se pudo generar la imagen PNG del ticket. Intenta de nuevo.');
+    } finally {
+      setDownloadingPng(false);
     }
   };
 
@@ -328,12 +361,14 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
           pago,
           taller,
           historialPagosProyecto: historyForProject,
+          showFreeBrandingFooter,
         });
       } catch {
         visualAsset = await buildPdfReciboPagoFile({
           pago,
           taller,
           historialPagosProyecto: historyForProject,
+          showFreeBrandingFooter,
         });
       }
 
@@ -390,9 +425,13 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
 
   if (!open) return null;
 
-  const workshopAddress = [taller.ubicacion, taller.municipio, taller.estado]
-    .filter((v, i, arr) => Boolean(v && v.trim()) && arr.indexOf(v) === i)
-    .join(', ');
+  const workshopAddress = deduplicateLocationSegments(
+    taller.ubicacion,
+    taller.municipio,
+    taller.estado
+  );
+  const formattedWorkshopWa = formatMxWhatsappPairs(taller.tel);
+  const cleanPreviewConcepto = sanitizeConceptoPartidas(concepto);
 
   const modalShellCls = isDark
     ? 'bg-[#0f172a] text-slate-100 border-slate-700'
@@ -879,6 +918,16 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                 )}
                 <button
                   type="button"
+                  id="btn-ticket-descargar-png"
+                  disabled={downloadingPng}
+                  onClick={() => void handleDownloadPng()}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white text-[13px] font-extrabold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 transition-colors shadow-sm"
+                >
+                  <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{downloadingPng ? 'Generando PNG...' : 'Descargar PNG (4:5)'}</span>
+                </button>
+                <button
+                  type="button"
                   id="btn-ticket-descargar-pdf"
                   disabled={downloadingPdf}
                   onClick={() => void handleDownloadPdf()}
@@ -888,7 +937,7 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                       : 'bg-[#0f172a] hover:bg-[#1e293b] border-[#0f172a] text-white'
                   }`}
                 >
-                  <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>{downloadingPdf ? 'Generando PDF...' : 'Descargar PDF'}</span>
                 </button>
                 <button
@@ -904,209 +953,269 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
               </div>
             </div>
 
-            {/* Columna Derecha: Vista Previa del Ticket / Recibo */}
+            {/* Columna Derecha: Vista Previa del Ticket / Recibo 4:5 */}
             <div className="lg:col-span-5">
-              <div
-                id="ticket-pago-preview"
-                data-preserve-light="true"
-                className="rounded-xl border border-slate-300 bg-white text-slate-900 overflow-hidden shadow-md"
-              >
-                {/* Encabezado automático del taller */}
-                <div className="bg-[#0B2545] text-white p-4 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    {taller.logoDataUrl && (
-                      <img
-                        src={taller.logoDataUrl}
-                        alt={taller.nombre || 'Logo del taller'}
-                        className="w-11 h-11 rounded-lg bg-white object-contain p-1 shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-extrabold leading-tight truncate">
-                        {taller.nombre || 'Mi Taller de Aluminio y Vidrio'}
+              <div className="p-2.5 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80">
+                <div
+                  id="ticket-pago-preview"
+                  data-preserve-light="true"
+                  className="relative rounded-t-2xl bg-white text-slate-900 shadow-lg overflow-visible"
+                >
+                  {/* Encabezado azul marino -> azul rey */}
+                  <div className="rounded-t-2xl bg-gradient-to-r from-[#0B2545] via-[#103468] to-[#1D4ED8] text-white p-3.5 border-b-2 border-sky-400 flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {taller.logoDataUrl && (
+                        <img
+                          src={taller.logoDataUrl}
+                          alt={taller.nombre || 'Logo del taller'}
+                          className="w-11 h-11 rounded-lg bg-white object-contain p-1 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-extrabold leading-tight truncate">
+                          {taller.nombre || 'Mi Taller de Aluminio y Vidrio'}
+                        </div>
+                        {formattedWorkshopWa && (
+                          <div className="text-[10.5px] text-sky-100 mt-0.5 truncate">
+                            WhatsApp: {formattedWorkshopWa}
+                          </div>
+                        )}
+                        {workshopAddress && (
+                          <div className="text-[10px] text-slate-200 truncate">
+                            {workshopAddress}
+                          </div>
+                        )}
                       </div>
-                      {taller.tel && (
-                        <div className="text-[11px] text-slate-200 mt-0.5 truncate">
-                          WhatsApp / Tel: {taller.tel}
-                        </div>
-                      )}
-                      {workshopAddress && (
-                        <div className="text-[10.5px] text-slate-300 truncate">
-                          {workshopAddress}
-                        </div>
-                      )}
+                    </div>
+                    <div className="text-right shrink-0 whitespace-nowrap">
+                      <div className="mono text-[13px] font-extrabold text-sky-300 whitespace-nowrap">
+                        {nextFolioPreview}
+                      </div>
+                      <div className="text-[9.5px] text-slate-200 mt-0.5 whitespace-nowrap">
+                        {formatDateTimeEsMx(activeSavedPago?.fechaHoraIso || Date.now())}
+                      </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="mono text-[13px] font-extrabold text-sky-300">
-                      {nextFolioPreview}
-                    </div>
-                    <div className="text-[10px] text-slate-300 mt-0.5">
-                      {formatDateTimeEsMx(activeSavedPago?.fechaHoraIso || Date.now())}
-                    </div>
-                  </div>
-                </div>
 
-                {/* Cuerpo del ticket */}
-                <div className="p-4 flex flex-col gap-3 text-[12px]">
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
-                    <span className="font-extrabold text-[#0B2545] text-[12.5px]">
-                      {TIPO_COMPROBANTE_LABELS[activeSavedPago?.tipo || tipo]}
-                    </span>
-                    {previewIsLiquidado && (
-                      <span className="mono text-[11px] font-extrabold text-emerald-700">
-                        LIQUIDADO 100%
+                  {/* Subtítulo + Monto destacado verde + 2 columnas */}
+                  <div className="px-3.5 pt-3.5 pb-3 flex flex-col gap-2.5 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-[#0B2545] text-[13px]">
+                        {TIPO_COMPROBANTE_LABELS[activeSavedPago?.tipo || tipo]}
                       </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-1 text-[11.5px] text-slate-700">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Cliente:</span>
-                      <strong className="text-slate-900 text-right">
-                        {clienteNombre || activeCotizacion.cliente}
-                      </strong>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Concepto:</span>
-                      <span className="text-right font-semibold text-slate-800 max-w-[200px] truncate">
-                        {concepto}
+                      <span
+                        className={`mono text-[10.5px] font-extrabold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                          previewIsLiquidado
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-700'
+                            : 'bg-blue-50 border-[#1D4ED8]/40 text-[#1D4ED8]'
+                        }`}
+                      >
+                        {previewIsLiquidado
+                          ? `LIQUIDADO · ${activeCotizacion.folio}`
+                          : activeCotizacion.folio}
                       </span>
                     </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Método de pago:</span>
-                      <strong className="text-slate-900">
-                        {METODO_PAGO_LABELS[activeSavedPago?.metodoPago || metodoPago]}
-                      </strong>
-                    </div>
-                    {fechaEntrega && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">Entrega estimada:</span>
-                        <span className="font-semibold text-slate-900">{fechaEntrega}</span>
-                      </div>
-                    )}
-                  </div>
 
-                  <div
-                    data-preserve-light="true"
-                    className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5"
-                  >
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-600">Total del proyecto</span>
-                      <strong className="mono text-slate-900">{formatMXN(totalProyecto)}</strong>
-                    </div>
-                    {previewPagadoPrevio > 0 && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-600">Pagos previos</span>
-                        <span className="mono font-bold text-slate-700">
-                          {formatMXN(previewPagadoPrevio)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between gap-2 pt-1 border-t border-slate-200">
-                      <span className="font-extrabold text-emerald-800">
+                    {/* Monto destacado Anticipo recibido hoy en verde */}
+                    <div
+                      data-preserve-light="true"
+                      className="rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-3 py-2.5 text-center"
+                    >
+                      <div className="text-[10.5px] font-bold text-[#065F46]">
                         {tipo === 'anticipo'
                           ? 'Anticipo recibido hoy'
                           : tipo === 'liquidacion'
                             ? 'Liquidación recibida hoy'
                             : 'Abono recibido hoy'}
-                      </span>
-                      <strong className="mono text-[14px] font-extrabold text-emerald-700">
+                      </div>
+                      <div className="mono text-[20px] font-black text-[#047857] leading-tight mt-0.5">
                         {formatMXN(previewMonto)}
-                      </strong>
+                      </div>
                     </div>
-                    <div className="flex justify-between gap-2 pt-1 border-t border-slate-200">
-                      <span className="font-bold text-slate-800">Saldo pendiente por liquidar</span>
-                      <strong
-                        className={`mono text-[13px] font-extrabold ${
-                          previewSaldoPendiente <= 0.01 ? 'text-emerald-700' : 'text-amber-700'
+
+                    {/* Dos columnas: Total del proyecto y Saldo pendiente por liquidar */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div
+                        data-preserve-light="true"
+                        className="rounded-lg bg-[#F8FAFC] border border-slate-200 px-2.5 py-2"
+                      >
+                        <div className="text-[10px] font-semibold text-slate-500">
+                          Total del proyecto
+                        </div>
+                        <div className="mono text-[12.5px] font-extrabold text-[#0B2545] mt-0.5">
+                          {formatMXN(totalProyecto)}
+                        </div>
+                      </div>
+                      <div
+                        data-preserve-light="true"
+                        className={`rounded-lg border px-2.5 py-2 ${
+                          previewSaldoPendiente <= 0.01
+                            ? 'bg-emerald-50 border-emerald-200'
+                            : 'bg-amber-50 border-amber-200'
                         }`}
                       >
-                        {previewSaldoPendiente <= 0.01
-                          ? '$0.00 MXN'
-                          : formatMXN(previewSaldoPendiente)}
-                      </strong>
+                        <div
+                          className={`text-[10px] font-semibold ${
+                            previewSaldoPendiente <= 0.01 ? 'text-emerald-800' : 'text-amber-800'
+                          }`}
+                        >
+                          Saldo pendiente por liquidar
+                        </div>
+                        <div
+                          className={`mono text-[12.5px] font-extrabold mt-0.5 ${
+                            previewSaldoPendiente <= 0.01 ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {previewSaldoPendiente <= 0.01
+                            ? '$0.00 MXN'
+                            : formatMXN(previewSaldoPendiente)}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Historial de abonos en vista previa */}
-                  {paymentStatus.pagosProyecto.length > 0 && (
-                    <div className="pt-1">
-                      <div className="text-[11px] font-extrabold text-slate-600 mb-1">
-                        Abonos registrados ({paymentStatus.pagosProyecto.length})
+                  {/* Línea punteada con muescas circulares laterales */}
+                  <div className="relative flex items-center my-0.5" aria-hidden="true">
+                    <span className="w-4 h-4 rounded-full bg-slate-200/90 dark:bg-slate-800 -ml-2 shrink-0" />
+                    <div className="flex-1 border-t-2 border-dashed border-slate-300 mx-1" />
+                    <span className="w-4 h-4 rounded-full bg-slate-200/90 dark:bg-slate-800 -mr-2 shrink-0" />
+                  </div>
+
+                  {/* Detalles + Abonos + Firmas + Aviso amarillo */}
+                  <div className="px-3.5 pt-2.5 pb-3.5 flex flex-col gap-2.5 text-[11.5px]">
+                    <div className="space-y-1.5 text-slate-700">
+                      <div className="flex justify-between gap-2 pb-1 border-b border-slate-100">
+                        <span className="text-slate-500 shrink-0">Cliente</span>
+                        <strong className="text-[#0B2545] text-right">
+                          {clienteNombre || activeCotizacion.cliente}
+                        </strong>
                       </div>
-                      <div className="space-y-1 max-h-[110px] overflow-y-auto">
-                        {paymentStatus.pagosProyecto.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-slate-100"
-                          >
-                            <span className="mono font-bold text-slate-800">
-                              {p.folio} · {METODO_PAGO_LABELS[p.metodoPago]}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <span className="mono font-extrabold text-emerald-700">
-                                {formatMXN(p.monto)}
+                      <div className="flex justify-between gap-2 pb-1 border-b border-slate-100">
+                        <span className="text-slate-500 shrink-0">Concepto</span>
+                        <span className="text-right font-semibold text-slate-800">
+                          {cleanPreviewConcepto}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 pb-1 border-b border-slate-100">
+                        <span className="text-slate-500 shrink-0">Método de pago</span>
+                        <strong className="text-[#0B2545]">
+                          {METODO_PAGO_LABELS[activeSavedPago?.metodoPago || metodoPago]}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between gap-2 pb-1 border-b border-slate-100">
+                        <span className="text-slate-500 shrink-0">Cotización</span>
+                        <strong className="mono text-[#1D4ED8]">{activeCotizacion.folio}</strong>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Entrega estimada</span>
+                        <span className="font-semibold text-slate-900 text-right">
+                          {fechaEntrega || 'Por confirmar'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Sección compacta Abonos registrados (N) */}
+                    {paymentStatus.pagosProyecto.length > 0 && (
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                        <div className="text-[10.5px] font-extrabold text-[#1D4ED8] mb-1">
+                          Abonos registrados ({paymentStatus.pagosProyecto.length})
+                        </div>
+                        <div className="space-y-1 max-h-[88px] overflow-y-auto">
+                          {paymentStatus.pagosProyecto.map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between gap-2 text-[10.5px] py-0.5 border-b border-slate-100 last:border-b-0"
+                            >
+                              <span className="mono font-bold text-slate-800">
+                                {p.folio} · {METODO_PAGO_LABELS[p.metodoPago]}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleDownloadPdf(p)}
-                                aria-label={`Descargar PDF de ${p.folio}`}
-                                title={`Descargar PDF ${p.folio}`}
-                                className="p-1 rounded hover:bg-slate-200 text-slate-600 cursor-pointer"
-                              >
-                                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <span className="mono font-extrabold text-emerald-700">
+                                  {formatMXN(p.monto)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadPdf(p)}
+                                  aria-label={`Descargar PDF de ${p.folio}`}
+                                  title={`Descargar PDF ${p.folio}`}
+                                  className="p-0.5 rounded hover:bg-slate-200 text-slate-600 cursor-pointer"
+                                >
+                                  <FileText className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Firmas en vista previa */}
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div className="text-center">
-                      <div className="h-11 border-b border-slate-400 flex items-end justify-center pb-1">
-                        {firmaTallerUrl ? (
-                          <img
-                            src={firmaTallerUrl}
-                            alt="Firma del taller"
-                            className="max-h-10 max-w-full object-contain"
-                          />
-                        ) : (
-                          <span className="text-[10px] text-slate-400">Sin firma</span>
-                        )}
+                    {/* Firmas lado a lado: Firma Taller y Firma Cliente */}
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div className="text-center">
+                        <div className="h-10 border-b border-slate-400 flex items-end justify-center pb-1">
+                          {firmaTallerUrl ? (
+                            <img
+                              src={firmaTallerUrl}
+                              alt="Firma del taller"
+                              className="max-h-9 max-w-full object-contain"
+                            />
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Sin firma</span>
+                          )}
+                        </div>
+                        <span className="block text-[10px] font-extrabold text-[#0B2545] mt-1">
+                          Firma Taller
+                        </span>
                       </div>
-                      <span className="block text-[10px] font-bold text-slate-600 mt-1">
-                        Firma Taller
-                      </span>
-                    </div>
-                    <div className="text-center">
-                      <div className="h-11 border-b border-slate-400 flex items-end justify-center pb-1">
-                        {firmaClienteUrl ? (
-                          <img
-                            src={firmaClienteUrl}
-                            alt="Firma del cliente"
-                            className="max-h-10 max-w-full object-contain"
-                          />
-                        ) : (
-                          <span className="text-[10px] text-slate-400">Sin firma</span>
-                        )}
+                      <div className="text-center">
+                        <div className="h-10 border-b border-slate-400 flex items-end justify-center pb-1">
+                          {firmaClienteUrl ? (
+                            <img
+                              src={firmaClienteUrl}
+                              alt="Firma del cliente"
+                              className="max-h-9 max-w-full object-contain"
+                            />
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Sin firma</span>
+                          )}
+                        </div>
+                        <span className="block text-[10px] font-extrabold text-[#0B2545] mt-1">
+                          Firma Cliente
+                        </span>
                       </div>
-                      <span className="block text-[10px] font-bold text-slate-600 mt-1">
-                        Firma Cliente
-                      </span>
                     </div>
+
+                    {/* Recuadro amarillo de corte sobre medida al pie */}
+                    <div
+                      data-preserve-light="true"
+                      className="p-2.5 rounded-lg bg-[#FEF3C7] border border-[#F59E0B] text-[10px] leading-snug font-bold text-[#78350F]"
+                    >
+                      {MANDATORY_TICKET_FOOTER_NOTE}
+                    </div>
+
+                    {/* Línea discreta en plan gratis */}
+                    {showFreeBrandingFooter && (
+                      <div
+                        data-testid="ticket-free-branding-footer"
+                        className="text-center text-[11px] font-medium text-[#64748b] pt-0.5"
+                      >
+                        {FREE_BRANDING_FOOTER_TEXT}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Nota legal obligatoria */}
-                  <div
-                    data-preserve-light="true"
-                    className="p-2.5 rounded-lg bg-[#FEF3C7] border border-[#F59E0B] text-[10.5px] leading-snug font-bold text-[#78350F]"
+                  {/* Borde inferior en zigzag */}
+                  <svg
+                    viewBox="0 0 360 12"
+                    preserveAspectRatio="none"
+                    className="block w-full h-3 text-white drop-shadow-xs"
+                    aria-hidden="true"
                   >
-                    {MANDATORY_TICKET_FOOTER_NOTE}
-                  </div>
+                    <polygon
+                      fill="currentColor"
+                      points="0,0 10,12 20,0 30,12 40,0 50,12 60,0 70,12 80,0 90,12 100,0 110,12 120,0 130,12 140,0 150,12 160,0 170,12 180,0 190,12 200,0 210,12 220,0 230,12 240,0 250,12 260,0 270,12 280,0 290,12 300,0 310,12 320,0 330,12 340,0 350,12 360,0"
+                    />
+                  </svg>
                 </div>
               </div>
             </div>

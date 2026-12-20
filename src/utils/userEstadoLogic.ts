@@ -37,6 +37,25 @@ export function dismissGentleEstadoNotice(
   return true;
 }
 
+export interface ShouldShowHomeGentleEstadoNoticeInput {
+  homeMode: 'easy' | 'full';
+  currentEstado?: string | null;
+  dismissed: boolean;
+  hasQuickSelectHandler: boolean;
+}
+
+/**
+ * En modo Básico el selector de Estado de Bolsa de Materiales no se muestra
+ * encima de la pantalla principal; únicamente al entrar a Bolsa de Materiales.
+ */
+export function shouldShowHomeGentleEstadoNotice(
+  input: ShouldShowHomeGentleEstadoNoticeInput
+): boolean {
+  if (input.homeMode === 'easy') return false;
+  if (input.dismissed || !input.hasQuickSelectHandler) return false;
+  return !normalizeEstadoMexico(input.currentEstado);
+}
+
 export interface ShouldPromptMissingEstadoInput {
   isUserRegistered: boolean;
   isStandaloneQuote: boolean;

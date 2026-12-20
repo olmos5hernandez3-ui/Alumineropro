@@ -40,6 +40,7 @@ import {
   dismissGentleEstadoNotice,
   GENTLE_ESTADO_NOTICE_TEXT,
   isGentleEstadoNoticeDismissed,
+  shouldShowHomeGentleEstadoNotice,
 } from '../utils/userEstadoLogic';
 import {
   EASY_MODE_CARDS,
@@ -57,6 +58,7 @@ import {
 } from '../utils/freeQuoteLimitLogic';
 import { ScreenId } from './TopBarAndDrawer';
 import { ReferralPromoBanner } from './ReferralPromoBanner';
+import { QuickStartHero } from './QuickStartHero';
 import {
   MetallicSetSquareIcon,
   MetallicQuoteDocIcon,
@@ -276,8 +278,12 @@ export const MainMenuView: React.FC<Props> = ({
   const effectiveHomeMode: HomeViewMode = isEditModeActive ? 'full' : homeMode;
   const resolvedCurrentEstado = normalizeEstadoMexico(currentEstado);
   const resolvedDetectedEstado = normalizeEstadoMexico(detectedVisitorEstado);
-  const showGentleEstadoNotice =
-    !resolvedCurrentEstado && !estadoNoticeDismissed && Boolean(onQuickSelectEstado);
+  const showGentleEstadoNotice = shouldShowHomeGentleEstadoNotice({
+    homeMode: effectiveHomeMode,
+    currentEstado: resolvedCurrentEstado,
+    dismissed: estadoNoticeDismissed,
+    hasQuickSelectHandler: Boolean(onQuickSelectEstado),
+  });
   const displayedCatalogoPerfilesCount =
     typeof catalogoPerfilesTotalCount === 'number' && catalogoPerfilesTotalCount > 0
       ? catalogoPerfilesTotalCount
@@ -1251,7 +1257,7 @@ export const MainMenuView: React.FC<Props> = ({
       data-home-mode={effectiveHomeMode}
       data-reorder-enabled={canReorder ? 'true' : 'false'}
       data-reorder-mode={isEditModeActive ? 'true' : 'false'}
-      className={`screen-animate ${isEditModeActive ? 'pb-20 select-none' : 'pb-4'} ${dragState ? 'select-none' : ''}`}
+      className={`screen-animate pb-24 ${isEditModeActive ? 'select-none' : ''} ${dragState ? 'select-none' : ''}`}
     >
       {/* Avisos / Mensajes del Administrador (sin leer) */}
       {unreadAdminMessages.length > 0 && (
@@ -1298,7 +1304,8 @@ export const MainMenuView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Título principal centrado con brillo/contraste máximo */}
+      {/* Título principal centrado con brillo/contraste máximo (solo en modo Experto; en Básico se muestra QuickStartHero) */}
+      {effectiveHomeMode === 'full' && (
       <div className="mb-3 sm:mb-4 flex flex-col items-center justify-center text-center gap-1.5">
         <h1
           id="menu-welcome-heading"
@@ -1317,13 +1324,9 @@ export const MainMenuView: React.FC<Props> = ({
           <button
             type="button"
             id="btn-home-mode-easy"
-            aria-pressed={effectiveHomeMode === 'easy'}
+            aria-pressed={false}
             onClick={() => handleSelectHomeMode('easy')}
-            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] ${
-              effectiveHomeMode === 'easy'
-                ? 'bg-[#1D4ED8] text-white shadow-sm'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
-            }`}
+            className="min-h-[38px] px-4 py-1.5 rounded-xl text-[13px] font-extrabold leading-none whitespace-nowrap cursor-pointer transition-all active:scale-[0.98] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
           >
             Básico
           </button>
@@ -1431,9 +1434,10 @@ export const MainMenuView: React.FC<Props> = ({
           </div>
         )}
       </div>
+      )}
 
-      {/* Aviso amable de Estado para nuevos visitantes (selector rápido de 1 toque, no bloqueante) */}
-      {showGentleEstadoNotice && (
+      {/* Aviso amable de Estado para nuevos visitantes (solo en modo Experto para mantener el inicio limpio) */}
+      {effectiveHomeMode === 'full' && showGentleEstadoNotice && (
         <div
           id="home-gentle-estado-notice"
           role="region"
@@ -1627,8 +1631,8 @@ export const MainMenuView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Banner promocional de 2 pasos: Paso 1 (3 días PRO bienvenida) -> Paso 2 (+5 días PRO extra por 3 colegas) */}
-      {effectivePromoMode !== 'hidden' && deviceId && onOpenReferralGift && (
+      {/* Banner promocional de colegas (+5 días PRO extra); el banner permanente de 3 días gratis se retiró del inicio y se muestra contextualmente */}
+      {effectivePromoMode === 'referral_5d' && effectiveHomeMode === 'full' && deviceId && onOpenReferralGift && (
         <ReferralPromoBanner
           variant="home"
           mode={effectivePromoMode}
@@ -1644,122 +1648,16 @@ export const MainMenuView: React.FC<Props> = ({
 
       {/* DISTRIBUCIÓN SEGÚN MODO DE PANTALLA (BÁSICO vs EXPERTO) */}
       {effectiveHomeMode === 'easy' ? (
-        <div
-          id="menu-easy-mode-view"
-          data-menu-layout-mode="easy-3-steps"
-          className="flex flex-col gap-3.5 pb-4"
-        >
-          {/* Tarjeta de bienvenida rápida (solo la primera vez) */}
-          {!easyWelcomeDismissed && (
-            <div
-              id="easy-mode-welcome-banner"
-              role="status"
-              className="rounded-2xl border border-sky-400/50 bg-sky-50 dark:bg-sky-950/60 px-3.5 py-3 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <p className="m-0 text-[12.5px] sm:text-[13px] font-bold text-slate-800 dark:text-sky-100 leading-snug">
-                  ¡Bienvenido! Empieza en 3 pasos: 1) Toca Cotizar, 2) Pon tus medidas, 3) Descarga tu PDF con logo.
-                </p>
-              </div>
-              <button
-                type="button"
-                id="btn-easy-welcome-dismiss"
-                onClick={handleDismissEasyWelcome}
-                className="self-end sm:self-center shrink-0 inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-[12px] font-extrabold cursor-pointer whitespace-nowrap transition-transform active:scale-95"
-              >
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Entendido</span>
-              </button>
-            </div>
-          )}
-
-          {/* 3 botones grandes en color sólido (plasta) con texto e íconos blancos de alto contraste */}
-          <div className="flex flex-col gap-3">
-            {EASY_MODE_CARDS.map((card) => {
-              const handleCardAction = () => {
-                if (card.id === 'cotizar') {
-                  if (onOpenLevantamiento) {
-                    onOpenLevantamiento();
-                  } else if (window.__alumLev?.open) {
-                    window.__alumLev.open();
-                  } else {
-                    onEntrarTrabajo('ventanas');
-                  }
-                } else if (card.id === 'cortes') {
-                  onGoToView('modulacion');
-                } else {
-                  onEntrarInventario();
-                }
-              };
-
-              const solidSurfaceClass =
-                card.id === 'cotizar'
-                  ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
-                  : card.id === 'cortes'
-                    ? 'bg-[#047857] hover:bg-[#065F46]'
-                    : 'bg-[#B45309] hover:bg-[#92400E]';
-
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  id={`btn-easy-card-${card.id}`}
-                  data-solid-color={
-                    card.id === 'cotizar'
-                      ? '#1D4ED8'
-                      : card.id === 'cortes'
-                        ? '#047857'
-                        : '#B45309'
-                  }
-                  onClick={handleCardAction}
-                  className={`${solidSurfaceClass} group w-full rounded-[20px] border-0 p-4 sm:p-5 text-left text-white shadow-md cursor-pointer transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.985] flex items-center justify-between gap-3.5`}
-                >
-                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/18 text-white flex items-center justify-center shrink-0">
-                      {card.id === 'cotizar' ? (
-                        <Ruler className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                      ) : card.id === 'cortes' ? (
-                        <Scissors className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                      ) : (
-                        <SlidersHorizontal className="w-6 h-6 sm:w-7 sm:h-7 text-white" aria-hidden="true" />
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <span className="block text-[16.5px] sm:text-[18.5px] font-extrabold text-white leading-tight tracking-[-0.015em]">
-                        {card.stepNumber}. {card.title}
-                      </span>
-                      <span className="block text-[12.5px] sm:text-[13.5px] text-white/90 font-medium mt-1 leading-snug">
-                        {card.description}
-                      </span>
-                    </div>
-                  </div>
-
-                  <ChevronRight
-                    className="w-5 h-5 text-white/90 shrink-0 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Botón discreto para pasar a modo Experto (con margen libre lejos del asistente flotante) */}
-          <div className="pt-2 pb-2 pr-[110px] sm:pr-0 flex justify-start sm:justify-center">
-            <button
-              type="button"
-              id="btn-easy-switch-to-full"
-              onClick={() => handleSelectHomeMode('full')}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/85 dark:bg-slate-900/75 hover:bg-slate-100 dark:hover:bg-slate-800/90 text-[12px] sm:text-[12.5px] font-bold text-slate-700 dark:text-slate-200 text-left cursor-pointer transition-all active:scale-[0.98]"
-            >
-              <LayoutGrid className="w-4 h-4 text-sky-500 shrink-0" aria-hidden="true" />
-              <span>¿Necesitas más herramientas? Cambia a modo Experto</span>
-            </button>
-          </div>
-        </div>
+        <QuickStartHero
+          onStartQuote={() => onEntrarTrabajo('ventanas')}
+          onOpenCortes={() => onGoToView('modulacion')}
+          onOpenInventario={onEntrarInventario}
+          onSwitchToFullMode={() => handleSelectHomeMode('full')}
+          showFreeQuotesIndicator={showFreeQuotesIndicator}
+          freeQuotesUsed={freeQuotesUsed}
+          showQuickExampleButton={showQuickExampleButton}
+          onOpenQuickExample={onOpenQuickExample}
+        />
       ) : !isPaged ? (
         /* VERSIÓN GRATUITA / PRUEBA 3D: 1 sola vista vertical fija sin división de páginas ni arrastre */
         <div id="menu-free-vertical-view" data-menu-layout-mode="free-vertical">

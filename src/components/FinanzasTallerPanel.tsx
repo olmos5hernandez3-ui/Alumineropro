@@ -49,6 +49,7 @@ import { TicketPagoModal } from './TicketPagoModal';
 interface FinanzasTallerPanelProps {
   taller: TallerConfig;
   isDark: boolean;
+  showFreeBrandingFooter?: boolean;
   onShowToast: (msg: string, topSuccess?: boolean) => void;
 }
 
@@ -79,6 +80,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
   taller,
   isDark,
+  showFreeBrandingFooter = false,
   onShowToast,
 }) => {
   const [periodo, setPeriodo] = useState<FinanzasPeriodo>('este_mes');
@@ -229,6 +231,7 @@ export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
         pago,
         taller,
         historialPagosProyecto: history,
+        showFreeBrandingFooter,
       });
       triggerBlobDownload(res.blob, res.filename);
       onShowToast(`PDF ${res.filename} descargado`, true);
@@ -246,12 +249,14 @@ export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
           pago,
           taller,
           historialPagosProyecto: history,
+          showFreeBrandingFooter,
         });
       } catch {
         visualAsset = await buildPdfReciboPagoFile({
           pago,
           taller,
           historialPagosProyecto: history,
+          showFreeBrandingFooter,
         });
       }
 
@@ -1180,6 +1185,7 @@ export const FinanzasTallerPanel: React.FC<FinanzasTallerPanelProps> = ({
         availableCotizaciones={activeQuotesForLinking}
         taller={taller}
         isDark={isDark}
+        showFreeBrandingFooter={showFreeBrandingFooter}
         onClose={() => {
           setTicketModalOpen(false);
           setTicketTargetCot(null);

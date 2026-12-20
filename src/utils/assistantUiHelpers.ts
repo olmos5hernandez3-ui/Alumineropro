@@ -123,6 +123,31 @@ export function loadAvatarTipsEnabled(): boolean {
   return true;
 }
 
+export interface AutomaticAssistantBubbleInput {
+  proActive: boolean;
+  hasInteractedWithRobot: boolean;
+  open: boolean;
+  avatarVisible: boolean;
+  tipsEnabled: boolean;
+  suppressAutoBubble: boolean;
+}
+
+/**
+ * En Versión Gratuita oculta por defecto el globo flotante automático sobre el robot
+ * para que solo pueda mostrarse después de que el usuario toque el robot.
+ */
+export function shouldShowAutomaticAssistantBubble(
+  input: AutomaticAssistantBubbleInput
+): boolean {
+  if (input.open || !input.avatarVisible || !input.tipsEnabled || input.suppressAutoBubble) {
+    return false;
+  }
+  if (!input.proActive && !input.hasInteractedWithRobot) {
+    return false;
+  }
+  return true;
+}
+
 export function computeSmartBubblePosition(
   input: SmartBubblePositionInput
 ): SmartBubbleLayout {

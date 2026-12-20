@@ -24,12 +24,21 @@ import {
   hasTallerBankData,
 } from '../utils/presupuestoInteractivo';
 import { SignaturePadModal } from './SignaturePadModal';
+import {
+  deduplicateLocationSegments,
+  formatMxWhatsappPairs,
+  FREE_BRANDING_FOOTER_TEXT,
+} from '../utils/reciboPngExport';
 
 interface PdfPreviewModalProps {
   open: boolean;
   hoja: HojaState;
   taller: TallerConfig;
   contratoCliente: ContratoClienteInfo;
+  showFreeBrandingFooter?: boolean;
+  canActivateWelcome3Days?: boolean;
+  onActivateWelcome3Days?: () => void;
+  onTrialOfferOpened?: () => void;
   onClose: () => void;
   onOpenInteractiveQuote?: () => void;
   onFinalPdfDownloaded?: (res: CotizacionPdfBlobResult) => void;
@@ -53,6 +62,10 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   hoja,
   taller,
   contratoCliente,
+  showFreeBrandingFooter = false,
+  canActivateWelcome3Days = false,
+  onActivateWelcome3Days,
+  onTrialOfferOpened,
   onClose,
   onOpenInteractiveQuote,
   onFinalPdfDownloaded,
@@ -166,6 +179,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       },
       signatureDataUrl: signatureDataUrl || undefined,
       acceptedDateLabel: acceptedDateLabel || undefined,
+      showFreeBrandingFooter,
     })
       .then((res) => {
         if (!cancelled) {
@@ -182,7 +196,19 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, hoja, taller, contratoCliente, signatureDataUrl, acceptedDateLabel]);
+  }, [open, hoja, taller, contratoCliente, signatureDataUrl, acceptedDateLabel, showFreeBrandingFooter]);
+
+  const trialOfferTrackedRef = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      trialOfferTrackedRef.current = false;
+      return;
+    }
+    if (canActivateWelcome3Days && onActivateWelcome3Days && !trialOfferTrackedRef.current) {
+      trialOfferTrackedRef.current = true;
+      onTrialOfferOpened?.();
+    }
+  }, [open, canActivateWelcome3Days, onActivateWelcome3Days, onTrialOfferOpened]);
 
   // Renderizar páginas reales de PDF en canvas solo cuando el usuario elige "Vista PDF (Canvas)"
   useEffect(() => {
@@ -290,6 +316,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       },
       signatureDataUrl: signatureDataUrl || undefined,
       acceptedDateLabel: acceptedDateLabel || undefined,
+      showFreeBrandingFooter,
     });
     setPreviewResult(finalRes);
     onFinalPdfDownloaded?.(finalRes);
@@ -526,11 +553,23 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                       {taller?.nombre || 'Taller de Aluminio y Vidrio'}
                     </h2>
                     <div className="text-[12.5px] font-bold text-slate-700 mt-0.5">
-                      Tel / WhatsApp: <span className="mono">{taller?.tel || 'Sin especificar'}</span>
+                      Tel / WhatsApp:{' '}
+                      <span className="mono">
+                        {formatMxWhatsappPairs(taller?.tel) || 'Sin especificar'}
+                      </span>
                     </div>
-                    {taller?.ubicacion && (
+                    {deduplicateLocationSegments(
+                      taller?.ubicacion,
+                      taller?.municipio,
+                      taller?.estado
+                    ) && (
                       <div className="text-[11.5px] font-semibold text-slate-600">
-                        Ubicación: {taller.ubicacion}
+                        Ubicación:{' '}
+                        {deduplicateLocationSegments(
+                          taller?.ubicacion,
+                          taller?.municipio,
+                          taller?.estado
+                        )}
                       </div>
                     )}
                   </div>
@@ -753,6 +792,15 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {showFreeBrandingFooter && (
+                <div
+                  data-testid="pdf-free-branding-footer"
+                  className="mt-5 pt-2 text-center text-[11px] font-medium text-[#64748b]"
+                >
+                  {FREE_BRANDING_FOOTER_TEXT}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
@@ -790,6 +838,24 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
           className="shrink-0 border-t border-slate-700/80 bg-slate-900/95 backdrop-blur px-3 py-2.5 z-30"
         >
           <div className="max-w-[820px] mx-auto">
+            {canActivateWelcome3Days && onActivateWelcome3Days && (
+              <div
+                id="banner-contextual-trial-pdf"
+                className="mb-2 px-3 py-2 rounded-xl border border-amber-400/50 bg-amber-500/15 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="text-[11.5px] font-bold text-amber-100 leading-snug">
+                  🎁 Activa tus 3 Días PRO Gratis para PDFs sin marca y cotizaciones ilimitadas
+                </div>
+                <button
+                  type="button"
+                  id="btn-pdf-activate-trial-3d"
+                  onClick={onActivateWelcome3Days}
+                  className="min-h-[34px] px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11.5px] cursor-pointer whitespace-nowrap"
+                >
+                  Activar 3 días PRO gratis
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"

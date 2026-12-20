@@ -28,7 +28,6 @@ import {
 } from 'lucide-react';
 import {
   APP_VERSION,
-  APP_VERSION_SHORT,
   formatLicenseCountdownBadge,
   GOOGLE_CLOUD_PERSUASIVE_TIP,
   GOOGLE_CONNECT_BENEFIT_SUBTITLE,
@@ -242,14 +241,14 @@ export const TopBar: React.FC<TopBarProps> = ({
               </span>
               <span
                 id="topbar-version-badge"
-                title={`Versión ${APP_VERSION} (${APP_VERSION_SHORT})`}
+                title={`Versión v${APP_VERSION}`}
                 className={`hidden min-[380px]:inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-black mono shrink-0 select-none ${
                   isDark
                     ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
                     : 'border-slate-300 bg-slate-100 text-slate-700'
                 }`}
               >
-                {APP_VERSION_SHORT}
+                v{APP_VERSION}
               </span>
             </div>
           )}

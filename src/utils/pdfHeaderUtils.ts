@@ -8,6 +8,10 @@ import {
   PdfLogoAlign,
   TallerConfig,
 } from './storageHelpers';
+import {
+  deduplicateLocationSegments,
+  formatMxWhatsappPairs,
+} from './reciboPngExport';
 
 export type PdfDocumentKind = 'cotizacion' | 'tecnico' | 'contrato' | 'historial';
 
@@ -227,29 +231,32 @@ export function buildPdfHeaderSpec(
       : workshopName || documentLabel;
 
   const contactParts: string[] = [];
+  const cleanTel = formatMxWhatsappPairs(taller?.tel);
+  const cleanUbicacion = deduplicateLocationSegments(
+    taller?.ubicacion,
+    taller?.municipio,
+    taller?.estado
+  );
   if (cfg.mostrarContacto) {
-    const tel = (taller?.tel || '').trim();
     const email = cfg.email.trim();
-    const ubicacion = (taller?.ubicacion || '').trim();
     const sitioWeb = cfg.sitioWeb.trim();
     const rfc = cfg.rfc.trim();
 
-    if (tel) contactParts.push(`Tel: ${tel}`);
+    if (cleanTel) contactParts.push(`Tel: ${cleanTel}`);
     if (email) contactParts.push(email);
-    if (ubicacion) contactParts.push(ubicacion);
+    if (cleanUbicacion) contactParts.push(cleanUbicacion);
     if (sitioWeb) contactParts.push(sitioWeb);
     if (rfc) contactParts.push(`RFC: ${rfc.toUpperCase()}`);
   }
 
   const primaryItems: string[] = [];
   if (cfg.mostrarContacto) {
-    const tel = (taller?.tel || '').trim();
     const email = cfg.email.trim();
-    if (tel) primaryItems.push(`Tel: ${tel}`);
+    if (cleanTel) primaryItems.push(`Tel: ${cleanTel}`);
     if (email) primaryItems.push(email);
   }
 
-  const ubicacionLine = cfg.mostrarContacto ? (taller?.ubicacion || '').trim() : '';
+  const ubicacionLine = cfg.mostrarContacto ? cleanUbicacion : '';
 
   const secondaryItems: string[] = [];
   if (cfg.mostrarContacto) {
