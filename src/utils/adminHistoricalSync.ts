@@ -97,6 +97,7 @@ const PLACEHOLDER_NAMES = new Set([
   'cliente sin nombre',
   'sin nombre de taller',
   'sin nombre',
+  'usuario sin nombre',
   'usuario',
   'usuario web',
   'cliente',
@@ -106,6 +107,119 @@ const PLACEHOLDER_NAMES = new Set([
   'na',
   '-',
 ]);
+
+export const GENERIC_IGNORED_KEY_VALUES = new Set([
+  '',
+  'SIN-ID',
+  'N/A',
+  'NULL',
+  'UNDEFINED',
+  'UNKNOWN',
+  'ADMIN',
+]);
+
+const GENERIC_NORMALIZED_DEVICE_IDS = new Set([
+  'ALM-ADMIN',
+  'ALM-NULL',
+  'ALM-UNDEFINED',
+  'ALM-UNKNOWN',
+  'ALM-SIN-ID',
+  'ALM-NA',
+]);
+
+const GENERIC_ADMIN_OR_LOCAL_LABELS = new Set([
+  'administrador',
+  'admin',
+  'este equipo',
+  'este equipo (admin)',
+  'equipo admin',
+  'sin-id',
+  'null',
+  'undefined',
+  'unknown',
+]);
+
+function normalizePlainWorkshopText(raw: unknown): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isGenericOrEmptyKeyValue(raw: unknown): boolean {
+  if (typeof raw !== 'string') return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  const upper = trimmed.toUpperCase();
+  if (GENERIC_IGNORED_KEY_VALUES.has(upper) || GENERIC_NORMALIZED_DEVICE_IDS.has(upper)) {
+    return true;
+  }
+  const compact = upper.replace(/\s+/g, '');
+  if (GENERIC_IGNORED_KEY_VALUES.has(compact) || GENERIC_NORMALIZED_DEVICE_IDS.has(compact)) {
+    return true;
+  }
+  return false;
+}
+
+export function isGenericAdminOrPlaceholderName(raw: unknown): boolean {
+  const norm = normalizePlainWorkshopText(raw);
+  return (
+    !norm ||
+    PLACEHOLDER_NAMES.has(norm) ||
+    GENERIC_ADMIN_OR_LOCAL_LABELS.has(norm)
+  );
+}
+
+export function extractRealPhoneLast10(
+  rawPhone?: unknown,
+  fallbackText?: unknown
+): string {
+  const directDigits = String(rawPhone || '').replace(/\D/g, '');
+  let candidate = directDigits;
+  if (candidate.length < 10 && typeof fallbackText === 'string' && fallbackText.trim()) {
+    const match = fallbackText.match(/(?:\+?52[\s-]*)?(\d[\d\s-]{8,13}\d)/);
+    if (match) {
+      candidate = match[1].replace(/\D/g, '');
+    }
+  }
+  if (candidate.length < 10) return '';
+  const last10 = candidate.slice(-10);
+  if (/^(\d)\1{9}$/.test(last10)) return '';
+  return last10;
+}
+
+function stripPhoneDecorationFromName(raw: string): string {
+  return raw
+    .replace(/\s*[—–-]\s*tel(?:éfono|efono|\.)?\s*:?\s*[\d\s+-]{8,}$/i, '')
+    .replace(/\s*·\s*[\d\s+-]{8,}$/, '')
+    .replace(/\s+[\d-]{10,}$/, '')
+    .trim();
+}
+
+export function extractRealWorkshopNameKey(
+  tallerNombre?: unknown,
+  cliente?: unknown
+): string {
+  for (const cand of [tallerNombre, cliente]) {
+    if (typeof cand !== 'string') continue;
+    const stripped = stripPhoneDecorationFromName(cand.trim());
+    if (!stripped) continue;
+    if (isGenericAdminOrPlaceholderName(stripped)) continue;
+    return normalizePlainWorkshopText(stripped);
+  }
+  return '';
+}
+
+export function extractValidDeviceId(raw?: unknown): string {
+  if (isGenericOrEmptyKeyValue(raw)) return '';
+  const trimmed = String(raw).trim();
+  if (trimmed.includes('@')) return '';
+  const normalized = normalizeDeviceIdInput(trimmed).toUpperCase();
+  if (!normalized || isGenericOrEmptyKeyValue(normalized)) return '';
+  return normalized;
+}
 
 function pickCleanString(...candidates: unknown[]): string {
   for (const c of candidates) {
@@ -118,11 +232,21 @@ function pickCleanString(...candidates: unknown[]): string {
 }
 
 function isMeaningfulName(val: string): boolean {
-  const clean = val.trim().toLowerCase();
+  const clean = normalizePlainWorkshopText(val);
   return clean.length > 0 && !PLACEHOLDER_NAMES.has(clean);
 }
 
+function isRealWorkshopName(val: string): boolean {
+  return !isGenericAdminOrPlaceholderName(val);
+}
+
 function pickMeaningfulName(...candidates: unknown[]): string {
+  for (const c of candidates) {
+    if (typeof c === 'string') {
+      const trimmed = c.trim();
+      if (isRealWorkshopName(trimmed)) return trimmed;
+    }
+  }
   for (const c of candidates) {
     if (typeof c === 'string') {
       const trimmed = c.trim();
@@ -135,7 +259,13 @@ function pickMeaningfulName(...candidates: unknown[]): string {
 export function normalizeHistoricalEmail(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || !cleaned.includes('@') || cleaned.length < 5 || cleaned.length > 160) {
+  if (
+    !cleaned ||
+    isGenericOrEmptyKeyValue(cleaned) ||
+    !cleaned.includes('@') ||
+    cleaned.length < 5 ||
+    cleaned.length > 160
+  ) {
     return '';
   }
   return cleaned;
@@ -144,13 +274,15 @@ export function normalizeHistoricalEmail(raw: unknown): string {
 function normalizeCandidateId(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed || isGenericOrEmptyKeyValue(trimmed)) return '';
   if (trimmed.includes('@')) return '';
-  return normalizeDeviceIdInput(trimmed);
+  const norm = normalizeDeviceIdInput(trimmed);
+  if (!norm || isGenericOrEmptyKeyValue(norm)) return '';
+  return norm;
 }
 
 function isAlmDeviceId(id: string): boolean {
-  return /^ALM-[A-Z0-9-]{3,}$/i.test(id.trim());
+  return !isGenericOrEmptyKeyValue(id) && /^ALM-[A-Z0-9-]{3,}$/i.test(id.trim());
 }
 
 function toSafePositiveNumber(raw: unknown, fallback = 0): number {
@@ -246,7 +378,7 @@ export function normalizeHistoricalFirestoreDoc(
     normalizeCandidateId(tallerObj?.deviceId) ||
     normalizeCandidateId(effectiveLic?.deviceId);
 
-  const explicitUid = pickCleanString(
+  const rawExplicitUid = pickCleanString(
     data.uid,
     data.userId,
     data.user_id,
@@ -254,6 +386,7 @@ export function normalizeHistoricalFirestoreDoc(
     data.authUid,
     tallerObj?.uid
   );
+  const explicitUid = isGenericOrEmptyKeyValue(rawExplicitUid) ? '' : rawExplicitUid;
 
   const explicitAltId = normalizeCandidateId(data.id);
 
@@ -669,15 +802,98 @@ export function normalizeHistoricalFirestoreDoc(
   };
 }
 
+interface GroupIdentityMeta {
+  phones: Set<string>;
+  workshopNames: Set<string>;
+  validDeviceIds: Set<string>;
+  hasOnlyAdminLabel: boolean;
+}
+
+function createRecordIdentityMeta(r: NormalizedHistoricalRecord): GroupIdentityMeta {
+  const phones = new Set<string>();
+  const p = extractRealPhoneLast10(r.tallerWhatsapp, r.cliente);
+  if (p) phones.add(p);
+
+  const workshopNames = new Set<string>();
+  const nameKey = extractRealWorkshopNameKey(r.tallerNombre, r.cliente);
+  if (nameKey) workshopNames.add(nameKey);
+
+  const validDeviceIds = new Set<string>();
+  const devId = extractValidDeviceId(r.deviceId);
+  if (devId) validDeviceIds.add(devId);
+
+  const rawLabel = normalizePlainWorkshopText(r.tallerNombre || r.cliente);
+  const hasOnlyAdminLabel =
+    workshopNames.size === 0 &&
+    (rawLabel === 'administrador' || rawLabel === 'admin' || rawLabel === 'este equipo (admin)');
+
+  return {
+    phones,
+    workshopNames,
+    validDeviceIds,
+    hasOnlyAdminLabel,
+  };
+}
+
+function setsShareAnyValue(a: Set<string>, b: Set<string>): boolean {
+  if (a.size === 0 || b.size === 0) return false;
+  for (const v of a) {
+    if (b.has(v)) return true;
+  }
+  return false;
+}
+
+function groupsHaveConflictingIdentity(a: GroupIdentityMeta, b: GroupIdentityMeta): boolean {
+  const sharesExactValidDeviceId = setsShareAnyValue(a.validDeviceIds, b.validDeviceIds);
+
+  // 1. Teléfonos reales distintos (últimos 10 dígitos no vacíos) -> nunca fusionar
+  if (a.phones.size > 0 && b.phones.size > 0 && !setsShareAnyValue(a.phones, b.phones)) {
+    return true;
+  }
+
+  // 2. Nombres de taller reales distintos sin compartir exactamente el mismo deviceId válido -> nunca fusionar
+  if (
+    a.workshopNames.size > 0 &&
+    b.workshopNames.size > 0 &&
+    !setsShareAnyValue(a.workshopNames, b.workshopNames) &&
+    !sharesExactValidDeviceId
+  ) {
+    return true;
+  }
+
+  // 3. Evitar que la etiqueta local `Administrador` fusione con otro taller real distinto si no comparten el mismo deviceId válido
+  if (
+    !sharesExactValidDeviceId &&
+    ((a.hasOnlyAdminLabel && (b.workshopNames.size > 0 || b.phones.size > 0)) ||
+      (b.hasOnlyAdminLabel && (a.workshopNames.size > 0 || a.phones.size > 0)))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function mergeGroupIdentityMeta(target: GroupIdentityMeta, source: GroupIdentityMeta): void {
+  for (const p of source.phones) target.phones.add(p);
+  for (const n of source.workshopNames) target.workshopNames.add(n);
+  for (const d of source.validDeviceIds) target.validDeviceIds.add(d);
+  target.hasOnlyAdminLabel =
+    target.workshopNames.size === 0 && (target.hasOnlyAdminLabel || source.hasOnlyAdminLabel);
+}
+
 /**
- * Union-Find ligero para fusionar registros que compartan CUALQUIERA de:
- * deviceId, uid, id o email (sin importar en qué colección de Firestore aparezcan).
+ * Union-Find ligero con guardia de conflictos de identidad para fusionar registros
+ * que compartan deviceId, uid, id o email sin mezclar talleres reales distintos.
  */
 class DisjointSet {
   private parent: number[];
-  constructor(size: number) {
-    this.parent = Array.from({ length: size }, (_, i) => i);
+  private meta: GroupIdentityMeta[];
+
+  constructor(records: NormalizedHistoricalRecord[]) {
+    this.parent = Array.from({ length: records.length }, (_, i) => i);
+    this.meta = records.map((r) => createRecordIdentityMeta(r));
   }
+
   find(i: number): number {
     let root = i;
     while (this.parent[root] !== root) {
@@ -691,12 +907,17 @@ class DisjointSet {
     }
     return root;
   }
-  union(a: number, b: number): void {
+
+  tryUnion(a: number, b: number): boolean {
     const ra = this.find(a);
     const rb = this.find(b);
-    if (ra !== rb) {
-      this.parent[rb] = ra;
+    if (ra === rb) return true;
+    if (groupsHaveConflictingIdentity(this.meta[ra], this.meta[rb])) {
+      return false;
     }
+    this.parent[rb] = ra;
+    mergeGroupIdentityMeta(this.meta[ra], this.meta[rb]);
+    return true;
   }
 }
 
@@ -708,27 +929,32 @@ function buildFallbackCanonicalId(group: NormalizedHistoricalRecord[]): string {
       (COLLECTION_AUTHORITY_RANK[a.sourceCollection] || 0)
   );
   for (const r of sorted) {
-    if (r.deviceId && isAlmDeviceId(r.deviceId)) return r.deviceId;
+    const dev = extractValidDeviceId(r.deviceId);
+    if (dev && isAlmDeviceId(dev)) return dev;
   }
-  // 2. Cualquier deviceId explícito
+  // 2. Cualquier deviceId explícito válido
   for (const r of sorted) {
-    if (r.deviceId) return r.deviceId;
+    const dev = extractValidDeviceId(r.deviceId);
+    if (dev) return dev;
   }
-  // 3. UID normalizado
+  // 3. UID normalizado válido
   for (const r of sorted) {
-    if (r.uid) {
+    if (r.uid && !isGenericOrEmptyKeyValue(r.uid)) {
       const norm = normalizeDeviceIdInput(r.uid);
-      if (norm) return norm;
+      if (norm && !isGenericOrEmptyKeyValue(norm)) return norm;
     }
   }
-  // 4. altId o docId
+  // 4. altId o docId válidos
   for (const r of sorted) {
-    const cand = r.altId || normalizeCandidateId(r.docId);
-    if (cand) return cand;
+    const cand =
+      (!isGenericOrEmptyKeyValue(r.altId) ? r.altId : '') ||
+      normalizeCandidateId(r.docId) ||
+      (!isGenericOrEmptyKeyValue(r.docId) ? r.docId.trim().toUpperCase() : '');
+    if (cand && !isGenericOrEmptyKeyValue(cand)) return cand;
   }
   // 5. Email normalizado a ID seguro (ej. cuentas antiguas indexadas solo por correo)
   for (const r of sorted) {
-    if (r.email) {
+    if (r.email && !isGenericOrEmptyKeyValue(r.email)) {
       const safe = r.email
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '-')
@@ -738,6 +964,11 @@ function buildFallbackCanonicalId(group: NormalizedHistoricalRecord[]): string {
     }
   }
   return '';
+}
+
+function extractRegisterKeyValue(key: string): string {
+  const sep = key.indexOf(':');
+  return sep >= 0 ? key.slice(sep + 1) : key;
 }
 
 /**
@@ -759,46 +990,60 @@ export function mergeAndDeduplicateHistoricalRecords(
     };
   }
 
-  const dsu = new DisjointSet(records.length);
-  const keyToFirstIndex = new Map<string, number>();
+  const dsu = new DisjointSet(records);
+  const keyToIndices = new Map<string, number[]>();
 
   const registerKey = (key: string, idx: number) => {
     if (!key) return;
-    const prev = keyToFirstIndex.get(key);
-    if (prev !== undefined) {
-      dsu.union(prev, idx);
+    const rawValue = extractRegisterKeyValue(key);
+    if (isGenericOrEmptyKeyValue(rawValue)) return;
+    const existing = keyToIndices.get(key);
+    if (existing && existing.length > 0) {
+      let mergedWithAny = false;
+      for (const prev of existing) {
+        if (dsu.tryUnion(prev, idx)) {
+          mergedWithAny = true;
+          break;
+        }
+      }
+      if (!mergedWithAny) {
+        existing.push(idx);
+      }
     } else {
-      keyToFirstIndex.set(key, idx);
+      keyToIndices.set(key, [idx]);
     }
   };
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i];
-    if (r.deviceId) {
-      registerKey(`dev:${r.deviceId.toUpperCase()}`, i);
+    const validDev = extractValidDeviceId(r.deviceId);
+    if (validDev) {
+      registerKey(`dev:${validDev}`, i);
       // También enlazar por id genérico si otro documento guardó el deviceId dentro de uid/id
-      registerKey(`id:${r.deviceId.toUpperCase()}`, i);
+      registerKey(`id:${validDev}`, i);
     }
-    if (r.uid) {
+    if (r.uid && !isGenericOrEmptyKeyValue(r.uid)) {
       const normUid = r.uid.trim().toLowerCase();
       registerKey(`uid:${normUid}`, i);
-      const normUidAsDev = normalizeDeviceIdInput(r.uid);
+      const normUidAsDev = extractValidDeviceId(r.uid);
       if (normUidAsDev) {
-        registerKey(`id:${normUidAsDev.toUpperCase()}`, i);
+        registerKey(`id:${normUidAsDev}`, i);
       }
     }
-    if (r.email) {
-      registerKey(`email:${r.email.toLowerCase()}`, i);
+    if (r.email && !isGenericOrEmptyKeyValue(r.email)) {
+      registerKey(`email:${r.email.trim().toLowerCase()}`, i);
     }
-    if (r.altId) {
-      registerKey(`id:${r.altId.toUpperCase()}`, i);
+    const validAltId = extractValidDeviceId(r.altId);
+    if (validAltId) {
+      registerKey(`id:${validAltId}`, i);
     }
     if (
-      !r.deviceId &&
-      !r.uid &&
-      !r.email &&
-      !r.altId &&
-      r.docId
+      !validDev &&
+      (!r.uid || isGenericOrEmptyKeyValue(r.uid)) &&
+      (!r.email || isGenericOrEmptyKeyValue(r.email)) &&
+      !validAltId &&
+      r.docId &&
+      !isGenericOrEmptyKeyValue(r.docId)
     ) {
       registerKey(`doc:${r.sourceCollection}:${r.docId.toLowerCase()}`, i);
     }
@@ -814,10 +1059,29 @@ export function mergeAndDeduplicateHistoricalRecords(
 
   const devices: CloudDeviceRecord[] = [];
   const sourceCollectionsByDeviceId: Record<string, HistoricalCollectionName[]> = {};
+  const usedCanonicalIds = new Set<string>();
 
   for (const group of groups.values()) {
-    const canonicalId = buildFallbackCanonicalId(group);
+    let canonicalId = buildFallbackCanonicalId(group);
     if (!canonicalId) continue;
+
+    // Si dos grupos distintos permanecieron separados por conflicto de teléfono/nombre,
+    // garantizar que cada fila conserve un ID canónico único sin pisarse entre sí.
+    if (usedCanonicalIds.has(canonicalId)) {
+      const uniqueUid = group.find((r) => r.uid && !isGenericOrEmptyKeyValue(r.uid))?.uid;
+      const uniqueDoc = group.find((r) => r.docId && !isGenericOrEmptyKeyValue(r.docId))?.docId;
+      const altCandidate =
+        (uniqueUid ? normalizeDeviceIdInput(uniqueUid) : '') ||
+        (uniqueDoc ? normalizeCandidateId(uniqueDoc) || uniqueDoc.trim().toUpperCase() : '');
+      if (altCandidate && !usedCanonicalIds.has(altCandidate) && !isGenericOrEmptyKeyValue(altCandidate)) {
+        canonicalId = altCandidate;
+      } else {
+        let suffix = 2;
+        while (usedCanonicalIds.has(`${canonicalId}-${suffix}`)) suffix++;
+        canonicalId = `${canonicalId}-${suffix}`;
+      }
+    }
+    usedCanonicalIds.add(canonicalId);
 
     // Ordenar por autoridad de colección descendente, luego por fecha más reciente
     const sorted = [...group].sort((a, b) => {
@@ -840,17 +1104,27 @@ export function mergeAndDeduplicateHistoricalRecords(
       firstTimestamps.length > 0 ? Math.min(...firstTimestamps, lastSeenAt) : lastSeenAt;
 
     const tallerNombre =
-      sorted.find((r) => isMeaningfulName(r.tallerNombre))?.tallerNombre || '';
+      sorted.find((r) => isRealWorkshopName(r.tallerNombre))?.tallerNombre ||
+      sorted.find((r) => isMeaningfulName(r.tallerNombre))?.tallerNombre ||
+      '';
     const tallerResponsable =
-      sorted.find((r) => isMeaningfulName(r.tallerResponsable))?.tallerResponsable || '';
+      sorted.find((r) => isRealWorkshopName(r.tallerResponsable))?.tallerResponsable ||
+      sorted.find((r) => isMeaningfulName(r.tallerResponsable))?.tallerResponsable ||
+      '';
     const cliente =
+      (isRealWorkshopName(tallerNombre) ? tallerNombre : '') ||
+      sorted.find((r) => isRealWorkshopName(r.cliente))?.cliente ||
+      (isRealWorkshopName(tallerResponsable) ? tallerResponsable : '') ||
       tallerNombre ||
       sorted.find((r) => isMeaningfulName(r.cliente))?.cliente ||
       tallerResponsable ||
       '';
     const linkedEmail = sorted.find((r) => r.email)?.email || '';
     const ownerUid = sorted.find((r) => r.uid)?.uid || '';
-    const tallerWhatsapp = sorted.find((r) => r.tallerWhatsapp)?.tallerWhatsapp || '';
+    const tallerWhatsapp =
+      sorted.find((r) => Boolean(extractRealPhoneLast10(r.tallerWhatsapp)))?.tallerWhatsapp ||
+      sorted.find((r) => r.tallerWhatsapp)?.tallerWhatsapp ||
+      '';
     const estado =
       sorted.map((r) => normalizeEstadoMexico(r.estado)).find(Boolean) ||
       sorted.find((r) => r.estado)?.estado ||

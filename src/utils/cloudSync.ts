@@ -4835,18 +4835,65 @@ export async function fetchLiveCloudUsuariosFromServer(): Promise<LiveCloudUsuar
         }))
         .sort((a, b) => b.timestamp - a.timestamp);
 
+      const tallerObj =
+        data.taller && typeof data.taller === 'object' && !Array.isArray(data.taller)
+          ? (data.taller as Record<string, unknown>)
+          : null;
+      const pickStr = (...vals: unknown[]): string => {
+        for (const v of vals) {
+          if (typeof v === 'string' && v.trim()) return v.trim();
+        }
+        return '';
+      };
+      const resolvedTallerNombre = pickStr(
+        data.tallerNombre,
+        data.nombreTaller,
+        data.workshopName,
+        tallerObj?.nombre,
+        tallerObj?.tallerNombre
+      );
+      const resolvedTelefono = pickStr(
+        data.telefono,
+        data.tallerWhatsapp,
+        data.whatsapp,
+        data.tel,
+        data.phone,
+        data.phoneNumber,
+        tallerObj?.tel,
+        tallerObj?.telefono,
+        tallerObj?.whatsapp
+      );
+      const resolvedCorreo = pickStr(
+        data.correo,
+        data.email,
+        data.linkedEmail,
+        data.userEmail,
+        tallerObj?.correo,
+        tallerObj?.email
+      );
+      const resolvedDeviceId = pickStr(
+        data.deviceId,
+        data.device_id,
+        data.equipoId,
+        data.idEquipo,
+        data.lastDeviceId,
+        tallerObj?.deviceId
+      );
+
       return {
         uid,
-        nombreCompleto: String(data.nombreCompleto || data.tallerNombre || 'Usuario sin nombre'),
-        correo: String(data.correo || ''),
-        tallerNombre: typeof data.tallerNombre === 'string' ? data.tallerNombre : undefined,
-        telefono: typeof data.telefono === 'string' ? data.telefono : undefined,
+        nombreCompleto:
+          pickStr(data.nombreCompleto, data.displayName, data.nombre, resolvedTallerNombre) ||
+          'Usuario sin nombre',
+        correo: resolvedCorreo,
+        tallerNombre: resolvedTallerNombre || undefined,
+        telefono: resolvedTelefono || undefined,
         estado: typeof data.estado === 'string' ? data.estado : undefined,
         municipio: typeof data.municipio === 'string' ? data.municipio : undefined,
         ubicacion: typeof data.ubicacion === 'string' ? data.ubicacion : undefined,
         dispositivo: String(data.dispositivo || 'Navegador Web'),
         navegador: typeof data.navegador === 'string' ? data.navegador : undefined,
-        deviceId: typeof data.deviceId === 'string' ? data.deviceId : undefined,
+        deviceId: resolvedDeviceId || undefined,
         authProvider: data.authProvider === 'google' ? 'google' : 'manual',
         plan: data.plan === 'pro' ? 'pro' : 'gratis',
         termsAccepted: data.termsAccepted !== false,

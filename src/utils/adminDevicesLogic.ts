@@ -18,6 +18,11 @@ import { SECTION_ANALYTICS_STORAGE_KEY } from './marginTrafficLight';
 import type { CloudUsuarioRecord } from './cloudSync';
 import {
   cloudDeviceToNormalizedHistorical,
+  extractRealPhoneLast10,
+  extractRealWorkshopNameKey,
+  extractValidDeviceId,
+  isGenericAdminOrPlaceholderName,
+  isGenericOrEmptyKeyValue,
   mergeAndDeduplicateHistoricalRecords,
   normalizeHistoricalEmail,
   type NormalizedHistoricalRecord,
@@ -701,71 +706,193 @@ export function buildUnifiedAdminDevicesDirectory(params: {
 
   // 2. Consolidar mapa de dispositivos deduplicando por deviceId, ownerUid y linkedEmail
   //    (localRegistry -> historicalRecords -> usuarios -> cloudDevices; cloud tiene prioridad en licencia)
+  //    Respetando estrictamente: ignorar claves genéricas/vacías, no fusionar teléfonos reales distintos
+  //    ni nombres de taller reales distintos sin compartir exactamente el mismo deviceId válido,
+  //    y nunca sobrescribir nombres/teléfonos reales con la etiqueta local "Administrador".
   const mergedDevById = new Map<string, CloudDeviceRecord>();
-  const uidToCanonicalId = new Map<string, string>();
-  const emailToCanonicalId = new Map<string, string>();
-  const aliasIdToCanonicalId = new Map<string, string>();
+  const uidToCanonicalIds = new Map<string, string[]>();
+  const emailToCanonicalIds = new Map<string, string[]>();
+  const aliasIdToCanonicalIds = new Map<string, string[]>();
 
-  const isAlmPrefixed = (id: string) => /^ALM-[A-Z0-9-]{3,}$/i.test(id);
+  const isAlmPrefixed = (id: string) => !isGenericOrEmptyKeyValue(id) && /^ALM-[A-Z0-9-]{3,}$/i.test(id);
 
-  const registerSecondaryIndexes = (canonicalId: string, rec: CloudDeviceRecord) => {
-    const normUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim().toLowerCase() : '';
-    if (normUid) {
-      uidToCanonicalId.set(normUid, canonicalId);
-      const uidAsDev = normalizeDeviceIdInput(rec.ownerUid || '');
-      if (uidAsDev && uidAsDev !== canonicalId) {
-        aliasIdToCanonicalId.set(uidAsDev, canonicalId);
-      }
-    }
-    const normEmail = normalizeHistoricalEmail(rec.linkedEmail);
-    if (normEmail) {
-      emailToCanonicalId.set(normEmail, canonicalId);
+  const addIndexEntry = (map: Map<string, string[]>, key: string, canonicalId: string) => {
+    if (!key || isGenericOrEmptyKeyValue(key)) return;
+    const list = map.get(key);
+    if (!list) {
+      map.set(key, [canonicalId]);
+    } else if (!list.includes(canonicalId)) {
+      list.push(canonicalId);
     }
   };
 
+  const pickBestNonGenericName = (...candidates: Array<string | undefined>): string => {
+    for (const c of candidates) {
+      const trimmed = String(c || '').trim();
+      if (trimmed && !isGenericAdminOrPlaceholderName(trimmed)) {
+        return trimmed;
+      }
+    }
+    for (const c of candidates) {
+      const trimmed = String(c || '').trim();
+      if (
+        trimmed &&
+        !['cliente sin nombre', 'sin nombre de taller', 'usuario sin nombre'].includes(
+          trimmed.toLowerCase()
+        )
+      ) {
+        return trimmed;
+      }
+    }
+    return '';
+  };
+
+  const getRecordPhoneRaw = (r: CloudDeviceRecord): string =>
+    String(
+      r.tallerWhatsapp ||
+        (r as unknown as { telefono?: string; whatsapp?: string }).telefono ||
+        (r as unknown as { telefono?: string; whatsapp?: string }).whatsapp ||
+        ''
+    ).trim();
+
+  const recordsHaveConflictingIdentity = (
+    prev: CloudDeviceRecord,
+    rec: CloudDeviceRecord,
+    incomingNormId: string,
+    candidateCanonicalId: string
+  ): boolean => {
+    const prevPhone = extractRealPhoneLast10(getRecordPhoneRaw(prev), prev.cliente);
+    const recPhone = extractRealPhoneLast10(getRecordPhoneRaw(rec), rec.cliente);
+    if (prevPhone && recPhone && prevPhone !== recPhone) {
+      return true;
+    }
+
+    const prevValidDev = extractValidDeviceId(prev.deviceId);
+    const recValidDev = extractValidDeviceId(rec.deviceId);
+    const sharesExactValidDeviceId = Boolean(
+      prevValidDev &&
+        recValidDev &&
+        prevValidDev === recValidDev &&
+        isAlmPrefixed(prevValidDev) &&
+        isAlmPrefixed(recValidDev)
+    );
+
+    const prevNameKey = extractRealWorkshopNameKey(prev.tallerNombre || prev.nombreTaller, prev.cliente);
+    const recNameKey = extractRealWorkshopNameKey(rec.tallerNombre || rec.nombreTaller, rec.cliente);
+    if (prevNameKey && recNameKey && prevNameKey !== recNameKey && !sharesExactValidDeviceId) {
+      return true;
+    }
+
+    // Evitar que el equipo local `Administrador` (cleanSelfId) absorba otro taller real distinto por email/alias
+    if (cleanSelfId && !sharesExactValidDeviceId) {
+      const prevIsSelf = candidateCanonicalId === cleanSelfId || prevValidDev === cleanSelfId;
+      const recIsSelf = incomingNormId === cleanSelfId || recValidDev === cleanSelfId;
+      if (prevIsSelf !== recIsSelf) {
+        const otherHasRealIdentity = prevIsSelf
+          ? Boolean(recNameKey || recPhone)
+          : Boolean(prevNameKey || prevPhone);
+        const selfHasAdminOnly = prevIsSelf ? !prevNameKey : !recNameKey;
+        if (otherHasRealIdentity && selfHasAdminOnly) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
+
+  const registerSecondaryIndexes = (canonicalId: string, rec: CloudDeviceRecord) => {
+    const rawUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim() : '';
+    if (rawUid && !isGenericOrEmptyKeyValue(rawUid)) {
+      const normUid = rawUid.toLowerCase();
+      addIndexEntry(uidToCanonicalIds, normUid, canonicalId);
+      const uidAsDev = extractValidDeviceId(rawUid);
+      if (uidAsDev && uidAsDev !== canonicalId) {
+        addIndexEntry(aliasIdToCanonicalIds, uidAsDev, canonicalId);
+      }
+    }
+    const normEmail = normalizeHistoricalEmail(rec.linkedEmail);
+    if (normEmail && !isGenericOrEmptyKeyValue(normEmail)) {
+      addIndexEntry(emailToCanonicalIds, normEmail, canonicalId);
+    }
+  };
+
+  const allocateUniqueCanonicalId = (baseNorm: string, rec: CloudDeviceRecord): string => {
+    if (!mergedDevById.has(baseNorm)) return baseNorm;
+    const rawUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim() : '';
+    if (rawUid && !isGenericOrEmptyKeyValue(rawUid)) {
+      const uidNorm = normalizeDeviceIdInput(rawUid);
+      if (uidNorm && !isGenericOrEmptyKeyValue(uidNorm) && !mergedDevById.has(uidNorm)) {
+        return uidNorm;
+      }
+    }
+    let suffix = 2;
+    while (mergedDevById.has(`${baseNorm}-${suffix}`)) suffix++;
+    return `${baseNorm}-${suffix}`;
+  };
+
   const upsertIntoMap = (rec: CloudDeviceRecord, priority: 'local' | 'historical' | 'usuario' | 'cloud') => {
+    if (isGenericOrEmptyKeyValue(rec.deviceId)) return;
     const norm = normalizeDeviceIdInput(rec.deviceId);
-    if (!norm) return;
+    if (!norm || isGenericOrEmptyKeyValue(norm)) return;
     if (resetAt > 0) {
       const ts = Math.max(rec.lastSeenAt || 0, rec.ultimaConexion || 0, rec.updatedAt || 0, rec.firstSeenAt || 0);
       if (ts > 0 && ts < resetAt) return;
     }
 
-    const normUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim().toLowerCase() : '';
+    const rawUid = typeof rec.ownerUid === 'string' ? rec.ownerUid.trim() : '';
+    const normUid = rawUid && !isGenericOrEmptyKeyValue(rawUid) ? rawUid.toLowerCase() : '';
     const normEmail = normalizeHistoricalEmail(rec.linkedEmail);
 
-    let existingKey: string | undefined =
-      mergedDevById.has(norm)
-        ? norm
-        : aliasIdToCanonicalId.get(norm) ||
-          (normUid ? uidToCanonicalId.get(normUid) : undefined) ||
-          (normEmail ? emailToCanonicalId.get(normEmail) : undefined);
+    const candidateKeys: string[] = [];
+    const pushCandidates = (list?: string[]) => {
+      if (!list) return;
+      for (const k of list) {
+        if (k && mergedDevById.has(k) && !candidateKeys.includes(k)) {
+          candidateKeys.push(k);
+        }
+      }
+    };
+    if (mergedDevById.has(norm)) candidateKeys.push(norm);
+    pushCandidates(aliasIdToCanonicalIds.get(norm));
+    if (normUid) pushCandidates(uidToCanonicalIds.get(normUid));
+    if (normEmail) pushCandidates(emailToCanonicalIds.get(normEmail));
 
-    if (existingKey && !mergedDevById.has(existingKey)) {
-      existingKey = undefined;
+    let existingKey: string | undefined;
+    for (const cand of candidateKeys) {
+      const prevCand = mergedDevById.get(cand);
+      if (!prevCand) continue;
+      if (!recordsHaveConflictingIdentity(prevCand, rec, norm, cand)) {
+        existingKey = cand;
+        break;
+      }
     }
 
     if (!existingKey) {
+      const finalKey = allocateUniqueCanonicalId(norm, rec);
       const initialRec: CloudDeviceRecord = {
         ...rec,
-        deviceId: norm,
+        deviceId: finalKey,
         ...(normEmail ? { linkedEmail: normEmail } : {}),
       };
-      mergedDevById.set(norm, initialRec);
-      registerSecondaryIndexes(norm, initialRec);
+      mergedDevById.set(finalKey, initialRec);
+      registerSecondaryIndexes(finalKey, initialRec);
       return;
     }
 
     const prev = mergedDevById.get(existingKey)!;
     // Preferir ID tipo ALM-... como clave canónica si el nuevo lo es y el anterior no
     const targetId =
-      existingKey !== norm && isAlmPrefixed(norm) && !isAlmPrefixed(existingKey)
+      existingKey !== norm &&
+      isAlmPrefixed(norm) &&
+      !isAlmPrefixed(existingKey) &&
+      !mergedDevById.has(norm)
         ? norm
         : existingKey;
 
     if (targetId !== existingKey) {
       mergedDevById.delete(existingKey);
-      aliasIdToCanonicalId.set(existingKey, targetId);
+      addIndexEntry(aliasIdToCanonicalIds, existingKey, targetId);
       // Migrar llaves asociadas al ID anterior hacia el nuevo ID canónico
       const prevKeys = keysByDevice.get(existingKey);
       if (prevKeys && prevKeys.length > 0) {
@@ -776,7 +903,7 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         keysByDevice.delete(existingKey);
       }
     } else if (norm !== targetId) {
-      aliasIdToCanonicalId.set(norm, targetId);
+      addIndexEntry(aliasIdToCanonicalIds, norm, targetId);
       const altKeys = keysByDevice.get(norm);
       if (altKeys && altKeys.length > 0) {
         const nextKeys = [...(keysByDevice.get(targetId) || []), ...altKeys].sort(
@@ -787,9 +914,26 @@ export function buildUnifiedAdminDevicesDirectory(params: {
       }
     }
 
+    const prevTallerRaw = (prev.tallerNombre || prev.nombreTaller || '').trim();
+    const recTallerRaw = (rec.tallerNombre || rec.nombreTaller || '').trim();
     const mergedTaller =
-      (rec.tallerNombre || rec.nombreTaller || '').trim() ||
-      (prev.tallerNombre || prev.nombreTaller || '').trim();
+      priority === 'cloud' || priority === 'historical'
+        ? pickBestNonGenericName(recTallerRaw, prevTallerRaw)
+        : pickBestNonGenericName(prevTallerRaw, recTallerRaw);
+    const mergedCliente =
+      priority === 'cloud' || priority === 'historical'
+        ? pickBestNonGenericName(rec.cliente, prev.cliente, mergedTaller)
+        : pickBestNonGenericName(prev.cliente, rec.cliente, mergedTaller);
+
+    const prevPhoneRaw = getRecordPhoneRaw(prev);
+    const recPhoneRaw = getRecordPhoneRaw(rec);
+    const prevHasRealPhone = Boolean(extractRealPhoneLast10(prevPhoneRaw));
+    const recHasRealPhone = Boolean(extractRealPhoneLast10(recPhoneRaw));
+    const mergedWhatsapp =
+      priority === 'cloud' || priority === 'historical'
+        ? (recHasRealPhone ? recPhoneRaw : prevHasRealPhone ? prevPhoneRaw : recPhoneRaw || prevPhoneRaw) || undefined
+        : (prevHasRealPhone ? prevPhoneRaw : recHasRealPhone ? recPhoneRaw : prevPhoneRaw || recPhoneRaw) || undefined;
+
     const mergedLastSeen = Math.max(
       prev.lastSeenAt || 0,
       prev.ultimaConexion || 0,
@@ -802,8 +946,10 @@ export function buildUnifiedAdminDevicesDirectory(params: {
     );
     const mergedEmail = normEmail || normalizeHistoricalEmail(prev.linkedEmail) || undefined;
     const mergedOwnerUid =
-      (typeof rec.ownerUid === 'string' && rec.ownerUid.trim()) ||
-      (typeof prev.ownerUid === 'string' && prev.ownerUid.trim()) ||
+      (rawUid && !isGenericOrEmptyKeyValue(rawUid) ? rawUid : '') ||
+      (typeof prev.ownerUid === 'string' && !isGenericOrEmptyKeyValue(prev.ownerUid)
+        ? prev.ownerUid.trim()
+        : '') ||
       undefined;
 
     const mergedActiveDays = Array.from(
@@ -825,13 +971,10 @@ export function buildUnifiedAdminDevicesDirectory(params: {
             deviceId: targetId,
             tallerNombre: mergedTaller || undefined,
             nombreTaller: mergedTaller || undefined,
-            cliente:
-              (rec.cliente && rec.cliente !== 'Cliente sin nombre' && rec.cliente !== 'Sin nombre de taller'
-                ? rec.cliente
-                : prev.cliente) || mergedTaller,
+            cliente: mergedCliente || mergedTaller,
             linkedEmail: mergedEmail,
             ownerUid: mergedOwnerUid,
-            tallerWhatsapp: rec.tallerWhatsapp || prev.tallerWhatsapp,
+            tallerWhatsapp: mergedWhatsapp,
             estado: normalizeEstadoMexico(rec.estado) || normalizeEstadoMexico(prev.estado) || rec.estado || prev.estado,
             municipio: rec.municipio || prev.municipio,
             ubicacion: rec.ubicacion || prev.ubicacion,
@@ -850,15 +993,12 @@ export function buildUnifiedAdminDevicesDirectory(params: {
             ...rec,
             ...prev,
             deviceId: targetId,
-            tallerNombre: (prev.tallerNombre || prev.nombreTaller || '').trim() || mergedTaller || undefined,
-            nombreTaller: (prev.nombreTaller || prev.tallerNombre || '').trim() || mergedTaller || undefined,
-            cliente:
-              (prev.cliente && prev.cliente !== 'Cliente sin nombre' && prev.cliente !== 'Sin nombre de taller'
-                ? prev.cliente
-                : rec.cliente) || mergedTaller,
+            tallerNombre: mergedTaller || undefined,
+            nombreTaller: mergedTaller || undefined,
+            cliente: mergedCliente || mergedTaller,
             linkedEmail: mergedEmail,
             ownerUid: mergedOwnerUid,
-            tallerWhatsapp: prev.tallerWhatsapp || rec.tallerWhatsapp,
+            tallerWhatsapp: mergedWhatsapp,
             estado: normalizeEstadoMexico(prev.estado) || normalizeEstadoMexico(rec.estado) || prev.estado || rec.estado,
             municipio: prev.municipio || rec.municipio,
             ubicacion: prev.ubicacion || rec.ubicacion,
@@ -887,24 +1027,30 @@ export function buildUnifiedAdminDevicesDirectory(params: {
   }
 
   for (const u of params.serverUsuarios || []) {
-    const rawId = (u.deviceId || '').trim() || (u.uid || '').trim();
+    const validDevId = !isGenericOrEmptyKeyValue(u.deviceId) ? String(u.deviceId).trim() : '';
+    const validUid = !isGenericOrEmptyKeyValue(u.uid) ? String(u.uid).trim() : '';
+    const rawId = validDevId || validUid;
+    if (!rawId) continue;
     const norm = normalizeDeviceIdInput(rawId);
-    if (!norm) continue;
+    if (!norm || isGenericOrEmptyKeyValue(norm)) continue;
     const lastMs = u.ultimaConexionMs || u.fechaRegistroMs || now;
     const firstMs = u.fechaRegistroMs || lastMs;
     const uTaller = (u.tallerNombre || '').trim();
-    const uCliente = uTaller || (u.nombreCompleto || '').trim();
+    const uNombre = (u.nombreCompleto || '').trim();
+    const uCliente = pickBestNonGenericName(uTaller, uNombre);
+    const uTelefono = (u.telefono || '').trim();
     upsertIntoMap(
       {
         deviceId: norm,
-        ownerUid: (u.uid || '').trim() || undefined,
+        ownerUid: validUid || undefined,
         cliente: uCliente,
         tallerNombre: uTaller || undefined,
         nombreTaller: uTaller || undefined,
+        tallerWhatsapp: uTelefono || undefined,
         estado: u.estado || undefined,
         municipio: u.municipio || undefined,
         ubicacion: u.ubicacion || undefined,
-        linkedEmail: u.correo || undefined,
+        linkedEmail: normalizeHistoricalEmail(u.correo) || undefined,
         deviceLabel: u.dispositivo || 'Navegador Web',
         firstSeenAt: firstMs,
         lastSeenAt: lastMs,
@@ -1108,12 +1254,11 @@ export function buildUnifiedAdminDevicesDirectory(params: {
           ? Math.max(1, Math.ceil((expiresAt - now) / (60 * 60 * 1000)))
           : null;
 
-      const tallerNombreClean = String(
-        dev?.tallerNombre ||
-          dev?.nombreTaller ||
-          (isSelf ? params.selfTallerNombre : '') ||
-          ''
-      ).trim();
+      const devTallerRaw = String(dev?.tallerNombre || dev?.nombreTaller || '').trim();
+      const tallerNombreClean =
+        pickBestNonGenericName(devTallerRaw, isSelf ? params.selfTallerNombre : '') ||
+        devTallerRaw ||
+        (isSelf ? String(params.selfTallerNombre || '').trim() : '');
 
       const selfDisplayName =
         params.selfTallerNombre?.trim() ||
@@ -1121,6 +1266,11 @@ export function buildUnifiedAdminDevicesDirectory(params: {
         'Este equipo (Admin)';
 
       const rawCliente =
+        pickBestNonGenericName(
+          tallerNombreClean,
+          dev?.cliente,
+          latestKey?.cliente
+        ) ||
         tallerNombreClean ||
         (dev?.cliente && dev.cliente !== 'Cliente sin nombre' ? dev.cliente : '') ||
         latestKey?.cliente ||
@@ -1129,14 +1279,19 @@ export function buildUnifiedAdminDevicesDirectory(params: {
       const clienteDisplay = formatClientHeaderDisplay(rawCliente) || 'Sin nombre de taller';
       const linkedEmail = dev?.linkedEmail || latestKey?.linkedEmail || '';
 
-      const devPhoneFields = [
+      const ownDevPhoneFields = [
         dev?.tallerWhatsapp,
         (dev as unknown as { telefono?: string; whatsapp?: string } | undefined)?.telefono,
         (dev as unknown as { telefono?: string; whatsapp?: string } | undefined)?.whatsapp,
-        isSelf ? params.selfTallerTel : '',
       ]
         .map((v) => String(v || '').trim())
         .filter(Boolean);
+      const devPhoneFields =
+        ownDevPhoneFields.length > 0
+          ? ownDevPhoneFields
+          : isSelf && params.selfTallerTel?.trim()
+            ? [params.selfTallerTel.trim()]
+            : [];
       const phoneSearchHaystack = [
         ...devPhoneFields,
         dev?.cliente || '',
@@ -1474,7 +1629,8 @@ function scoreWorkshopRowPriority(row: UnifiedAdminDeviceRow): number {
 
 /**
  * Deduplica visualmente talleres que comparten el mismo teléfono válido de 10 dígitos
- * (nunca fusiona registros sin teléfono o con secuencias falsas).
+ * (nunca fusiona registros sin teléfono, con secuencias falsas, ni talleres con nombres reales distintos
+ * sin compartir el mismo deviceId válido; nunca sobrescribe un nombre real con "Administrador").
  */
 export function deduplicateWorkshopsByPhone(
   rows: UnifiedAdminDeviceRow[]
@@ -1495,80 +1651,126 @@ export function deduplicateWorkshopsByPhone(
 
   const consolidated: UnifiedAdminDeviceRow[] = [...withoutPhone];
 
-  for (const [phone10, group] of byPhone.entries()) {
-    if (group.length === 1) {
-      const single = group[0];
-      consolidated.push({
-        ...single,
-        phoneDigits10: phone10,
-        whatsappUrl: single.whatsappUrl || buildMxWhatsappUrl(phone10),
-        mergedDeviceIds: single.mergedDeviceIds?.length ? single.mergedDeviceIds : [single.deviceId],
-        duplicateCount: 1,
-      });
-      continue;
+  for (const [phone10, rawGroup] of byPhone.entries()) {
+    // Sub-agrupar dentro del mismo teléfono para no fusionar talleres con nombres reales distintos
+    // (ni mezclar un taller real con la fila local "Administrador" si tienen deviceId distintos)
+    const subGroups: UnifiedAdminDeviceRow[][] = [];
+    for (const row of rawGroup) {
+      const rowNameKey = extractRealWorkshopNameKey(row.tallerNombre, row.nombreSolo || row.clienteRaw);
+      const rowDevId = extractValidDeviceId(row.deviceId);
+      let placed = false;
+      for (const sg of subGroups) {
+        const sgConflict = sg.some((other) => {
+          const otherNameKey = extractRealWorkshopNameKey(
+            other.tallerNombre,
+            other.nombreSolo || other.clienteRaw
+          );
+          const otherDevId = extractValidDeviceId(other.deviceId);
+          const sameValidDev = Boolean(rowDevId && otherDevId && rowDevId === otherDevId);
+          if (rowNameKey && otherNameKey && rowNameKey !== otherNameKey && !sameValidDev) {
+            return true;
+          }
+          if (
+            !sameValidDev &&
+            ((row.isSelf && !rowNameKey && Boolean(otherNameKey)) ||
+              (other.isSelf && !otherNameKey && Boolean(rowNameKey)))
+          ) {
+            return true;
+          }
+          return false;
+        });
+        if (!sgConflict) {
+          sg.push(row);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        subGroups.push([row]);
+      }
     }
 
-    const sorted = [...group].sort((a, b) => {
-      const diff = scoreWorkshopRowPriority(b) - scoreWorkshopRowPriority(a);
-      if (diff !== 0) return diff;
-      return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
-    });
-    const primary = sorted[0];
+    for (const group of subGroups) {
+      if (group.length === 1) {
+        const single = group[0];
+        consolidated.push({
+          ...single,
+          phoneDigits10: phone10,
+          whatsappUrl: single.whatsappUrl || buildMxWhatsappUrl(phone10),
+          mergedDeviceIds: single.mergedDeviceIds?.length ? single.mergedDeviceIds : [single.deviceId],
+          duplicateCount: 1,
+        });
+        continue;
+      }
 
-    const mergedIds = Array.from(
-      new Set(sorted.flatMap((r) => (r.mergedDeviceIds?.length ? r.mergedDeviceIds : [r.deviceId])))
-    );
-    const mergedFirstSeen = Math.min(
-      ...sorted.map((r) => r.firstSeenAt).filter((ts) => Number.isFinite(ts) && ts > 0)
-    );
-    const mergedLastSeen = Math.max(...sorted.map((r) => r.lastSeenAt || 0));
-    const mergedDaysRaw = sorted.flatMap((r) => r.activeDays || []);
-    const retention = computeWorkshopRetention({
-      activeDays: mergedDaysRaw,
-      firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
-      lastSeenAt: mergedLastSeen || primary.lastSeenAt,
-    });
-    const bestTaller =
-      sorted.find((r) => r.tallerNombre && r.tallerNombre !== 'Sin nombre de taller')?.tallerNombre ||
-      primary.tallerNombre;
-    const bestNombre =
-      bestTaller ||
-      sorted.find((r) => r.nombreSolo && r.nombreSolo !== 'Sin nombre de taller')?.nombreSolo ||
-      primary.nombreSolo;
-    const bestEstado = sorted.find((r) => Boolean(r.estado))?.estado || primary.estado;
-    const bestMunicipio = sorted.find((r) => Boolean(r.municipio))?.municipio || primary.municipio;
-    const bestEmail = sorted.find((r) => Boolean(r.linkedEmail))?.linkedEmail || primary.linkedEmail;
-    const bestCotizaciones = Math.max(...sorted.map((r) => Number(r.cotizacionesUsadas) || 0));
-    const mergedHistoryKeys = Array.from(
-      new Map(sorted.flatMap((r) => r.historyKeys || []).map((k) => [k.id || k.key, k])).values()
-    ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      const sorted = [...group].sort((a, b) => {
+        const diff = scoreWorkshopRowPriority(b) - scoreWorkshopRowPriority(a);
+        if (diff !== 0) return diff;
+        return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+      });
+      const primary = sorted[0];
 
-    consolidated.push({
-      ...primary,
-      isSelf: sorted.some((r) => r.isSelf),
-      isProtectedAdmin: sorted.some((r) => r.isProtectedAdmin),
-      tallerNombre: bestTaller,
-      nombreSolo: bestNombre,
-      estado: bestEstado,
-      municipio: bestMunicipio,
-      linkedEmail: bestEmail,
-      promoColegaUsed: sorted.some((r) => r.promoColegaUsed),
-      fechaActivacionColega:
-        sorted.find((r) => r.fechaActivacionColega !== null)?.fechaActivacionColega ?? null,
-      firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
-      lastSeenAt: mergedLastSeen || primary.lastSeenAt,
-      activeDays: retention.activeDays,
-      activeDaysCount: retention.activeDaysCount,
-      isRecurrent: retention.isRecurrent,
-      retentionLabel: retention.retentionLabel,
-      cotizacionesUsadas: bestCotizaciones,
-      phoneDigits10: phone10,
-      telefonoDisplay: formatMxPhoneDashed(phone10),
-      whatsappUrl: buildMxWhatsappUrl(phone10),
-      mergedDeviceIds: mergedIds,
-      duplicateCount: mergedIds.length,
-      historyKeys: mergedHistoryKeys,
-    });
+      const mergedIds = Array.from(
+        new Set(sorted.flatMap((r) => (r.mergedDeviceIds?.length ? r.mergedDeviceIds : [r.deviceId])))
+      );
+      const mergedFirstSeen = Math.min(
+        ...sorted.map((r) => r.firstSeenAt).filter((ts) => Number.isFinite(ts) && ts > 0)
+      );
+      const mergedLastSeen = Math.max(...sorted.map((r) => r.lastSeenAt || 0));
+      const mergedDaysRaw = sorted.flatMap((r) => r.activeDays || []);
+      const retention = computeWorkshopRetention({
+        activeDays: mergedDaysRaw,
+        firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
+        lastSeenAt: mergedLastSeen || primary.lastSeenAt,
+      });
+      const bestTaller =
+        sorted.find((r) => r.tallerNombre && !isGenericAdminOrPlaceholderName(r.tallerNombre))
+          ?.tallerNombre ||
+        sorted.find((r) => r.tallerNombre && r.tallerNombre !== 'Sin nombre de taller')
+          ?.tallerNombre ||
+        primary.tallerNombre;
+      const bestNombre =
+        (!isGenericAdminOrPlaceholderName(bestTaller) ? bestTaller : '') ||
+        sorted.find((r) => r.nombreSolo && !isGenericAdminOrPlaceholderName(r.nombreSolo))
+          ?.nombreSolo ||
+        bestTaller ||
+        sorted.find((r) => r.nombreSolo && r.nombreSolo !== 'Sin nombre de taller')?.nombreSolo ||
+        primary.nombreSolo;
+      const bestEstado = sorted.find((r) => Boolean(r.estado))?.estado || primary.estado;
+      const bestMunicipio = sorted.find((r) => Boolean(r.municipio))?.municipio || primary.municipio;
+      const bestEmail = sorted.find((r) => Boolean(r.linkedEmail))?.linkedEmail || primary.linkedEmail;
+      const bestCotizaciones = Math.max(...sorted.map((r) => Number(r.cotizacionesUsadas) || 0));
+      const mergedHistoryKeys = Array.from(
+        new Map(sorted.flatMap((r) => r.historyKeys || []).map((k) => [k.id || k.key, k])).values()
+      ).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      consolidated.push({
+        ...primary,
+        isSelf: sorted.some((r) => r.isSelf),
+        isProtectedAdmin: sorted.some((r) => r.isProtectedAdmin),
+        tallerNombre: bestTaller,
+        nombreSolo: bestNombre,
+        estado: bestEstado,
+        municipio: bestMunicipio,
+        linkedEmail: bestEmail,
+        promoColegaUsed: sorted.some((r) => r.promoColegaUsed),
+        fechaActivacionColega:
+          sorted.find((r) => r.fechaActivacionColega !== null)?.fechaActivacionColega ?? null,
+        firstSeenAt: Number.isFinite(mergedFirstSeen) ? mergedFirstSeen : primary.firstSeenAt,
+        lastSeenAt: mergedLastSeen || primary.lastSeenAt,
+        activeDays: retention.activeDays,
+        activeDaysCount: retention.activeDaysCount,
+        isRecurrent: retention.isRecurrent,
+        retentionLabel: retention.retentionLabel,
+        cotizacionesUsadas: bestCotizaciones,
+        phoneDigits10: phone10,
+        telefonoDisplay: formatMxPhoneDashed(phone10),
+        whatsappUrl: buildMxWhatsappUrl(phone10),
+        mergedDeviceIds: mergedIds,
+        duplicateCount: mergedIds.length,
+        historyKeys: mergedHistoryKeys,
+      });
+    }
   }
 
   return consolidated.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
@@ -1584,6 +1786,10 @@ export interface AdminExecutiveRetentionSummary {
   activeProAndColegaTotal: number;
   freeCount: number;
   blockedCount: number;
+  pro30Count: number;
+  pro90Count: number;
+  pro365Count: number;
+  otrosProCount: number;
 }
 
 export function computeAdminExecutiveRetentionSummary(
@@ -1597,6 +1803,10 @@ export function computeAdminExecutiveRetentionSummary(
   let activeColegaCount = 0;
   let freeCount = 0;
   let blockedCount = 0;
+  let pro30Count = 0;
+  let pro90Count = 0;
+  let pro365Count = 0;
+  let otrosProCount = 0;
 
   for (const row of rows || []) {
     if (row.isRecurrent) recurrentCount++;
@@ -1608,6 +1818,10 @@ export function computeAdminExecutiveRetentionSummary(
       activeColegaCount++;
     } else if (row.hasActivePro) {
       activeProPaidCount++;
+      if (row.tier === '30d') pro30Count++;
+      else if (row.tier === '90d') pro90Count++;
+      else if (row.tier === '365d') pro365Count++;
+      else otrosProCount++;
     } else {
       freeCount++;
       if ((Number(row.cotizacionesUsadas) || 0) >= freeQuoteLimit) {
@@ -1626,5 +1840,9 @@ export function computeAdminExecutiveRetentionSummary(
     activeProAndColegaTotal: activeProPaidCount + activeColegaCount,
     freeCount,
     blockedCount,
+    pro30Count,
+    pro90Count,
+    pro365Count,
+    otrosProCount,
   };
 }

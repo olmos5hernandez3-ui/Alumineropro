@@ -209,6 +209,7 @@ import {
   identifySafeTestCleanupPlan,
   isExplicitOrPatternTestDevice,
   isProtectedAdminAccount,
+  loadLocalDeviceRegistry,
   mergeConsolidatedIntoLocalRegistry,
   purgeFakeEntriesFromLocalDeviceRegistry,
   removeDevicesFromLocalRegistry,
@@ -216,6 +217,7 @@ import {
   UnifiedPlanTier,
   upsertLocalDeviceRegistryEntry,
 } from '../utils/adminDevicesLogic';
+import { isGenericOrEmptyKeyValue } from '../utils/adminHistoricalSync';
 import {
   CLOUDFLARE_HEADERS_TXT,
   CLOUDFLARE_REDIRECTS_TXT,
@@ -399,13 +401,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [planFilter, setPlanFilter] = useState<PlanFilterId>('todos');
   const [estadoFilter, setEstadoFilter] = useState<string>(TODO_MEXICO_FILTER);
   const [localDeviceRegistry, setLocalDeviceRegistry] = useState<CloudDeviceRecord[]>(() =>
-    purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept
+    loadLocalDeviceRegistry()
   );
-  const autoPurgedSignatureRef = useRef<string>('');
   const [telemetryRefreshTick, setTelemetryRefreshTick] = useState(0);
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('week');
   const [expandedUserDevId, setExpandedUserDevId] = useState<string | null>(null);
   const [expandedActionDevId, setExpandedActionDevId] = useState<string | null>(null);
+  const [accResumenEjecutivoOpen, setAccResumenEjecutivoOpen] = useState(true);
+  const [accDirectorioMaestroOpen, setAccDirectorioMaestroOpen] = useState(true);
+  const [accTraficoAudienciaOpen, setAccTraficoAudienciaOpen] = useState(true);
   const [accAudiencia7dOpen, setAccAudiencia7dOpen] = useState(true);
   const [accHerramientasRespaldoOpen, setAccHerramientasRespaldoOpen] = useState(false);
   const [accGaleriaAntesDespuesOpen, setAccGaleriaAntesDespuesOpen] = useState(false);
@@ -569,7 +573,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             size: snapshot.size,
             devices: snapshot.docs.map((docSnap) => {
               const data = docSnap.data() as CloudDeviceRecord;
-              const devId = normalizeDeviceIdInput(data?.deviceId || docSnap.id) || docSnap.id;
+              const rawCandidate = !isGenericOrEmptyKeyValue(data?.deviceId)
+                ? String(data.deviceId).trim()
+                : docSnap.id;
+              const devId = normalizeDeviceIdInput(rawCandidate) || docSnap.id;
               return {
                 ...data,
                 deviceId: devId,
@@ -633,147 +640,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const syncedNow = Date.now();
       let resolvedCount = 0;
 
-      // Depuración automática y permanente de registros ficticios / de prueba / sin teléfono válido
-      // (protegiendo siempre la cuenta Admin olmos5hernandez3@gmail.com y talleres reales con teléfono válido)
-      let cleanServerDevices = devicesRes.ok ? devicesRes.devices : null;
-      let cleanHistoricalDevices = historicalRes.ok ? historicalRes.devices : null;
-      let cleanServerUsuarios = usuariosRes.ok ? usuariosRes.usuarios : null;
-
-      if (isFirebaseAdminUser(auth.currentUser)) {
-        const selfUid = auth.currentUser?.uid || null;
-        const candidateDir = buildUnifiedAdminDevicesDirectory({
-          cloudDevices: cleanServerDevices || cloudDevices,
-          historicalRecords: cleanHistoricalDevices,
-          serverUsuarios: cleanServerUsuarios,
-          adminKeys,
-          localRegistry: localDeviceRegistry,
-          selfDeviceId: deviceId,
-          selfTallerNombre: backupData.taller?.nombre,
-          selfTallerTel: backupData.taller?.tel,
-          selfTallerEstado: backupData.taller?.estado,
-          selfTallerMunicipio: backupData.taller?.municipio,
-          selfTallerUbicacion: backupData.taller?.ubicacion,
-          selfClienteDefault: backupData.taller?.clienteDefault,
-          selfLicencia: licencia,
-          revokedDevicesMap,
-          revokedKeys,
-          countersResetAt: 0,
-          nowMs: syncedNow,
-        });
-        const autoPlan = identifySafeTestCleanupPlan({
-          devices: candidateDir.devices,
-          adminKeys,
-          selfDeviceId: deviceId,
-          localTelemetryHits: 0,
-        });
-        const fakeUsuarioUids = (cleanServerUsuarios || [])
-          .filter((u) => {
-            if (
-              isProtectedAdminAccount({
-                deviceId: u.deviceId || u.uid,
-                linkedEmail: u.correo,
-                uid: u.uid,
-                selfDeviceId: deviceId,
-                selfUid,
-              })
-            ) {
-              return false;
-            }
-            const normDev = normalizeDeviceIdInput(u.deviceId || u.uid || '');
-            if (normDev && autoPlan.removableDeviceIds.includes(normDev)) return true;
-            return isExplicitOrPatternTestDevice({
-              deviceId: u.deviceId || u.uid || '',
-              tallerNombre: u.tallerNombre,
-              cliente: u.nombreCompleto,
-              telefono: u.telefono,
-              linkedEmail: u.correo,
-              requireValidPhone: true,
-            });
-          })
-          .map((u) => u.uid);
-
-        const purgeSig = [
-          ...autoPlan.removableDeviceIds,
-          ...autoPlan.removableAdminKeyIds,
-          ...fakeUsuarioUids,
-          'demo-sweep-v1066',
-        ]
-          .sort()
-          .join('|');
-
-        if (purgeSig) {
-          const removeDevSet = new Set(autoPlan.removableDeviceIds);
-          const removeKeySet = new Set(autoPlan.removableAdminKeyIds);
-          const removeUidSet = new Set(fakeUsuarioUids);
-
-          if (autoPurgedSignatureRef.current !== purgeSig) {
-            autoPurgedSignatureRef.current = purgeSig;
-            try {
-              await cleanupTestDevicesCloud({
-                deviceIds: autoPlan.removableDeviceIds,
-                adminKeyIds: autoPlan.removableAdminKeyIds,
-                usuarioUids: fakeUsuarioUids,
-                keepDeviceId: deviceId,
-                keepUid: selfUid,
-                sweepKnownDemos: true,
-              });
-            } catch {
-              // Continuar depurando estado local aunque falle algún borrado parcial
-            }
-            if (autoPlan.removableDeviceIds.length > 0) {
-              purgeLocalTestDeviceRecords({
-                deviceIds: autoPlan.removableDeviceIds,
-                keepDeviceId: deviceId,
-              });
-              removeDevicesFromLocalRegistry(autoPlan.removableDeviceIds);
-            }
-            for (const rec of adminKeys) {
-              if (removeKeySet.has(rec.id)) {
-                onDeleteAdminKey(rec);
-              }
-            }
-          }
-
-          if (cleanServerDevices) {
-            cleanServerDevices = cleanServerDevices.filter(
-              (d) =>
-                isProtectedAdminAccount({
-                  deviceId: d.deviceId,
-                  linkedEmail: d.linkedEmail,
-                  uid: d.ownerUid,
-                  selfDeviceId: deviceId,
-                  selfUid,
-                }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
-            );
-          }
-          if (cleanHistoricalDevices) {
-            cleanHistoricalDevices = cleanHistoricalDevices.filter(
-              (d) =>
-                isProtectedAdminAccount({
-                  deviceId: d.deviceId,
-                  linkedEmail: d.linkedEmail,
-                  uid: d.ownerUid,
-                  selfDeviceId: deviceId,
-                  selfUid,
-                }) || !removeDevSet.has(normalizeDeviceIdInput(d.deviceId || ''))
-            );
-          }
-          if (cleanServerUsuarios) {
-            cleanServerUsuarios = cleanServerUsuarios.filter(
-              (u) =>
-                isProtectedAdminAccount({
-                  deviceId: u.deviceId || u.uid,
-                  linkedEmail: u.correo,
-                  uid: u.uid,
-                  selfDeviceId: deviceId,
-                  selfUid,
-                }) ||
-                (!removeUidSet.has(u.uid) &&
-                  !removeDevSet.has(normalizeDeviceIdInput(u.deviceId || u.uid || '')))
-            );
-          }
-        }
-      }
+      // Lectura 100% no destructiva: jamás borrar, sobrescribir ni ocultar usuarios o equipos reales en Firestore
+      const cleanServerDevices = devicesRes.ok ? devicesRes.devices : null;
+      const cleanHistoricalDevices = historicalRes.ok ? historicalRes.devices : null;
+      const cleanServerUsuarios = usuariosRes.ok ? usuariosRes.usuarios : null;
 
       if (cleanServerUsuarios) {
         setServerUsuariosCount(cleanServerUsuarios.length);
@@ -805,13 +675,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         incomingToPersist.push(...cleanServerDevices);
       }
 
-      // Persistir localmente el padrón histórico consolidado únicamente con usuarios reales válidos
-      if (incomingToPersist.length > 0) {
-        mergeConsolidatedIntoLocalRegistry(incomingToPersist, syncedNow);
-      }
-      const purgedLocal = purgeFakeEntriesFromLocalDeviceRegistry(deviceId).kept;
-      setLocalDeviceRegistry(purgedLocal);
-      resolvedCount = Math.max(resolvedCount, purgedLocal.length);
+      // Persistir localmente el padrón consolidado sin eliminar ni filtrar usuarios reales
+      const mergedLocal =
+        incomingToPersist.length > 0
+          ? mergeConsolidatedIntoLocalRegistry(incomingToPersist, syncedNow)
+          : loadLocalDeviceRegistry();
+      setLocalDeviceRegistry(mergedLocal);
+      resolvedCount = Math.max(resolvedCount, mergedLocal.length);
 
       setServerLastSyncAt(syncedNow);
 
@@ -1625,8 +1495,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     return masterDirectory.filter((u) => {
       if (planFilter === 'gratis' && u.tier !== 'gratis') return false;
       if (planFilter === 'colega3d' && u.tier !== 'colega3d') return false;
-      if (planFilter === 'pro' && (!u.hasActivePro || u.tier === 'colega3d')) return false;
-      if (planFilter === 'tope3' && (u.hasActivePro || (Number(u.cotizacionesUsadas) || 0) < 3)) return false;
+      if (planFilter === 'pro' && (!u.hasActivePro || u.tier === 'colega3d' || u.tier === 'bloqueado')) return false;
+      if (planFilter === 'tope3' && (u.tier === 'bloqueado' || u.hasActivePro || (Number(u.cotizacionesUsadas) || 0) < 3)) return false;
       if (planFilter === 'bloqueados' && u.tier !== 'bloqueado') return false;
 
       const resolvedUserEstado =
@@ -2472,10 +2342,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   return (
     <section
       id="view-admin-dashboard"
-      className="w-full max-w-[1400px] mx-auto pb-6 text-slate-100 screen-animate"
+      className="w-full max-w-[1400px] mx-auto pb-24 text-slate-100 screen-animate"
     >
       {/* Cabecera Full-Screen del Panel de Administrador */}
-      <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 sm:p-6 shadow-xl mb-6">
+      <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 sm:p-6 shadow-xl mb-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 border border-blue-400/40 flex items-center justify-center text-white shrink-0 shadow-md">
@@ -2534,7 +2404,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
             <button
               type="button"
               id="btn-admin-publish-global-catalog"
@@ -2723,7 +2593,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <div
             role="tablist"
             aria-label="Páginas secundarias de administración"
-            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5"
           >
             {(
               [
@@ -2765,30 +2635,57 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* ==================== PÁGINA 1: PANEL UNIFICADO EN 3 SECCIONES ==================== */}
       {activeTab === 'dashboard' && (
-        <div className="flex flex-col gap-6">
+        <div className="space-y-4">
           {/* ==================== SECCIÓN 1: RESUMEN EJECUTIVO (4 TARJETAS) ==================== */}
           <section
             id="admin-resumen-ejecutivo"
             aria-label="Resumen Ejecutivo"
-            className="flex flex-col gap-3"
+            data-accordion-open={accResumenEjecutivoOpen ? 'true' : 'false'}
+            className="rounded-2xl border border-slate-700/85 bg-slate-900/95 shadow-lg overflow-hidden"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <button
+              type="button"
+              id="btn-accordion-admin-resumen"
+              aria-expanded={accResumenEjecutivoOpen}
+              aria-controls="admin-resumen-ejecutivo-content"
+              onClick={() => setAccResumenEjecutivoOpen((v) => !v)}
+              className="w-full px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-800/40 transition-colors"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
                   1
                 </span>
                 <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
                   Resumen Ejecutivo
                 </h2>
+                {historicalSyncMeta && historicalSyncMeta.collectionsWithData.length > 0 && (
+                  <span className="text-[11px] font-semibold text-emerald-300/90">
+                    Fuentes: {historicalSyncMeta.collectionsWithData.join(', ')}
+                  </span>
+                )}
               </div>
-              {historicalSyncMeta && historicalSyncMeta.collectionsWithData.length > 0 && (
-                <span className="text-[11px] font-semibold text-emerald-300/90">
-                  Fuentes: {historicalSyncMeta.collectionsWithData.join(', ')}
-                </span>
-              )}
-            </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-300 shrink-0 transition-transform duration-200 ${
+                  accResumenEjecutivoOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            <div
+              id="admin-resumen-ejecutivo-content"
+              role="region"
+              aria-labelledby="btn-accordion-admin-resumen"
+              aria-hidden={!accResumenEjecutivoOpen}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                accResumenEjecutivoOpen
+                  ? 'grid-rows-[1fr] opacity-100'
+                  : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+              }`}
+            >
+              <div className={`overflow-hidden ${accResumenEjecutivoOpen ? '' : 'invisible'}`}>
+                <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
               {/* Tarjeta 1: En Línea Ahora */}
               <div
                 id="kpi-card-activos-ahora"
@@ -2925,13 +2822,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-800/90 text-[10.5px] font-bold">
                   <span className="px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/40 text-blue-200 mono">
-                    30d: {kpis.pro30}
+                    30d: {executiveSummary.pro30Count}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-violet-200 mono">
-                    90d: {kpis.pro90}
+                    90d: {executiveSummary.pro90Count}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 mono">
-                    1 Año: {kpis.pro365}
+                    1 Año: {executiveSummary.pro365Count}
                   </span>
                 </div>
               </div>
@@ -2983,36 +2880,67 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
           </section>
 
           {/* ==================== SECCIÓN 2: DIRECTORIO MAESTRO DE TALLERES (UNA SOLA LISTA) ==================== */}
           <section
             id="admin-directorio-maestro-talleres"
             aria-label="Directorio Maestro de Talleres"
-            className="p-4 sm:p-5 rounded-2xl border border-slate-700/85 bg-slate-900/95 shadow-lg flex flex-col gap-4"
+            data-accordion-open={accDirectorioMaestroOpen ? 'true' : 'false'}
+            className="rounded-2xl border border-slate-700/85 bg-slate-900/95 shadow-lg overflow-hidden"
           >
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
-                    2
-                  </span>
-                  <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
-                    Directorio Maestro de Talleres
-                  </h2>
-                  <span
-                    id="admin-directorio-count-badge"
-                    className="px-2 py-0.5 rounded-md border border-sky-400/40 bg-sky-500/15 text-sky-200 text-[11px] font-extrabold mono"
-                  >
-                    {filteredUsers.length} de {masterDirectory.length}
-                  </span>
-                </div>
-                <span className="text-[11.5px] text-slate-400">
-                  Lista única deduplicada por teléfono y UID · Contacto directo WhatsApp, cotizaciones usadas, retención y acciones PRO.
+            <button
+              type="button"
+              id="btn-accordion-admin-directorio"
+              aria-expanded={accDirectorioMaestroOpen}
+              aria-controls="admin-directorio-maestro-content"
+              onClick={() => setAccDirectorioMaestroOpen((v) => !v)}
+              className="w-full px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-800/40 transition-colors"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="w-6 h-6 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
+                  Directorio Maestro de Talleres
+                </h2>
+                <span
+                  id="admin-directorio-count-badge"
+                  className="px-2 py-0.5 rounded-md border border-sky-400/40 bg-sky-500/15 text-sky-200 text-[11px] font-extrabold mono"
+                >
+                  {filteredUsers.length} de {masterDirectory.length}
                 </span>
               </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-300 shrink-0 transition-transform duration-200 ${
+                  accDirectorioMaestroOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div
+              id="admin-directorio-maestro-content"
+              role="region"
+              aria-labelledby="btn-accordion-admin-directorio"
+              aria-hidden={!accDirectorioMaestroOpen}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                accDirectorioMaestroOpen
+                  ? 'grid-rows-[1fr] opacity-100'
+                  : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+              }`}
+            >
+              <div className={`overflow-hidden ${accDirectorioMaestroOpen ? '' : 'invisible'}`}>
+                <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1 flex flex-col gap-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                    <span className="text-[11.5px] text-slate-400">
+                      Lista única deduplicada por teléfono y UID · Contacto directo WhatsApp, cotizaciones usadas, retención y acciones PRO.
+                    </span>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <button
                   type="button"
                   id="btn-admin-cleanup-test-devices"
@@ -3463,22 +3391,55 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 })}
               </div>
             )}
+                </div>
+              </div>
+            </div>
           </section>
 
           {/* ==================== SECCIÓN 3: TRÁFICO REAL POR ESTADO + AUDIENCIA POR HORA ==================== */}
-          <div
+          <section
             id="admin-trafico-y-audiencia"
-            className="flex flex-col gap-4"
+            aria-label="Tráfico Real por Estado + Audiencia por Hora"
+            data-accordion-open={accTraficoAudienciaOpen ? 'true' : 'false'}
+            className="rounded-2xl border border-slate-700/85 bg-slate-900/95 shadow-lg overflow-hidden"
           >
-            <div className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
-                3
-              </span>
-              <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
-                Tráfico Real por Estado + Audiencia por Hora
-              </h2>
-            </div>
+            <button
+              type="button"
+              id="btn-accordion-admin-trafico"
+              aria-expanded={accTraficoAudienciaOpen}
+              aria-controls="admin-trafico-y-audiencia-content"
+              onClick={() => setAccTraficoAudienciaOpen((v) => !v)}
+              className="w-full px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-800/40 transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-6 h-6 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[12px] font-black mono inline-flex items-center justify-center shrink-0">
+                  3
+                </span>
+                <h2 className="m-0 text-[15px] font-extrabold text-white tracking-tight">
+                  Tráfico Real por Estado + Audiencia por Hora
+                </h2>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-300 shrink-0 transition-transform duration-200 ${
+                  accTraficoAudienciaOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
 
+            <div
+              id="admin-trafico-y-audiencia-content"
+              role="region"
+              aria-labelledby="btn-accordion-admin-trafico"
+              aria-hidden={!accTraficoAudienciaOpen}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                accTraficoAudienciaOpen
+                  ? 'grid-rows-[1fr] opacity-100'
+                  : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+              }`}
+            >
+              <div className={`overflow-hidden ${accTraficoAudienciaOpen ? '' : 'invisible'}`}>
+                <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-1 space-y-4">
           {/* 2.5. Tráfico Real por Estado (Visitantes Automáticos) — siempre visible */}
           <section
             id="admin-trafico-real-estado"
@@ -3775,7 +3736,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               </div>
             </CollapsibleAccordion>
-          </div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 
