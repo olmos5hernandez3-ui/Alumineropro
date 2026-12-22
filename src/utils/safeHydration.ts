@@ -113,6 +113,45 @@ export function toFiniteTimestamp(val: unknown): number | null {
   return null;
 }
 
+export function safeDateString(val: unknown, fallback = ''): string {
+  if (typeof val === 'string') return val.trim().slice(0, 80);
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    try {
+      const d = new Date(val);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleDateString('es-MX');
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const ts = toFiniteTimestamp(val);
+  if (ts !== null) {
+    try {
+      const d = new Date(ts);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleDateString('es-MX');
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return fallback;
+}
+
+export function safeClienteNombre(rawCliente: unknown, fallback = ''): string {
+  if (typeof rawCliente === 'string') {
+    const clean = rawCliente.trim();
+    return clean || fallback;
+  }
+  if (rawCliente && typeof rawCliente === 'object' && !Array.isArray(rawCliente)) {
+    const obj = rawCliente as Record<string, unknown>;
+    const nested = safeString(obj.nombre ?? obj.name ?? obj.cliente, '').trim();
+    if (nested) return nested;
+  }
+  return fallback;
+}
+
 function safeColorId(val: unknown): ColorId {
   if (typeof val === 'string' && Object.prototype.hasOwnProperty.call(COLORES_CONFIG, val)) {
     return val as ColorId;
@@ -450,9 +489,11 @@ export function normalizeHojaState(
     const norm = normalizePartidaObra(rawPartidas[i], i);
     if (norm) partidas.push(norm);
   }
+  const proyectoRaw = safeString(saved.proyecto, '').trim();
+  const proyectoFallback = safeClienteNombre(saved.cliente, '');
   const tiempoEntrega = safeString(saved.tiempoEntrega, '').trim();
   return {
-    proyecto: safeString(saved.proyecto, ''),
+    proyecto: proyectoRaw || proyectoFallback,
     clienteTel: safeString(saved.clienteTel, ''),
     clienteDir: safeString(saved.clienteDir, ''),
     partidas,
@@ -482,7 +523,7 @@ export function normalizeHistorialList(raw: unknown): HistorialItem[] {
     out.push({
       id: safeString(obj.id, '').trim() || `hist-${i}-${Date.now()}`,
       referencia: safeString(obj.referencia, 'Trabajo'),
-      fecha: safeString(obj.fecha, ''),
+      fecha: safeDateString(obj.fecha, ''),
       linea,
       anchoCm: Math.max(0, safeNumber(obj.anchoCm, 120)),
       altoCm: Math.max(0, safeNumber(obj.altoCm, 120)),
@@ -503,8 +544,13 @@ export function normalizeCotizacionesGuardadasList(raw: unknown): CotizacionGuar
     const obj = item as Record<string, unknown>;
     const folio = safeString(obj.folio, '').trim();
     if (!folio) continue;
+    const rawEstadoStr = safeString(obj.estado ?? obj.estatus, '').trim().toLowerCase();
     const estado: CotizacionEstado =
-      obj.estado === 'aprobada' || obj.estado === 'rechazada' ? obj.estado : 'enviada';
+      rawEstadoStr === 'aprobada' || rawEstadoStr === 'aprobado'
+        ? 'aprobada'
+        : rawEstadoStr === 'rechazada' || rawEstadoStr === 'rechazado' || rawEstadoStr === 'cancelada'
+          ? 'rechazada'
+          : 'enviada';
     const rawMats = safeArray(obj.materiales);
     const materiales: CotizacionMaterialResumen[] = [];
     for (const m of rawMats) {
@@ -521,21 +567,43 @@ export function normalizeCotizacionesGuardadasList(raw: unknown): CotizacionGuar
         ...(typeof mo.unidad === 'string' ? { unidad: mo.unidad } : {}),
       });
     }
+    const rawPartidas = safeArray(obj.partidas);
+    const partidas: PartidaObraExtended[] = [];
+    for (let j = 0; j < rawPartidas.length; j++) {
+      try {
+        const normPartida = normalizePartidaObra(rawPartidas[j], j);
+        if (normPartida) partidas.push(normPartida);
+      } catch {
+        // omitir partida corrupta sin perder la cotización
+      }
+    }
+    const abonos = safeArray(obj.abonos).filter(
+      (ab): ab is Record<string, unknown> => Boolean(ab && typeof ab === 'object' && !Array.isArray(ab))
+    );
+    const createdAt = toFiniteTimestamp(obj.createdAt) ?? Date.now();
+    const clienteObj = safeRecord(obj.cliente);
+    const clienteNombre = safeClienteNombre(obj.cliente, 'Cliente General');
+    const telefono =
+      safeString(obj.telefono ?? clienteObj.telefono, '').trim();
+    const direccion =
+      safeString(obj.direccion ?? clienteObj.direccion, '').trim();
     out.push({
       id: safeString(obj.id, '').trim() || `cot-${i}-${Date.now()}`,
       folio,
-      fecha: safeString(obj.fecha, ''),
-      cliente: safeString(obj.cliente, 'Cliente General').trim() || 'Cliente General',
-      ...(typeof obj.telefono === 'string' && obj.telefono.trim() ? { telefono: obj.telefono.trim() } : {}),
-      ...(typeof obj.direccion === 'string' && obj.direccion.trim() ? { direccion: obj.direccion.trim() } : {}),
+      fecha: safeDateString(obj.fecha, ''),
+      cliente: clienteNombre,
+      ...(telefono ? { telefono } : {}),
+      ...(direccion ? { direccion } : {}),
       total: Math.max(0, safeNumber(obj.total, 0)),
       ...(Number.isFinite(Number(obj.piezasCount)) ? { piezasCount: Math.max(0, Math.round(Number(obj.piezasCount))) } : {}),
       materiales,
-      ...(Array.isArray(obj.partidas) ? { partidas: obj.partidas as PartidaObraExtended[] } : {}),
+      partidas,
+      abonos,
       ...(Number.isFinite(Number(obj.descuentoPct)) ? { descuentoPct: Math.max(0, Math.min(100, Number(obj.descuentoPct))) } : {}),
       ...(typeof obj.incluirIva === 'boolean' ? { incluirIva: obj.incluirIva } : {}),
       ...(Number.isFinite(Number(obj.anticipoPct)) ? { anticipoPct: Math.max(0, Math.min(100, Number(obj.anticipoPct))) } : {}),
       ...(Number.isFinite(Number(obj.vigenciaDias)) ? { vigenciaDias: Math.max(1, Math.round(Number(obj.vigenciaDias))) } : {}),
+      ...(toFiniteTimestamp(obj.updatedAt) ? { updatedAt: toFiniteTimestamp(obj.updatedAt)! } : {}),
       ...(typeof obj.tiempoEntrega === 'string' && obj.tiempoEntrega.trim() ? { tiempoEntrega: obj.tiempoEntrega.trim() } : {}),
       ...(Array.isArray(obj.compromisosTramos) ? { compromisosTramos: obj.compromisosTramos as CotizacionGuardada['compromisosTramos'] } : {}),
       ...(Array.isArray(obj.compromisosSobrantesPerfil)
@@ -579,7 +647,7 @@ export function normalizeCotizacionesGuardadasList(raw: unknown): CotizacionGuar
             },
           }
         : {}),
-      createdAt: toFiniteTimestamp(obj.createdAt) ?? Date.now(),
+      createdAt,
     });
   }
   return out;
@@ -666,27 +734,32 @@ export function normalizeHojasVidrioList(raw: unknown): HojaVidrioItem[] {
       altoCm: Math.max(1, safeNumber(obj.altoCm, 180)),
       cantidad: Math.max(0, Math.round(safeNumber(obj.cantidad, 1))),
       ...(typeof obj.nota === 'string' ? { nota: obj.nota } : {}),
-      fecha: safeString(obj.fecha, ''),
+      fecha: safeDateString(obj.fecha, ''),
     }));
 }
 
 export function normalizeObrasAprobadasList(raw: unknown): ObraAprobadaApartado[] {
   return safeArray(raw)
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
-    .map((obj, idx) => ({
-      id: safeString(obj.id, `obra-${idx}`),
-      proyecto: safeString(obj.proyecto, 'Obra'),
-      key: safeString(obj.key, ''),
-      linea: normalizeLineaId(safeString(obj.linea, '3')),
-      perfilId: (safeString(obj.perfilId, 'cabezal') || 'cabezal') as PerfilCatalogoId,
-      color: safeColorId(obj.color),
-      tramos: Math.max(0, safeNumber(obj.tramos, 0)),
-      fecha: safeString(obj.fecha, ''),
-      ...(typeof obj.cotizacionFolio === 'string' && obj.cotizacionFolio.trim()
-        ? { cotizacionFolio: obj.cotizacionFolio.trim() }
-        : {}),
-      ...(obj.estado === 'comprometido' || obj.estado === 'aprobado' ? { estado: obj.estado } : {}),
-    }));
+    .map((obj, idx) => {
+      const rawEstado = safeString(obj.estado ?? obj.estatus, '').trim().toLowerCase();
+      return {
+        id: safeString(obj.id, `obra-${idx}`),
+        proyecto: safeString(obj.proyecto, 'Obra'),
+        key: safeString(obj.key, ''),
+        linea: normalizeLineaId(safeString(obj.linea, '3')),
+        perfilId: (safeString(obj.perfilId, 'cabezal') || 'cabezal') as PerfilCatalogoId,
+        color: safeColorId(obj.color),
+        tramos: Math.max(0, safeNumber(obj.tramos, 0)),
+        fecha: safeDateString(obj.fecha, ''),
+        ...(typeof obj.cotizacionFolio === 'string' && obj.cotizacionFolio.trim()
+          ? { cotizacionFolio: obj.cotizacionFolio.trim() }
+          : {}),
+        ...(rawEstado === 'comprometido' || rawEstado === 'aprobado'
+          ? { estado: rawEstado as 'comprometido' | 'aprobado' }
+          : {}),
+      };
+    });
 }
 
 export function normalizeNotasList(raw: unknown): NotaObra[] {
@@ -696,7 +769,7 @@ export function normalizeNotasList(raw: unknown): NotaObra[] {
       id: safeString(obj.id, `nota-${idx}`),
       titulo: safeString(obj.titulo, 'Nota'),
       texto: safeString(obj.texto, ''),
-      fecha: safeString(obj.fecha, ''),
+      fecha: safeDateString(obj.fecha, ''),
       ...(typeof obj.fotoDataUrl === 'string' ? { fotoDataUrl: obj.fotoDataUrl } : {}),
       ...(typeof obj.lineaHint === 'string' ? { lineaHint: normalizeLineaId(obj.lineaHint) } : {}),
       ...(typeof obj.aperturaHint === 'string' ? { aperturaHint: obj.aperturaHint as NotaObra['aperturaHint'] } : {}),
@@ -754,15 +827,21 @@ export function normalizeContratoCliente(
   defaults: ContratoClienteInfo
 ): ContratoClienteInfo {
   const saved = safeRecord(raw);
+  const nestedCliente = safeRecord(saved.cliente);
+  const resolvedNombre =
+    safeString(saved.nombre, '') || safeClienteNombre(saved.cliente, defaults.nombre ?? '');
   return {
     ...defaults,
-    nombre: safeString(saved.nombre, defaults.nombre),
-    telefono: safeString(saved.telefono, defaults.telefono),
-    direccion: safeString(saved.direccion, defaults.direccion),
+    nombre: resolvedNombre,
+    telefono: safeString(saved.telefono ?? nestedCliente.telefono, defaults.telefono ?? ''),
+    direccion: safeString(saved.direccion ?? nestedCliente.direccion, defaults.direccion ?? ''),
     vigenciaDias: Math.max(1, Math.round(safeNumber(saved.vigenciaDias, defaults.vigenciaDias))),
     anticipoPct: Math.max(0, Math.min(100, safeNumber(saved.anticipoPct, defaults.anticipoPct))),
     anticipoRecibido: Math.max(0, safeNumber(saved.anticipoRecibido, defaults.anticipoRecibido ?? 0)),
-    fechaEntregaEstimada: safeString(saved.fechaEntregaEstimada, defaults.fechaEntregaEstimada ?? ''),
+    fechaEntregaEstimada: safeDateString(
+      saved.fechaEntregaEstimada,
+      defaults.fechaEntregaEstimada ?? ''
+    ),
     ...(typeof saved.folio === 'string' && saved.folio.trim() ? { folio: saved.folio.trim() } : {}),
     clausulaAnticipo: safeString(saved.clausulaAnticipo, '').trim() || defaults.clausulaAnticipo,
     clausulaEntrega: safeString(saved.clausulaEntrega, '').trim() || defaults.clausulaEntrega,
@@ -817,8 +896,20 @@ export function normalizeCloudBackupPayload(
     ...(obj.homeMenuLayout !== undefined
       ? { homeMenuLayout: normalizeHomeMenuLayout(obj.homeMenuLayout ?? DEFAULT_HOME_MENU_LAYOUT) }
       : {}),
-    ...(Array.isArray(obj.pagosTaller) ? { pagosTaller: obj.pagosTaller } : {}),
-    ...(Array.isArray(obj.gastosTaller) ? { gastosTaller: obj.gastosTaller } : {}),
+    ...(Array.isArray(obj.pagosTaller)
+      ? {
+          pagosTaller: obj.pagosTaller.filter(
+            (item) => Boolean(item && typeof item === 'object' && !Array.isArray(item))
+          ),
+        }
+      : {}),
+    ...(Array.isArray(obj.gastosTaller)
+      ? {
+          gastosTaller: obj.gastosTaller.filter(
+            (item) => Boolean(item && typeof item === 'object' && !Array.isArray(item))
+          ),
+        }
+      : {}),
     updatedAt: toFiniteTimestamp(obj.updatedAt) ?? Date.now(),
   };
 }
@@ -914,69 +1005,13 @@ export const PRESERVE_KEYS_ON_REPAIR = new Set([
 ]);
 
 /**
- * Limpia cachés corruptas locales y Service Workers obsoletos sin tocar Admin Password, Device ID,
- * licencias vitalicias/cortesías, inventario ni configuraciones guardadas del usuario, luego recarga limpiamente.
+ * Recarga de forma segura sin borrar localStorage, sessionStorage ni IndexedDB.
  */
 export async function repairCorruptLocalDataAndReload(): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    if (typeof localStorage !== 'undefined') {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || PRESERVE_KEYS_ON_REPAIR.has(k)) continue;
-        if (
-          k.startsWith('aluminero_') ||
-          k.startsWith('alumpro_') ||
-          k.startsWith('alum_') ||
-          k === 'referred_by_id' ||
-          k === 'referred_by_name'
-        ) {
-          keysToRemove.push(k);
-        }
-      }
-      for (const k of keysToRemove) {
-        try {
-          localStorage.removeItem(k);
-        } catch {
-          // ignore
-        }
-      }
-    }
-  } catch {
-    // ignore storage access errors
-  }
-
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.clear();
-    }
-  } catch {
-    // ignore
-  }
-
-  try {
-    if ('caches' in window && typeof caches.keys === 'function') {
-      const names = await caches.keys();
-      await Promise.allSettled(names.map((name) => caches.delete(name)));
-    }
-  } catch {
-    // ignore
-  }
-
-  try {
-    if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.allSettled(regs.map((r) => r.unregister()));
-    }
-  } catch {
-    // ignore
-  }
-
-  try {
-    const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-    window.location.replace(cleanUrl);
-  } catch {
     window.location.reload();
+  } catch {
+    // ignore
   }
 }

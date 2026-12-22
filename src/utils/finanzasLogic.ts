@@ -244,6 +244,46 @@ export function issueNextReciboFolio(
   return nextFolio;
 }
 
+function parseTimestampFallback(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNum = Number(raw);
+    if (Number.isFinite(asNum) && asNum > 0) return asNum;
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (raw && typeof raw === 'object') {
+    const rec = raw as { toMillis?: () => number; seconds?: number; _seconds?: number };
+    if (typeof rec.toMillis === 'function') {
+      try {
+        const ms = rec.toMillis();
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) return ms;
+      } catch {
+        // ignore
+      }
+    }
+    const secs = typeof rec.seconds === 'number' ? rec.seconds : rec._seconds;
+    if (typeof secs === 'number' && Number.isFinite(secs) && secs > 0) {
+      return Math.round(secs * 1000);
+    }
+  }
+  return Date.now();
+}
+
+function resolveLegacyClienteNombre(obj: Record<string, unknown>, fallback: string): string {
+  if (typeof obj.clienteNombre === 'string' && obj.clienteNombre.trim()) {
+    return obj.clienteNombre.trim();
+  }
+  if (typeof obj.cliente === 'string' && obj.cliente.trim()) {
+    return obj.cliente.trim();
+  }
+  if (obj.cliente && typeof obj.cliente === 'object' && !Array.isArray(obj.cliente)) {
+    const nested = (obj.cliente as Record<string, unknown>).nombre;
+    if (typeof nested === 'string' && nested.trim()) return nested.trim();
+  }
+  return fallback;
+}
+
 function normalizePagoRecord(raw: unknown): PagoProyectoRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -263,10 +303,7 @@ function normalizePagoRecord(raw: unknown): PagoProyectoRecord | null {
       ? metodoRaw
       : 'efectivo';
 
-  const createdAt =
-    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) && obj.createdAt > 0
-      ? obj.createdAt
-      : Date.now();
+  const createdAt = parseTimestampFallback(obj.createdAt);
   const fecha =
     typeof obj.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.fecha.trim())
       ? obj.fecha.trim()
@@ -281,10 +318,7 @@ function normalizePagoRecord(raw: unknown): PagoProyectoRecord | null {
     folio,
     cotizacionId,
     cotizacionFolio: typeof obj.cotizacionFolio === 'string' ? obj.cotizacionFolio.trim() : '',
-    clienteNombre:
-      typeof obj.clienteNombre === 'string' && obj.clienteNombre.trim()
-        ? obj.clienteNombre.trim()
-        : 'Cliente',
+    clienteNombre: resolveLegacyClienteNombre(obj, 'Cliente'),
     clienteTelefono:
       typeof obj.clienteTelefono === 'string' && obj.clienteTelefono.trim()
         ? obj.clienteTelefono.trim()
@@ -341,18 +375,13 @@ function normalizeGastoRecord(raw: unknown): GastoTallerRecord | null {
       ? catRaw
       : 'herramienta_otros';
 
-  const createdAt =
-    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) && obj.createdAt > 0
-      ? obj.createdAt
-      : Date.now();
-  const updatedAt =
-    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
-      ? obj.updatedAt
-      : createdAt;
+  const createdAt = parseTimestampFallback(obj.createdAt);
+  const updatedAt = obj.updatedAt !== undefined ? parseTimestampFallback(obj.updatedAt) : createdAt;
   const fecha =
     typeof obj.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.fecha.trim())
       ? obj.fecha.trim()
       : formatLocalDateYmd(new Date(createdAt));
+  const clienteNombreResolved = resolveLegacyClienteNombre(obj, '');
 
   return {
     id,
@@ -368,10 +397,7 @@ function normalizeGastoRecord(raw: unknown): GastoTallerRecord | null {
       typeof obj.cotizacionFolio === 'string' && obj.cotizacionFolio.trim()
         ? obj.cotizacionFolio.trim()
         : undefined,
-    clienteNombre:
-      typeof obj.clienteNombre === 'string' && obj.clienteNombre.trim()
-        ? obj.clienteNombre.trim()
-        : undefined,
+    clienteNombre: clienteNombreResolved || undefined,
     notas: typeof obj.notas === 'string' && obj.notas.trim() ? obj.notas.trim().slice(0, 240) : undefined,
     createdAt,
     updatedAt,
@@ -384,10 +410,11 @@ export function loadPagosTaller(
   if (!storage) return [];
   try {
     const raw = safeJsonParse<unknown[]>(storage.getItem(KEYS.FINANZAS_PAGOS), []);
+    if (!Array.isArray(raw)) return [];
     return raw
       .map(normalizePagoRecord)
       .filter((p): p is PagoProyectoRecord => p !== null)
-      .sort((a, b) => b.createdAt - a.createdAt);
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   } catch {
     return [];
   }
@@ -417,10 +444,15 @@ export function loadGastosTaller(
   if (!storage) return [];
   try {
     const raw = safeJsonParse<unknown[]>(storage.getItem(KEYS.FINANZAS_GASTOS), []);
+    if (!Array.isArray(raw)) return [];
     return raw
       .map(normalizeGastoRecord)
       .filter((g): g is GastoTallerRecord => g !== null)
-      .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.createdAt - a.createdAt);
+      .sort(
+        (a, b) =>
+          String(b.fecha || '').localeCompare(String(a.fecha || '')) ||
+          (b.createdAt || 0) - (a.createdAt || 0)
+      );
   } catch {
     return [];
   }

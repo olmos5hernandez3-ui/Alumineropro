@@ -475,6 +475,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   normalizeCloudBackupPayload,
+  normalizeHojaState,
   normalizeLicenciaState,
   safeArray,
   safeRecord,
@@ -510,16 +511,27 @@ function createInitialParams(
   };
 }
 
+function safeBootRead<T>(loader: () => T, fallback: T): T {
+  try {
+    return loader();
+  } catch {
+    return fallback;
+  }
+}
+
 function AppContent() {
-  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
-  const [trialRevoked, setTrialRevoked] = useState<boolean>(() => loadTrialRevoked());
-  const [accessBlocked, setAccessBlocked] = useState<boolean>(() => loadAccessBlocked());
+  const [deviceId] = useState<string>(() => safeBootRead(() => getOrCreateDeviceId(), 'ALM-LOCAL'));
+  const [trialRevoked, setTrialRevoked] = useState<boolean>(() =>
+    safeBootRead(() => loadTrialRevoked(), false)
+  );
+  const [accessBlocked, setAccessBlocked] = useState<boolean>(() =>
+    safeBootRead(() => loadAccessBlocked(), false)
+  );
   const [revokedDevicesMap, setRevokedDevicesMap] = useState<Record<string, number>>(() =>
-    loadRevokedDevicesMap()
+    safeBootRead(() => loadRevokedDevicesMap(), {})
   );
   const [licencia, setLicencia] = useState<LicenciaState | null>(() => {
     try {
-      clearTrialStart();
       const loaded = normalizeLicenciaState(loadLicencia());
       const rawLocal = loadRawLicenciaRecord();
       const cortesiasMap = loadCortesiasVitalicias();
@@ -537,7 +549,6 @@ function AppContent() {
         loaded.activatedKey?.trim() || loaded.adminAssigned || hasExplicitFullAccessFlag(loaded)
       );
       if (!hasAuthorization || !isProActive(loaded)) {
-        saveLicencia(null);
         return null;
       }
       return loaded;
@@ -545,23 +556,38 @@ function AppContent() {
       return null;
     }
   });
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() =>
+    safeBootRead(() => auth.currentUser, null)
+  );
   const [cloudSelfDevice, setCloudSelfDevice] = useState<CloudDeviceRecord | null>(null);
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [modAutoOpenDespieceToken, setModAutoOpenDespieceToken] = useState<number>(0);
 
   const fullAccess = useMemo(
     () =>
-      resolveGlobalFullAccess({
-        deviceId,
-        userEmail: firebaseUser?.email || auth.currentUser?.email || null,
-        isAdmin: isFirebaseAdminUser(firebaseUser || auth.currentUser),
-        licencia,
-        rawLocalLicencia: loadRawLicenciaRecord(),
-        cloudDevice: cloudSelfDevice,
-        cortesiasMap: loadCortesiasVitalicias(),
-        now: nowTs,
-      }),
+      safeBootRead(
+        () =>
+          resolveGlobalFullAccess({
+            deviceId,
+            userEmail: firebaseUser?.email || auth.currentUser?.email || null,
+            isAdmin: isFirebaseAdminUser(firebaseUser || auth.currentUser),
+            licencia,
+            rawLocalLicencia: loadRawLicenciaRecord(),
+            cloudDevice: cloudSelfDevice,
+            cortesiasMap: loadCortesiasVitalicias(),
+            now: nowTs,
+          }),
+        {
+          hasFullAccess: false,
+          isPro: false,
+          isVitalicia: false,
+          isCortesia: false,
+          isTimedTrial: false,
+          source: 'none' as const,
+          effectiveLicencia: null,
+          badgeText: '',
+        }
+      ),
     [deviceId, firebaseUser, licencia, cloudSelfDevice, nowTs]
   );
 
@@ -884,8 +910,12 @@ function AppContent() {
     closeSubModalRef.current = fn;
   }, []);
 
-  const [taller, setTaller] = useState<TallerConfig>(() => loadTaller());
-  const [misLineas, setMisLineas] = useState<WorkLineId[]>(() => loadMisLineas());
+  const [taller, setTaller] = useState<TallerConfig>(() =>
+    safeBootRead(() => loadTaller(), { ...DEFAULT_TALLER })
+  );
+  const [misLineas, setMisLineas] = useState<WorkLineId[]>(() =>
+    safeBootRead(() => loadMisLineas(), [])
+  );
   const [misLineasModalOpen, setMisLineasModalOpen] = useState<boolean>(false);
   const handleUpdateMisLineas = useCallback((next: WorkLineId[]) => {
     const saved = saveMisLineas(next);
@@ -893,47 +923,67 @@ function AppContent() {
   }, []);
   const [categoria, setCategoria] = useState<CategoriaTrabajo>('ventanas');
   const [params, setParams] = useState<TrabajoParams>(() =>
-    createInitialParams('3', loadTaller().toleranciasPorLinea)
+    safeBootRead(
+      () => createInitialParams('3', taller?.toleranciasPorLinea),
+      createInitialParams('3')
+    )
   );
-  const [hoja, setHoja] = useState<HojaState>(() => loadHoja(taller.anticipoDefaultPct));
+  const [hoja, setHoja] = useState<HojaState>(() =>
+    safeBootRead(
+      () => loadHoja(taller?.anticipoDefaultPct),
+      normalizeHojaState({})
+    )
+  );
   const [contratoCliente, setContratoCliente] = useState<ContratoClienteInfo>(() =>
-    loadContratoCliente()
+    safeBootRead(() => loadContratoCliente(), { ...DEFAULT_CONTRATO_CLIENTE })
   );
-  const [inventario, setInventario] = useState<Record<string, number>>(() => loadInventario());
+  const [inventario, setInventario] = useState<Record<string, number>>(() =>
+    safeBootRead(() => loadInventario(), {})
+  );
   const [inventarioHerrajes, setInventarioHerrajes] = useState<Record<string, number>>(() =>
-    loadInventarioHerrajes()
+    safeBootRead(() => loadInventarioHerrajes(), {})
   );
   const [sobrantes, setSobrantes] = useState<SobranteItem[]>(() =>
-    ensureSobrantePerfilFolios(loadSobrantes())
+    safeBootRead(() => ensureSobrantePerfilFolios(loadSobrantes()), [])
   );
   const [sobrantesVidrio, setSobrantesVidrio] = useState<SobranteVidrioItem[]>(() =>
-    ensureSobranteVidrioFolios(loadSobrantesVidrio())
+    safeBootRead(() => ensureSobranteVidrioFolios(loadSobrantesVidrio()), [])
   );
   const [contratoDesdeHistorial, setContratoDesdeHistorial] = useState<{
     hoja: HojaState;
     cliente: ContratoClienteInfo;
     cotizacionFolio: string;
   } | null>(null);
-  const [hojasVidrio, setHojasVidrio] = useState<HojaVidrioItem[]>(() => loadHojasVidrio());
+  const [hojasVidrio, setHojasVidrio] = useState<HojaVidrioItem[]>(() =>
+    safeBootRead(() => loadHojasVidrio(), [])
+  );
   const [vidrioPiezasDraft, setVidrioPiezasDraft] = useState<PiezaVidrioInput[]>([]);
   const [obrasAprobadas, setObrasAprobadas] = useState<ObraAprobadaApartado[]>(() =>
-    loadObrasAprobadas()
+    safeBootRead(() => loadObrasAprobadas(), [])
   );
-  const [notas, setNotas] = useState<NotaObra[]>(() => loadNotas());
-  const [historial, setHistorial] = useState<HistorialItem[]>(() => loadHistorial());
-  const [formulas, setFormulas] = useState<FormulaPersonalizada[]>(() => loadFormulas());
+  const [notas, setNotas] = useState<NotaObra[]>(() => safeBootRead(() => loadNotas(), []));
+  const [historial, setHistorial] = useState<HistorialItem[]>(() =>
+    safeBootRead(() => loadHistorial(), [])
+  );
+  const [formulas, setFormulas] = useState<FormulaPersonalizada[]>(() =>
+    safeBootRead(() => loadFormulas(), [])
+  );
   const [selectedFormulaId, setSelectedFormulaId] = useState<string>('std');
   const [editingFormula, setEditingFormula] = useState<FormulaPersonalizada | null>(null);
-  const [perfilFotos, setPerfilFotos] = useState<PerfilFotosMap>(() => loadPerfilFotos());
-  const [adminKeys, setAdminKeys] = useState<AdminKeyRecord[]>(() => loadAdminKeys());
+  const [perfilFotos, setPerfilFotos] = useState<PerfilFotosMap>(() =>
+    safeBootRead(() => loadPerfilFotos(), {})
+  );
+  const [adminKeys, setAdminKeys] = useState<AdminKeyRecord[]>(() =>
+    safeBootRead(() => loadAdminKeys(), [])
+  );
 
   // Cotización controls in TrabajoView
   const [modoPrecio, setModoPrecio] = useState<'m2' | 'base' | 'perfiles'>('m2');
   const [precioInput, setPrecioInput] = useState<number>(
-    () => (taller.tarifasBase && taller.tarifasBase['3']) ?? LINEAS_CONFIG['3'].tarifaBaseDefault
+    () => (taller?.tarifasBase && taller.tarifasBase['3']) ?? LINEAS_CONFIG['3'].tarifaBaseDefault
   );
   const [cobrarMinM2, setCobrarMinM2] = useState(false);
-  const [incluirIva, setIncluirIva] = useState<boolean>(() => Boolean(taller.ivaPorDefecto));
+  const [incluirIva, setIncluirIva] = useState<boolean>(() => Boolean(taller?.ivaPorDefecto));
   const [areaText, setAreaText] = useState('');
   const [etiquetaPieza, setEtiquetaPieza] = useState('');
   const [extraPct, setExtraPct] = useState(0);
@@ -942,15 +992,17 @@ function AppContent() {
 
   // Modals & UI (controlados desde la pila unificada NavFrame + popstate)
   const [legalAccepted, setLegalAccepted] = useState<boolean>(() =>
-    loadLegalDisclaimerAccepted()
+    safeBootRead(() => loadLegalDisclaimerAccepted(), false)
   );
   const [registeredUserProfile, setRegisteredUserProfile] =
-    useState<RegisteredUserLocalProfile | null>(() => loadRegisteredUserProfile());
+    useState<RegisteredUserLocalProfile | null>(() =>
+      safeBootRead(() => loadRegisteredUserProfile(), null)
+    );
   const [cloudEstadoCheckDone, setCloudEstadoCheckDone] = useState<boolean>(false);
   const [cloudProfileEstado, setCloudProfileEstado] = useState<string>('');
   const [savingMissingEstado, setSavingMissingEstado] = useState<boolean>(false);
   const [missingEstadoDismissed, setMissingEstadoDismissed] = useState<boolean>(() =>
-    isGentleEstadoNoticeDismissed()
+    safeBootRead(() => isGentleEstadoNoticeDismissed(), false)
   );
   const pendingGoogleEstadoRef = useRef<string>('');
   const [adminShortcutOnBoot] = useState<boolean>(() =>
@@ -974,35 +1026,45 @@ function AppContent() {
     const parsed = parseInteractiveQuoteFromSearch(window.location.search);
     return Boolean(parsed.id);
   });
-  const [themePreference, setThemePreference] = useState<AppTheme>(() => loadTheme());
+  const [themePreference, setThemePreference] = useState<AppTheme>(() =>
+    safeBootRead(() => loadTheme(), 'dark')
+  );
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
-    getSystemPrefersDark()
+    safeBootRead(() => getSystemPrefersDark(), true)
   );
   const resolvedTheme: ResolvedAppTheme = useMemo(
     () => resolveAppTheme(themePreference, systemPrefersDark),
     [themePreference, systemPrefersDark]
   );
-  const [skin, setSkin] = useState<AppSkin>(() => loadSkin());
+  const [skin, setSkin] = useState<AppSkin>(() => safeBootRead(() => loadSkin(), 'basica'));
   const [skinVariant, setSkinVariant] = useState<AppSkinVariant>(() =>
-    loadSkinVariant(loadSkin())
+    safeBootRead(() => loadSkinVariant(loadSkin()), 'default')
   );
   const [annualCelebrationOpen, setAnnualCelebrationOpen] = useState(false);
   const [referralGiftModalOpen, setReferralGiftModalOpen] = useState(false);
   const [promoColegaUsage, setPromoColegaUsage] = useState<PromoColegaUsageRecord>(() =>
-    loadPromoColegaUsage(deviceId)
+    safeBootRead(() => loadPromoColegaUsage(deviceId), {
+      deviceId,
+      promo_colega_usada: false,
+      fecha_activacion_colega: null,
+    })
   );
   const [referral5dBonus, setReferral5dBonus] = useState<Referral5dBonusRecord>(() =>
-    loadReferral5dBonus(deviceId)
+    safeBootRead(() => loadReferral5dBonus(deviceId), {
+      deviceId,
+      claimed: false,
+      claimedAt: null,
+    })
   );
   const autoReferral5dAppliedRef = useRef(false);
   const [referencePrices, setReferencePrices] = useState<ReferencePricesDoc | null>(() =>
-    loadReferencePricesCache()
+    safeBootRead(() => loadReferencePricesCache(), null)
   );
   const [adminMessages, setAdminMessages] = useState<AdminMessageItem[]>(() =>
-    loadAdminMessagesCache()
+    safeBootRead(() => loadAdminMessagesCache(), [])
   );
   const [readAdminMessageIds, setReadAdminMessageIds] = useState<string[]>(() =>
-    loadReadAdminMessageIds()
+    safeBootRead(() => loadReadAdminMessageIds(), [])
   );
   const [legalModalDoc, setLegalModalDoc] = useState<LegalDocType>(null);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
@@ -1011,19 +1073,21 @@ function AppContent() {
   const isOnline = useOnlineStatus();
   const [installFabDismissed, setInstallFabDismissed] = useState(false);
   const [trabajosAntesDespues, setTrabajosAntesDespues] = useState<TrabajoAntesDespuesItem[]>(() =>
-    loadTrabajosAntesDespues()
+    safeBootRead(() => loadTrabajosAntesDespues(), [])
   );
   const [sugerenciasWhatsapp, setSugerenciasWhatsapp] = useState<string>(() =>
-    loadSugerenciasWhatsapp()
+    safeBootRead(() => loadSugerenciasWhatsapp(), '')
   );
   const [cloudAccountSession, setCloudAccountSession] = useState<CloudAccountSession | null>(() =>
-    loadCloudAccountSession()
+    safeBootRead(() => loadCloudAccountSession(), null)
   );
   const [cloudAccountSyncing, setCloudAccountSyncing] = useState(false);
-  const [homeGlobalPerfiles, setHomeGlobalPerfiles] = useState<CloudCatalogPerfilDoc[]>(() => {
-    const cached = loadGlobalCatalogCache();
-    return Array.isArray(cached?.perfiles) ? cached.perfiles : [];
-  });
+  const [homeGlobalPerfiles, setHomeGlobalPerfiles] = useState<CloudCatalogPerfilDoc[]>(() =>
+    safeBootRead(() => {
+      const cached = loadGlobalCatalogCache();
+      return Array.isArray(cached?.perfiles) ? cached.perfiles : [];
+    }, [])
+  );
   const [homeCloudPerfiles, setHomeCloudPerfiles] = useState<CloudCatalogPerfilDoc[]>([]);
 
   useEffect(() => {
@@ -1103,23 +1167,27 @@ function AppContent() {
   const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const [offlineSyncQueue, setOfflineSyncQueue] = useState<OfflineCotizacionQueueItem[]>(() =>
-    loadOfflineCotizacionesQueue()
+    safeBootRead(() => loadOfflineCotizacionesQueue(), [])
   );
   const [syncingOfflineQueue, setSyncingOfflineQueue] = useState(false);
   const syncingOfflineQueueRef = useRef(false);
   const hojaMountedRef = useRef(false);
+  const persistMountedRef = useRef<Record<string, boolean>>({});
   const [cotizacionReminders, setCotizacionReminders] = useState<CotizacionReminder[]>(() =>
-    loadCotizacionReminders()
+    safeBootRead(() => loadCotizacionReminders(), [])
   );
   const [highlightedReminderId, setHighlightedReminderId] = useState<string | null>(null);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
-    getNotificationCapability().permission
+    safeBootRead(() => getNotificationCapability().permission, 'unsupported')
   );
   const [cotizacionesCount, setCotizacionesCount] = useState<number>(() =>
-    loadCotizacionesGuardadas().length
+    safeBootRead(() => loadCotizacionesGuardadas().length, 0)
   );
   const [freeQuotesUsed, setFreeQuotesUsed] = useState<number>(() =>
-    computeFreeQuotesUsedCount({ cotizacionesGuardadas: loadCotizacionesGuardadas() })
+    safeBootRead(
+      () => computeFreeQuotesUsedCount({ cotizacionesGuardadas: loadCotizacionesGuardadas() }),
+      0
+    )
   );
   const [freeQuoteLimitModalOpen, setFreeQuoteLimitModalOpen] = useState<boolean>(false);
   const [saveQuoteTrialOfferOpen, setSaveQuoteTrialOfferOpen] = useState<boolean>(false);
@@ -1252,7 +1320,9 @@ function AppContent() {
     [skin]
   );
 
-  const [homeMenuLayout, setHomeMenuLayout] = useState<HomeMenuLayout>(() => loadHomeMenuLayout());
+  const [homeMenuLayout, setHomeMenuLayout] = useState<HomeMenuLayout>(() =>
+    safeBootRead(() => loadHomeMenuLayout(), cloneHomeMenuLayout(DEFAULT_HOME_MENU_LAYOUT))
+  );
   const [homeReorderMode, setHomeReorderMode] = useState<boolean>(false);
 
   useEffect(() => {
@@ -1262,7 +1332,9 @@ function AppContent() {
   }, [homeMenuTier]);
 
   // Entrada 100% directa sin modales bloqueantes ni cuestionarios de bienvenida al abrir la app
-  const [, setOnboardingQuizDone] = useState<boolean>(() => loadOnboardingQuizDone());
+  const [, setOnboardingQuizDone] = useState<boolean>(() =>
+    safeBootRead(() => loadOnboardingQuizDone(), false)
+  );
   const onboardingQuizOpen = false;
 
   const handleSkipOnboardingQuiz = useCallback(() => {
@@ -1271,7 +1343,9 @@ function AppContent() {
   }, []);
 
   // Tour guiado paso a paso (solo bajo demanda manual desde ayuda; nunca bloquea al abrir)
-  const [, setOnboardingTourCompleted] = useState<boolean>(() => loadOnboardingTourCompleted());
+  const [, setOnboardingTourCompleted] = useState<boolean>(() =>
+    safeBootRead(() => loadOnboardingTourCompleted(), false)
+  );
   const [onboardingTourOpen, setOnboardingTourOpen] = useState(false);
 
   const handleCompleteOnboardingTour = useCallback(() => {
@@ -1292,7 +1366,7 @@ function AppContent() {
   }, []);
 
   const [catalogVigenciaLabel, setCatalogVigenciaLabel] = useState<string>(() =>
-    loadCatalogVigenciaLabel()
+    safeBootRead(() => loadCatalogVigenciaLabel(), '')
   );
 
   useEffect(() => {
@@ -1347,7 +1421,9 @@ function AppContent() {
   const cloudAccountSessionRef = useRef<CloudAccountSession | null>(cloudAccountSession);
   cloudAccountSessionRef.current = cloudAccountSession;
   const skipNextAutoBackupRef = useRef<boolean>(false);
-  const deletedAdminKeySigsRef = useRef<Set<string>>(new Set(loadDeletedAdminKeySigs()));
+  const deletedAdminKeySigsRef = useRef<Set<string>>(
+    new Set(safeBootRead(() => loadDeletedAdminKeySigs(), []))
+  );
   const revokedKeysRef = useRef<Set<string>>(new Set());
 
   const isCloudBackupEligible = useMemo(
@@ -1930,7 +2006,11 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    saveTheme(themePreference);
+    if (persistMountedRef.current.theme) {
+      saveTheme(themePreference);
+    } else {
+      persistMountedRef.current.theme = true;
+    }
     document.documentElement.setAttribute('data-theme', resolvedTheme);
     document.documentElement.setAttribute('data-color-mode', resolvedTheme);
     document.documentElement.setAttribute('data-theme-preference', themePreference);
@@ -1956,8 +2036,12 @@ function AppContent() {
     if (skinVariant !== effectiveVariant) {
       setSkinVariant(effectiveVariant);
     }
-    saveSkin(effectiveSkin);
-    saveSkinVariant(effectiveSkin, effectiveVariant);
+    if (persistMountedRef.current.skin) {
+      saveSkin(effectiveSkin);
+      saveSkinVariant(effectiveSkin, effectiveVariant);
+    } else {
+      persistMountedRef.current.skin = true;
+    }
     document.documentElement.setAttribute('data-skin', effectiveSkin);
     document.documentElement.setAttribute('data-skin-variant', effectiveVariant);
   }, [skin, skinVariant, licencia, proActive]);
@@ -2173,7 +2257,11 @@ function AppContent() {
   }, [firebaseUser?.uid]);
 
   useEffect(() => {
-    saveTaller(taller);
+    if (persistMountedRef.current.taller) {
+      saveTaller(taller);
+    } else {
+      persistMountedRef.current.taller = true;
+    }
     const hasCustomTarifas =
       Object.keys(taller.tarifasBase || {}).length > 0 ||
       Object.keys(taller.rellenoPreciosM2 || {}).length > 0 ||
@@ -2218,14 +2306,15 @@ function AppContent() {
   }, [taller, deviceId, resolvedTheme, skin, skinVariant]);
 
   useEffect(() => {
-    saveHoja(hoja);
     if (!hojaMountedRef.current) {
       hojaMountedRef.current = true;
       return;
     }
+    saveHoja(hoja);
     const offlineNow = !isOnline || (typeof navigator !== 'undefined' && !navigator.onLine);
-    if (offlineNow && hoja.partidas.length > 0) {
-      const totalAprox = hoja.partidas.reduce((acc, p) => acc + (Number(p.totalLinea) || 0), 0);
+    const partidasList = Array.isArray(hoja?.partidas) ? hoja.partidas : [];
+    if (offlineNow && partidasList.length > 0) {
+      const totalAprox = partidasList.reduce((acc, p) => acc + (Number(p?.totalLinea) || 0), 0);
       enqueueOfflineCotizacion({
         key: 'hoja:draft',
         action: 'save_hoja_draft',
@@ -2236,62 +2325,122 @@ function AppContent() {
   }, [hoja, isOnline]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.contratoCliente) {
+      persistMountedRef.current.contratoCliente = true;
+      return;
+    }
     saveContratoCliente(contratoCliente);
   }, [contratoCliente]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.inventario) {
+      persistMountedRef.current.inventario = true;
+      return;
+    }
     saveInventario(inventario);
   }, [inventario]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.inventarioHerrajes) {
+      persistMountedRef.current.inventarioHerrajes = true;
+      return;
+    }
     saveInventarioHerrajes(inventarioHerrajes);
   }, [inventarioHerrajes]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.sobrantes) {
+      persistMountedRef.current.sobrantes = true;
+      return;
+    }
     saveSobrantes(sobrantes);
   }, [sobrantes]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.sobrantesVidrio) {
+      persistMountedRef.current.sobrantesVidrio = true;
+      return;
+    }
     saveSobrantesVidrio(sobrantesVidrio);
   }, [sobrantesVidrio]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.hojasVidrio) {
+      persistMountedRef.current.hojasVidrio = true;
+      return;
+    }
     saveHojasVidrio(hojasVidrio);
   }, [hojasVidrio]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.obrasAprobadas) {
+      persistMountedRef.current.obrasAprobadas = true;
+      return;
+    }
     saveObrasAprobadas(obrasAprobadas);
   }, [obrasAprobadas]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.notas) {
+      persistMountedRef.current.notas = true;
+      return;
+    }
     saveNotas(notas);
   }, [notas]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.historial) {
+      persistMountedRef.current.historial = true;
+      return;
+    }
     saveHistorial(historial);
   }, [historial]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.formulas) {
+      persistMountedRef.current.formulas = true;
+      return;
+    }
     saveFormulas(formulas);
   }, [formulas]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.perfilFotos) {
+      persistMountedRef.current.perfilFotos = true;
+      return;
+    }
     savePerfilFotos(perfilFotos);
   }, [perfilFotos]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.adminKeys) {
+      persistMountedRef.current.adminKeys = true;
+      return;
+    }
     saveAdminKeys(adminKeys);
   }, [adminKeys]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.trabajosAntesDespues) {
+      persistMountedRef.current.trabajosAntesDespues = true;
+      return;
+    }
     saveTrabajosAntesDespues(trabajosAntesDespues);
   }, [trabajosAntesDespues]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.cloudAccountSession) {
+      persistMountedRef.current.cloudAccountSession = true;
+      return;
+    }
     saveCloudAccountSession(cloudAccountSession);
   }, [cloudAccountSession]);
 
   useEffect(() => {
+    if (!persistMountedRef.current.cotizacionReminders) {
+      persistMountedRef.current.cotizacionReminders = true;
+      return;
+    }
     saveCotizacionReminders(cotizacionReminders);
     void syncRemindersToServer(deviceId, cotizacionReminders);
   }, [cotizacionReminders, deviceId]);
@@ -2478,18 +2627,20 @@ function AppContent() {
     };
   }, []);
 
-  const despiece = useMemo(
-    () =>
-      calcularDespiece({
+  const despiece = useMemo(() => {
+    try {
+      return calcularDespiece({
         ...params,
-        ajusteDescuentos: taller.ajusteDescuentos,
+        ajusteDescuentos: taller?.ajusteDescuentos,
         reglasDescuento: cloudDiscountRules,
-      }),
-    [params, taller.ajusteDescuentos, cloudDiscountRules]
-  );
-  const cot = useMemo(
-    () =>
-      calcularCotizacion({
+      });
+    } catch {
+      return calcularDespiece(createInitialParams('3'));
+    }
+  }, [params, taller?.ajusteDescuentos, cloudDiscountRules]);
+  const cot = useMemo(() => {
+    try {
+      return calcularCotizacion({
         linea: params.linea,
         anchoCm: params.anchoCm,
         altoCm: params.altoCm,
@@ -2498,43 +2649,63 @@ function AppContent() {
         relleno: params.relleno,
         rellenoPrecioM2: getRellenoPrecioM2(
           params.relleno,
-          taller.rellenoPreciosM2,
+          taller?.rellenoPreciosM2,
           params.vidrio
         ),
-        rellenoPreciosM2: taller.rellenoPreciosM2,
-        ajustesColorPerfilPct: taller.ajustesColorPerfilPct,
+        rellenoPreciosM2: taller?.rellenoPreciosM2,
+        ajustesColorPerfilPct: taller?.ajustesColorPerfilPct,
         modoPrecio,
         precioInput,
         cantidad: params.cantidad,
         cobrarMinM2,
         incluirIva,
         extraPct,
-        descDistribuidorPct: taller.descDistribuidorPct,
-        precioListaTramo: taller.precioListaTramo,
-        utilidadManoObraPct: taller.utilidadManoObraPct,
+        descDistribuidorPct: taller?.descDistribuidorPct ?? DEFAULT_TALLER.descDistribuidorPct,
+        precioListaTramo: taller?.precioListaTramo ?? DEFAULT_TALLER.precioListaTramo,
+        utilidadManoObraPct: taller?.utilidadManoObraPct,
         apertura: params.apertura,
         despiece,
         herrajesAdicionales: params.herrajesAdicionales,
-        inventarioPreciosUnitarios: taller.inventarioPreciosUnitarios,
-        herrajesPrecios: taller.herrajesPrecios,
-      }),
-    [
-      params,
-      modoPrecio,
-      precioInput,
-      cobrarMinM2,
-      incluirIva,
-      extraPct,
-      taller.descDistribuidorPct,
-      taller.precioListaTramo,
-      taller.utilidadManoObraPct,
-      taller.rellenoPreciosM2,
-      taller.ajustesColorPerfilPct,
-      taller.inventarioPreciosUnitarios,
-      taller.herrajesPrecios,
-      despiece,
-    ]
-  );
+        inventarioPreciosUnitarios: taller?.inventarioPreciosUnitarios,
+        herrajesPrecios: taller?.herrajesPrecios,
+      });
+    } catch {
+      const fallbackParams = createInitialParams('3');
+      return calcularCotizacion({
+        linea: fallbackParams.linea,
+        anchoCm: fallbackParams.anchoCm,
+        altoCm: fallbackParams.altoCm,
+        color: fallbackParams.color,
+        vidrio: fallbackParams.vidrio,
+        relleno: fallbackParams.relleno,
+        modoPrecio: 'm2',
+        precioInput: LINEAS_CONFIG['3'].tarifaBaseDefault,
+        cantidad: 1,
+        cobrarMinM2: false,
+        incluirIva: false,
+        extraPct: 0,
+        descDistribuidorPct: DEFAULT_TALLER.descDistribuidorPct,
+        precioListaTramo: DEFAULT_TALLER.precioListaTramo,
+        apertura: fallbackParams.apertura,
+        despiece,
+      });
+    }
+  }, [
+    params,
+    modoPrecio,
+    precioInput,
+    cobrarMinM2,
+    incluirIva,
+    extraPct,
+    taller?.descDistribuidorPct,
+    taller?.precioListaTramo,
+    taller?.utilidadManoObraPct,
+    taller?.rellenoPreciosM2,
+    taller?.ajustesColorPerfilPct,
+    taller?.inventarioPreciosUnitarios,
+    taller?.herrajesPrecios,
+    despiece,
+  ]);
 
   const canActivateWelcome3Days =
     !proActive && !hasFullAccess && !promoColegaUsage.promo_colega_usada;
@@ -3331,8 +3502,8 @@ function AppContent() {
       (registeredUserProfile !== null ||
         firebaseUser !== null ||
         tallerOnboardingComplete ||
-        (taller.nombre.trim().length >= 2 &&
-          (Boolean(taller.correo?.trim()) || (taller.tel || '').replace(/\D/g, '').length >= 8)))
+        ((taller?.nombre ?? '').trim().length >= 2 &&
+          (Boolean(taller?.correo?.trim()) || (taller?.tel || '').replace(/\D/g, '').length >= 8)))
   );
 
   const needsFirstTimeWorkshopGate = hasFullAccess ? false : !isUserRegisteredAndAccepted;
@@ -5936,8 +6107,8 @@ function AppContent() {
     sugerenciasWhatsapp,
     trabajosAntesDespues,
     recordatorios: cotizacionReminders,
-    pagosTaller: loadPagosTaller(),
-    gastosTaller: loadGastosTaller(),
+    pagosTaller: safeBootRead(() => loadPagosTaller(), []),
+    gastosTaller: safeBootRead(() => loadGastosTaller(), []),
   };
 
   if (sessionEnded) {
@@ -5990,8 +6161,9 @@ function AppContent() {
         (Boolean(deviceId) &&
           (standaloneQuoteDoc.deviceId === deviceId ||
             standaloneQuoteDoc.ownerUid === `device_${deviceId}`)) ||
-        (Boolean(taller.nombre) &&
-          standaloneQuoteDoc.tallerNombre.trim().toLowerCase() === taller.nombre.trim().toLowerCase());
+        (Boolean(taller?.nombre) &&
+          (standaloneQuoteDoc?.tallerNombre ?? '').trim().toLowerCase() ===
+            (taller?.nombre ?? '').trim().toLowerCase());
       const hydratedStandaloneDoc: PresupuestoInteractivoDoc =
         belongsToCurrentWorkshop &&
         !standaloneQuoteDoc.banco &&
@@ -6222,11 +6394,11 @@ function AppContent() {
           <MainMenuView
             proActive={proActive}
             hojaPiezasCount={hojaPiezasCount}
-            hojaPartidasCount={hoja.partidas.length}
+            hojaPartidasCount={safeHojaPartidas.length}
             hojaTotal={hojaTotalAprox}
             inventarioTramosTotal={inventarioTramosTotal}
             hojasVidrioCount={hojasVidrioTotalCount}
-            notasCount={notas.length}
+            notasCount={(notas ?? []).length}
             cotizacionesCount={cotizacionesCount}
             savedReferral={savedColleagueReferral}
             referredById={referredById}
@@ -8579,11 +8751,11 @@ function AppContent() {
         open={remindersModalOpen}
         onClose={requestBack}
         reminders={cotizacionReminders}
-        defaultProyecto={hoja.proyecto || ''}
+        defaultProyecto={hoja?.proyecto || ''}
         defaultTotal={hojaTotalAprox}
-        defaultPartidasCount={hoja.partidas.length}
-        defaultTelefono={hoja.clienteTel || contratoCliente.telefono || ''}
-        tallerNombre={taller.nombre}
+        defaultPartidasCount={safeHojaPartidas.length}
+        defaultTelefono={hoja?.clienteTel || contratoCliente?.telefono || ''}
+        tallerNombre={taller?.nombre || ''}
         highlightedReminderId={highlightedReminderId}
         onAddReminder={handleAddReminder}
         onUpdateStatus={handleUpdateReminderStatus}
@@ -8617,9 +8789,9 @@ function AppContent() {
           skinVariant={skinVariant}
           proActive={proActive}
           currentView={displayedView}
-          hasPendingQuote={hoja.partidas.length > 0}
-          partidasCount={hoja.partidas.length}
-          historialCount={historial.length}
+          hasPendingQuote={safeHojaPartidas.length > 0}
+          partidasCount={safeHojaPartidas.length}
+          historialCount={(historial ?? []).length}
           hasPendingLev={
             Boolean(pendingLevBatch) ||
             (() => {
@@ -8723,9 +8895,9 @@ function AppContent() {
             </h2>
             <p className="m-0 mt-2 text-[13px] text-slate-600 leading-relaxed">
               Tu Hoja de Cotización tiene actualmente{' '}
-              <strong>{hoja.partidas.length} partida(s)</strong>. Se enviarán{' '}
-              <strong>{pendingLevBatch.partidas.length} nueva(s)</strong> desde el levantamiento de{' '}
-              <strong>{pendingLevBatch.draft.cliente || 'Cliente General'}</strong>.
+              <strong>{safeHojaPartidas.length} partida(s)</strong>. Se enviarán{' '}
+              <strong>{(pendingLevBatch.partidas ?? []).length} nueva(s)</strong> desde el levantamiento de{' '}
+              <strong>{pendingLevBatch.draft?.cliente || 'Cliente General'}</strong>.
             </p>
             <div className="mt-4 flex flex-col gap-2">
               <button

@@ -644,9 +644,13 @@ export function sanitizeInventarioAlertasMap(raw: unknown): InventarioAlertasMap
 
 export function loadInventarioAlertas(): InventarioAlertasMap {
   if (typeof localStorage === 'undefined') return {};
-  return sanitizeInventarioAlertasMap(
-    safeJsonParse<unknown>(localStorage.getItem(KEYS.INVENTARIO_ALERTAS), {})
-  );
+  try {
+    return sanitizeInventarioAlertasMap(
+      safeJsonParse<unknown>(safeStorageGet(KEYS.INVENTARIO_ALERTAS), {})
+    );
+  } catch {
+    return {};
+  }
 }
 
 export function saveInventarioAlertas(map: InventarioAlertasMap): InventarioAlertasMap {
@@ -793,21 +797,26 @@ export function saveTaller(t: TallerConfig): void {
     DEFAULT_TALLER.anticipoDefaultPct ?? 50
   );
   saveInventoryMinThreshold(cleanStockMin);
-  localStorage.setItem(
-    KEYS.TALLER,
-    JSON.stringify({
-      ...t,
-      estado: cleanEstado,
-      municipio: cleanMunicipio,
-      ubicacion: cleanUbicacion,
-      banco: cleanBanco,
-      titularCuenta: cleanTitularCuenta,
-      clabeTarjeta: cleanClabeTarjeta,
-      anticipoDefaultPct: cleanAnticipoDefaultPct,
-      stockMinimoPerfiles: cleanStockMin,
-      inventarioAlertas: cleanAlertas,
-    })
-  );
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      KEYS.TALLER,
+      JSON.stringify({
+        ...t,
+        estado: cleanEstado,
+        municipio: cleanMunicipio,
+        ubicacion: cleanUbicacion,
+        banco: cleanBanco,
+        titularCuenta: cleanTitularCuenta,
+        clabeTarjeta: cleanClabeTarjeta,
+        anticipoDefaultPct: cleanAnticipoDefaultPct,
+        stockMinimoPerfiles: cleanStockMin,
+        inventarioAlertas: cleanAlertas,
+      })
+    );
+  } catch {
+    // ignore storage quota/security errors
+  }
 }
 
 export const DEFAULT_HOJA_CONDITIONS = {
@@ -1066,12 +1075,35 @@ export function loadClientes(
   storage: Pick<Storage, 'getItem'> | null = typeof localStorage !== 'undefined' ? localStorage : null
 ): ClienteGuardado[] {
   if (!storage) return [];
-  const raw = safeJsonParse<unknown>(storage.getItem(KEYS.CLIENTES), []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (c): c is ClienteGuardado =>
-      Boolean(c) && typeof c === 'object' && typeof (c as ClienteGuardado).nombre === 'string' && Boolean((c as ClienteGuardado).nombre.trim())
-  );
+  try {
+    const raw = safeJsonParse<unknown>(storage.getItem(KEYS.CLIENTES), []);
+    if (!Array.isArray(raw)) return [];
+    const out: ClienteGuardado[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      const nestedCliente =
+        obj.cliente && typeof obj.cliente === 'object' && !Array.isArray(obj.cliente)
+          ? (obj.cliente as Record<string, unknown>)
+          : null;
+      const nombre = safeString(obj.nombre ?? nestedCliente?.nombre, '').trim();
+      if (!nombre) continue;
+      out.push({
+        id: safeString(obj.id, '').trim() || `cli-norm-${i}`,
+        nombre,
+        telefono: safeString(obj.telefono ?? nestedCliente?.telefono, '').trim(),
+        direccion: safeString(obj.direccion ?? nestedCliente?.direccion, '').trim(),
+        updatedAt:
+          typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
+            ? obj.updatedAt
+            : Date.now(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function saveClientes(
@@ -1184,6 +1216,7 @@ export interface CotizacionGuardada {
   piezasCount?: number;
   materiales?: CotizacionMaterialResumen[];
   partidas?: PartidaObraExtended[];
+  abonos?: unknown[];
   descuentoPct?: number;
   incluirIva?: boolean;
   anticipoPct?: number;
@@ -1541,14 +1574,43 @@ export function loadCotizacionReminders(): CotizacionReminder[] {
   try {
     const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.RECORDATORIOS), []);
     if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (item): item is CotizacionReminder =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as CotizacionReminder).id === 'string' &&
-        typeof (item as CotizacionReminder).proyecto === 'string' &&
-        Number.isFinite(Number((item as CotizacionReminder).dueAt))
-    );
+    const out: CotizacionReminder[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      const id = safeString(obj.id, '').trim();
+      const proyecto = safeString(obj.proyecto, '').trim();
+      const dueAt = Number(obj.dueAt);
+      if (!id || !proyecto || !Number.isFinite(dueAt)) continue;
+      const rawStatus = safeString(obj.status ?? obj.estatus, '').trim().toLowerCase();
+      const status: CotizacionReminder['status'] =
+        rawStatus === 'seguimiento' || rawStatus === 'aprobada' || rawStatus === 'descartada'
+          ? rawStatus
+          : 'pendiente';
+      const createdAt =
+        typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) && obj.createdAt > 0
+          ? obj.createdAt
+          : dueAt;
+      out.push({
+        ...(obj as unknown as CotizacionReminder),
+        id,
+        proyecto,
+        total: Number.isFinite(Number(obj.total)) ? Number(obj.total) : 0,
+        partidasCount: Number.isFinite(Number(obj.partidasCount))
+          ? Math.max(0, Math.round(Number(obj.partidasCount)))
+          : 0,
+        dueAt,
+        createdAt,
+        status,
+        lastNotifiedAt:
+          typeof obj.lastNotifiedAt === 'number' && Number.isFinite(obj.lastNotifiedAt)
+            ? obj.lastNotifiedAt
+            : null,
+        snoozeCount: Number.isFinite(Number(obj.snoozeCount)) ? Math.max(0, Number(obj.snoozeCount)) : 0,
+      });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -1621,56 +1683,84 @@ export function buildAdminKeySignature(rec: Pick<AdminKeyRecord, 'deviceId' | 'k
 }
 
 export function loadDeletedAdminKeySigs(): string[] {
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.ADMIN_KEYS_DELETED), []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is string => typeof item === 'string' && item.includes('::')).slice(0, 200);
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.ADMIN_KEYS_DELETED), []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((item): item is string => typeof item === 'string' && item.includes('::')).slice(0, 200);
+  } catch {
+    return [];
+  }
 }
 
 export function saveDeletedAdminKeySigs(sigs: string[]): void {
-  const unique = Array.from(new Set(sigs.filter((s) => typeof s === 'string' && s.includes('::')))).slice(0, 200);
-  localStorage.setItem(KEYS.ADMIN_KEYS_DELETED, JSON.stringify(unique));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const unique = Array.from(new Set(sigs.filter((s) => typeof s === 'string' && s.includes('::')))).slice(0, 200);
+    localStorage.setItem(KEYS.ADMIN_KEYS_DELETED, JSON.stringify(unique));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function loadTrialRevoked(): boolean {
-  return localStorage.getItem(KEYS.TRIAL_REVOKED) === '1';
+  return safeStorageGet(KEYS.TRIAL_REVOKED) === '1';
 }
 
 export function saveTrialRevoked(revoked: boolean): void {
-  if (revoked) {
-    localStorage.setItem(KEYS.TRIAL_REVOKED, '1');
-  } else {
-    localStorage.removeItem(KEYS.TRIAL_REVOKED);
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (revoked) {
+      localStorage.setItem(KEYS.TRIAL_REVOKED, '1');
+    } else {
+      localStorage.removeItem(KEYS.TRIAL_REVOKED);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
 export function loadAccessBlocked(): boolean {
-  return localStorage.getItem(KEYS.ACCESS_BLOCKED) === '1';
+  return safeStorageGet(KEYS.ACCESS_BLOCKED) === '1';
 }
 
 export function saveAccessBlocked(blocked: boolean): void {
-  if (blocked) {
-    localStorage.setItem(KEYS.ACCESS_BLOCKED, '1');
-  } else {
-    localStorage.removeItem(KEYS.ACCESS_BLOCKED);
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (blocked) {
+      localStorage.setItem(KEYS.ACCESS_BLOCKED, '1');
+    } else {
+      localStorage.removeItem(KEYS.ACCESS_BLOCKED);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
 export function loadRevokedDevicesMap(): Record<string, number> {
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.REVOKED_DEVICES), {});
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const clean: Record<string, number> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const norm = k.trim().toUpperCase();
-    const ts = Number(v);
-    if (norm && Number.isFinite(ts) && ts > 0) {
-      clean[norm] = ts;
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.REVOKED_DEVICES), {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const norm = k.trim().toUpperCase();
+      const ts = Number(v);
+      if (norm && Number.isFinite(ts) && ts > 0) {
+        clean[norm] = ts;
+      }
     }
+    return clean;
+  } catch {
+    return {};
   }
-  return clean;
 }
 
 export function saveRevokedDevicesMap(map: Record<string, number>): void {
-  localStorage.setItem(KEYS.REVOKED_DEVICES, JSON.stringify(map));
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(KEYS.REVOKED_DEVICES, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function loadCloudAccountSession(): CloudAccountSession | null {
@@ -1866,10 +1956,14 @@ export function loadTheme(storage?: Pick<Storage, 'getItem'>): AppTheme {
   const store =
     storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   if (!store) return 'dark';
-  const stored = store.getItem(KEYS.THEME);
-  return stored === 'light' || stored === 'dark' || stored === 'system'
-    ? stored
-    : 'dark';
+  try {
+    const stored = store.getItem(KEYS.THEME);
+    return stored === 'light' || stored === 'dark' || stored === 'system'
+      ? stored
+      : 'dark';
+  } catch {
+    return 'dark';
+  }
 }
 
 export function saveTheme(
@@ -1879,7 +1973,11 @@ export function saveTheme(
   const store =
     storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   if (!store) return;
-  store.setItem(KEYS.THEME, theme);
+  try {
+    store.setItem(KEYS.THEME, theme);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const LEGACY_ADMIN_STORAGE_KEYS = [
@@ -1905,34 +2003,49 @@ const LEGACY_DEFAULT_ADMIN_PASSWORDS = new Set([
 
 export function clearLegacyAdminKeys(): void {
   if (typeof localStorage === 'undefined') return;
-  for (const k of LEGACY_ADMIN_STORAGE_KEYS) {
-    localStorage.removeItem(k);
-  }
-  const current = localStorage.getItem(KEYS.ADMIN_PWD_OVERRIDE);
-  if (current && LEGACY_DEFAULT_ADMIN_PASSWORDS.has(current.trim())) {
-    localStorage.removeItem(KEYS.ADMIN_PWD_OVERRIDE);
+  try {
+    for (const k of LEGACY_ADMIN_STORAGE_KEYS) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore
+      }
+    }
+    const current = localStorage.getItem(KEYS.ADMIN_PWD_OVERRIDE);
+    if (current && LEGACY_DEFAULT_ADMIN_PASSWORDS.has(current.trim())) {
+      localStorage.removeItem(KEYS.ADMIN_PWD_OVERRIDE);
+    }
+  } catch {
+    // ignore storage access errors
   }
 }
 
 export function loadAdminPasswordOverride(): string | null {
   if (typeof localStorage === 'undefined') return null;
-  const val = localStorage.getItem(KEYS.ADMIN_PWD_OVERRIDE);
-  if (!val) return null;
-  const trimmed = val.trim();
-  if (!trimmed || LEGACY_DEFAULT_ADMIN_PASSWORDS.has(trimmed)) {
-    localStorage.removeItem(KEYS.ADMIN_PWD_OVERRIDE);
+  try {
+    const val = localStorage.getItem(KEYS.ADMIN_PWD_OVERRIDE);
+    if (!val) return null;
+    const trimmed = val.trim();
+    if (!trimmed || LEGACY_DEFAULT_ADMIN_PASSWORDS.has(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  } catch {
     return null;
   }
-  return trimmed;
 }
 
 export function saveAdminPasswordOverride(newPassword: string | null): void {
   if (typeof localStorage === 'undefined') return;
-  const clean = typeof newPassword === 'string' ? newPassword.trim() : '';
-  if (!clean) {
-    localStorage.removeItem(KEYS.ADMIN_PWD_OVERRIDE);
-  } else {
-    localStorage.setItem(KEYS.ADMIN_PWD_OVERRIDE, clean);
+  try {
+    const clean = typeof newPassword === 'string' ? newPassword.trim() : '';
+    if (!clean) {
+      localStorage.removeItem(KEYS.ADMIN_PWD_OVERRIDE);
+    } else {
+      localStorage.setItem(KEYS.ADMIN_PWD_OVERRIDE, clean);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -1991,7 +2104,11 @@ export function formatWhatsappUrlDigits(raw: string): string {
 
 export function loadSugerenciasWhatsapp(): string {
   if (typeof localStorage === 'undefined') return '';
-  return sanitizeWhatsappNumber(localStorage.getItem(KEYS.SUGERENCIAS_WA) || '');
+  try {
+    return sanitizeWhatsappNumber(safeStorageGet(KEYS.SUGERENCIAS_WA) || '');
+  } catch {
+    return '';
+  }
 }
 
 export interface SaveWhatsappResult {
@@ -2010,7 +2127,11 @@ export function saveSugerenciasWhatsappValidated(phone: string): SaveWhatsappRes
     };
   }
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(KEYS.SUGERENCIAS_WA, validation.digits);
+    try {
+      localStorage.setItem(KEYS.SUGERENCIAS_WA, validation.digits);
+    } catch {
+      // ignore storage errors
+    }
   }
   return {
     ok: true,
@@ -2020,7 +2141,11 @@ export function saveSugerenciasWhatsappValidated(phone: string): SaveWhatsappRes
 
 export function clearSugerenciasWhatsapp(): string {
   if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(KEYS.SUGERENCIAS_WA);
+    try {
+      localStorage.removeItem(KEYS.SUGERENCIAS_WA);
+    } catch {
+      // ignore storage errors
+    }
   }
   return '';
 }
@@ -2069,19 +2194,40 @@ export const DEFAULT_TRABAJOS_ANTES_DESPUES: TrabajoAntesDespuesItem[] = [
 
 export function loadTrabajosAntesDespues(): TrabajoAntesDespuesItem[] {
   if (typeof localStorage === 'undefined') return DEFAULT_TRABAJOS_ANTES_DESPUES;
-  const saved = safeJsonParse<TrabajoAntesDespuesItem[] | null>(
-    localStorage.getItem(KEYS.TRABAJOS_ANTES_DESPUES),
-    null
-  );
-  if (!Array.isArray(saved) || saved.length === 0) {
+  try {
+    const saved = safeJsonParse<unknown>(safeStorageGet(KEYS.TRABAJOS_ANTES_DESPUES), null);
+    if (!Array.isArray(saved) || saved.length === 0) {
+      return DEFAULT_TRABAJOS_ANTES_DESPUES;
+    }
+    const normalized: TrabajoAntesDespuesItem[] = [];
+    for (let i = 0; i < saved.length; i++) {
+      const item = saved[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      normalized.push({
+        ...(obj as unknown as TrabajoAntesDespuesItem),
+        id: safeString(obj.id, `ad-${i}`),
+        titulo: safeString(obj.titulo, 'Trabajo'),
+        descripcion: safeString(obj.descripcion, ''),
+        lineaNombre: safeString(obj.lineaNombre, ''),
+        autor: safeString(obj.autor, ''),
+        fecha: safeString(obj.fecha, ''),
+        aprobado: obj.aprobado !== false,
+      });
+    }
+    return normalized.length > 0 ? normalized : DEFAULT_TRABAJOS_ANTES_DESPUES;
+  } catch {
     return DEFAULT_TRABAJOS_ANTES_DESPUES;
   }
-  return saved;
 }
 
 export function saveTrabajosAntesDespues(list: TrabajoAntesDespuesItem[]): void {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(KEYS.TRABAJOS_ANTES_DESPUES, JSON.stringify(list.slice(0, 40)));
+  try {
+    localStorage.setItem(KEYS.TRABAJOS_ANTES_DESPUES, JSON.stringify(list.slice(0, 40)));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function dataUrlToJpegFile(dataUrl: string, filename: string): File {
@@ -2214,19 +2360,23 @@ export function saveReferralSenderName(name: string): void {
 
 export function loadSavedColleagueReferral(): SavedColleagueReferral | null {
   if (typeof localStorage === 'undefined') return null;
-  const raw = safeJsonParse<SavedColleagueReferral | null>(
-    localStorage.getItem(KEYS.SAVED_COLLEAGUE_REFERRAL),
-    null
-  );
-  if (!raw || typeof raw !== 'object' || typeof raw.refName !== 'string' || !raw.refName.trim()) {
+  try {
+    const raw = safeJsonParse<SavedColleagueReferral | null>(
+      safeStorageGet(KEYS.SAVED_COLLEAGUE_REFERRAL),
+      null
+    );
+    if (!raw || typeof raw !== 'object' || typeof raw.refName !== 'string' || !raw.refName.trim()) {
+      return null;
+    }
+    const promoNum = Math.max(1, Math.round(Number(raw.promoNumber) || 1));
+    return {
+      refName: raw.refName.trim().slice(0, 60),
+      promoNumber: promoNum,
+      savedAt: Number(raw.savedAt) || Date.now(),
+    };
+  } catch {
     return null;
   }
-  const promoNum = Math.max(1, Math.round(Number(raw.promoNumber) || 1));
-  return {
-    refName: raw.refName.trim().slice(0, 60),
-    promoNumber: promoNum,
-    savedAt: Number(raw.savedAt) || Date.now(),
-  };
 }
 
 export function saveColleagueReferral(referral: SavedColleagueReferral | null): void {
@@ -2393,7 +2543,7 @@ export function captureReferredByNameFromSearch(
 
 export function loadReferralHistory(): ReferralHistoryRecord[] {
   if (typeof localStorage === 'undefined') return [];
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.REFERRALS_HISTORY), []);
+  const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.REFERRALS_HISTORY), []);
   if (!Array.isArray(raw)) return [];
   const out: ReferralHistoryRecord[] = [];
   for (const item of raw) {
@@ -2570,7 +2720,7 @@ export const SKIN_VARIANTS_BY_SKIN: Record<AppSkin, SkinVariantMeta[]> = {
 
 export function loadSkin(): AppSkin {
   if (typeof localStorage === 'undefined') return 'basica';
-  const stored = localStorage.getItem(KEYS.SKIN);
+  const stored = safeStorageGet(KEYS.SKIN);
   if (
     stored === 'basica' ||
     stored === 'navidena' ||
@@ -2600,7 +2750,7 @@ export function normalizeSkinVariantForSkin(skin: AppSkin, variant: string | nul
 
 export function loadSkinVariant(skin: AppSkin = loadSkin()): AppSkinVariant {
   if (typeof localStorage === 'undefined') return 'default';
-  const raw = localStorage.getItem(KEYS.SKIN_VARIANT);
+  const raw = safeStorageGet(KEYS.SKIN_VARIANT);
   if (!raw) return 'default';
   // Soporta mapa JSON por carátula o valor simple
   try {
@@ -2684,7 +2834,7 @@ export function getSkinPlanRequirementLabel(skin: AppSkin): string {
 
 export function loadLegalDisclaimerAccepted(): boolean {
   if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(KEYS.LEGAL_DISCLAIMER_ACCEPTED) === '1';
+  return safeStorageGet(KEYS.LEGAL_DISCLAIMER_ACCEPTED) === '1';
 }
 
 export function saveLegalDisclaimerAccepted(accepted: boolean): void {
@@ -2716,7 +2866,7 @@ export function loadPromoColegaUsage(deviceId: string): PromoColegaUsageRecord {
   };
   if (typeof localStorage === 'undefined') return fallback;
   const raw = safeJsonParse<Partial<PromoColegaUsageRecord> | Record<string, Partial<PromoColegaUsageRecord>> | null>(
-    localStorage.getItem(KEYS.PROMO_COLEGA_USAGE),
+    safeStorageGet(KEYS.PROMO_COLEGA_USAGE),
     null
   );
   if (!raw || typeof raw !== 'object') return fallback;
@@ -2783,7 +2933,7 @@ export function loadReferral5dBonus(deviceId: string): Referral5dBonusRecord {
   };
   if (typeof localStorage === 'undefined') return fallback;
   const raw = safeJsonParse<Record<string, Partial<Referral5dBonusRecord>> | null>(
-    localStorage.getItem(KEYS.REFERRAL_5D_BONUS),
+    safeStorageGet(KEYS.REFERRAL_5D_BONUS),
     null
   );
   if (!raw || typeof raw !== 'object') return fallback;
@@ -2845,7 +2995,7 @@ export function formatDateTimeExact(ts: number | null | undefined): string {
 
 export function loadGuidedTutorialSeen(): boolean {
   if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(KEYS.TUTORIAL_SEEN) === '1';
+  return safeStorageGet(KEYS.TUTORIAL_SEEN) === '1';
 }
 
 export function saveGuidedTutorialSeen(seen: boolean): void {
@@ -2869,7 +3019,7 @@ export function loadAssistantDailyQuota(): { dateKey: string; count: number } {
   const today = getTodayDateKey();
   if (typeof localStorage === 'undefined') return { dateKey: today, count: 0 };
   const parsed = safeJsonParse<{ dateKey?: string; count?: number }>(
-    localStorage.getItem(KEYS.ASSISTANT_QUOTA),
+    safeStorageGet(KEYS.ASSISTANT_QUOTA),
     {}
   );
   if (parsed.dateKey === today && typeof parsed.count === 'number' && Number.isFinite(parsed.count)) {
@@ -2911,11 +3061,15 @@ export interface TutorialVideoItem {
 
 export function loadTutorialVideosCache(): TutorialVideoItem[] {
   if (typeof localStorage === 'undefined') return [];
-  const raw = safeJsonParse<unknown[]>(localStorage.getItem(KEYS.TUTORIAL_VIDEOS_CACHE), []);
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((item): item is TutorialVideoItem => Boolean(item && typeof item === 'object' && typeof (item as TutorialVideoItem).id === 'string'))
-    .sort((a, b) => (a.orden ?? 999) - (b.orden ?? 999) || b.updatedAt - a.updatedAt);
+  try {
+    const raw = safeJsonParse<unknown[]>(safeStorageGet(KEYS.TUTORIAL_VIDEOS_CACHE), []);
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is TutorialVideoItem => Boolean(item && typeof item === 'object' && typeof (item as TutorialVideoItem).id === 'string'))
+      .sort((a, b) => (a.orden ?? 999) - (b.orden ?? 999) || (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch {
+    return [];
+  }
 }
 
 export function saveTutorialVideosCache(videos: TutorialVideoItem[]): void {
@@ -2931,7 +3085,7 @@ export function saveTutorialVideosCache(videos: TutorialVideoItem[]): void {
 
 export function loadTermsAcceptedAt(): number | null {
   if (typeof localStorage === 'undefined') return null;
-  const raw = localStorage.getItem(KEYS.TERMS_ACCEPTED_AT);
+  const raw = safeStorageGet(KEYS.TERMS_ACCEPTED_AT);
   if (!raw) return null;
   const ts = Number(raw);
   return Number.isFinite(ts) && ts > 0 ? ts : null;
@@ -2948,7 +3102,7 @@ export function saveTermsAcceptedAt(ts: number): void {
 
 export function loadReadAdminMessageIds(): string[] {
   if (typeof localStorage === 'undefined') return [];
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.READ_ADMIN_MESSAGES), []);
+  const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.READ_ADMIN_MESSAGES), []);
   if (!Array.isArray(raw)) return [];
   return raw.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 300);
 }
@@ -2969,12 +3123,16 @@ export function markAdminMessageIdRead(messageId: string): string[] {
 
 export function loadReferencePricesCache(): ReferencePricesDoc | null {
   if (typeof localStorage === 'undefined') return null;
-  const raw = safeJsonParse<ReferencePricesDoc | null>(
-    localStorage.getItem(KEYS.REFERENCE_PRICES_CACHE),
-    null
-  );
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
-  return raw;
+  try {
+    const raw = safeJsonParse<ReferencePricesDoc | null>(
+      safeStorageGet(KEYS.REFERENCE_PRICES_CACHE),
+      null
+    );
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+    return raw;
+  } catch {
+    return null;
+  }
 }
 
 export function saveReferencePricesCache(doc: ReferencePricesDoc): void {
@@ -2988,11 +3146,21 @@ export function saveReferencePricesCache(doc: ReferencePricesDoc): void {
 
 export function loadAdminMessagesCache(): AdminMessageItem[] {
   if (typeof localStorage === 'undefined') return [];
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.ADMIN_MESSAGES_CACHE), []);
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((item): item is AdminMessageItem => Boolean(item && typeof item === 'object' && typeof (item as AdminMessageItem).id === 'string'))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.ADMIN_MESSAGES_CACHE), []);
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is AdminMessageItem => Boolean(item && typeof item === 'object' && typeof (item as AdminMessageItem).id === 'string'))
+      .map((item) => ({
+        ...item,
+        titulo: typeof item.titulo === 'string' ? item.titulo : '',
+        cuerpo: typeof item.cuerpo === 'string' ? item.cuerpo : '',
+        createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : 0,
+      }))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch {
+    return [];
+  }
 }
 
 export function saveAdminMessagesCache(list: AdminMessageItem[]): void {
@@ -3008,8 +3176,12 @@ export function loadHomeMenuLayout(): HomeMenuLayout {
   if (typeof localStorage === 'undefined') {
     return cloneHomeMenuLayout(DEFAULT_HOME_MENU_LAYOUT);
   }
-  const raw = safeJsonParse<unknown>(localStorage.getItem(KEYS.HOME_MENU_LAYOUT), null);
-  return normalizeHomeMenuLayout(raw);
+  try {
+    const raw = safeJsonParse<unknown>(safeStorageGet(KEYS.HOME_MENU_LAYOUT), null);
+    return normalizeHomeMenuLayout(raw);
+  } catch {
+    return cloneHomeMenuLayout(DEFAULT_HOME_MENU_LAYOUT);
+  }
 }
 
 export function saveHomeMenuLayout(layout: HomeMenuLayout): HomeMenuLayout {
@@ -3055,22 +3227,26 @@ const REGISTERED_USER_PROFILE_KEY = 'aluminero_registered_user_profile_v1';
 
 export function loadRegisteredUserProfile(): RegisteredUserLocalProfile | null {
   if (typeof localStorage === 'undefined') return null;
-  const parsed = safeJsonParse<Partial<RegisteredUserLocalProfile> | null>(
-    localStorage.getItem(REGISTERED_USER_PROFILE_KEY),
-    null
-  );
-  if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
-  if (typeof parsed.nombreCompleto !== 'string' || parsed.nombreCompleto.trim().length < 2) {
+  try {
+    const parsed = safeJsonParse<Partial<RegisteredUserLocalProfile> | null>(
+      safeStorageGet(REGISTERED_USER_PROFILE_KEY),
+      null
+    );
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
+    if (typeof parsed.nombreCompleto !== 'string' || parsed.nombreCompleto.trim().length < 2) {
+      return null;
+    }
+    return {
+      uid: parsed.uid.trim(),
+      nombreCompleto: parsed.nombreCompleto.trim().slice(0, 140),
+      correo: typeof parsed.correo === 'string' ? parsed.correo.trim().toLowerCase().slice(0, 160) : '',
+      authProvider: parsed.authProvider === 'google' ? 'google' : 'manual',
+      registeredAt: Number(parsed.registeredAt) || Date.now(),
+      termsAcceptedAt: Number(parsed.termsAcceptedAt) || Date.now(),
+    };
+  } catch {
     return null;
   }
-  return {
-    uid: parsed.uid.trim(),
-    nombreCompleto: parsed.nombreCompleto.trim().slice(0, 140),
-    correo: typeof parsed.correo === 'string' ? parsed.correo.trim().toLowerCase().slice(0, 160) : '',
-    authProvider: parsed.authProvider === 'google' ? 'google' : 'manual',
-    registeredAt: Number(parsed.registeredAt) || Date.now(),
-    termsAcceptedAt: Number(parsed.termsAcceptedAt) || Date.now(),
-  };
 }
 
 export function saveRegisteredUserProfile(

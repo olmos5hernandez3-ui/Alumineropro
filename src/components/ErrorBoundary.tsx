@@ -1,5 +1,4 @@
 import React from 'react';
-import { repairCorruptLocalDataAndReload } from '../utils/safeHydration';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -13,8 +12,7 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
-  errorStack: string;
-  repairing: boolean;
+  errorStackFirstLine: string;
 }
 
 function dismissBootLoaderSafely(): void {
@@ -32,34 +30,46 @@ function dismissBootLoaderSafely(): void {
   }
 }
 
+function extractFirstStackLine(error: unknown, rawMessage: string): string {
+  if (!(error instanceof Error) || typeof error.stack !== 'string') return '';
+  const lines = error.stack
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+  if (lines.length > 1 && rawMessage && lines[0].includes(rawMessage)) {
+    return lines[1];
+  }
+  return lines[0];
+}
+
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = {
       hasError: false,
       errorMessage: '',
-      errorStack: '',
-      repairing: false,
+      errorStackFirstLine: '',
     };
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
     dismissBootLoaderSafely();
-    const msg =
+    const rawMessage =
       error instanceof Error
-        ? `${error.name ? `${error.name}: ` : ''}${error.message || 'Error de renderizado'}`
+        ? error.message || error.name || 'Error de renderizado'
         : typeof error === 'string'
           ? error
-          : 'Error inesperado al mostrar esta sección.';
-    const stack =
-      error instanceof Error && typeof error.stack === 'string'
-        ? error.stack.split('\n').slice(0, 4).join('\n')
-        : '';
+          : 'Error inesperado al renderizar.';
+    const errorMessage =
+      error instanceof Error && error.name && !rawMessage.startsWith(`${error.name}:`)
+        ? `${error.name}: ${rawMessage}`
+        : rawMessage;
+    const errorStackFirstLine = extractFirstStackLine(error, rawMessage);
     return {
       hasError: true,
-      errorMessage: msg,
-      errorStack: stack,
-      repairing: false,
+      errorMessage,
+      errorStackFirstLine,
     };
   }
 
@@ -74,31 +84,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, errorMessage: '', errorStack: '', repairing: false });
+      this.setState({ hasError: false, errorMessage: '', errorStackFirstLine: '' });
     }
   }
 
-  private handleRepairAndReload = () => {
-    if (this.state.repairing) return;
-    this.setState({ repairing: true });
-    void repairCorruptLocalDataAndReload();
-  };
-
-  private handleGoHome = () => {
-    this.setState({ hasError: false, errorMessage: '', errorStack: '', repairing: false });
-    if (typeof this.props.onGoHome === 'function') {
-      this.props.onGoHome();
-    } else if (typeof window !== 'undefined') {
-      try {
-        window.location.href = `${window.location.origin}${window.location.pathname}`;
-      } catch {
-        window.location.reload();
-      }
-    }
-  };
-
   private handleRetry = () => {
-    this.setState({ hasError: false, errorMessage: '', errorStack: '', repairing: false });
+    this.setState({ hasError: false, errorMessage: '', errorStackFirstLine: '' });
   };
 
   render(): React.ReactNode {
@@ -106,58 +97,33 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return this.props.children;
     }
 
-    const title = this.props.title || 'No se pudo cargar este apartado';
+    const title = this.props.title || 'No se pudo cargar esta pantalla';
     const card = (
       <div
         id="aluminero-error-boundary-card"
         role="alert"
         aria-live="assertive"
-        className="w-full max-w-[460px] mx-auto rounded-2xl border border-sky-400/40 bg-[#0B2545] text-white p-5 sm:p-6 shadow-2xl text-center"
+        className="w-full max-w-[460px] mx-auto rounded-2xl border border-slate-600 bg-slate-900 text-slate-100 p-5 sm:p-6 shadow-2xl text-left"
       >
-        <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-amber-500/20 border border-amber-400/50 text-amber-300 flex items-center justify-center text-[24px]">
-          ⚠️
-        </div>
         <h2 className="m-0 text-[18px] font-extrabold text-white leading-snug">{title}</h2>
-        <p className="m-0 mt-2 text-[13px] text-slate-200 leading-relaxed">
-          Se detectó un problema al leer datos locales o sincronizados. Puedes reparar los datos locales y recargar sin perder tu cuenta en la nube.
-        </p>
-        {this.state.errorMessage && (
-          <div
-            id="error-boundary-details"
-            className="mt-3 px-3 py-2.5 rounded-xl bg-slate-950/80 border border-rose-400/30 text-[11.5px] text-rose-200 font-mono break-words text-left max-h-[120px] overflow-y-auto whitespace-pre-wrap"
-          >
-            {this.state.errorMessage}
-            {this.state.errorStack ? `\n${this.state.errorStack}` : ''}
-          </div>
-        )}
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div
+          id="error-boundary-details"
+          className="mt-3 px-3 py-2.5 rounded-xl bg-slate-950 border border-rose-400/40 text-[12px] text-rose-200 font-mono break-words whitespace-pre-wrap"
+        >
+          <div>{this.state.errorMessage || 'Error inesperado'}</div>
+          {this.state.errorStackFirstLine ? (
+            <div className="mt-1.5 text-slate-300">{this.state.errorStackFirstLine}</div>
+          ) : null}
+        </div>
+        <div className="mt-4 flex items-center gap-2.5">
           <button
             type="button"
-            id="btn-error-repair-reload"
-            disabled={this.state.repairing}
-            onClick={this.handleRepairAndReload}
-            className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-70 active:scale-[0.98] text-white font-extrabold text-[14px] cursor-pointer shadow-lg transition-all"
+            id="btn-error-retry"
+            onClick={this.handleRetry}
+            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-extrabold text-[14px] cursor-pointer transition-all"
           >
-            {this.state.repairing
-              ? 'Reparando datos y recargando...'
-              : '🔄 Reparar datos locales y recargar'}
+            Reintentar
           </button>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={this.handleGoHome}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-slate-100 font-bold text-[13px] cursor-pointer transition-all"
-            >
-              ← Volver al inicio
-            </button>
-            <button
-              type="button"
-              onClick={this.handleRetry}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-slate-100 font-bold text-[13px] cursor-pointer transition-all"
-            >
-              Reintentar
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -172,7 +138,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
     if (this.props.isRoot) {
       return (
-        <div className="min-h-screen w-full bg-[#090d16] text-white flex items-center justify-center p-4">
+        <div className="min-h-screen w-full bg-slate-950 text-slate-100 flex items-center justify-center p-4">
           {card}
         </div>
       );

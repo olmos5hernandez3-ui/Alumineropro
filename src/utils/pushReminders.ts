@@ -316,19 +316,25 @@ export function partitionCotizacionReminders(
   const upcoming: CotizacionReminder[] = [];
   const completed: CotizacionReminder[] = [];
 
+  if (!Array.isArray(reminders)) {
+    return { due, upcoming, completed };
+  }
+
   for (const r of reminders) {
+    if (!r || typeof r !== 'object') continue;
+    const dueAt = Number.isFinite(Number(r.dueAt)) ? Number(r.dueAt) : now;
     if (r.status !== 'pendiente') {
       completed.push(r);
-    } else if (r.dueAt <= now) {
+    } else if (dueAt <= now) {
       due.push(r);
     } else {
       upcoming.push(r);
     }
   }
 
-  due.sort((a, b) => a.dueAt - b.dueAt);
-  upcoming.sort((a, b) => a.dueAt - b.dueAt);
-  completed.sort((a, b) => b.createdAt - a.createdAt);
+  due.sort((a, b) => (Number(a.dueAt) || 0) - (Number(b.dueAt) || 0));
+  upcoming.sort((a, b) => (Number(a.dueAt) || 0) - (Number(b.dueAt) || 0));
+  completed.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 
   return { due, upcoming, completed };
 }
