@@ -22,6 +22,19 @@ export const LIQUIDACION_ENTREGA_LABEL = 'Fecha de entrega / cierre';
 export const LIQUIDACION_FOOTER_NOTE =
   'Proyecto liquidado en su totalidad. Gracias por su preferencia.';
 
+export const TICKET_LOGO_CONTAINER_STYLE = {
+  backgroundColor: '#f1f5f9',
+  borderWidth: 2,
+  borderColor: 'rgba(255, 255, 255, 0.75)',
+  borderCss: '2px solid rgba(255, 255, 255, 0.75)',
+  radiusClass: 'rounded-2xl',
+  canvasRadius: 22,
+  canvasPadding: 11,
+  shadowColor: 'rgba(2, 6, 23, 0.32)',
+  shadowBlur: 18,
+  shadowOffsetY: 6,
+} as const;
+
 export interface ReciboPagoPngResult {
   blob: Blob;
   file: File;
@@ -734,15 +747,47 @@ export async function buildPngReciboPagoFile(args: {
   );
   const fechaHoraLabel = formatDateTimeEsMx(pago.fechaHoraIso || pago.createdAt);
 
-  // Logo del taller en caja blanca
+  // Logo del taller en contenedor cuadrado redondeado claro con borde visible y sombra suave
   const logoBoxSize = 104;
   let headerTextX = contentX;
   if (logoImg) {
     const logoY = cardY + Math.round((headerH - 6 - logoBoxSize) / 2);
-    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, 18);
-    ctx.fillStyle = '#FFFFFF';
+    const logoRadius = TICKET_LOGO_CONTAINER_STYLE.canvasRadius;
+    const logoPad = TICKET_LOGO_CONTAINER_STYLE.canvasPadding;
+
+    // Fondo claro (#f1f5f9) + sombra suave para resaltar monogramas oscuros sobre azul marino
+    ctx.save();
+    ctx.shadowColor = TICKET_LOGO_CONTAINER_STYLE.shadowColor;
+    ctx.shadowBlur = TICKET_LOGO_CONTAINER_STYLE.shadowBlur;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = TICKET_LOGO_CONTAINER_STYLE.shadowOffsetY;
+    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, logoRadius);
+    ctx.fillStyle = TICKET_LOGO_CONTAINER_STYLE.backgroundColor;
     ctx.fill();
-    drawImageContain(ctx, logoImg, contentX + 10, logoY + 10, logoBoxSize - 20, logoBoxSize - 20);
+    ctx.restore();
+
+    // Dibujo del logo con relleno interno ligero y recorte suave
+    ctx.save();
+    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, logoRadius);
+    ctx.clip();
+    drawImageContain(
+      ctx,
+      logoImg,
+      contentX + logoPad,
+      logoY + logoPad,
+      logoBoxSize - logoPad * 2,
+      logoBoxSize - logoPad * 2
+    );
+    ctx.restore();
+
+    // Borde visible (2px solid rgba(255, 255, 255, 0.75))
+    ctx.save();
+    drawRoundedRectPath(ctx, contentX, logoY, logoBoxSize, logoBoxSize, logoRadius);
+    ctx.lineWidth = TICKET_LOGO_CONTAINER_STYLE.borderWidth;
+    ctx.strokeStyle = TICKET_LOGO_CONTAINER_STYLE.borderColor;
+    ctx.stroke();
+    ctx.restore();
+
     headerTextX = contentX + logoBoxSize + 24;
   }
 

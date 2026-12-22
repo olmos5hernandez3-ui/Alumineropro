@@ -1047,11 +1047,16 @@ export const TicketPagoModal: React.FC<TicketPagoModalProps> = ({
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       {taller.logoDataUrl && (
-                        <img
-                          src={taller.logoDataUrl}
-                          alt={taller.nombre || 'Logo del taller'}
-                          className="w-11 h-11 rounded-lg bg-white object-contain p-1 shrink-0"
-                        />
+                        <div
+                          data-testid="ticket-header-logo-container"
+                          className="w-12 h-12 rounded-2xl bg-[#f1f5f9] p-1.5 border-[2px] border-[rgba(255,255,255,0.75)] shadow-md flex items-center justify-center shrink-0 overflow-hidden"
+                        >
+                          <img
+                            src={taller.logoDataUrl}
+                            alt={taller.nombre || 'Logo del taller'}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
                       )}
                       <div className="min-w-0">
                         <div className="text-[13px] font-extrabold leading-tight truncate">

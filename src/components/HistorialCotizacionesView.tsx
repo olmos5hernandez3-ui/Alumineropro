@@ -441,7 +441,7 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
   };
 
   return (
-    <section id="view-cotizaciones" className="screen-animate">
+    <section id="view-cotizaciones" className="screen-animate pb-24">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h1 className="m-0 text-[21px] font-extrabold text-slate-900 dark:text-white">
@@ -545,31 +545,61 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
-        <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-amber-600">
-            🟡 En espera
-          </span>
-          <strong className="mono text-[18px] font-extrabold text-amber-700">
-            {stats.enEspera}
-          </strong>
-        </div>
-        <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-emerald-600">
-            🟢 Aprobadas
-          </span>
-          <strong className="mono text-[18px] font-extrabold text-emerald-700">
-            {stats.aprobadas}
-          </strong>
-        </div>
-        <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
-          <span className="block text-[10.5px] uppercase font-extrabold text-rose-600">
-            🔴 Rechazadas
-          </span>
-          <strong className="mono text-[18px] font-extrabold text-rose-700">
-            {stats.rechazadas}
-          </strong>
-        </div>
+      <div
+        role="group"
+        aria-label="Filtrar cotizaciones por estado"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4"
+      >
+        {(
+          [
+            {
+              id: 'enviada' as const,
+              label: '🟡 En espera',
+              count: stats.enEspera,
+              labelCls: 'text-amber-600',
+              valueCls: 'text-amber-700',
+            },
+            {
+              id: 'aprobada' as const,
+              label: '🟢 Aprobadas',
+              count: stats.aprobadas,
+              labelCls: 'text-emerald-600',
+              valueCls: 'text-emerald-700',
+            },
+            {
+              id: 'rechazada' as const,
+              label: '🔴 Rechazadas',
+              count: stats.rechazadas,
+              labelCls: 'text-rose-600',
+              valueCls: 'text-rose-700',
+            },
+          ] as const
+        ).map((card) => {
+          const active = filtroEstado === card.id;
+          return (
+            <button
+              key={card.id}
+              id={`btn-estatus-card-${card.id}`}
+              type="button"
+              data-status-filter-card={card.id}
+              data-active={active ? 'true' : 'false'}
+              aria-pressed={active}
+              onClick={() => setFiltroEstado(card.id)}
+              className={`text-left rounded-2xl p-3 cursor-pointer transition-all ${
+                active
+                  ? 'bg-blue-50/70 text-[#1E293B] border-2 border-[#1D4ED8] ring-2 ring-[#1D4ED8]/30 shadow-md'
+                  : 'bg-white text-[#1E293B] border border-slate-300 hover:border-[#1D4ED8]/60 hover:bg-slate-50 shadow-sm'
+              }`}
+            >
+              <span className={`block text-[10.5px] uppercase font-extrabold ${card.labelCls}`}>
+                {card.label}
+              </span>
+              <strong className={`mono text-[18px] font-extrabold ${card.valueCls}`}>
+                {card.count}
+              </strong>
+            </button>
+          );
+        })}
         <div className="bg-white text-[#1E293B] border border-slate-300 rounded-2xl p-3 shadow-sm">
           <span className="block text-[10.5px] uppercase font-extrabold text-emerald-700">
             Monto aprobado
@@ -581,45 +611,29 @@ export const HistorialCotizacionesView: React.FC<Props> = ({
       </div>
 
       <div className="bg-white text-[#1E293B] border-[1.5px] border-slate-300 rounded-[18px] p-4 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filtrar cotizaciones por estado">
-            {(
-              [
-                { id: 'enviada', label: `🟡 En espera (${stats.enEspera})` },
-                { id: 'aprobada', label: `🟢 Aprobadas (${stats.aprobadas})` },
-                { id: 'rechazada', label: `🔴 Rechazadas / Canceladas (${stats.rechazadas})` },
-                { id: 'todas', label: `Todas (${stats.total})` },
-              ] as const
-            ).map((tab) => {
-              const active = filtroEstado === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  id={`btn-historial-tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setFiltroEstado(tab.id)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-xl text-[12px] font-extrabold cursor-pointer border transition-colors ${
-                    active
-                      ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
+        <div className="flex items-center gap-2 mb-3">
           <input
             type="search"
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Buscar folio o cliente..."
             aria-label="Buscar cotización por folio o cliente"
-            className="w-full sm:w-[230px] min-h-[38px] rounded-xl border border-slate-300 px-3 text-[12.5px] font-semibold"
+            className="flex-1 min-w-0 min-h-[38px] rounded-xl border border-slate-300 px-3 text-[12.5px] font-semibold"
           />
+          <button
+            id="btn-historial-tab-todas"
+            type="button"
+            data-active={filtroEstado === 'todas' ? 'true' : 'false'}
+            aria-pressed={filtroEstado === 'todas'}
+            onClick={() => setFiltroEstado('todas')}
+            className={`shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl text-[12px] font-extrabold cursor-pointer transition-colors ${
+              filtroEstado === 'todas'
+                ? 'bg-[#1D4ED8] text-white border-2 border-[#1D4ED8] shadow-sm'
+                : 'bg-slate-50 text-slate-700 border border-slate-300 hover:border-[#1D4ED8]/60 hover:bg-blue-50/40'
+            }`}
+          >
+            Todas
+          </button>
         </div>
 
         {visibleItems.length === 0 ? (

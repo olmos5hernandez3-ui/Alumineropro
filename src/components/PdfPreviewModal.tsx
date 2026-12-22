@@ -20,6 +20,8 @@ import {
 } from '../utils/historyOverlayStack';
 import { isRunningInIframe } from '../utils/iframeEnv';
 import {
+  buildFormalPdfQuoteWhatsappMessage,
+  buildFormalPdfQuoteWhatsappUrl,
   formatClabeDisplay,
   hasTallerBankData,
 } from '../utils/presupuestoInteractivo';
@@ -378,6 +380,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       const navWithShare = navigator as Navigator & {
         canShare?: (data: { files?: File[] }) => boolean;
       };
+      const rawClienteNombre =
+        String(hoja?.proyecto || contratoCliente?.nombre || '').trim() || res.clienteNombre;
+      const pdfWhatsappText = buildFormalPdfQuoteWhatsappMessage({
+        nombreCliente: rawClienteNombre,
+        folio: res.folio,
+        nombreTaller: taller?.nombre,
+      });
 
       if (
         typeof navWithShare.share === 'function' &&
@@ -386,7 +395,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         try {
           await navWithShare.share({
             title: `Cotización ${res.folio} — ${res.clienteNombre}`,
-            text: `Te comparto la cotización ${res.folio} de ${taller?.nombre || 'nuestro taller'}.`,
+            text: pdfWhatsappText,
             files: [file],
           });
           onShowToast(`Cotización ${res.folio} compartida`, true);
@@ -397,11 +406,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
       }
 
       triggerDownloadFallback(res.blob, res.filename);
-      const cleanTel = (hoja?.clienteTel || contratoCliente?.telefono || '').replace(/\D+/g, '');
-      const waMsg = `Hola ${res.clienteNombre}, te comparto la cotización ${res.folio} por ${formatMXN(totals.granTotal)} (${res.filename}).`;
-      const waHref = cleanTel
-        ? `https://wa.me/${cleanTel.length === 10 ? `52${cleanTel}` : cleanTel}?text=${encodeURIComponent(waMsg)}`
-        : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+      const waHref = buildFormalPdfQuoteWhatsappUrl({
+        nombreCliente: rawClienteNombre,
+        folio: res.folio,
+        nombreTaller: taller?.nombre,
+        telefono: hoja?.clienteTel || contratoCliente?.telefono || '',
+      });
       const a = document.createElement('a');
       a.href = waHref;
       a.target = '_blank';

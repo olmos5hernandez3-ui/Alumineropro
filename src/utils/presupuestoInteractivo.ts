@@ -586,6 +586,66 @@ export function buildQuestionWhatsappUrl(params: {
   return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
+export function normalizeWhatsappClientGreeting(nombreCliente?: string | null): string {
+  const trimmed = String(nombreCliente || '').trim();
+  if (
+    !trimmed ||
+    trimmed.toLowerCase() === 'cliente general' ||
+    trimmed.toLowerCase() === 'cliente por confirmar'
+  ) {
+    return '¡Hola! 👋';
+  }
+  return `¡Hola ${trimmed}! 👋`;
+}
+
+export function buildInteractiveQuoteWhatsappMessage(params: {
+  nombreCliente?: string | null;
+  folio: string;
+  nombreTaller?: string | null;
+  urlPresupuestoInteractivo: string;
+}): string {
+  const greeting = normalizeWhatsappClientGreeting(params.nombreCliente);
+  const cleanFolio = cleanFolioTag(params.folio);
+  const taller = String(params.nombreTaller || '').trim() || 'nuestro taller';
+  return [
+    greeting,
+    `Te comparto tu presupuesto interactivo *Folio #${cleanFolio}* de *${taller}*.`,
+    'Dale clic al enlace para ver el detalle, copiar los datos de anticipo y aprobarlo en 1 toque 👇',
+    params.urlPresupuestoInteractivo,
+  ].join('\n');
+}
+
+export function buildFormalPdfQuoteWhatsappMessage(params: {
+  nombreCliente?: string | null;
+  folio: string;
+  nombreTaller?: string | null;
+}): string {
+  const greeting = normalizeWhatsappClientGreeting(params.nombreCliente);
+  const cleanFolio = cleanFolioTag(params.folio);
+  const taller = String(params.nombreTaller || '').trim() || 'nuestro taller';
+  return [
+    greeting,
+    `Te envío tu cotización formal en PDF (*Folio #${cleanFolio}*) de *${taller}*.`,
+    'Quedo atento a tus comentarios o confirmación para agendar fabricación.',
+  ].join('\n');
+}
+
+export function buildFormalPdfQuoteWhatsappUrl(params: {
+  nombreCliente?: string | null;
+  folio: string;
+  nombreTaller?: string | null;
+  telefono?: string | null;
+}): string {
+  const message = buildFormalPdfQuoteWhatsappMessage({
+    nombreCliente: params.nombreCliente,
+    folio: params.folio,
+    nombreTaller: params.nombreTaller,
+  });
+  const digits = sanitizeWhatsappDigits(params.telefono || undefined);
+  const encoded = encodeURIComponent(message);
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
 export function buildSendInteractiveQuoteToClientWhatsappUrl(params: {
   doc: PresupuestoInteractivoDoc;
   shareUrl: string;
@@ -600,13 +660,13 @@ export function buildSendInteractiveQuoteToClientWhatsappUrl(params: {
           phone: params.recipientPhone,
         })
       : sanitizeWhatsappDigits(doc.clienteTel);
-  const lines = [
-    `¡Hola${doc.clienteNombre && doc.clienteNombre !== 'Cliente General' ? ` ${doc.clienteNombre}` : ''}! 👋`,
-    `Te comparto tu presupuesto interactivo *Folio #${cleanFolioTag(doc.folio)}* de *${doc.tallerNombre}* por *${formatMXN(doc.total)}*.`,
-    `Puedes ver el detalle, copiar los datos para anticipo (${doc.anticipoPct}%: ${formatMXN(doc.anticipoSugerido)}) y aprobarlo en 1 toque aquí:`,
-    shareUrl,
-  ];
-  const encoded = encodeURIComponent(lines.join('\n'));
+  const message = buildInteractiveQuoteWhatsappMessage({
+    nombreCliente: doc.clienteNombre,
+    folio: doc.folio,
+    nombreTaller: doc.tallerNombre,
+    urlPresupuestoInteractivo: shareUrl,
+  });
+  const encoded = encodeURIComponent(message);
   return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 

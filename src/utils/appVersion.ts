@@ -4,8 +4,8 @@
  * el Service Worker (public/sw.js sincronizado en dev/build vía vite.config.ts)
  * y los metadatos de index.html.
  */
-export const APP_VERSION: string = '1.0.96';
-export const APP_VERSION_SHORT: string = 'v1.0.96';
+export const APP_VERSION: string = '1.0.97';
+export const APP_VERSION_SHORT: string = 'v1.0.97';
 export const APP_VERSION_LABEL: string = `v${APP_VERSION}`;
 
 export interface AppVersionReleaseEntry {
@@ -16,6 +16,13 @@ export interface AppVersionReleaseEntry {
 }
 
 export const APP_VERSION_HISTORY: AppVersionReleaseEntry[] = [
+  {
+    version: '1.0.97',
+    shortLabel: 'v1.0.97',
+    title: 'Logo resaltado en Ticket PNG, WhatsApp limpio sin montos, Estatus simplificado y caché PWA v1.0.97',
+    summary:
+      'Contenedor redondeado claro (#f1f5f9, borde 2px blanco semitransparente y sombra suave) para el logo en tickets PNG 4:5 (Anticipo y Liquidación Total); mensajes de WhatsApp de presupuesto interactivo y cotización formal en PDF sin montos ni porcentajes con saludo adaptable; pantalla de Estatus con tarjetas superiores interactivas de filtro (borde azul rey activo), barra limpia con buscador + Todas y pb-24 inferior; versión v1.0.97 y caché PWA alumineropro-v1.0.97.',
+  },
   {
     version: '1.0.96',
     shortLabel: 'v1.0.96',

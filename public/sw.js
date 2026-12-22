@@ -1,4 +1,4 @@
-const APP_VERSION = '1.0.96';
+const APP_VERSION = '1.0.97';
 const CACHE_NAME = `alumineropro-v${APP_VERSION}`;
 // Keep precache lean so install never blocks boot; catalog JSON stays supported offline
 const APP_SHELL_ASSETS = [
