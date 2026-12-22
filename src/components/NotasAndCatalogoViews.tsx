@@ -50,6 +50,7 @@ import {
   OFFICIAL_EUROALUM_CUT_TABLES,
 } from '../utils/officialCatalog2026';
 import {
+  fetchCloudCatalogFromServerRaw,
   fetchCloudCatalogHerrajes,
   fetchCloudCatalogPerfiles,
   fetchGlobalCatalogSnapshot,
@@ -77,9 +78,12 @@ import {
   CatalogSortMode,
   CloudCatalogHerrajeDoc,
   CloudCatalogPerfilDoc,
+  computeRawCatalogServerBreakdown,
   filterGuidedCatalog,
   formatCatalogDimensions,
+  formatRawCatalogServerBreakdown,
   normalizeCatalogBrand,
+  RawServerCatalogBreakdown,
   sortCatalogItems,
   UnifiedCatalogItem,
 } from '../utils/catalogFilterHelpers';
@@ -1109,6 +1113,7 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
     Math.max(loadLocalCatalogVersion(), DEFAULT_CATALOG_VERSION)
   );
   const [catalogAutoUpdatedNotice, setCatalogAutoUpdatedNotice] = useState<string | null>(null);
+  const [rawServerBreakdown, setRawServerBreakdown] = useState<RawServerCatalogBreakdown | null>(null);
   const [brokenImageUrls, setBrokenImageUrls] = useState<Set<string>>(() => new Set());
 
   // Official PDF links per normalized brand (loaded from public/catalogos/catalogos-oficiales.json)
@@ -1266,10 +1271,32 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
 
   const handleManualRefreshCloudCatalog = useCallback(async () => {
     if (cloudCatalogLoading) return;
-    await Promise.all([
-      syncGlobalCatalogIfNeeded(true),
-      loadCloudCatalogCollections(true),
-    ]);
+    setCloudCatalogLoading(true);
+    try {
+      const serverRes = await fetchCloudCatalogFromServerRaw();
+      if (serverRes.perfiles.length > 0 || serverRes.herrajes.length > 0) {
+        setCloudPerfiles(serverRes.perfiles);
+        setGlobalPerfiles(serverRes.perfiles);
+        setCloudHerrajes(serverRes.herrajes);
+        setGlobalHerrajes(serverRes.herrajes);
+      }
+      setRawServerBreakdown(serverRes.breakdown);
+      setSyncedCatalogVersion(Math.max(serverRes.version, DEFAULT_CATALOG_VERSION));
+      setBrokenImageUrls(new Set());
+      setQuotaNotice(null);
+      setCatalogAutoUpdatedNotice(`Catálogo sincronizado (v${serverRes.version})`);
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err) || isFirestoreQuotaCircuitOpen()) {
+        setQuotaNotice(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
+      } else {
+        await Promise.all([
+          syncGlobalCatalogIfNeeded(true),
+          loadCloudCatalogCollections(true),
+        ]);
+      }
+    } finally {
+      setCloudCatalogLoading(false);
+    }
     if (isFirestoreQuotaCircuitOpen()) {
       setQuotaNotice(QUOTA_EXCEEDED_FRIENDLY_MESSAGE);
     }
@@ -1330,31 +1357,47 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
   }, []);
 
   // Merge public global catalog (`catalogo_global`) + signed-in cloud collections (`catalogo_perfiles`/`catalogo_herrajes`)
-  const mergedCloudPerfiles = useMemo(
-    () => [...cloudPerfiles, ...globalPerfiles],
-    [cloudPerfiles, globalPerfiles]
-  );
-  const mergedCloudHerrajes = useMemo(
-    () => [...cloudHerrajes, ...globalHerrajes],
-    [cloudHerrajes, globalHerrajes]
-  );
+  // Deduplicating strictly by identical docId so raw counts never double-count the same cloud document.
+  const mergedCloudPerfiles = useMemo(() => {
+    const byId = new Map<string, CloudCatalogPerfilDoc>();
+    for (const p of globalPerfiles) {
+      const k = p.docId || `${p.marca}::${p.serie || ''}::${p.linea || ''}::${p.clave}`;
+      byId.set(k, p);
+    }
+    for (const p of cloudPerfiles) {
+      const k = p.docId || `${p.marca}::${p.serie || ''}::${p.linea || ''}::${p.clave}`;
+      const prev = byId.get(k);
+      byId.set(k, prev ? { ...prev, ...p, recorteUrl: p.recorteUrl || prev.recorteUrl, imageUrl: p.imageUrl || prev.imageUrl, imagenDataUrl: p.imagenDataUrl || prev.imagenDataUrl } : p);
+    }
+    return Array.from(byId.values());
+  }, [cloudPerfiles, globalPerfiles]);
 
-  // Public Catalog reads directly from published Firestore items (`catalogo_global` + signed-in cloud collections),
-  // falling back to local workshop base catalog ONLY if quota/offline left 0 cached cloud items so users never see (0) perfiles.
-  const rawUnifiedItems = useMemo(() => {
-    const cloudOnly = buildUnifiedCatalogItems([], mergedCloudPerfiles, mergedCloudHerrajes, {
-      includeWorkshopBase: false,
-      includeGlassBase: false,
-      includeHerrajesBase: false,
-      requireValidImage: true,
+  const mergedCloudHerrajes = useMemo(() => {
+    const byId = new Map<string, CloudCatalogHerrajeDoc>();
+    for (const h of globalHerrajes) {
+      const k = h.docId || `${h.marca}::${h.categoria || ''}::${h.clave}`;
+      byId.set(k, h);
+    }
+    for (const h of cloudHerrajes) {
+      const k = h.docId || `${h.marca}::${h.categoria || ''}::${h.clave}`;
+      const prev = byId.get(k);
+      byId.set(k, prev ? { ...prev, ...h, recorteUrl: h.recorteUrl || prev.recorteUrl, imageUrl: h.imageUrl || prev.imageUrl, imagenDataUrl: h.imagenDataUrl || prev.imagenDataUrl } : h);
+    }
+    return Array.from(byId.values());
+  }, [cloudHerrajes, globalHerrajes]);
+
+  const displayedServerBreakdown = useMemo<RawServerCatalogBreakdown>(() => {
+    if (rawServerBreakdown) return rawServerBreakdown;
+    return computeRawCatalogServerBreakdown({
+      perfilesDocs: mergedCloudPerfiles,
+      herrajesDocs: mergedCloudHerrajes,
+      source: 'cache',
     });
-    const resolvedCloud =
-      brokenImageUrls.size === 0
-        ? cloudOnly
-        : cloudOnly.filter((item) =>
-            Boolean(resolveCatalogItemImageSrc(item, undefined, brokenImageUrls))
-          );
-    if (resolvedCloud.length > 0) return resolvedCloud;
+  }, [rawServerBreakdown, mergedCloudPerfiles, mergedCloudHerrajes]);
+
+  // Public Catalog reads directly from published Firestore items (`catalogo_perfiles`/`catalogo_herrajes` + `config/catalogo_master`)
+  // WITHOUT dropping profiles that lack inline images, falling back to local workshop base catalog ONLY if 0 cloud items exist.
+  const rawUnifiedItems = useMemo(() => {
     if (mergedCloudPerfiles.length > 0 || mergedCloudHerrajes.length > 0) {
       return buildUnifiedCatalogItems([], mergedCloudPerfiles, mergedCloudHerrajes, {
         includeWorkshopBase: false,
@@ -1371,8 +1414,8 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
         requireValidImage: false,
       });
     }
-    return resolvedCloud;
-  }, [mergedCloudPerfiles, mergedCloudHerrajes, brokenImageUrls, cloudCatalogLoading, quotaNotice]);
+    return [];
+  }, [mergedCloudPerfiles, mergedCloudHerrajes, cloudCatalogLoading, quotaNotice]);
 
   const catalogMisLineasRes = useMemo(
     () => filterAndSortUnifiedCatalog(rawUnifiedItems, misLineas, verTodasLasLineas),
@@ -1561,8 +1604,26 @@ export const CatalogoView: React.FC<CatalogoProps> = ({
               {formatCatalogVersionBadge(syncedCatalogVersion)}
             </span>
           </div>
-          <p className="m-0 mt-0.5 text-[12.5px] text-slate-600 dark:text-slate-300 tabular-nums">
+          <p
+            id="catalog-top-subtitle"
+            className="m-0 mt-0.5 text-[12.5px] text-slate-600 dark:text-slate-300 tabular-nums"
+          >
             {catalogVigenciaLabel || DEFAULT_CATALOG_VIGENCIA_LABEL} · {unifiedItems.length} piezas
+            {' · '}
+            <span
+              id="catalog-raw-server-breakdown"
+              data-raw-source={displayedServerBreakdown.source}
+              data-raw-perfiles={displayedServerBreakdown.perfiles}
+              data-raw-herrajes={displayedServerBreakdown.herrajes}
+              data-raw-otros={displayedServerBreakdown.otros}
+              title={
+                displayedServerBreakdown.detectedPerfilLabels?.length
+                  ? `Etiquetas crudas en perfiles: ${displayedServerBreakdown.detectedPerfilLabels.join(' | ')}`
+                  : undefined
+              }
+            >
+              {formatRawCatalogServerBreakdown(displayedServerBreakdown)}
+            </span>
             {cloudCatalogLoading ? ' · Sincronizando catálogo global...' : ''}
             {catalogAutoUpdatedNotice ? ` · ${catalogAutoUpdatedNotice}` : ''}
           </p>

@@ -92,6 +92,14 @@ export interface CloudCatalogPerfilDoc {
   serie?: string;
   linea?: string;
   rolSistema?: string;
+  tipo?: string;
+  categoria?: string;
+  rol?: string;
+  origen?: string;
+  modo?: string;
+  mode?: string;
+  itemType?: string;
+  sourceCollection?: string;
   anchoPulg?: string;
   anchoMm?: number | null;
   altoPulg?: string;
@@ -114,6 +122,13 @@ export interface CloudCatalogHerrajeDoc {
   presentacion?: string;
   acabadosColores?: string;
   aplicacion?: string;
+  tipo?: string;
+  rol?: string;
+  origen?: string;
+  modo?: string;
+  mode?: string;
+  itemType?: string;
+  sourceCollection?: string;
   recorteUrl?: string;
   imageUrl?: string;
   imagenDataUrl?: string;
@@ -421,6 +436,198 @@ function buildDimensionsFromCloud(doc: CloudCatalogPerfilDoc): OfficialProfileDi
   };
 }
 
+export interface RawServerCatalogBreakdown {
+  perfiles: number;
+  herrajes: number;
+  otros: number;
+  total: number;
+  source: 'server' | 'cache';
+  inspectedAt?: number;
+  rawPerfilesCollectionCount?: number;
+  rawHerrajesCollectionCount?: number;
+  rawMasterPerfilesCount?: number;
+  rawMasterHerrajesCount?: number;
+  detectedPerfilLabels?: string[];
+}
+
+function readRawTagString(raw: Record<string, unknown>, key: string): string {
+  const val = raw[key];
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+/**
+ * Returns true if a Firestore catalog document came from the profiles collection
+ * (`catalogo_perfiles`) or was imported/tagged under Mode A (`Perfiles de Aluminio`),
+ * tolerating missing `categoria` as well as uppercase/accent variants.
+ */
+export function isPerfilDocFromCollectionOrModeA(
+  raw: Record<string, unknown> | CloudCatalogPerfilDoc | CloudCatalogHerrajeDoc,
+  explicitSourceCollection?: string
+): boolean {
+  const rec = raw as Record<string, unknown>;
+  const sourceCol = normalizeCatalogSearchText(
+    explicitSourceCollection || readRawTagString(rec, 'sourceCollection')
+  );
+  if (
+    sourceCol === 'catalogo_perfiles' ||
+    sourceCol === 'catalogo perfiles' ||
+    sourceCol === 'perfiles' ||
+    sourceCol.includes('catalogo_perfil') ||
+    sourceCol.includes('catalogo perfil')
+  ) {
+    return true;
+  }
+
+  const modoNorm = normalizeCatalogSearchText(
+    `${readRawTagString(rec, 'modo')} ${readRawTagString(rec, 'mode')}`
+  );
+  if (
+    modoNorm === 'perfiles' ||
+    modoNorm === 'perfil' ||
+    modoNorm === 'a' ||
+    modoNorm.includes('modo a') ||
+    modoNorm.includes('perfiles de aluminio') ||
+    modoNorm.includes('perfil de aluminio')
+  ) {
+    return true;
+  }
+
+  const origenNorm = normalizeCatalogSearchText(readRawTagString(rec, 'origen'));
+  if (
+    origenNorm.includes('catalogo_perfiles') ||
+    origenNorm.includes('catalogo perfiles') ||
+    origenNorm.includes('modo a') ||
+    origenNorm.includes('perfiles de aluminio')
+  ) {
+    return true;
+  }
+
+  const tipoNorm = normalizeCatalogSearchText(
+    readRawTagString(rec, 'tipo') || readRawTagString(rec, 'itemType')
+  );
+  if (
+    tipoNorm === 'perfil' ||
+    tipoNorm === 'perfiles' ||
+    tipoNorm === 'perfil de aluminio' ||
+    tipoNorm === 'perfiles de aluminio' ||
+    tipoNorm === 'aluminio'
+  ) {
+    return true;
+  }
+
+  const catNorm = normalizeCatalogSearchText(readRawTagString(rec, 'categoria'));
+  if (
+    catNorm === 'perfil' ||
+    catNorm === 'perfiles' ||
+    catNorm === 'perfil de aluminio' ||
+    catNorm === 'perfiles de aluminio' ||
+    catNorm === 'perfiles_aluminio' ||
+    catNorm === 'aluminio'
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Inspects raw metadata fields (`tipo`, `categoria`, `rol`, `rolSistema`, `origen`, `modo`, `mode`, `itemType`)
+ * across Firestore profile documents for read-only diagnostics.
+ */
+export function inspectRawPerfilDocTags(rawDocs: Array<Record<string, unknown>>): string[] {
+  const fields = ['tipo', 'categoria', 'rol', 'rolSistema', 'origen', 'modo', 'mode', 'itemType'] as const;
+  const counters = new Map<string, number>();
+
+  for (const doc of rawDocs) {
+    if (!doc || typeof doc !== 'object') continue;
+    let hasCategoria = false;
+    for (const f of fields) {
+      const v = readRawTagString(doc, f);
+      if (v) {
+        if (f === 'categoria') hasCategoria = true;
+        const key = `${f}:${v}`;
+        counters.set(key, (counters.get(key) || 0) + 1);
+      }
+    }
+    if (!hasCategoria) {
+      counters.set('categoria:(sin campo)', (counters.get('categoria:(sin campo)') || 0) + 1);
+    }
+  }
+
+  return Array.from(counters.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([k, count]) => `${k} (${count})`);
+}
+
+/**
+ * Computes raw server breakdown (`Perfiles: X · Herrajes: Y · Otros: Z`) from raw Firestore docs
+ * BEFORE any UI filtering or deduplication, assigning every doc from `catalogo_perfiles` or Mode A
+ * directly to `perfiles`.
+ */
+export function computeRawCatalogServerBreakdown(params: {
+  perfilesDocs: Array<CloudCatalogPerfilDoc | Record<string, unknown>>;
+  herrajesDocs: Array<CloudCatalogHerrajeDoc | Record<string, unknown>>;
+  otrosCount?: number;
+  source?: 'server' | 'cache';
+  inspectedAt?: number;
+  rawPerfilesCollectionCount?: number;
+  rawHerrajesCollectionCount?: number;
+  rawMasterPerfilesCount?: number;
+  rawMasterHerrajesCount?: number;
+  detectedPerfilLabels?: string[];
+}): RawServerCatalogBreakdown {
+  let perfiles = params.perfilesDocs.length;
+  let herrajes = 0;
+  let otros = Math.max(0, Number(params.otrosCount) || 0);
+
+  for (const raw of params.herrajesDocs) {
+    const rec = raw as Record<string, unknown>;
+    if (isPerfilDocFromCollectionOrModeA(rec)) {
+      perfiles += 1;
+      continue;
+    }
+    const cat = classifyUnifiedMainCategory({
+      tipo: 'herraje',
+      nombre: readRawTagString(rec, 'nombre'),
+      linea: readRawTagString(rec, 'familia') || readRawTagString(rec, 'categoria'),
+      serie: readRawTagString(rec, 'familia'),
+      subcategoria: readRawTagString(rec, 'categoria'),
+      uso: readRawTagString(rec, 'aplicacion'),
+      cloudCategoria: readRawTagString(rec, 'categoria'),
+      origen: readRawTagString(rec, 'origen'),
+      modo: readRawTagString(rec, 'modo') || readRawTagString(rec, 'mode'),
+      rol: readRawTagString(rec, 'rol'),
+      sourceCollection: readRawTagString(rec, 'sourceCollection'),
+    });
+    if (cat === 'perfiles') {
+      perfiles += 1;
+    } else if (cat === 'herrajes') {
+      herrajes += 1;
+    } else {
+      otros += 1;
+    }
+  }
+
+  return {
+    perfiles,
+    herrajes,
+    otros,
+    total: perfiles + herrajes + otros,
+    source: params.source || 'cache',
+    inspectedAt: params.inspectedAt,
+    rawPerfilesCollectionCount: params.rawPerfilesCollectionCount,
+    rawHerrajesCollectionCount: params.rawHerrajesCollectionCount,
+    rawMasterPerfilesCount: params.rawMasterPerfilesCount,
+    rawMasterHerrajesCount: params.rawMasterHerrajesCount,
+    detectedPerfilLabels: params.detectedPerfilLabels,
+  };
+}
+
+export function formatRawCatalogServerBreakdown(breakdown: RawServerCatalogBreakdown): string {
+  return `Perfiles: ${breakdown.perfiles} · Herrajes: ${breakdown.herrajes} · Otros: ${breakdown.otros}`;
+}
+
 /**
  * Classifies any catalog item into one of the 4 Step-1 guided categories.
  */
@@ -433,8 +640,32 @@ export function classifyUnifiedMainCategory(params: {
   uso?: string;
   cloudCategoria?: string;
   isGlassPanel?: boolean;
+  sourceCollection?: string;
+  modo?: string;
+  origen?: string;
+  rol?: string;
 }): CatalogMainCategoryId {
   if (params.isGlassPanel) return 'vidrios_bano';
+
+  // Any document coming from the profiles collection (`catalogo_perfiles`) or imported in
+  // Mode A (`Perfiles de Aluminio`) ALWAYS belongs to Perfiles de Aluminio, even if
+  // `categoria` is missing or contains uppercase/accent variants.
+  if (
+    params.tipo === 'perfil' ||
+    isPerfilDocFromCollectionOrModeA(
+      {
+        tipo: params.tipo,
+        categoria: params.cloudCategoria,
+        rol: params.rol,
+        origen: params.origen,
+        modo: params.modo,
+        sourceCollection: params.sourceCollection,
+      },
+      params.sourceCollection
+    )
+  ) {
+    return 'perfiles';
+  }
 
   const catNorm = normalizeCatalogSearchText(params.cloudCategoria || '');
   const nameNorm = normalizeCatalogSearchText(params.nombre || '');
@@ -444,13 +675,12 @@ export function classifyUnifiedMainCategory(params: {
 
   // Explicit hardware fasteners (rivets & screws) always stay in Herrajes even if description mentions bath/vinyl
   if (
-    params.tipo !== 'perfil' &&
-    (nameNorm.includes('remach') ||
-      nameNorm.includes('rivet') ||
-      nameNorm.includes('tornill') ||
-      nameNorm.includes('pija') ||
-      nameNorm.includes('taquete') ||
-      nameNorm.includes('chilillo'))
+    nameNorm.includes('remach') ||
+    nameNorm.includes('rivet') ||
+    nameNorm.includes('tornill') ||
+    nameNorm.includes('pija') ||
+    nameNorm.includes('taquete') ||
+    nameNorm.includes('chilillo')
   ) {
     return 'herrajes';
   }
@@ -464,11 +694,6 @@ export function classifyUnifiedMainCategory(params: {
     catNorm === 'malla mosquitera'
   ) {
     return 'selladores_viniles_mallas';
-  }
-
-  // Profiles stay in Perfiles de Aluminio unless explicitly bath glass system (cancel)
-  if (params.tipo === 'perfil') {
-    return 'perfiles';
   }
 
   // Bathroom systems / sliding glass kits / glass panels
@@ -754,6 +979,11 @@ export function cloudPerfilDocToUnifiedItem(
     serie,
     subcategoria: serie || 'Perfil de Aluminio',
     uso: usoParts.join(' · '),
+    cloudCategoria: doc.categoria,
+    sourceCollection: doc.sourceCollection || 'catalogo_perfiles',
+    modo: doc.modo || doc.mode,
+    origen: doc.origen,
+    rol: doc.rol || doc.rolSistema,
   });
   const subfamilia = classifyUnifiedSubfamilia(
     {
@@ -895,6 +1125,10 @@ export function cloudHerrajeDocToUnifiedItem(
     subcategoria: familiaLabel || categoriaLabel,
     uso: usoStr,
     cloudCategoria: doc.categoria,
+    sourceCollection: doc.sourceCollection,
+    modo: doc.modo || doc.mode,
+    origen: doc.origen,
+    rol: doc.rol,
   });
   const subfamilia = classifyUnifiedSubfamilia(
     {
@@ -922,7 +1156,12 @@ export function cloudHerrajeDocToUnifiedItem(
     nombre: nombre || `Herraje ${clave}`,
     uso: usoStr,
     largoUnidad: doc.presentacion?.trim() || 'Pieza',
-    tipo: mainCategory === 'vidrios_bano' ? 'cancel' : 'herraje',
+    tipo:
+      mainCategory === 'perfiles'
+        ? 'perfil'
+        : mainCategory === 'vidrios_bano'
+          ? 'cancel'
+          : 'herraje',
     svgArchetype: inferHerrajeArchetypeFromCloud(familiaLabel || doc.categoria, nombre),
     recorteUrl: isValidImageUrl(doc.recorteUrl) ? doc.recorteUrl : undefined,
     imageUrl: isValidImageUrl(doc.imageUrl) ? doc.imageUrl : undefined,
@@ -1162,12 +1401,59 @@ function panelRellenoToUnifiedItem(panel: PanelRellenoItem): UnifiedCatalogItem 
   };
 }
 
-function makeDedupKey(brandId: string, clave: string, mainCategory: CatalogMainCategoryId): string {
+function normalizeProfileSeriesLineaScope(
+  item: Pick<UnifiedCatalogItem, 'serie' | 'linea' | 'subfamilia'>
+): string {
+  const rawSerie = normalizeCatalogSearchText(item.serie || '');
+  const rawLinea = normalizeCatalogSearchText(item.linea || '');
+  const rawSub = normalizeCatalogSearchText(item.subfamilia || '');
+
+  const isGenericLine = (v: string) =>
+    !v ||
+    v === 'catalogo nube' ||
+    v === 'linea nacional' ||
+    v === 'perfil de aluminio' ||
+    v === 'perfiles de aluminio';
+
+  const cleanSerie = isGenericLine(rawSerie) ? '' : rawSerie;
+  const cleanLinea = isGenericLine(rawLinea) ? '' : rawLinea;
+
+  const canonicalizeScope = (val: string): string => {
+    const v = val.replace(/["'“”]/g, '').replace(/\s+/g, ' ').trim();
+    if (!v) return '';
+    if (/^(?:corrediza\s*3|corrediza\s*serie\s*3|linea\s*3|serie\s*3|nacional\s*3|corrediza3)$/.test(v)) {
+      return 'serie-3';
+    }
+    if (/^(?:corrediza\s*2|corrediza\s*serie\s*2|linea\s*2|serie\s*2|nacional\s*2|corrediza2)$/.test(v)) {
+      return 'serie-2';
+    }
+    return v;
+  };
+
+  const cSerie = canonicalizeScope(cleanSerie);
+  const cLinea = canonicalizeScope(cleanLinea);
+  const cSub = canonicalizeScope(rawSub);
+
+  if (cSerie && cLinea && cSerie !== cLinea) {
+    if (cLinea.includes(cSerie)) return cLinea;
+    if (cSerie.includes(cLinea)) return cSerie;
+    return `${cLinea}__${cSerie}`;
+  }
+  return cSerie || cLinea || cSub || 'default';
+}
+
+function makeDedupKey(candidate: Pick<UnifiedCatalogItem, 'brandId' | 'clave' | 'mainCategory' | 'serie' | 'linea' | 'subfamilia'>): string {
+  const { brandId, clave, mainCategory } = candidate;
   const canon =
     mainCategory === 'perfiles'
       ? canonicalizeProfileClaveForDedup(clave)
       : normalizeCatalogSearchText(clave).replace(/\s+/g, '');
-  return `${brandId}::${mainCategory}::${canon || normalizeCatalogSearchText(clave).replace(/\s+/g, '')}`;
+  const clavePart = canon || normalizeCatalogSearchText(clave).replace(/\s+/g, '');
+  if (mainCategory === 'perfiles') {
+    const seriesScope = normalizeProfileSeriesLineaScope(candidate);
+    return `${brandId}::${mainCategory}::${seriesScope}::${clavePart}`;
+  }
+  return `${brandId}::${mainCategory}::${clavePart}`;
 }
 
 function scoreUnifiedItemQuality(it: UnifiedCatalogItem): number {
@@ -1196,7 +1482,8 @@ export interface BuildUnifiedCatalogOptions {
  * and Firestore cloud collections (`catalogo_global`, `catalogo_perfiles` and `catalogo_herrajes`).
  * Never hides any saved Firestore piece: misspelled brands (like `extrucciones-metalicas`
  * and `EXTMET`) are normalized under `"Extrusiones Metálicas"` and deduplicated keeping
- * the richest version (cropped image + dimensions) and clean official claves (e.g. `7836` over `Alumer 7836` / `ALM-7836`).
+ * the richest version (cropped image + dimensions) and clean official claves (e.g. `7836` over `Alumer 7836` / `ALM-7836`),
+ * without deduplicating profiles that share a clave across different series/lines or brands.
  */
 export function buildUnifiedCatalogItems(
   baseItems: OfficialCatalogItem[] = OFFICIAL_CATALOG_2026,
@@ -1215,7 +1502,7 @@ export function buildUnifiedCatalogItems(
   const order: string[] = [];
 
   const upsertItem = (candidate: UnifiedCatalogItem) => {
-    const key = makeDedupKey(candidate.brandId, candidate.clave, candidate.mainCategory);
+    const key = makeDedupKey(candidate);
     const existing = map.get(key);
     if (!existing) {
       order.push(key);

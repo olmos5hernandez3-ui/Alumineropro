@@ -408,6 +408,7 @@ import {
 import { FloatingAssistant } from './components/FloatingAssistant';
 import { OnboardingTour } from './components/OnboardingTour';
 import { ReferralGiftRewardModal } from './components/ReferralGiftRewardModal';
+import { UsersReadOnlyDiagnosticBlock } from './components/UsersReadOnlyDiagnosticBlock';
 import {
   loadOnboardingTourCompleted,
   saveOnboardingTourCompleted,
@@ -7216,6 +7217,8 @@ function AppContent() {
               </div>
             }
           >
+          <>
+          <UsersReadOnlyDiagnosticBlock />
           <AdminDashboardView
             deviceId={deviceId}
             catalogVigenciaLabel={catalogVigenciaLabel}
@@ -7504,6 +7507,7 @@ function AppContent() {
             }}
             onShowToast={showToast}
           />
+          </>
           </Suspense>
         )}
         </div>

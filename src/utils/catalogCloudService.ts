@@ -3,7 +3,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   query,
   setDoc,
@@ -47,12 +49,16 @@ import {
   type ExtractedCatalogItem,
 } from './catalogImporterLogic';
 import {
+  computeRawCatalogServerBreakdown,
   formatCatalogCleanupSummary,
+  inspectRawPerfilDocTags,
+  isPerfilDocFromCollectionOrModeA,
   normalizeCatalogBrand,
   planCatalogCollectionCleanup,
   type CloudCatalogHerrajeDoc,
   type CloudCatalogPerfilDoc,
   type RawFirestoreCatalogDoc,
+  type RawServerCatalogBreakdown,
 } from './catalogFilterHelpers';
 import {
   buildCatalogGlobalItemDocId,
@@ -1972,15 +1978,78 @@ export async function publishGlobalCatalogAndImages(params?: {
   ]);
   let legacyBootstrapFormulas: DiscountRuleRecord[] = [];
 
-  // Admin-only one-time bootstrap: if `config/catalogo_master` has not been created yet and
-  // this admin device has no local cache, hydrate once from legacy collections so the first
-  // Publish captures 100% of existing perfiles, herrajes, and cutting discount rules.
+  // Admin-only publish rebuild: always read source collections `catalogo_perfiles` and
+  // `catalogo_herrajes` filtering ONLY with `isCatalogResidueDoc(...)?.isResidue`, so every
+  // active profile and hardware record in Firestore is packed into `config/catalogo_master`.
+  onProgress?.({
+    stage: 'Leyendo colecciones fuente (catalogo_perfiles y catalogo_herrajes)...',
+    done: 0,
+    total: 1,
+  });
+  try {
+    const [sourcePerfilesSnap, sourceHerrajesSnap] = await Promise.all([
+      getDocsFromServer(collection(db, CATALOG_PERFILES_COLLECTION))
+        .catch(() => getDocs(collection(db, CATALOG_PERFILES_COLLECTION)))
+        .catch(() => null),
+      getDocsFromServer(collection(db, CATALOG_HERRAJES_COLLECTION))
+        .catch(() => getDocs(collection(db, CATALOG_HERRAJES_COLLECTION)))
+        .catch(() => null),
+    ]);
+
+    if (sourcePerfilesSnap && !sourcePerfilesSnap.empty) {
+      const items: CloudCatalogPerfilDoc[] = [];
+      sourcePerfilesSnap.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        const docForCheck = {
+          ...d,
+          docId: String(d.docId || docSnap.id),
+          imagenDataUrl: d.imagenDataUrl ?? d.recorteUrl ?? d.imageUrl,
+        };
+        if (isCatalogResidueDoc(docForCheck)?.isResidue) return;
+        items.push(
+          hydrateRawPerfilFromServerDoc(
+            String(d.docId || docSnap.id),
+            d,
+            CATALOG_PERFILES_COLLECTION
+          )
+        );
+      });
+      if (items.length > 0) {
+        cloudPerfiles = items;
+      }
+    }
+
+    if (sourceHerrajesSnap && !sourceHerrajesSnap.empty) {
+      const items: CloudCatalogHerrajeDoc[] = [];
+      sourceHerrajesSnap.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        const docForCheck = {
+          ...d,
+          docId: String(d.docId || docSnap.id),
+          imagenDataUrl: d.imagenDataUrl ?? d.recorteUrl ?? d.imageUrl,
+        };
+        if (isCatalogResidueDoc(docForCheck)?.isResidue) return;
+        items.push(
+          hydrateRawHerrajeFromServerDoc(
+            String(d.docId || docSnap.id),
+            d,
+            CATALOG_HERRAJES_COLLECTION
+          )
+        );
+      });
+      if (items.length > 0) {
+        cloudHerrajes = items;
+      }
+    }
+  } catch {
+    // Non-blocking fallback; continue with cached/master items if offline or quota-limited
+  }
+
+  // Admin-only one-time bootstrap for legacy `catalogo_global` crops and cutting discount rules
+  // when `config/catalogo_master` has no previously published snapshot yet.
   if (
     existingGlobal.perfiles.length === 0 &&
-    existingGlobal.herrajes.length === 0 &&
-    cloudPerfiles.length === 0 &&
-    cloudHerrajes.length === 0 &&
-    (params?.pendingItems?.length || 0) === 0
+    existingGlobal.herrajes.length === 0
   ) {
     onProgress?.({
       stage: 'Migrando catálogo previo hacia documento único (config/catalogo_master)...',
@@ -1988,13 +2057,10 @@ export async function publishGlobalCatalogAndImages(params?: {
       total: 1,
     });
     try {
-      const [legacyGlobalSnap, legacyPerfilesSnap, legacyHerrajesSnap, legacyRulesSnap] =
-        await Promise.all([
-          getDocs(collection(db, CATALOG_GLOBAL_COLLECTION)).catch(() => null),
-          getDocs(collection(db, CATALOG_PERFILES_COLLECTION)).catch(() => null),
-          getDocs(collection(db, CATALOG_HERRAJES_COLLECTION)).catch(() => null),
-          getDocs(collection(db, DISCOUNT_RULES_COLLECTION)).catch(() => null),
-        ]);
+      const [legacyGlobalSnap, legacyRulesSnap] = await Promise.all([
+        getDocs(collection(db, CATALOG_GLOBAL_COLLECTION)).catch(() => null),
+        getDocs(collection(db, DISCOUNT_RULES_COLLECTION)).catch(() => null),
+      ]);
 
       if (legacyGlobalSnap && !legacyGlobalSnap.empty) {
         const legPerfiles: CloudCatalogPerfilDoc[] = [];
@@ -2026,56 +2092,6 @@ export async function publishGlobalCatalogAndImages(params?: {
         if (legVersion > metaInfo.version) {
           metaInfo = { ...metaInfo, version: legVersion, hasCloudMeta: true };
         }
-      }
-
-      if (legacyPerfilesSnap && !legacyPerfilesSnap.empty) {
-        const items: CloudCatalogPerfilDoc[] = [];
-        legacyPerfilesSnap.forEach((docSnap) => {
-          const d = docSnap.data() as Record<string, unknown>;
-          if (isCatalogResidueDoc(d)) return;
-          items.push({
-            docId: String(d.docId || docSnap.id),
-            marca: String(d.marca || 'Proveedor'),
-            clave: String(d.clave || ''),
-            nombre: String(d.nombre || ''),
-            serie: typeof d.serie === 'string' ? d.serie : undefined,
-            linea: typeof d.linea === 'string' ? d.linea : undefined,
-            rolSistema: typeof d.rolSistema === 'string' ? d.rolSistema : undefined,
-            anchoPulg: typeof d.anchoPulg === 'string' ? d.anchoPulg : undefined,
-            anchoMm: typeof d.anchoMm === 'number' ? d.anchoMm : undefined,
-            altoPulg: typeof d.altoPulg === 'string' ? d.altoPulg : undefined,
-            altoMm: typeof d.altoMm === 'number' ? d.altoMm : undefined,
-            imagenDataUrl: typeof d.imagenDataUrl === 'string' ? d.imagenDataUrl : undefined,
-            sourcePage: typeof d.sourcePage === 'number' ? d.sourcePage : undefined,
-            sourceFile: typeof d.sourceFile === 'string' ? d.sourceFile : undefined,
-            updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : undefined,
-          });
-        });
-        cloudPerfiles = items;
-      }
-
-      if (legacyHerrajesSnap && !legacyHerrajesSnap.empty) {
-        const items: CloudCatalogHerrajeDoc[] = [];
-        legacyHerrajesSnap.forEach((docSnap) => {
-          const d = docSnap.data() as Record<string, unknown>;
-          if (isCatalogResidueDoc(d)) return;
-          items.push({
-            docId: String(d.docId || docSnap.id),
-            marca: String(d.marca || 'Proveedor'),
-            clave: String(d.clave || ''),
-            nombre: String(d.nombre || ''),
-            categoria: String(d.categoria || 'herrajes'),
-            familia: typeof d.familia === 'string' ? d.familia : undefined,
-            presentacion: typeof d.presentacion === 'string' ? d.presentacion : undefined,
-            acabadosColores: typeof d.acabadosColores === 'string' ? d.acabadosColores : undefined,
-            aplicacion: typeof d.aplicacion === 'string' ? d.aplicacion : undefined,
-            imagenDataUrl: typeof d.imagenDataUrl === 'string' ? d.imagenDataUrl : undefined,
-            sourcePage: typeof d.sourcePage === 'number' ? d.sourcePage : undefined,
-            sourceFile: typeof d.sourceFile === 'string' ? d.sourceFile : undefined,
-            updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : undefined,
-          });
-        });
-        cloudHerrajes = items;
       }
 
       if (legacyRulesSnap && !legacyRulesSnap.empty) {
@@ -2271,10 +2287,16 @@ export async function publishGlobalCatalogAndImages(params?: {
     const hydrated = hydrateGlobalCatalogDoc(docId, payload);
     if (hydrated?.kind === 'perfil') {
       perfilesPublished += 1;
-      cachedPerfiles.push(hydrated.doc);
+      cachedPerfiles.push({
+        ...hydrated.doc,
+        sourceCollection: CATALOG_PERFILES_COLLECTION,
+      });
     } else if (hydrated?.kind === 'herraje') {
       herrajesPublished += 1;
-      cachedHerrajes.push(hydrated.doc);
+      cachedHerrajes.push({
+        ...hydrated.doc,
+        sourceCollection: CATALOG_HERRAJES_COLLECTION,
+      });
     }
 
     done += 1;
@@ -2782,5 +2804,288 @@ export async function restoreCatalogFromBackupJson(
     version: finalVersion,
   };
 }
+
+export interface ServerRawCatalogSyncResult {
+  perfiles: CloudCatalogPerfilDoc[];
+  herrajes: CloudCatalogHerrajeDoc[];
+  version: number;
+  updatedAt: number;
+  breakdown: RawServerCatalogBreakdown;
+}
+
+function hydrateRawPerfilFromServerDoc(
+  docId: string,
+  raw: Record<string, unknown>,
+  sourceCollection: string
+): CloudCatalogPerfilDoc {
+  const clave = String(raw.clave || '').trim() || docId;
+  const nombre = String(raw.nombre || '').trim() || `Perfil ${clave}`;
+  const img = resolveCatalogItemImageSrc({
+    recorteUrl: typeof raw.recorteUrl === 'string' ? raw.recorteUrl : undefined,
+    imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+    imagenDataUrl: typeof raw.imagenDataUrl === 'string' ? raw.imagenDataUrl : undefined,
+  });
+
+  return {
+    docId,
+    marca: String(raw.marca || '').trim() || 'Proveedor',
+    clave,
+    nombre,
+    serie: typeof raw.serie === 'string' ? raw.serie : undefined,
+    linea: typeof raw.linea === 'string' ? raw.linea : undefined,
+    rolSistema: typeof raw.rolSistema === 'string' ? raw.rolSistema : undefined,
+    tipo: typeof raw.tipo === 'string' ? raw.tipo : undefined,
+    categoria: typeof raw.categoria === 'string' ? raw.categoria : undefined,
+    rol: typeof raw.rol === 'string' ? raw.rol : undefined,
+    origen: typeof raw.origen === 'string' ? raw.origen : undefined,
+    modo: typeof raw.modo === 'string' ? raw.modo : undefined,
+    mode: typeof raw.mode === 'string' ? raw.mode : undefined,
+    itemType: typeof raw.itemType === 'string' ? raw.itemType : undefined,
+    sourceCollection,
+    anchoPulg: typeof raw.anchoPulg === 'string' ? raw.anchoPulg : undefined,
+    anchoMm: typeof raw.anchoMm === 'number' ? raw.anchoMm : null,
+    altoPulg: typeof raw.altoPulg === 'string' ? raw.altoPulg : undefined,
+    altoMm: typeof raw.altoMm === 'number' ? raw.altoMm : null,
+    recorteUrl: img || undefined,
+    imageUrl: img || undefined,
+    imagenDataUrl: img || undefined,
+    sourcePage: typeof raw.sourcePage === 'number' ? raw.sourcePage : undefined,
+    sourceFile: typeof raw.sourceFile === 'string' ? raw.sourceFile : undefined,
+    updatedAt: extractTimestampMs(raw.updatedAt, 0) || undefined,
+  };
+}
+
+function hydrateRawHerrajeFromServerDoc(
+  docId: string,
+  raw: Record<string, unknown>,
+  sourceCollection: string
+): CloudCatalogHerrajeDoc {
+  const clave = String(raw.clave || '').trim() || docId;
+  const nombre = String(raw.nombre || '').trim() || `Herraje ${clave}`;
+  const img = resolveCatalogItemImageSrc({
+    recorteUrl: typeof raw.recorteUrl === 'string' ? raw.recorteUrl : undefined,
+    imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+    imagenDataUrl: typeof raw.imagenDataUrl === 'string' ? raw.imagenDataUrl : undefined,
+  });
+
+  return {
+    docId,
+    marca: String(raw.marca || '').trim() || 'Proveedor',
+    clave,
+    nombre,
+    categoria: typeof raw.categoria === 'string' ? raw.categoria : undefined,
+    familia: typeof raw.familia === 'string' ? raw.familia : undefined,
+    presentacion: typeof raw.presentacion === 'string' ? raw.presentacion : undefined,
+    acabadosColores: typeof raw.acabadosColores === 'string' ? raw.acabadosColores : undefined,
+    aplicacion: typeof raw.aplicacion === 'string' ? raw.aplicacion : undefined,
+    tipo: typeof raw.tipo === 'string' ? raw.tipo : undefined,
+    rol: typeof raw.rol === 'string' ? raw.rol : undefined,
+    origen: typeof raw.origen === 'string' ? raw.origen : undefined,
+    modo: typeof raw.modo === 'string' ? raw.modo : undefined,
+    mode: typeof raw.mode === 'string' ? raw.mode : undefined,
+    itemType: typeof raw.itemType === 'string' ? raw.itemType : undefined,
+    sourceCollection,
+    recorteUrl: img || undefined,
+    imageUrl: img || undefined,
+    imagenDataUrl: img || undefined,
+    sourcePage: typeof raw.sourcePage === 'number' ? raw.sourcePage : undefined,
+    sourceFile: typeof raw.sourceFile === 'string' ? raw.sourceFile : undefined,
+    updatedAt: extractTimestampMs(raw.updatedAt, 0) || undefined,
+  };
+}
+
+/**
+ * Strictly read-only server fetch invoked by "Actualizar Nube" in Catálogo Técnico Unificado.
+ * Reads `catalogo_perfiles`, `catalogo_herrajes`, and `config/catalogo_master` directly from
+ * Firestore server (`getDocsFromServer` / `getDocFromServer`), inspects raw tag metadata
+ * (`tipo`, `categoria`, `rol`, `origen`, `modo`, etc.) on profiles, guarantees every doc
+ * from `catalogo_perfiles` (or Mode A) lands in `perfiles`, and returns the raw server breakdown.
+ * NEVER writes, updates, or deletes any Firestore document.
+ */
+export async function fetchCloudCatalogFromServerRaw(): Promise<ServerRawCatalogSyncResult> {
+  const now = Date.now();
+  const staticFloor = await fetchStaticOfficialCatalogVersion();
+  const [persistedPerfiles, persistedHerrajes] = await Promise.all([
+    readSmartCache<CloudCatalogPerfilDoc[]>('catalogo_perfiles'),
+    readSmartCache<CloudCatalogHerrajeDoc[]>('catalogo_herrajes'),
+  ]);
+  const cachedImgsPerfiles = persistedPerfiles?.data || cachedCloudPerfiles?.data || [];
+  const cachedImgsHerrajes = persistedHerrajes?.data || cachedCloudHerrajes?.data || [];
+
+  const [perfilesSnapRes, herrajesSnapRes, masterSnapRes] = await Promise.allSettled([
+    runFirestoreReadWithFallback(() =>
+      getDocsFromServer(collection(db, CATALOG_PERFILES_COLLECTION))
+    ),
+    runFirestoreReadWithFallback(() =>
+      getDocsFromServer(collection(db, CATALOG_HERRAJES_COLLECTION))
+    ),
+    runFirestoreReadWithFallback(() =>
+      getDocFromServer(doc(db, CATALOGO_MASTER_COLLECTION, CATALOGO_MASTER_DOC_ID))
+    ),
+  ]);
+
+  const rawPerfilesServerRecords: Array<Record<string, unknown>> = [];
+  const serverPerfiles: CloudCatalogPerfilDoc[] = [];
+  const serverHerrajes: CloudCatalogHerrajeDoc[] = [];
+
+  if (perfilesSnapRes.status === 'fulfilled') {
+    perfilesSnapRes.value.forEach((docSnap) => {
+      const raw = (docSnap.data() || {}) as Record<string, unknown>;
+      rawPerfilesServerRecords.push(raw);
+      serverPerfiles.push(
+        hydrateRawPerfilFromServerDoc(docSnap.id, raw, CATALOG_PERFILES_COLLECTION)
+      );
+    });
+  } else if (isFirestoreQuotaExceededError(perfilesSnapRes.reason)) {
+    markFirestoreQuotaExceeded();
+  }
+
+  let rawHerrajesCollectionCount: number | undefined = undefined;
+  if (herrajesSnapRes.status === 'fulfilled') {
+    rawHerrajesCollectionCount = herrajesSnapRes.value.size;
+    herrajesSnapRes.value.forEach((docSnap) => {
+      const raw = (docSnap.data() || {}) as Record<string, unknown>;
+      if (isPerfilDocFromCollectionOrModeA(raw)) {
+        rawPerfilesServerRecords.push(raw);
+        serverPerfiles.push(
+          hydrateRawPerfilFromServerDoc(docSnap.id, raw, CATALOG_HERRAJES_COLLECTION)
+        );
+      } else {
+        serverHerrajes.push(
+          hydrateRawHerrajeFromServerDoc(docSnap.id, raw, CATALOG_HERRAJES_COLLECTION)
+        );
+      }
+    });
+  } else if (isFirestoreQuotaExceededError(herrajesSnapRes.reason)) {
+    markFirestoreQuotaExceeded();
+  }
+
+  let masterParsed: ParsedCatalogoMasterDoc | null = null;
+  if (masterSnapRes.status === 'fulfilled' && masterSnapRes.value.exists()) {
+    masterParsed = parseCatalogoMasterDoc(
+      masterSnapRes.value.data() as Record<string, unknown>
+    );
+  } else if (
+    masterSnapRes.status === 'rejected' &&
+    isFirestoreQuotaExceededError(masterSnapRes.reason)
+  ) {
+    markFirestoreQuotaExceeded();
+  }
+
+  // When direct collection reads from server succeed, use them as the authoritative raw list
+  // (NEVER concatenate `config/catalogo_master` on top, which uses different docIds and would double-count).
+  // Borrow any missing images from `catalogo_master` + local smart cache, and fall back to `catalogo_master`
+  // only if direct collection reads returned empty or failed.
+  const masterFallbackPerfiles: CloudCatalogPerfilDoc[] = [];
+  const masterFallbackHerrajes: CloudCatalogHerrajeDoc[] = [];
+  if (masterParsed) {
+    for (const p of masterParsed.perfiles) {
+      masterFallbackPerfiles.push({
+        ...p,
+        sourceCollection: p.sourceCollection || CATALOG_PERFILES_COLLECTION,
+      });
+    }
+    for (const h of masterParsed.herrajes) {
+      if (isPerfilDocFromCollectionOrModeA(h)) {
+        masterFallbackPerfiles.push(
+          hydrateRawPerfilFromServerDoc(
+            h.docId,
+            h as unknown as Record<string, unknown>,
+            CATALOG_PERFILES_COLLECTION
+          )
+        );
+      } else {
+        masterFallbackHerrajes.push(h);
+      }
+    }
+  }
+
+  const authoritativePerfiles =
+    serverPerfiles.length > 0 ? serverPerfiles : masterFallbackPerfiles;
+  const authoritativeHerrajes =
+    serverHerrajes.length > 0 ? serverHerrajes : masterFallbackHerrajes;
+
+  const mergedPerfiles = preserveCachedImagesOnMasterItems(authoritativePerfiles, [
+    ...masterFallbackPerfiles,
+    ...cachedImgsPerfiles,
+  ]);
+  const mergedHerrajes = preserveCachedImagesOnMasterItems(authoritativeHerrajes, [
+    ...masterFallbackHerrajes,
+    ...cachedImgsHerrajes,
+  ]);
+
+  const detectedPerfilLabels = inspectRawPerfilDocTags(
+    rawPerfilesServerRecords.length > 0
+      ? rawPerfilesServerRecords
+      : (mergedPerfiles as unknown as Array<Record<string, unknown>>)
+  );
+
+  if (typeof console !== 'undefined' && typeof console.info === 'function') {
+    console.info('[CatalogoServidor] Inspección cruda (solo lectura):', {
+      catalogo_perfiles_server: perfilesSnapRes.status === 'fulfilled' ? perfilesSnapRes.value.size : 'error',
+      catalogo_herrajes_server: rawHerrajesCollectionCount ?? 'error',
+      master_perfiles: masterParsed?.perfiles.length ?? 0,
+      master_herrajes: masterParsed?.herrajes.length ?? 0,
+      merged_perfiles: mergedPerfiles.length,
+      merged_herrajes: mergedHerrajes.length,
+      etiquetas_perfiles: detectedPerfilLabels,
+    });
+  }
+
+  const resolvedVersion = Math.max(
+    staticFloor,
+    masterParsed?.versionActual || 0,
+    loadLocalCatalogVersion(),
+    DEFAULT_CATALOG_VERSION
+  );
+  const updatedAt = masterParsed?.updatedAt || now;
+
+  // Compute raw server breakdown directly from server results (preferring live merged counts)
+  const breakdown = computeRawCatalogServerBreakdown({
+    perfilesDocs: mergedPerfiles,
+    herrajesDocs: mergedHerrajes,
+    source: 'server',
+    inspectedAt: now,
+    rawPerfilesCollectionCount:
+      perfilesSnapRes.status === 'fulfilled' ? perfilesSnapRes.value.size : undefined,
+    rawHerrajesCollectionCount,
+    rawMasterPerfilesCount: masterParsed?.perfiles.length,
+    rawMasterHerrajesCount: masterParsed?.herrajes.length,
+    detectedPerfilLabels,
+  });
+
+  if (mergedPerfiles.length > 0 || mergedHerrajes.length > 0) {
+    clearFirestoreQuotaCircuit();
+    cachedCloudPerfiles = { data: mergedPerfiles, at: now };
+    cachedCloudHerrajes = { data: mergedHerrajes, at: now };
+    saveGlobalCatalogCache({
+      version: resolvedVersion,
+      updatedAt,
+      perfiles: mergedPerfiles,
+      herrajes: mergedHerrajes,
+    });
+    await Promise.all([
+      writeSmartCache('catalogo_perfiles', mergedPerfiles, {
+        savedAt: now,
+        itemCount: mergedPerfiles.length,
+        skipLocalStorageData: true,
+      }),
+      writeSmartCache('catalogo_herrajes', mergedHerrajes, {
+        savedAt: now,
+        itemCount: mergedHerrajes.length,
+        skipLocalStorageData: true,
+      }),
+    ]);
+  }
+
+  return {
+    perfiles: mergedPerfiles,
+    herrajes: mergedHerrajes,
+    version: resolvedVersion,
+    updatedAt,
+    breakdown,
+  };
+}
+
 
 
